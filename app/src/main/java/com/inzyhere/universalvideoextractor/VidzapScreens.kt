@@ -94,7 +94,7 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
                                     val cleaned = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
                                     val items = JSONArray(cleaned)
                                     if (items.length() > 0 && context.getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
-                                        detectedPage = url
+                                        detectedPage = items.optString(0, url)
                                         showDetection = true
                                     }
                                 } catch (_: Exception) { }
@@ -118,13 +118,13 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
     if (showDetection) {
         AlertDialog(
             onDismissRequest = { showDetection = false },
-            title = { Text("Video detected") },
-            text = { Text("Vidzap found media on this page. Analyze the page with yt-dlp to check whether a supported download is available?") },
+            title = { Text("Media detected") },
+            text = { Text("Vidzap found a media URL. Analyze it with yt-dlp to check whether a supported download is available?") },
             confirmButton = {
                 TextButton(onClick = {
                     showDetection = false
                     onAnalyzePage(detectedPage)
-                }) { Text("Analyze page") }
+                }) { Text("Analyze media") }
             },
             dismissButton = { TextButton(onClick = { showDetection = false }) { Text("Not now") } }
         )
