@@ -258,7 +258,7 @@ class BrowserActivity : ComponentActivity() {
             }
 
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
-            MaterialTheme(colorScheme = vidzapActivityScheme(dark)) {
+            VidzapTheme(dark) {
                 Column(Modifier.fillMaxSize().imePadding()) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
