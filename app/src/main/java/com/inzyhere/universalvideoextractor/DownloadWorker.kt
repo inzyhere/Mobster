@@ -65,7 +65,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
                 setProgress(jobProgress(savedPercent, "Paused"))
                 updateNotification(title, savedPercent, "Paused")
-                return Result.success(jobResult("paused", savedPercent))
+                return Result.success(jobResult("paused", savedPercent).build())
             }
             if (!json.optBoolean("ok", true)) throw IllegalStateException(json.optString("error", "Download failed"))
             val source = if (json.optBoolean("needs_merge", false)) {
@@ -81,7 +81,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
             updateNotification(title, 100, "Download complete")
-            return Result.success(jobResult("completed", 100).toBuilder().putString("uri", uri.toString()).build())
+            return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
         } catch (e: Exception) {
             if (controlFile.exists() && controlFile.readText().trim() == "pause") {
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
@@ -90,7 +90,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             updateNotification(title, 0, "Download failed")
             return if (runAttemptCount < 3) Result.retry()
-                else Result.failure(jobResult("failed", 0).toBuilder().putString("error", e.message ?: "Download failed").build())
+                else Result.failure(jobResult("failed", 0).putString("error", e.message ?: "Download failed").build())
         }
     }
 
@@ -102,13 +102,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
         .build()
 
-    private fun jobResult(status: String, percent: Int): Data = Data.Builder()
+    private fun jobResult(status: String, percent: Int): Data.Builder = Data.Builder()
         .putString("status", status).putInt("percent", percent)
         .putString(KEY_URL, inputData.getString(KEY_URL))
         .putString(KEY_FORMAT, inputData.getString(KEY_FORMAT))
         .putString(KEY_TITLE, inputData.getString(KEY_TITLE))
         .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
-        .build()
 
     private fun readProgress(file: File): JSONObject = try {
         if (file.exists()) JSONObject(file.readText()) else JSONObject()
