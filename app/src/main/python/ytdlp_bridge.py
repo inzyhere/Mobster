@@ -123,7 +123,25 @@ def analyze(url):
                     "separate": True,
                 })
 
-        # Prefer higher resolutions while keeping combined entries and merged
+        # Offer audio-only formats as ordinary playable audio files too.
+        for item in raw_formats:
+            if item.get("vcodec") not in (None, "none"):
+                continue
+            if item.get("acodec") in (None, "none") or not item.get("format_id"):
+                continue
+            size = item.get("filesize") or item.get("filesize_approx") or 0
+            bitrate = item.get("abr") or 0
+            formats.append({
+                "format_id": str(item["format_id"]),
+                "ext": item.get("ext") or "m4a",
+                "resolution": "Audio only" + (f" · {int(bitrate)} kbps" if bitrate else ""),
+                "height": 0,
+                "filesize": size,
+                "format_note": "Audio only",
+                "separate": False,
+            })
+
+        # Prefer higher resolutions while keeping combined, merged and audio-only
         # entries in one quality list.
         formats.sort(key=lambda f: (f["height"], f["filesize"]), reverse=True)
         return json.dumps({
