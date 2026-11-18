@@ -288,7 +288,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+                    columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(minSize = 92.dp),
                     modifier = Modifier.fillMaxWidth().height(216.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
