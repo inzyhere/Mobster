@@ -97,7 +97,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var title by remember { mutableStateOf("") }
     var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
     var selected by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Paste a video link to get started.") }
+    var status by remember { mutableStateOf("Search for a video or open a website to get started.") }
     var diagnostics by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var analyzed by remember { mutableStateOf(false) }
@@ -335,7 +335,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         }
                     }
                 }
-                if (title.isNotBlank() || status != "Paste a video link to get started.") {
+                if (title.isNotBlank() || status != "Search for a video or open a website to get started.") {
                     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Link analysis", style = MaterialTheme.typography.titleMedium)
