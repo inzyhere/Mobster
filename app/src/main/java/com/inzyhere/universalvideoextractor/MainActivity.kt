@@ -405,10 +405,24 @@ private fun formatSize(bytes: Long): String {
 
 private fun copyToDownloads(source: File, context: android.content.Context): Uri? {
     if (android.os.Build.VERSION.SDK_INT < 29) return null
+    val folder = context.getSharedPreferences("vidzap_settings", 0)
+        .getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap"
+    val relativePath = if (folder.startsWith("Movies/")) {
+        Environment.DIRECTORY_MOVIES + "/Vidzap"
+    } else {
+        Environment.DIRECTORY_DOWNLOADS + "/Vidzap"
+    }
+    val mime = when (source.extension.lowercase()) {
+        "mp4", "m4v" -> "video/mp4"
+        "webm" -> "video/webm"
+        "mp3" -> "audio/mpeg"
+        "m4a", "aac" -> "audio/mp4"
+        else -> "application/octet-stream"
+    }
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
-        put(MediaStore.MediaColumns.MIME_TYPE, if (source.extension == "mp4") "video/mp4" else "video/*")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Vidzap")
+        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
     }
     val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
     context.contentResolver.openOutputStream(uri)?.use { output ->
