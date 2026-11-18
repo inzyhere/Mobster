@@ -1,36 +1,61 @@
 package com.inzyhere.universalvideoextractor
 
-import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.os.Environment
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import org.json.JSONArray
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.URL
+import java.text.DecimalFormat
 
-private fun vidzapActivityScheme(dark: Boolean) = if (dark) darkColorScheme(primary = Color(0xFF8DB4FF), background = Color.Black, surface = Color(0xFF101010), onSurface = Color.White, onBackground = Color.White) else lightColorScheme(primary = Color(0xFF2864D7), background = Color.White, surface = Color.White)
+private fun vidzapActivityScheme(dark: Boolean) = if (dark) darkColorScheme(primary = Color(0xFF8DB4FF), background = Color.Black, surface = Color(0xFF101010), onSurface = Color.White, onBackground = Color.White) else lightColorScheme(primary = Color(0xFF2864D7), background = Color.White, surface = Color.White, onSurface = Color(0xFF102544), onBackground = Color(0xFF102544))
 
 class SearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,7 +72,7 @@ class SearchActivity : ComponentActivity() {
                     android.util.Patterns.WEB_URL.matcher(raw).matches() -> "https://$raw"
                     else -> "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
                 }
-                startActivity(Intent(this, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, target))
+                startActivity(android.content.Intent(this, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, target))
                 finish()
                 keyboard?.hide()
             }
@@ -79,79 +104,340 @@ class SearchActivity : ComponentActivity() {
     }
 }
 
+private data class BrowserChapter(val start: String, val title: String)
+private data class BrowserMediaInfo(
+    val title: String,
+    val thumbnail: String,
+    val duration: String,
+    val uploader: String,
+    val extractor: String,
+    val subtitles: List<String>,
+    val chapters: List<BrowserChapter>,
+    val formats: List<VideoFormat>
+)
+
 class BrowserActivity : ComponentActivity() {
     companion object { const val EXTRA_URL = "com.inzyhere.vidzap.BROWSER_URL" }
     private var pageView by mutableStateOf<WebView?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!Python.isStarted()) Python.start(AndroidPlatform(this))
         val startUrl = intent.getStringExtra(EXTRA_URL) ?: "https://www.google.com"
         setContent {
-            var pageTitle by remember { mutableStateOf("Browser") }
-            var detectedUrl by remember { mutableStateOf("") }
-            var showDetected by remember { mutableStateOf(false) }
-            BackHandler(enabled = true) {
-                val view = pageView
-                if (view?.canGoBack() == true) view.goBack() else finish()
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            var address by remember { mutableStateOf(startUrl) }
+            var detectedMediaUrl by remember { mutableStateOf("") }
+            var showDownloadCard by remember { mutableStateOf(false) }
+            var analyzing by remember { mutableStateOf(false) }
+            var analysisMessage by remember { mutableStateOf("Media detected. Analyze this page to inspect available downloads.") }
+            var mediaInfo by remember { mutableStateOf<BrowserMediaInfo?>(null) }
+            var selectedFormat by remember { mutableStateOf("") }
+
+            fun navigate(raw: String) {
+                val value = raw.trim()
+                if (value.isBlank()) return
+                val target = when {
+                    value.startsWith("https://", true) || value.startsWith("http://", true) -> value
+                    android.util.Patterns.WEB_URL.matcher(value).matches() -> "https://$value"
+                    else -> "https://www.google.com/search?q=" + android.net.Uri.encode(value)
+                }
+                address = target
+                detectedMediaUrl = ""
+                mediaInfo = null
+                pageView?.loadUrl(target)
             }
+
+            fun analyzePage() {
+                if (analyzing) return
+                val target = pageView?.url?.takeIf { it.startsWith("http") } ?: address
+                analyzing = true
+                analysisMessage = "Analyzing this page with yt-dlp…"
+                scope.launch {
+                    try {
+                        val jsonText = withContext(Dispatchers.IO) {
+                            Python.getInstance().getModule("ytdlp_bridge").callAttr("analyze", target).toString()
+                        }
+                        val json = JSONObject(jsonText)
+                        if (!json.optBoolean("ok", true)) {
+                            analysisMessage = json.optString("error", "This page could not be analyzed.")
+                            mediaInfo = null
+                            return@launch
+                        }
+                        val formatsJson = json.optJSONArray("formats")
+                        val found = buildList {
+                            if (formatsJson != null) for (i in 0 until formatsJson.length()) {
+                                val item = formatsJson.getJSONObject(i)
+                                val bytes = item.optLong("filesize", 0L)
+                                val size = if (bytes > 0L) " · " + browserFormatSize(bytes) else ""
+                                add(VideoFormat(
+                                    item.optString("format_id"),
+                                    item.optString("resolution", "Unknown") + " · " + item.optString("ext", "media") + size,
+                                    item.optString("ext", "mp4"),
+                                    bytes
+                                ))
+                            }
+                        }
+                        val subtitleArray = json.optJSONArray("subtitle_languages")
+                        val subtitleLanguages = buildList {
+                            if (subtitleArray != null) for (i in 0 until subtitleArray.length()) {
+                                val language = subtitleArray.optString(i)
+                                if (language.isNotBlank()) add(language)
+                            }
+                        }
+                        val chapterArray = json.optJSONArray("chapters")
+                        val chapters = buildList {
+                            if (chapterArray != null) for (i in 0 until chapterArray.length()) {
+                                val item = chapterArray.optJSONObject(i) ?: continue
+                                add(BrowserChapter(formatChapterTime(item.optDouble("start_time", 0.0)), item.optString("title", "Chapter")))
+                            }
+                        }
+                        val seconds = json.optDouble("duration", 0.0).toInt()
+                        val info = BrowserMediaInfo(
+                            title = json.optString("title", "Video"),
+                            thumbnail = json.optString("thumbnail", ""),
+                            duration = if (seconds > 0) "\${seconds / 60}:\${(seconds % 60).toString().padStart(2, '0')}" else "",
+                            uploader = json.optString("uploader", ""),
+                            extractor = json.optString("extractor", "yt-dlp"),
+                            subtitles = subtitleLanguages,
+                            chapters = chapters,
+                            formats = found
+                        )
+                        mediaInfo = info
+                        selectedFormat = found.firstOrNull()?.id.orEmpty()
+                        analysisMessage = if (found.isEmpty()) {
+                            "The page was recognized, but yt-dlp did not find a downloadable format."
+                        } else {
+                            "Found \${found.size} format(s). Choose a quality to continue."
+                        }
+                    } catch (error: Exception) {
+                        analysisMessage = "Analysis failed: \${error.message ?: "Unknown error"}"
+                        mediaInfo = null
+                    } finally {
+                        analyzing = false
+                    }
+                }
+            }
+
+            fun queueDownload() {
+                val info = mediaInfo ?: return
+                val selected = selectedFormat
+                if (selected.isBlank()) return
+                val target = pageView?.url?.takeIf { it.startsWith("http") } ?: address
+                val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/\${java.util.UUID.randomUUID()}")
+                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                    .setInputData(Data.Builder()
+                        .putString(DownloadWorker.KEY_URL, target)
+                        .putString(DownloadWorker.KEY_FORMAT, selected)
+                        .putString(DownloadWorker.KEY_TITLE, info.title)
+                        .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                        .build())
+                    .addTag(DownloadWorker.TAG)
+                    .build()
+                WorkManager.getInstance(context).enqueueUniqueWork(
+                    "vidzap-download-\${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+                )
+                Toast.makeText(context, "Download added to queue", Toast.LENGTH_SHORT).show()
+                showDownloadCard = false
+            }
+
+            BackHandler(enabled = true) {
+                if (showDownloadCard) showDownloadCard = false
+                else if (pageView?.canGoBack() == true) pageView?.goBack()
+                else finish()
+            }
+
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             MaterialTheme(colorScheme = vidzapActivityScheme(dark)) {
-                Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.fillMaxSize().imePadding()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         IconButton(onClick = { if (pageView?.canGoBack() == true) pageView?.goBack() else finish() }) {
                             Icon(Icons.Outlined.ArrowBack, "Back")
                         }
-                        Text(pageTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1,
-                            modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = address,
+                            onValueChange = { address = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            placeholder = { Text("Search or enter address") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                            keyboardActions = KeyboardActions(onGo = { navigate(address) })
+                        )
+                        IconButton(onClick = { navigate(address) }) {
+                            Icon(Icons.Outlined.Search, "Go", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        if (detectedMediaUrl.isNotBlank()) {
+                            IconButton(onClick = {
+                                showDownloadCard = true
+                                if (mediaInfo == null && !analyzing) analyzePage()
+                            }) {
+                                Icon(Icons.Outlined.Download, "Download detected media", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        } else {
+                            IconButton(onClick = { pageView?.reload() }) {
+                                Icon(Icons.Outlined.Refresh, "Reload")
+                            }
+                        }
                     }
-                    AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.loadsImagesAutomatically = true
-                            settings.mediaPlaybackRequiresUserGesture = true
-                            webChromeClient = WebChromeClient()
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageFinished(view: WebView, url: String) {
-                                    super.onPageFinished(view, url)
-                                    pageTitle = view.title?.takeIf { it.isNotBlank() } ?: android.net.Uri.parse(url).host ?: "Browser"
-                                    val js = """(function(){var f=[];document.querySelectorAll('video,video source,audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)f.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a)(\?|$)/i.test(u))f.push(u)});return JSON.stringify(Array.from(new Set(f)))}())"""
-                                    view.evaluateJavascript(js) { raw ->
-                                        try {
-                                            val parsed = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
-                                            val arr = JSONArray(parsed)
-                                            if (arr.length() > 0 && getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
-                                                detectedUrl = arr.optString(0, url)
-                                                showDetected = true
-                                            }
-                                        } catch (_: Exception) { }
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.loadsImagesAutomatically = true
+                                settings.mediaPlaybackRequiresUserGesture = true
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onReceivedTitle(view: WebView, title: String?) { }
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    private fun detect(candidate: String?) {
+                                        val value = candidate?.trim().orEmpty()
+                                        if (value.isBlank() || value.startsWith("blob:") || value.startsWith("data:")) return
+                                        val path = runCatching { android.net.Uri.parse(value).lastPathSegment.orEmpty().lowercase() }.getOrDefault("")
+                                        val mediaLike = path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".webm") ||
+                                            path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".mp3") ||
+                                            path.endsWith(".m4a") || path.endsWith(".aac") || path.endsWith(".ts")
+                                        if (!mediaLike || !getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) return
+                                        runOnUiThread { detectedMediaUrl = value }
+                                    }
+
+                                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                        detect(request.url.toString())
+                                        return super.shouldInterceptRequest(view, request)
+                                    }
+
+                                    override fun onPageFinished(view: WebView, url: String) {
+                                        super.onPageFinished(view, url)
+                                        address = url
+                                        val script = """(function(){var found=[];document.querySelectorAll('video, audio, video source, audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)found.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac)(\?|$)/i.test(u))found.push(u)});return JSON.stringify(Array.from(new Set(found)))}())"""
+                                        view.evaluateJavascript(script) { raw ->
+                                            try {
+                                                val value = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
+                                                val candidates = org.json.JSONArray(value)
+                                                if (candidates.length() > 0 && getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
+                                                    detectedMediaUrl = candidates.optString(0)
+                                                }
+                                            } catch (_: Exception) { }
+                                        }
                                     }
                                 }
-                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = false
+                                pageView = this
+                                loadUrl(startUrl)
                             }
-                            pageView = this
-                            loadUrl(startUrl)
-                        }
-                    }, update = { pageView = it })
+                        },
+                        update = { pageView = it }
+                    )
                 }
             }
-            if (showDetected) {
-                AlertDialog(onDismissRequest = { showDetected = false },
-                    title = { Text("Media detected") },
-                    text = { Text("A media resource is visible on this page. Analyze it with Vidzap?") },
-                    confirmButton = { TextButton(onClick = {
-                        showDetected = false
-                        startActivity(Intent(this, MainActivity::class.java).putExtra(EXTRA_ANALYZE_URL, detectedUrl)
-                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                        finish()
-                    }) { Text("Analyze") } },
-                    dismissButton = { TextButton(onClick = { showDetected = false }) { Text("Not now") } })
+
+            if (showDownloadCard) {
+                ModalBottomSheet(
+                    onDismissRequest = { showDownloadCard = false },
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text("Download media", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        if (analyzing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        mediaInfo?.let { info ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                BrowserThumbnail(info.thumbnail, Modifier.size(width = 124.dp, height = 82.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(info.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    if (info.uploader.isNotBlank()) Text(info.uploader, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val meta = listOf(info.duration, info.extractor).filter { it.isNotBlank() }.joinToString(" · ")
+                                    if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            HorizontalDivider()
+                            Text("Quality", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            if (info.formats.isEmpty()) {
+                                Text(analysisMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                info.formats.take(16).forEach { format ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(selected = selectedFormat == format.id, onClick = { selectedFormat = format.id })
+                                        Text(format.label, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                                Button(onClick = { queueDownload() }, modifier = Modifier.fillMaxWidth(), enabled = !analyzing && selectedFormat.isNotBlank()) {
+                                    Icon(Icons.Outlined.Download, null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Add to downloads")
+                                }
+                            }
+                            if (info.subtitles.isNotEmpty()) {
+                                HorizontalDivider()
+                                Text("Subtitles", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(info.subtitles.take(20).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (info.chapters.isNotEmpty()) {
+                                HorizontalDivider()
+                                Text("Chapters", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                info.chapters.take(12).forEach { chapter ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Text(chapter.start, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                        Text(chapter.title, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        } ?: Text(analysisMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (mediaInfo == null && !analyzing) {
+                            Button(onClick = { analyzePage() }, modifier = Modifier.fillMaxWidth()) { Text("Analyze page") }
+                        }
+                    }
+                }
             }
         }
     }
+
     override fun onDestroy() {
         pageView?.apply { stopLoading(); loadUrl("about:blank"); clearHistory(); removeAllViews(); destroy() }
         pageView = null
         super.onDestroy()
     }
+}
+
+@Composable
+private fun BrowserThumbnail(url: String, modifier: Modifier = Modifier) {
+    var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(url) {
+        bitmap = if (url.isBlank()) null else withContext(Dispatchers.IO) {
+            runCatching {
+                val connection = URL(url).openConnection()
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+                connection.getInputStream().use { input ->
+                    val options = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    BitmapFactory.decodeStream(input, null, options)
+                }
+            }.getOrNull()
+        }
+    }
+    if (bitmap != null) {
+        Image(bitmap!!.asImageBitmap(), contentDescription = "Media thumbnail", modifier = modifier, contentScale = ContentScale.Crop)
+    } else {
+        Surface(modifier = modifier, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Box(contentAlignment = Alignment.Center) { Text("Vidzap", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+}
+
+private fun browserFormatSize(bytes: Long): String =
+    DecimalFormat("0.0").format(bytes / (1024.0 * 1024.0)) + " MB"
+
+private fun formatChapterTime(seconds: Double): String {
+    val total = seconds.toInt().coerceAtLeast(0)
+    return "\${total / 60}:\${(total % 60).toString().padStart(2, '0')}"
 }
