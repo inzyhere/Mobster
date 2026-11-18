@@ -144,10 +144,26 @@ def analyze(url):
         # Prefer higher resolutions while keeping combined, merged and audio-only
         # entries in one quality list.
         formats.sort(key=lambda f: (f["height"], f["filesize"]), reverse=True)
+        subtitle_languages = sorted(
+            set((info.get("subtitles") or {}).keys()) |
+            set((info.get("automatic_captions") or {}).keys())
+        )
+        chapters = []
+        for chapter in info.get("chapters") or []:
+            chapters.append({
+                "start_time": chapter.get("start_time") or 0,
+                "title": chapter.get("title") or "Chapter",
+            })
+
         return json.dumps({
             "ok": True,
             "title": info.get("title") or "Video",
+            "thumbnail": info.get("thumbnail") or "",
+            "duration": info.get("duration") or 0,
+            "uploader": info.get("uploader") or info.get("channel") or "",
             "extractor": info.get("extractor_key") or info.get("extractor") or "yt-dlp",
+            "subtitle_languages": subtitle_languages,
+            "chapters": chapters,
             "formats": formats,
             "yt_dlp_version": yt_dlp.version.__version__,
         })
