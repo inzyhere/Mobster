@@ -150,13 +150,57 @@ def analyze(url):
         })
 
 
-def download(url, format_id, output_dir):
-    os.makedirs(output_dir, exist_ok=True)
+def _download_single_format(url, format_id, output_dir, suffix):
     options = {
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
         "format": str(format_id),
+        "outtmpl": os.path.join(
+            output_dir, "%(title).100s [%(id)s] - " + suffix + ".%(ext)s"
+        ),
+        "restrictfilenames": True,
+        "overwrites": True,
+    }
+    with YoutubeDL(options) as ydl:
+        info = ydl.extract_info(url, download=True)
+        path = ydl.prepare_filename(info)
+    if not os.path.isfile(path):
+        base, _ = os.path.splitext(path)
+        candidates = [
+            base + "." + (info.get("ext") or "mp4"),
+            path,
+        ]
+        path = next((candidate for candidate in candidates if os.path.isfile(candidate)), path)
+    if not os.path.isfile(path):
+        raise RuntimeError("A selected media stream downloaded but its file could not be located.")
+    return path
+
+
+def download(url, format_id, output_dir):
+    os.makedirs(output_dir, exist_ok=True)
+    selected = str(format_id)
+
+    # A virtual format ID represents a video-only MP4 plus an audio-only M4A.
+    # Download them independently; Android MediaMuxer combines the tracks.
+    if "::" in selected:
+        video_id, audio_id = selected.split("::", 1)
+        if not video_id or not audio_id:
+            raise RuntimeError("The selected separate-stream format is invalid.")
+        video_path = _download_single_format(url, video_id, output_dir, "video")
+        audio_path = _download_single_format(url, audio_id, output_dir, "audio")
+        return json.dumps({
+            "needs_merge": True,
+            "video_path": video_path,
+            "audio_path": audio_path,
+            "title": os.path.basename(video_path),
+        })
+
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "format": selected,
         "outtmpl": os.path.join(output_dir, "%(title).120s [%(id)s].%(ext)s"),
         "restrictfilenames": True,
         "overwrites": True,
@@ -165,7 +209,6 @@ def download(url, format_id, output_dir):
         info = ydl.extract_info(url, download=True)
         path = ydl.prepare_filename(info)
     if not os.path.isfile(path):
-        # Some extractors adjust the final extension after downloading.
         base, _ = os.path.splitext(path)
         candidates = [base + "." + (info.get("ext") or "mp4")]
         path = next((p for p in candidates if os.path.isfile(p)), path)
