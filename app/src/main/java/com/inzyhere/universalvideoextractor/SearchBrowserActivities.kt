@@ -115,6 +115,7 @@ private data class BrowserMediaInfo(
     val formats: List<VideoFormat>
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 class BrowserActivity : ComponentActivity() {
     companion object { const val EXTRA_URL = "com.inzyhere.vidzap.BROWSER_URL" }
     private var pageView by mutableStateOf<WebView?>(null)
