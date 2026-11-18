@@ -12,7 +12,6 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,12 +54,6 @@ import org.json.JSONObject
 import java.io.File
 import java.text.DecimalFormat
 
-private val Navy = Color(0xFF102544)
-private val Blue = Color(0xFF2864D7)
-private val PaleBlue = Color(0xFFEAF1FF)
-private val DarkBackground = Color(0xFF0B1220)
-private val DarkSurface = Color(0xFF151F31)
-private val DarkBlue = Color(0xFF8DB4FF)
 const val EXTRA_ANALYZE_URL = "com.inzyhere.vidzap.ANALYZE_URL"
 
 data class VideoFormat(
@@ -92,32 +85,7 @@ class MainActivity : ComponentActivity() {
 private fun ExtractorApp(initialAnalyzeUrl: String? = null) {
     val context = LocalContext.current
     var darkMode by remember { mutableStateOf(context.getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)) }
-    val scheme = if (darkMode) {
-        darkColorScheme(
-            primary = DarkBlue,
-            onPrimary = Color(0xFF07152C),
-            secondary = Color(0xFF9CB9EA),
-            background = Color.Black,
-            surface = DarkSurface,
-            onSurface = Color(0xFFE8EEF8),
-            onBackground = Color(0xFFE8EEF8),
-            surfaceVariant = Color(0xFF202D43),
-            outline = Color(0xFF34445E)
-        )
-    } else {
-        lightColorScheme(
-            primary = Blue,
-            onPrimary = Color.White,
-            secondary = Navy,
-            background = Color.White,
-            surface = Color.White,
-            onSurface = Navy,
-            onBackground = Navy,
-            surfaceVariant = PaleBlue,
-            outline = Color(0xFFDCE4F1)
-        )
-    }
-    MaterialTheme(colorScheme = scheme) {
+    VidzapTheme(darkMode) {
         ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() }, initialAnalyzeUrl = initialAnalyzeUrl)
     }
 }
@@ -135,7 +103,6 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var busy by remember { mutableStateOf(false) }
     var analyzed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val cardShape = RoundedCornerShape(22.dp)
     BackHandler(enabled = activeTab != 0) { activeTab = 0 }
 
     suspend fun analyze() {
