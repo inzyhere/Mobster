@@ -474,9 +474,7 @@ private fun isStandaloneMediaUrl(value: String): Boolean {
     if (!value.startsWith("http://", true) && !value.startsWith("https://", true)) return false
     val uri = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return false
     val path = uri.path.orEmpty().lowercase()
-    val query = uri.query.orEmpty().lowercase()
     val extension = path.substringAfterLast('.', "")
     if (extension in setOf("mp4", "m4v", "webm", "m3u8", "mpd", "mp3", "m4a", "aac", "mov", "mkv")) return true
-    return query.contains("mime=video") || query.contains("mime=audio") ||
-        query.contains("format=m3u8") || query.contains("type=application/vnd.apple.mpegurl")
+    return false
 }
