@@ -35,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.grid.items
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,7 +89,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ExtractorApp(initialAnalyzeUrl: String? = null) {
-    var darkMode by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var darkMode by remember { mutableStateOf(context.getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)) }
     val scheme = if (darkMode) {
         darkColorScheme(
             primary = DarkBlue,
@@ -114,7 +117,7 @@ private fun ExtractorApp(initialAnalyzeUrl: String? = null) {
         )
     }
     MaterialTheme(colorScheme = scheme) {
-        ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it }, initialAnalyzeUrl = initialAnalyzeUrl)
+        ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() }, initialAnalyzeUrl = initialAnalyzeUrl)
     }
 }
 
@@ -132,10 +135,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var analyzed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val cardShape = RoundedCornerShape(22.dp)
-
-    LaunchedEffect(initialAnalyzeUrl) {
-        if (!initialAnalyzeUrl.isNullOrBlank()) { url = initialAnalyzeUrl; analyze() }
-    }
+    BackHandler(enabled = activeTab != 0) { activeTab = 0 }
 
     suspend fun analyze() {
         busy = true
@@ -197,6 +197,10 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
         } finally {
             busy = false
         }
+    }
+
+    LaunchedEffect(initialAnalyzeUrl) {
+        if (!initialAnalyzeUrl.isNullOrBlank()) { url = initialAnalyzeUrl; analyze() }
     }
 
     fun startDownload() {
