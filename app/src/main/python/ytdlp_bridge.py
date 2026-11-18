@@ -214,7 +214,7 @@ def analyze(url):
         if not details:
             details = ["yt-dlp did not provide additional extractor log details."]
         error_text = str(exc) or exc.__class__.__name__
-        diagnostic_text = "\\n".join(details)
+        diagnostic_text = "\n".join(details)
         drm_terms = ("widevine", "playready", "fairplay", "drm-protected", "drm protected", "encrypted media extensions")
         if any(term in error_text.lower() or term in diagnostic_text.lower() for term in drm_terms):
             error_text = "This stream appears to be DRM-protected. Vidzap cannot download DRM-protected media."
