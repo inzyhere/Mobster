@@ -148,7 +148,15 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
                 }
             }
             formats = found
-            selected = found.firstOrNull()?.id.orEmpty()
+            val preferredQuality = context.getSharedPreferences("vidzap_settings", 0)
+                .getString("default_quality", "Best available") ?: "Best available"
+            selected = when (preferredQuality) {
+                "Best available" -> found.firstOrNull()?.id.orEmpty()
+                "Audio only" -> found.firstOrNull { it.label.startsWith("Audio only") }?.id
+                    ?: found.firstOrNull()?.id.orEmpty()
+                else -> found.firstOrNull { it.label.startsWith(preferredQuality) }?.id
+                    ?: found.firstOrNull()?.id.orEmpty()
+            }
             status = if (found.isEmpty()) {
                 "The link was recognized, but no compatible combined or mergeable MP4/M4A formats were found."
             } else {
