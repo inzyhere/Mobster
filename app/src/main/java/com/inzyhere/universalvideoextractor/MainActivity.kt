@@ -32,6 +32,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -171,40 +175,22 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
         }
     }
 
-    suspend fun startDownload() {
-        busy = true
-        status = "Downloading… Keep the app open for this first test."
-        diagnostics = ""
-        try {
-            val outputDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "uve")
-            val result = withContext(Dispatchers.IO) {
-                Python.getInstance().getModule("ytdlp_bridge")
-                    .callAttr("download", url.trim(), selected, outputDir.absolutePath).toString()
-            }
-            val json = JSONObject(result)
-            val source = if (json.optBoolean("needs_merge", false)) {
-                val video = File(json.getString("video_path"))
-                val audio = File(json.getString("audio_path"))
-                withContext(Dispatchers.IO) { mergeSeparateStreams(video, audio) }.also {
-                    video.delete()
-                    audio.delete()
-                }
-            } else {
-                File(json.getString("path"))
-            }
-            val savedUri = withContext(Dispatchers.IO) { copyToDownloads(source, context) }
-            val destination = context.getSharedPreferences("vidzap_settings", 0)
-                .getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap"
-            status = if (savedUri != null) {
-                "Saved to $destination: ${source.name}"
-            } else {
-                "Downloaded to app storage: ${source.absolutePath}"
-            }
-        } catch (e: Exception) {
-            status = "Download failed: ${e.message ?: "Unknown error"}"
-        } finally {
-            busy = false
-        }
+    fun startDownload() {
+        val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/${java.util.UUID.randomUUID()}")
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setInputData(Data.Builder()
+                .putString(DownloadWorker.KEY_URL, url.trim())
+                .putString(DownloadWorker.KEY_FORMAT, selected)
+                .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Vidzap download" })
+                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                .build())
+            .addTag(DownloadWorker.TAG)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "vidzap-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+        )
+        status = "Download queued. It will continue in the background; check Downloads or the notification."
+        busy = false
     }
 
     Scaffold(
@@ -373,7 +359,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
                             }
                         }
                         Button(
-                            onClick = { scope.launch { startDownload() } },
+                            onClick = { startDownload() },
                             enabled = !busy && selected.isNotBlank(),
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                             shape = RoundedCornerShape(15.dp)
