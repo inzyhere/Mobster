@@ -30,7 +30,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import org.json.JSONArray
 
-private fun vidzapActivityScheme(dark: Boolean) = if (dark) darkColorScheme(primary = Color(0xFF8DB4FF), background = Color.Black, surface = Color(0xFF101010), onSurface = Color.White, onBackground = Color.White) else lightColorScheme(primary = Color(0xFF2864D7), background = Color.White, surface = Color.White)\n\nclass SearchActivity : ComponentActivity() {
+private fun vidzapActivityScheme(dark: Boolean) = if (dark) darkColorScheme(primary = Color(0xFF8DB4FF), background = Color.Black, surface = Color(0xFF101010), onSurface = Color.White, onBackground = Color.White) else lightColorScheme(primary = Color(0xFF2864D7), background = Color.White, surface = Color.White)
+
+class SearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -49,7 +51,8 @@ private fun vidzapActivityScheme(dark: Boolean) = if (dark) darkColorScheme(prim
                 finish()
                 keyboard?.hide()
             }
-            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)\n            MaterialTheme(colorScheme = vidzapActivityScheme(dark)) {
+            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
+            MaterialTheme(colorScheme = vidzapActivityScheme(dark)) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -90,7 +93,8 @@ class BrowserActivity : ComponentActivity() {
                 val view = pageView
                 if (view?.canGoBack() == true) view.goBack() else finish()
             }
-            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)\n            MaterialTheme(colorScheme = vidzapActivityScheme(dark)) {
+            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
+            MaterialTheme(colorScheme = vidzapActivityScheme(dark)) {
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
