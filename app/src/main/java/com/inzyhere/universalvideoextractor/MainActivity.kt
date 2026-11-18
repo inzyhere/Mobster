@@ -104,7 +104,7 @@ private fun ExtractorScreen() {
             }
             val json = JSONObject(result)
             val source = File(json.getString("path"))
-            val savedUri = copyToDownloads(source, context)
+            val savedUri = withContext(Dispatchers.IO) { copyToDownloads(source, context) }
             status = if (savedUri != null) "Saved to Downloads/UniversalVideoExtractor: ${source.name}" else
                 "Downloaded to app storage: ${source.absolutePath}"
         } catch (e: Exception) {
