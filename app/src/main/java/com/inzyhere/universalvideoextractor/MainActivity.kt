@@ -245,11 +245,41 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                                     onClick = { menuExpanded = false; activeTab = 2 })
                                 DropdownMenuItem(text = { Text("About Vidzap") }, leadingIcon = { Icon(Icons.Outlined.Info, null) },
                                     onClick = { menuExpanded = false; activeTab = 3 })
-                                HorizontalDivider()
-                                DropdownMenuItem(text = { Text(if (darkMode) "Light mode" else "Dark mode") },
+                                                                DropdownMenuItem(text = { Text(if (darkMode) "Light mode" else "Dark mode") },
                                     leadingIcon = { Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, null) },
                                     onClick = { menuExpanded = false; onThemeChange(!darkMode) })
                             }
+                        }
+                    }
+                }
+                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Save what you love.", style = MaterialTheme.typography.headlineMedium)
+                        Text("Paste a video link to inspect available formats.", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextField(
+                            value = url,
+                            onValueChange = { url = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            placeholder = { Text("Paste video link here") },
+                            shape = RoundedCornerShape(18.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            )
+                        )
+                        Button(
+                            onClick = { scope.launch { analyze() } },
+                            enabled = url.isNotBlank() && !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Outlined.Search, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (busy) "Analyzing…" else "Analyze link")
                         }
                     }
                 }
@@ -333,7 +363,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
-            2 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen() }
+            2 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { AboutScreen() }
         }
     }
