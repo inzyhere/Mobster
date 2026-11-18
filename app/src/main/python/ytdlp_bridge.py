@@ -253,11 +253,11 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None):
     try:
         with YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
+            path = ydl.prepare_filename(info)
     except yt_dlp.utils.DownloadError as exc:
         if "VIDZAP_PAUSE_REQUESTED" in str(exc):
             return json.dumps({"ok": True, "paused": True})
         raise
-        path = ydl.prepare_filename(info)
     if not os.path.isfile(path):
         base, _ = os.path.splitext(path)
         candidates = [base + "." + (info.get("ext") or "mp4")]
