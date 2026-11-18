@@ -435,7 +435,7 @@ private fun copyToDownloads(source: File, context: android.content.Context): Uri
         put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
     }
     val collection = if (folder.startsWith("Movies/")) {
-        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        MediaStore.Files.getContentUri("external")
     } else {
         MediaStore.Downloads.EXTERNAL_CONTENT_URI
     }
