@@ -170,8 +170,8 @@ fun DownloadsScreen() {
         if (jobs.isEmpty()) Text("No background downloads yet.")
         jobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
             val name = work.inputData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
-            val percent = work.progress.getInt("percent", 0)
             val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
+            val percent = if (paused) work.outputData.getInt("percent", 0) else work.progress.getInt("percent", 0)
             val failed = work.state == WorkInfo.State.FAILED
             val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
             val status = when { paused -> "Paused"; failed -> work.outputData.getString("error") ?: "Failed"; work.state == WorkInfo.State.SUCCEEDED -> "Completed"; else -> work.progress.getString("status") ?: work.state.name.lowercase() }
