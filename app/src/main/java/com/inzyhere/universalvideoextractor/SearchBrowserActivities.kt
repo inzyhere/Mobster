@@ -9,6 +9,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.CookieManager
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -229,6 +234,10 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(detectedMediaUrl) {
+                if (detectedMediaUrl.isNotBlank() && mediaInfo == null && !analyzing) analyzePage()
+            }
+
             fun queueDownload() {
                 val info = mediaInfo ?: return
                 val selected = selectedFormat
@@ -288,11 +297,8 @@ class BrowserActivity : ComponentActivity() {
                         IconButton(onClick = { navigate(address) }) {
                             Icon(Icons.Outlined.Search, "Go", tint = MaterialTheme.colorScheme.primary)
                         }
-                        if (detectedMediaUrl.isNotBlank()) {
-                            IconButton(onClick = {
-                                showDownloadCard = true
-                                if (mediaInfo == null && !analyzing) analyzePage()
-                            }) {
+                        if (mediaInfo?.formats?.isNotEmpty() == true) {
+                            IconButton(onClick = { showDownloadCard = true }) {
                                 Icon(Icons.Outlined.Download, "Download detected media", tint = MaterialTheme.colorScheme.primary)
                             }
                         }
@@ -303,7 +309,51 @@ class BrowserActivity : ComponentActivity() {
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
-                                settings.mediaPlaybackRequiresUserGesture = false
+                                settings.mediaPlaybackRequiresUserGesture = true
+                                settings.loadsImagesAutomatically = true
+                                settings.allowContentAccess = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.setSupportMultipleWindows(true)
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                webChromeClient = object : WebChromeClient() {
+                                    private var fullscreenView: View? = null
+                                    private var fullscreenCallback: CustomViewCallback? = null
+                                    private var originalSystemUiVisibility = 0
+
+                                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                        if (view == null || fullscreenView != null) {
+                                            callback?.onCustomViewHidden()
+                                            return
+                                        }
+                                        val decor = window.decorView as? ViewGroup
+                                        if (decor == null) {
+                                            callback?.onCustomViewHidden()
+                                            return
+                                        }
+                                        fullscreenView = view
+                                        fullscreenCallback = callback
+                                        originalSystemUiVisibility = decor.systemUiVisibility
+                                        decor.addView(view, ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        ))
+                                        decor.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
+                                            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+                                    }
+
+                                    override fun onHideCustomView() {
+                                        val decor = window.decorView as? ViewGroup
+                                        fullscreenView?.let { decor?.removeView(it) }
+                                        fullscreenView = null
+                                        decor?.systemUiVisibility = originalSystemUiVisibility
+                                        fullscreenCallback?.onCustomViewHidden()
+                                        fullscreenCallback = null
+                                    }
+                                }
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldInterceptRequest(
                                         view: WebView?,
