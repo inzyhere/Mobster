@@ -74,7 +74,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val audio = File(json.getString("audio_path"))
                 setProgress(jobProgress(99, "Merging audio and video with FFmpeg"))
                 setForeground(foregroundInfo(title, 99, "Merging audio and video"))
-                val merged = withContext(Dispatchers.IO) { mergeWithFfmpeg(video, audio) }
+                val outputExt = json.optString("output_ext", "mp4")
+                val merged = withContext(Dispatchers.IO) { mergeWithFfmpeg(video, audio, outputExt) }
                 video.delete(); audio.delete()
                 merged
             } else File(json.getString("path"))
@@ -150,7 +151,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val path = if (movies) Environment.DIRECTORY_MOVIES + "/Vidzap" else Environment.DIRECTORY_DOWNLOADS + "/Vidzap"
         val mime = when (source.extension.lowercase()) {
             "mp4", "m4v" -> "video/mp4"; "webm" -> "video/webm"; "mp3" -> "audio/mpeg"
-            "m4a", "aac" -> "audio/mp4"; else -> "application/octet-stream"
+            "m4a", "aac" -> "audio/mp4"; "mkv" -> "application/x-matroska"; else -> "application/octet-stream"
         }
         if (!customTree.isNullOrBlank()) {
             val tree = DocumentFile.fromTreeUri(applicationContext, android.net.Uri.parse(customTree))
@@ -189,20 +190,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private fun mergeWithFfmpeg(video: File, audio: File): File {
-        val output = File(video.parentFile, video.nameWithoutExtension + "_Vidzap.mp4")
+    private fun mergeWithFfmpeg(video: File, audio: File, requestedExtension: String): File {
+        val extension = requestedExtension.lowercase().takeIf { it in setOf("mp4", "webm", "mkv") } ?: "mkv"
+        val output = File(video.parentFile, video.nameWithoutExtension + "_Vidzap." + extension)
         output.delete()
+        val fastStart = if (extension == "mp4") " -movflags +faststart" else ""
         val command = "-y -i '${video.absolutePath}' -i '${audio.absolutePath}' " +
-            "-map 0:v:0 -map 1:a:0 -c copy -movflags +faststart '${output.absolutePath}'"
+            "-map 0:v:0 -map 1:a:0 -c copy$fastStart '${output.absolutePath}'"
         val session = FFmpegKit.execute(command)
         if (!ReturnCode.isSuccess(session.returnCode)) {
             output.delete()
             val details = session.failStackTrace ?: "FFmpeg exit code: ${session.returnCode}"
-            throw IllegalStateException("FFmpeg could not merge the selected streams: $details")
+            throw IllegalStateException("FFmpeg could not merge the selected streams into ${extension.uppercase()}: $details")
         }
         if (!output.exists() || output.length() == 0L) {
             output.delete()
-            throw IllegalStateException("FFmpeg reported success but produced an empty MP4 file.")
+            throw IllegalStateException("FFmpeg reported success but produced an empty merged file.")
         }
         return output
     }
