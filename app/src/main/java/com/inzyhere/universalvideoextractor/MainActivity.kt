@@ -251,37 +251,6 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         }
                     }
                 }
-                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Save what you love.", style = MaterialTheme.typography.headlineMedium)
-                        Text("Paste a video link to inspect available formats.", style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextField(
-                            value = url,
-                            onValueChange = { url = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("Paste video link here") },
-                            shape = RoundedCornerShape(18.dp),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
-                            )
-                        )
-                        Button(
-                            onClick = { scope.launch { analyze() } },
-                            enabled = url.isNotBlank() && !busy,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Outlined.Search, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (busy) "Analyzing…" else "Analyze link")
-                        }
-                    }
-                }
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("Explore", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                     Text("Pick a platform or search any website.", style = MaterialTheme.typography.bodyMedium,
