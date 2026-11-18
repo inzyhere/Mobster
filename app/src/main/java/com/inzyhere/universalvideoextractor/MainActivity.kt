@@ -18,6 +18,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Surface
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.Icons
+
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.*
@@ -49,6 +58,7 @@ private val PaleBlue = Color(0xFFEAF1FF)
 private val DarkBackground = Color(0xFF0B1220)
 private val DarkSurface = Color(0xFF151F31)
 private val DarkBlue = Color(0xFF8DB4FF)
+const val EXTRA_ANALYZE_URL = "com.inzyhere.vidzap.ANALYZE_URL"
 
 data class VideoFormat(
     val id: String,
@@ -58,18 +68,25 @@ data class VideoFormat(
 )
 
 class MainActivity : ComponentActivity() {
+    private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4102)
         }
         if (!Python.isStarted()) Python.start(AndroidPlatform(this))
-        setContent { ExtractorApp() }
+        incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL)
+        setContent { ExtractorApp(incomingAnalyzeUrl) }
     }
 }
 
 @Composable
-private fun ExtractorApp() {
+private fun ExtractorApp(initialAnalyzeUrl: String? = null) {
     var darkMode by remember { mutableStateOf(false) }
     val scheme = if (darkMode) {
         darkColorScheme(
@@ -97,12 +114,12 @@ private fun ExtractorApp() {
         )
     }
     MaterialTheme(colorScheme = scheme) {
-        ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it })
+        ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it }, initialAnalyzeUrl = initialAnalyzeUrl)
     }
 }
 
 @Composable
-private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
+private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, initialAnalyzeUrl: String? = null) {
     val context = LocalContext.current
     var activeTab by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
@@ -115,6 +132,10 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
     var analyzed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val cardShape = RoundedCornerShape(22.dp)
+
+    LaunchedEffect(initialAnalyzeUrl) {
+        if (!initialAnalyzeUrl.isNullOrBlank()) { url = initialAnalyzeUrl; analyze() }
+    }
 
     suspend fun analyze() {
         busy = true
@@ -196,203 +217,148 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
         busy = false
     }
 
+    var menuExpanded by remember { mutableStateOf(false) }
+    val shortcuts = listOf(
+        Triple("YouTube", "https://m.youtube.com", androidx.compose.material.icons.outlined.SmartDisplay),
+        Triple("Instagram", "https://www.instagram.com", androidx.compose.material.icons.outlined.PhotoCamera),
+        Triple("Facebook", "https://m.facebook.com", androidx.compose.material.icons.outlined.Public),
+        Triple("X", "https://x.com", androidx.compose.material.icons.outlined.AlternateEmail),
+        Triple("Vimeo", "https://vimeo.com", androidx.compose.material.icons.outlined.OndemandVideo),
+        Triple("Dailymotion", "https://www.dailymotion.com", androidx.compose.material.icons.outlined.VideoLibrary)
+    )
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar {
-                val tabs = listOf("Home", "Browser", "Downloads", "Settings", "About")
-                val glyphs = listOf("⌂", "◎", "↓", "⚙", "ⓘ")
-                tabs.forEachIndexed { index, label ->
-                    NavigationBarItem(selected = activeTab == index, onClick = { activeTab = index },
-                        icon = { Text(glyphs[index], style = MaterialTheme.typography.titleMedium) },
-                        label = { Text(label, maxLines = 1) })
-                }
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
+                    icon = { Icon(androidx.compose.material.icons.outlined.Home, null) }, label = { Text("Home") })
+                NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
+                    icon = { Icon(androidx.compose.material.icons.outlined.Download, null) }, label = { Text("Downloads") })
             }
         }
     ) { padding ->
-        if (activeTab == 0) {
-        Column(
-            modifier = Modifier.fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        when (activeTab) {
+            0 -> Column(
+                modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_vidzap),
-                        contentDescription = "Vidzap logo",
-                        modifier = Modifier.size(46.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Vidzap", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("VIDEO DOWNLOADER", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
-                    }
-                }
-                OutlinedButton(
-                    onClick = { onThemeChange(!darkMode) },
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(if (darkMode) "☀ Light" else "☾ Dark")
-                }
-            }
-
-            // Intro / primary action card
-            Card(
-                shape = cardShape,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("Download a video", style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold)
-                        Text("Paste a public video link to inspect available formats.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f))
-                    }
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Video URL") },
-                        placeholder = { Text("https://…") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(15.dp)
-                    )
-                    Button(
-                        onClick = { scope.launch { analyze() } },
-                        enabled = !busy && url.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = RoundedCornerShape(15.dp)
-                    ) {
-                        Text(if (busy && status.startsWith("Analyzing")) "Analyzing…" else "Analyze link",
-                            fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-
-            // Status card
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (darkMode) 0.72f else 0.78f)
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("●", color = MaterialTheme.colorScheme.primary)
-                        Text("ACTIVITY", style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Text(status, style = MaterialTheme.typography.bodyMedium)
-                    if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    if (diagnostics.isNotBlank()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-                        Text("TECHNICAL DETAILS", style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        Text(diagnostics, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
-                    }
-                }
-            }
-
-            if (title.isNotBlank()) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Video details", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                                maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            Text("${formats.size} quality option(s) available",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        Image(painter = painterResource(id = R.drawable.ic_vidzap), contentDescription = "Vidzap",
+                            modifier = Modifier.size(44.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text("Vidzap", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("YOUR MEDIA SPACE", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    Text("Choose quality", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    if (formats.isEmpty()) {
-                        Text("No compatible MP4 video + M4A audio formats were found for this link.",
-                            style = MaterialTheme.typography.bodyMedium)
-                    } else {
-                        formats.forEach { item ->
-                            Card(
-                                onClick = { selected = item.id },
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (selected == item.id)
-                                        MaterialTheme.colorScheme.primary.copy(alpha = if (darkMode) 0.18f else 0.08f)
-                                    else MaterialTheme.colorScheme.surface
-                                ),
-                                border = BorderStroke(
-                                    if (selected == item.id) 1.5.dp else 1.dp,
-                                    if (selected == item.id) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                                ),
-                                elevation = CardDefaults.cardElevation(defaultElevation = if (selected == item.id) 2.dp else 0.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { context.startActivity(android.content.Intent(context, SearchActivity::class.java)) }) {
+                            Icon(androidx.compose.material.icons.outlined.Search, "Search", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        Box {
+                            IconButton(onClick = { menuExpanded = true }) {
+                                Icon(androidx.compose.material.icons.outlined.MoreVert, "More options", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(androidx.compose.material.icons.outlined.Settings, null) },
+                                    onClick = { menuExpanded = false; activeTab = 2 })
+                                DropdownMenuItem(text = { Text("About Vidzap") }, leadingIcon = { Icon(androidx.compose.material.icons.outlined.Info, null) },
+                                    onClick = { menuExpanded = false; activeTab = 3 })
+                                HorizontalDivider()
+                                DropdownMenuItem(text = { Text(if (darkMode) "Light mode" else "Dark mode") },
+                                    leadingIcon = { Icon(if (darkMode) androidx.compose.material.icons.outlined.LightMode else androidx.compose.material.icons.outlined.DarkMode, null) },
+                                    onClick = { menuExpanded = false; onThemeChange(!darkMode) })
+                            }
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Explore", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Pick a platform or search any website.", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                    columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxWidth().height(238.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    userScrollEnabled = false
+                ) {
+                    items(shortcuts.size) { index ->
+                        val item = shortcuts[index]
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Surface(
+                                onClick = { context.startActivity(android.content.Intent(context, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, item.second)) },
+                                shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                shadowElevation = if (darkMode) 0.dp else 2.dp,
+                                modifier = Modifier.size(66.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(selected == item.id, onClick = { selected = item.id })
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(item.label, style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (selected == item.id) FontWeight.SemiBold else FontWeight.Normal)
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(item.third, contentDescription = item.first, tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(29.dp))
+                                }
+                            }
+                            Text(item.first, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                Card(shape = cardShape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                            modifier = Modifier.size(48.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(androidx.compose.material.icons.outlined.DownloadForOffline, null,
+                                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Downloads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("View progress and saved files", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { activeTab = 1 }) {
+                            Icon(androidx.compose.material.icons.outlined.ArrowForward, "Open downloads",
+                                tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                if (title.isNotBlank() || status != "Paste a video link to get started.") {
+                    Card(shape = cardShape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))) {
+                        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Link analysis", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(status, style = MaterialTheme.typography.bodyMedium)
+                            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            if (diagnostics.isNotBlank()) Text(diagnostics, style = MaterialTheme.typography.bodySmall)
+                            if (title.isNotBlank()) {
+                                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                if (formats.isNotEmpty()) {
+                                    formats.forEach { item ->
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            RadioButton(selected == item.id, onClick = { selected = item.id })
+                                            Text(item.label, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    Button(onClick = { startDownload() }, enabled = !busy && selected.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth()) { Text("Download selected quality") }
                                 }
                             }
                         }
-                        Button(
-                            onClick = { startDownload() },
-                            enabled = !busy && selected.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                            shape = RoundedCornerShape(15.dp)
-                        ) {
-                            Text("Download selected quality", fontWeight = FontWeight.SemiBold)
-                        }
                     }
                 }
+                Text("Download only media you own or are authorized to save. Website compatibility depends on the source and available formats.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-
-            Text(
-                "Only download media you own or are authorized to save. Some websites and formats may not be supported.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
-            )
-            Spacer(Modifier.height(8.dp))
-        }
-        } else {
-            when (activeTab) {
-                1 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                    BrowserScreen { pageUrl ->
-                        url = pageUrl
-                        activeTab = 0
-                        scope.launch { analyze() }
-                    }
-                }
-                2 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
-                3 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen() }
-                4 -> Box(Modifier.fillMaxSize().padding(padding)) { AboutScreen() }
-            }
+            1 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
+            2 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen() }
+            3 -> Box(Modifier.fillMaxSize().padding(padding)) { AboutScreen() }
         }
     }
 }
