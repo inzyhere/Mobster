@@ -42,6 +42,46 @@ def _js_runtime_options(qjs_path):
     return {"js_runtimes": {}}
 
 
+
+def _classify_access_error(error_text, diagnostic_text):
+    """Classify access failures without claiming that every 403 is a paywall."""
+    text = (str(error_text) + "\\n" + str(diagnostic_text)).lower()
+    if any(term in text for term in (
+        "widevine", "playready", "fairplay", "drm-protected",
+        "drm protected", "encrypted media extensions"
+    )):
+        return ("drm_protected",
+                "This stream appears to be DRM-protected. Vidzap can identify it, but cannot decrypt or download DRM-protected media.")
+    if any(term in text for term in (
+        "login required", "authentication required", "please log in",
+        "sign in to confirm", "you must be logged in", "cookies are required",
+        "no suitable cookies", "account is required", "members only",
+        "private video", "private content"
+    )):
+        return ("authentication_required",
+                "This content requires an account or an authenticated session. Open the page in Vidzap's browser, sign in normally, then retry if the site permits downloading.")
+    if any(term in text for term in (
+        "subscription required", "subscribe to watch", "purchase required",
+        "rent or buy", "paywall", "paid members", "premium members only"
+    )):
+        return ("restricted_access",
+                "The site reports subscription, purchase, or other restricted access. Vidzap will not bypass that restriction; use only an official download option or content you are authorized to save.")
+    if any(term in text for term in (
+        "http error 403", "403 forbidden", "http error 401",
+        "401 unauthorized", "status code 403", "status code 401"
+    )):
+        return ("access_denied",
+                "The site denied this request (HTTP 401/403). That can mean login, expired access, anti-bot protection, or a site restriction; it does not by itself prove the content is paywalled.")
+    if any(term in text for term in (
+        "video unavailable", "this video is unavailable",
+        "content is not available", "not available in your country",
+        "geo restricted", "geo-restricted", "region blocked"
+    )):
+        return ("unavailable",
+                "The site reports that this content is unavailable for this request or region.")
+    return ("unknown", "")
+
+
 def analyze(url, qjs_path=None):
     url = (url or "").strip()
     if not url.startswith(("https://", "http://")):
@@ -228,14 +268,15 @@ def analyze(url, qjs_path=None):
         error_text = str(exc) or exc.__class__.__name__
         diagnostic_text = "\n".join(details)
         lower_error = (error_text + "\n" + diagnostic_text).lower()
-        drm_terms = ("widevine", "playready", "fairplay", "drm-protected", "drm protected", "encrypted media extensions")
-        if any(term in lower_error for term in drm_terms):
-            error_text = "This stream appears to be DRM-protected. Vidzap cannot download DRM-protected media."
+        access_state, access_message = _classify_access_error(error_text, diagnostic_text)
+        if access_state != "unknown":
+            error_text = access_message
         elif any(term in lower_error for term in ("po token", "potoken", "proof of origin")):
             error_text = "YouTube requires a Proof-of-Origin token for this request. Vidzap's automatic PO-token provider is not configured yet; try another public video or retry later."
         return json.dumps({
             "ok": False,
             "error": error_text,
+            "access_state": access_state,
             "diagnostics": diagnostic_text,
             "host": host,
             "yt_dlp_version": yt_dlp.version.__version__,
