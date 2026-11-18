@@ -214,7 +214,7 @@ fun DownloadsScreen() {
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (running || paused) LinearProgressIndicator(progress = { if (paused) percent / 100f else percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (running && work.state == WorkInfo.State.RUNNING) OutlinedButton(onClick = {
+                        if (running && work.state == WorkInfo.State.RUNNING) TextButton(onClick = {
                             val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR)
                             if (dir != null) File(dir, "control").writeText("pause")
                         }) { Text("Pause") }
@@ -258,7 +258,7 @@ fun DownloadsScreen() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
@@ -320,9 +320,19 @@ fun SettingsScreen() {
                 }
             }
         }
-        HorizontalDivider()
+        Text("Appearance", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Dark appearance", style = MaterialTheme.typography.bodyLarge)
+                Text("Use the warm midnight palette.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = darkMode, onCheckedChange = onThemeChange)
+        }
         Text("Browser", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Automatic video detection", style = MaterialTheme.typography.bodyLarge)
                 Text("Show a prompt when a page exposes media URLs.", style = MaterialTheme.typography.bodySmall,
@@ -347,14 +357,14 @@ fun AboutScreen() {
         Text("About", style = MaterialTheme.typography.headlineMedium)
         Text("Vidzap", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
         Text("A lightweight video downloader built with Android, Kotlin, Jetpack Compose and yt-dlp.")
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text("inzyhere", style = MaterialTheme.typography.titleLarge)
                 Text("Independent developer · Creator of Vidzap")
             }
         }
-        OutlinedButton(onClick = { open("https://github.com/inzyhere") }, modifier = Modifier.fillMaxWidth()) { Text("GitHub profile · @inzyhere") }
+        TextButton(onClick = { open("https://github.com/inzyhere") }, modifier = Modifier.fillMaxWidth()) { Text("GitHub profile · @inzyhere") }
         Button(onClick = { open("https://github.com/inzyhere/UniversalVideoExtractor") }, modifier = Modifier.fillMaxWidth()) { Text("Vidzap source repository") }
         Text("Version 0.5.1 · FFmpeg stream merging", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
