@@ -63,6 +63,14 @@ private fun ExtractorScreen() {
                     .callAttr("analyze", url.trim()).toString()
             }
             val json = JSONObject(result)
+            if (!json.optBoolean("ok", true)) {
+                val error = json.optString("error", "Unknown extraction error")
+                val host = json.optString("host", "unknown host")
+                val version = json.optString("yt_dlp_version", "unknown")
+                val diagnostics = json.optString("diagnostics", "No extra extractor details.")
+                status = "Analysis failed for $host: $error\\nyt-dlp version: $version\\n\\nDiagnostics:\\n$diagnostics"
+                return
+            }
             title = json.optString("title", "Video")
             val array = json.getJSONArray("formats")
             val found = buildList {
