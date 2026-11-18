@@ -23,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -280,10 +279,6 @@ class BrowserActivity : ComponentActivity() {
                             }) {
                                 Icon(Icons.Outlined.Download, "Download detected media", tint = MaterialTheme.colorScheme.primary)
                             }
-                        } else {
-                            IconButton(onClick = { pageView?.reload() }) {
-                                Icon(Icons.Outlined.Refresh, "Reload")
-                            }
                         }
                     }
                     AndroidView(
@@ -313,6 +308,12 @@ class BrowserActivity : ComponentActivity() {
                                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                         detect(request.url.toString())
                                         return super.shouldInterceptRequest(view, request)
+                                    }
+
+                                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                        super.onPageStarted(view, url, favicon)
+                                        detectedMediaUrl = ""
+                                        mediaInfo = null
                                     }
 
                                     override fun onPageFinished(view: WebView, url: String) {
