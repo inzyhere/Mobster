@@ -14,16 +14,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Paper = Color(0xFFF3EFE6)
-private val Porcelain = Color(0xFFFAF8F2)
+private val Paper = Color(0xFFFFFFFF)
+private val Porcelain = Color(0xFFFFFFFF)
 private val Parchment = Color(0xFFE7DFD2)
 private val Taupe = Color(0xFF8A7864)
 private val Brass = Color(0xFFA58B62)
 private val Espresso = Color(0xFF302C27)
 private val MutedInk = Color(0xFF71685D)
 
-private val Night = Color(0xFF171714)
-private val NightSurface = Color(0xFF22211D)
+private val Night = Color(0xFF000000)
+private val NightSurface = Color(0xFF111111)
 private val NightRaised = Color(0xFF302D27)
 private val Champagne = Color(0xFFC2A77E)
 private val NightText = Color(0xFFE9E3D7)
