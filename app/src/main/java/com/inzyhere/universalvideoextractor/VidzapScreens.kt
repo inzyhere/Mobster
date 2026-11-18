@@ -165,36 +165,50 @@ fun DownloadsScreen() {
     val jobs by produceState(initialValue = emptyList<WorkInfo>(), workManager) {
         while (true) {
             value = withContext(Dispatchers.IO) { workManager.getWorkInfosByTag(DownloadWorker.TAG).get() }
-            delay(1000)
+            delay(1500)
         }
     }
     var refresh by remember { mutableIntStateOf(0) }
-    val items = remember(refresh) {
-        val found = mutableListOf<Pair<Uri, String>>()
-        val projection = arrayOf(android.provider.MediaStore.MediaColumns._ID, android.provider.MediaStore.MediaColumns.DISPLAY_NAME, android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
-        try {
-            context.contentResolver.query(android.provider.MediaStore.Files.getContentUri("external"), projection, null, null, android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
-                val pathCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
-                while (cursor.moveToNext()) {
-                    val path = cursor.getString(pathCol) ?: ""
-                    if (path.contains("Vidzap", ignoreCase = true)) {
-                        val uri = Uri.withAppendedPath(android.provider.MediaStore.Files.getContentUri("external"), cursor.getLong(idCol).toString())
-                        found.add(uri to cursor.getString(nameCol))
+    val items by produceState(initialValue = emptyList<Pair<Uri, String>>(), refresh) {
+        value = withContext(Dispatchers.IO) {
+            val found = mutableListOf<Pair<Uri, String>>()
+            val projection = arrayOf(
+                android.provider.MediaStore.MediaColumns._ID,
+                android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+                android.provider.MediaStore.MediaColumns.RELATIVE_PATH
+            )
+            try {
+                context.contentResolver.query(
+                    android.provider.MediaStore.Files.getContentUri("external"),
+                    projection, null, null,
+                    android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC"
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns._ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
+                    val pathCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
+                    while (cursor.moveToNext()) {
+                        val path = cursor.getString(pathCol) ?: ""
+                        if (path.contains("Vidzap", ignoreCase = true)) {
+                            val uri = Uri.withAppendedPath(
+                                android.provider.MediaStore.Files.getContentUri("external"),
+                                cursor.getLong(idCol).toString()
+                            )
+                            found.add(uri to cursor.getString(nameCol))
+                        }
                     }
                 }
-            }
-        } catch (_: Exception) { }
-        val customTree = context.getSharedPreferences("vidzap_settings", 0).getString("download_tree_uri", null)
-        if (!customTree.isNullOrBlank()) {
-            try {
-                DocumentFile.fromTreeUri(context, Uri.parse(customTree))?.listFiles()
-                    ?.filter { it.isFile }
-                    ?.forEach { file -> found.add(file.uri to (file.name ?: "Downloaded file")) }
             } catch (_: Exception) { }
+            val customTree = context.getSharedPreferences("vidzap_settings", 0)
+                .getString("download_tree_uri", null)
+            if (!customTree.isNullOrBlank()) {
+                try {
+                    DocumentFile.fromTreeUri(context, Uri.parse(customTree))?.listFiles()
+                        ?.filter { it.isFile }
+                        ?.forEach { file -> found.add(file.uri to (file.name ?: "Downloaded file")) }
+                } catch (_: Exception) { }
+            }
+            found
         }
-        found
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
