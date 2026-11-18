@@ -2,7 +2,6 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.chaquo.python")
-    id("com.cefrium") version "0.21.0"
 }
 
 android {
@@ -41,7 +40,7 @@ chaquopy {
     defaultConfig {
         version = "3.11"
         pip {
-            install("yt-dlp==2026.10.26")
+            install("yt-dlp[default]==2026.10.26")
         }
     }
 }
@@ -60,7 +59,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
     implementation("androidx.browser:browser:1.8.0")
-    implementation("com.cefrium:cefrium-sdk:0.21.0")
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
