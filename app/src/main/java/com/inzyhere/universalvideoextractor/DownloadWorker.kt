@@ -64,10 +64,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             val json = JSONObject(downloader.await())
             if (json.optBoolean("paused", false)) {
-                setProgress(Data.Builder().putInt("percent", readProgress(progressFile).optInt("percent", 0))
-                    .putString("status", "Paused").build())
-                updateNotification(title, 0, "Paused")
-                return Result.success(Data.Builder().putString("status", "paused").build())
+                val savedPercent = readProgress(progressFile).optInt("percent", 0)
+                setProgress(Data.Builder().putInt("percent", savedPercent).putString("status", "Paused").build())
+                updateNotification(title, savedPercent, "Paused")
+                return Result.success(Data.Builder().putString("status", "paused").putInt("percent", savedPercent).build())
             }
             if (!json.optBoolean("ok", true)) throw IllegalStateException(json.optString("error", "Download failed"))
             val source = if (json.optBoolean("needs_merge", false)) {
@@ -84,8 +84,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             return Result.success(Data.Builder().putString("status", "completed").putString("uri", uri.toString()).build())
         } catch (e: Exception) {
             if (controlFile.exists() && controlFile.readText().trim() == "pause") {
-                updateNotification(title, 0, "Paused")
-                return Result.success(Data.Builder().putString("status", "paused").build())
+                val savedPercent = readProgress(progressFile).optInt("percent", 0)
+                updateNotification(title, savedPercent, "Paused")
+                return Result.success(Data.Builder().putString("status", "paused").putInt("percent", savedPercent).build())
             }
             updateNotification(title, 0, "Download failed")
             return if (runAttemptCount < 3) Result.retry()
