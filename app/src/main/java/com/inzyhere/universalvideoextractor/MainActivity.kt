@@ -2,6 +2,11 @@ package com.inzyhere.universalvideoextractor
 
 import android.content.ContentValues
 import android.net.Uri
+import android.media.MediaExtractor
+import android.media.MediaMuxer
+import android.media.MediaCodec
+import android.media.MediaFormat
+import java.nio.ByteBuffer
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -142,7 +147,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
             formats = found
             selected = found.firstOrNull()?.id.orEmpty()
             status = if (found.isEmpty()) {
-                "The link was recognized, but no combined audio + video formats were found. Separate-stream merging isn't included yet."
+                "The link was recognized, but no compatible combined or mergeable MP4/M4A formats were found."
             } else {
                 "Found ${found.size} downloadable format(s). Choose a quality."
             }
@@ -166,7 +171,16 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
                     .callAttr("download", url.trim(), selected, outputDir.absolutePath).toString()
             }
             val json = JSONObject(result)
-            val source = File(json.getString("path"))
+            val source = if (json.optBoolean("needs_merge", false)) {
+                val video = File(json.getString("video_path"))
+                val audio = File(json.getString("audio_path"))
+                withContext(Dispatchers.IO) { mergeSeparateStreams(video, audio) }.also {
+                    video.delete()
+                    audio.delete()
+                }
+            } else {
+                File(json.getString("path"))
+            }
             val savedUri = withContext(Dispatchers.IO) { copyToDownloads(source, context) }
             status = if (savedUri != null) {
                 "Saved to Downloads/Vidzap: ${source.name}"
@@ -296,14 +310,14 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                                 maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            Text("${formats.size} combined format(s) available",
+                            Text("${formats.size} quality option(s) available",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                         }
                     }
                     Text("Choose quality", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (formats.isEmpty()) {
-                        Text("No compatible combined formats were returned. This version cannot merge separate audio and video streams yet.",
+                        Text("No compatible MP4 video + M4A audio formats were found for this link.",
                             style = MaterialTheme.typography.bodyMedium)
                     } else {
                         formats.forEach { item ->
@@ -365,11 +379,103 @@ private fun copyToDownloads(source: File, context: android.content.Context): Uri
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
         put(MediaStore.MediaColumns.MIME_TYPE, if (source.extension == "mp4") "video/mp4" else "video/*")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/UniversalVideoExtractor")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Vidzap")
     }
     val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
     context.contentResolver.openOutputStream(uri)?.use { output ->
         source.inputStream().use { input -> input.copyTo(output) }
     }
     return uri
+}
+
+
+/**
+ * Muxes an MP4 video-only stream and an M4A/AAC audio-only stream without
+ * transcoding. This supports compatible MP4 codecs on the current Android device.
+ */
+private fun mergeSeparateStreams(videoFile: File, audioFile: File): File {
+    if (!videoFile.isFile || !audioFile.isFile) {
+        throw IllegalStateException("One of the downloaded media streams is missing.")
+    }
+
+    val outputFile = File(videoFile.parentFile, videoFile.nameWithoutExtension + "_Vidzap.mp4")
+    if (outputFile.exists()) outputFile.delete()
+
+    val videoExtractor = MediaExtractor()
+    val audioExtractor = MediaExtractor()
+    var muxer: MediaMuxer? = null
+    var muxerStarted = false
+
+    try {
+        videoExtractor.setDataSource(videoFile.absolutePath)
+        audioExtractor.setDataSource(audioFile.absolutePath)
+
+        var videoSourceTrack = -1
+        var audioSourceTrack = -1
+        var videoFormat: MediaFormat? = null
+        var audioFormat: MediaFormat? = null
+
+        for (i in 0 until videoExtractor.trackCount) {
+            val format = videoExtractor.getTrackFormat(i)
+            if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                videoSourceTrack = i
+                videoFormat = format
+                break
+            }
+        }
+        for (i in 0 until audioExtractor.trackCount) {
+            val format = audioExtractor.getTrackFormat(i)
+            if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                audioSourceTrack = i
+                audioFormat = format
+                break
+            }
+        }
+        if (videoSourceTrack < 0 || audioSourceTrack < 0 ||
+            videoFormat == null || audioFormat == null
+        ) {
+            throw IllegalStateException("The selected streams do not contain compatible audio and video tracks.")
+        }
+
+        videoExtractor.selectTrack(videoSourceTrack)
+        audioExtractor.selectTrack(audioSourceTrack)
+
+        muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val outputVideoTrack = muxer.addTrack(videoFormat)
+        val outputAudioTrack = muxer.addTrack(audioFormat)
+        muxer.start()
+        muxerStarted = true
+
+        fun copySamples(extractor: MediaExtractor, outputTrack: Int, format: MediaFormat) {
+            val maxInput = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+            } else {
+                1024 * 1024
+            }
+            val buffer = ByteBuffer.allocateDirect(maxOf(maxInput, 1024 * 1024))
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                buffer.clear()
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+                info.set(0, sampleSize, extractor.sampleTime, extractor.sampleFlags)
+                muxer!!.writeSampleData(outputTrack, buffer, info)
+                if (!extractor.advance()) break
+            }
+        }
+
+        copySamples(videoExtractor, outputVideoTrack, videoFormat)
+        copySamples(audioExtractor, outputAudioTrack, audioFormat)
+        return outputFile
+    } catch (e: Exception) {
+        outputFile.delete()
+        throw IllegalStateException("Could not combine the separate streams: \${e.message}", e)
+    } finally {
+        if (muxerStarted) {
+            try { muxer?.stop() } catch (_: Exception) {}
+        }
+        try { muxer?.release() } catch (_: Exception) {}
+        videoExtractor.release()
+        audioExtractor.release()
+    }
 }
