@@ -227,9 +227,12 @@ def analyze(url, qjs_path=None):
             details = ["yt-dlp did not provide additional extractor log details."]
         error_text = str(exc) or exc.__class__.__name__
         diagnostic_text = "\n".join(details)
+        lower_error = (error_text + "\n" + diagnostic_text).lower()
         drm_terms = ("widevine", "playready", "fairplay", "drm-protected", "drm protected", "encrypted media extensions")
-        if any(term in error_text.lower() or term in diagnostic_text.lower() for term in drm_terms):
+        if any(term in lower_error for term in drm_terms):
             error_text = "This stream appears to be DRM-protected. Vidzap cannot download DRM-protected media."
+        elif any(term in lower_error for term in ("po token", "potoken", "proof of origin")):
+            error_text = "YouTube requires a Proof-of-Origin token for this request. Vidzap's automatic PO-token provider is not configured yet; try another public video or retry later."
         return json.dumps({
             "ok": False,
             "error": error_text,
