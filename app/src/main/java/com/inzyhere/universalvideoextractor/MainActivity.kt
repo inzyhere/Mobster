@@ -114,7 +114,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
         try {
             val result = withContext(Dispatchers.IO) {
                 Python.getInstance().getModule("ytdlp_bridge")
-                    .callAttr("analyze", url.trim(), applicationInfo.nativeLibraryDir + "/libqjs.so").toString()
+                    .callAttr("analyze", url.trim(), context.applicationInfo.nativeLibraryDir + "/libqjs.so").toString()
             }
             val json = JSONObject(result)
             if (!json.optBoolean("ok", true)) {
