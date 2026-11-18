@@ -171,6 +171,14 @@ fun DownloadsScreen() {
                 }
             }
         } catch (_: Exception) { }
+        val customTree = context.getSharedPreferences("vidzap_settings", 0).getString("download_tree_uri", null)
+        if (!customTree.isNullOrBlank()) {
+            try {
+                DocumentFile.fromTreeUri(context, Uri.parse(customTree))?.listFiles()
+                    ?.filter { it.isFile }
+                    ?.forEach { file -> found.add(file.uri to (file.name ?: "Downloaded file")) }
+            } catch (_: Exception) { }
+        }
         found
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
