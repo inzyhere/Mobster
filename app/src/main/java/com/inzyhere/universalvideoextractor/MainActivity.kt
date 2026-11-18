@@ -201,11 +201,18 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 0.dp) {
+                val navColors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    indicatorColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                )
                 NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
-                    icon = { Icon(Icons.Outlined.Home, null) }, label = { Text("Home") })
+                    icon = { Icon(Icons.Outlined.Home, null) }, label = { Text("Home") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
-                    icon = { Icon(Icons.Outlined.Download, null) }, label = { Text("Downloads") })
+                    icon = { Icon(Icons.Outlined.Download, null) }, label = { Text("Downloads") }, colors = navColors)
             }
         }
     ) { padding ->
@@ -253,23 +260,28 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                 }
                 androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
                     columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxWidth().height(238.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(216.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     userScrollEnabled = false
                 ) {
                     items(shortcuts.size) { index ->
                         val item = shortcuts[index]
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            IconButton(
-                                onClick = { context.startActivity(android.content.Intent(context, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, item.second)) },
-                                modifier = Modifier.size(66.dp)
-                            ) {
-                                Icon(item.third, contentDescription = item.first, tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(34.dp))
+                        Surface(
+                            onClick = { context.startActivity(android.content.Intent(context, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, item.second)) },
+                            modifier = Modifier.fillMaxWidth().height(96.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Column(Modifier.fillMaxSize().padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center) {
+                                Icon(item.third, contentDescription = item.first,
+                                    tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(27.dp))
+                                Spacer(Modifier.height(7.dp))
+                                Text(item.first, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(item.first, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
