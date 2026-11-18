@@ -193,8 +193,10 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
                 File(json.getString("path"))
             }
             val savedUri = withContext(Dispatchers.IO) { copyToDownloads(source, context) }
+            val destination = context.getSharedPreferences("vidzap_settings", 0)
+                .getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap"
             status = if (savedUri != null) {
-                "Saved to Downloads/Vidzap: ${source.name}"
+                "Saved to $destination: ${source.name}"
             } else {
                 "Downloaded to app storage: ${source.absolutePath}"
             }
@@ -432,7 +434,12 @@ private fun copyToDownloads(source: File, context: android.content.Context): Uri
         put(MediaStore.MediaColumns.MIME_TYPE, mime)
         put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
     }
-    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+    val collection = if (folder.startsWith("Movies/")) {
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+    } else {
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI
+    }
+    val uri = context.contentResolver.insert(collection, values) ?: return null
     context.contentResolver.openOutputStream(uri)?.use { output ->
         source.inputStream().use { input -> input.copyTo(output) }
     }
