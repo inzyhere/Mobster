@@ -168,7 +168,7 @@ def analyze(url):
         })
 
 
-def _download_single_format(url, format_id, output_dir, suffix):
+def _download_single_format(url, format_id, output_dir, suffix, progress_path=None, control_path=None):
     options = {
         "quiet": True,
         "no_warnings": True,
@@ -195,7 +195,7 @@ def _download_single_format(url, format_id, output_dir, suffix):
     return path
 
 
-def download(url, format_id, output_dir):
+def download(url, format_id, output_dir, progress_path=None, control_path=None):
     os.makedirs(output_dir, exist_ok=True)
     selected = str(format_id)
 
@@ -205,8 +205,8 @@ def download(url, format_id, output_dir):
         video_id, audio_id = selected.split("::", 1)
         if not video_id or not audio_id:
             raise RuntimeError("The selected separate-stream format is invalid.")
-        video_path = _download_single_format(url, video_id, output_dir, "video")
-        audio_path = _download_single_format(url, audio_id, output_dir, "audio")
+        video_path = _download_single_format(url, video_id, output_dir, "video", progress_path, control_path)
+        audio_path = _download_single_format(url, audio_id, output_dir, "audio", progress_path, control_path)
         return json.dumps({
             "needs_merge": True,
             "video_path": video_path,
