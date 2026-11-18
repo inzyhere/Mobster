@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.inzyhere.universalvideoextractor"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.inzyhere.universalvideoextractor"
