@@ -293,8 +293,9 @@ class BrowserActivity : ComponentActivity() {
                                 override fun shouldBlockRequest(request: CefriumBrowser.ResourceRequest): Boolean {
                                     val requestUrl = request.url.orEmpty()
                                     val direct = isStandaloneMediaUrl(requestUrl)
+                                    val segment = isMediaSegmentUrl(requestUrl)
                                     val mediaRequest = request.resourceType == CefriumBrowser.ResourceRequest.TYPE_MEDIA
-                                    if ((direct || mediaRequest) &&
+                                    if ((direct || segment || mediaRequest) &&
                                         getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)
                                     ) {
                                         runOnUiThread {
@@ -477,4 +478,11 @@ private fun isStandaloneMediaUrl(value: String): Boolean {
     val extension = path.substringAfterLast('.', "")
     if (extension in setOf("mp4", "m4v", "webm", "m3u8", "mpd", "mp3", "m4a", "aac", "mov", "mkv")) return true
     return false
+}
+
+private fun isMediaSegmentUrl(value: String): Boolean {
+    if (!value.startsWith("http://", true) && !value.startsWith("https://", true)) return false
+    val path = runCatching { android.net.Uri.parse(value).path.orEmpty().lowercase() }.getOrDefault("")
+    val extension = path.substringAfterLast('.', "")
+    return extension in setOf("ts", "m4s", "m4f", "cmfv", "cmfa", "aac", "ac3", "ec3")
 }
