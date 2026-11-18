@@ -1,0 +1,245 @@
+package com.inzyhere.universalvideoextractor
+
+import android.content.Intent
+import android.net.Uri
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONArray
+
+@Composable
+fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
+    val context = LocalContext.current
+    var address by remember { mutableStateOf("https://www.google.com") }
+    var currentPage by remember { mutableStateOf("https://www.google.com") }
+    var detectedPage by remember { mutableStateOf("") }
+    var showDetection by remember { mutableStateOf(false) }
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    val shortcuts = listOf(
+        "YouTube" to "https://m.youtube.com",
+        "Instagram" to "https://www.instagram.com",
+        "Facebook" to "https://m.facebook.com",
+        "X" to "https://x.com",
+        "Vimeo" to "https://vimeo.com",
+        "Dailymotion" to "https://www.dailymotion.com"
+    )
+
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Browser", style = MaterialTheme.typography.headlineMedium)
+        OutlinedTextField(
+            value = address,
+            onValueChange = { address = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Website address") },
+            trailingIcon = {
+                TextButton(onClick = {
+                    val target = if (address.startsWith("http://") || address.startsWith("https://")) address
+                    else "https://$address"
+                    address = target
+                    currentPage = target
+                    webView?.loadUrl(target)
+                }) { Text("Go") }
+            }
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            shortcuts.forEach { (name, url) ->
+                SuggestionChip(onClick = {
+                    address = url
+                    currentPage = url
+                    webView?.loadUrl(url)
+                }, label = { Text(name) })
+            }
+        }
+        AndroidView(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = true
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            super.onPageFinished(view, url)
+                            currentPage = url
+                            address = url
+                            val script = """
+                                (function() {
+                                  var found = [];
+                                  document.querySelectorAll('video, video source, audio source').forEach(function(e) {
+                                    var u = e.currentSrc || e.src || '';
+                                    if (u && u.indexOf('blob:') !== 0) found.push(u);
+                                  });
+                                  performance.getEntriesByType('resource').forEach(function(e) {
+                                    var u = e.name || '';
+                                    if (/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a)(\?|$)/i.test(u)) found.push(u);
+                                  });
+                                  return JSON.stringify(Array.from(new Set(found)));
+                                })();
+                            """.trimIndent()
+                            view.evaluateJavascript(script) { raw ->
+                                try {
+                                    val cleaned = raw?.removeSurrounding("\"", "\"")?.replace("\\\\\"", "\"") ?: "[]"
+                                    val items = JSONArray(cleaned)
+                                    if (items.length() > 0) {
+                                        detectedPage = url
+                                        showDetection = true
+                                    }
+                                } catch (_: Exception) { }
+                            }
+                        }
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                            address = request.url.toString()
+                            return false
+                        }
+                    }
+                    webChromeClient = WebChromeClient()
+                    loadUrl(currentPage)
+                    webView = this
+                }
+            },
+            update = { webView = it }
+        )
+        Text("Video detection works on media URLs exposed by the page. Some protected or dynamically streamed players may not expose a downloadable link.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (showDetection) {
+        AlertDialog(
+            onDismissRequest = { showDetection = false },
+            title = { Text("Video detected") },
+            text = { Text("Vidzap found media on this page. Analyze the page with yt-dlp to check whether a supported download is available?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDetection = false
+                    onAnalyzePage(detectedPage)
+                }) { Text("Analyze page") }
+            },
+            dismissButton = { TextButton(onClick = { showDetection = false }) { Text("Not now") } }
+        )
+    }
+}
+
+@Composable
+fun DownloadsScreen() {
+    val context = LocalContext.current
+    var refresh by remember { mutableIntStateOf(0) }
+    val items = remember(refresh) {
+        val found = mutableListOf<Pair<Uri, String>>()
+        val projection = arrayOf(android.provider.MediaStore.MediaColumns._ID, android.provider.MediaStore.MediaColumns.DISPLAY_NAME, android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
+        try {
+            context.contentResolver.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, null, null,
+                android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
+                val pathCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    val path = cursor.getString(pathCol) ?: ""
+                    if (path.contains("Vidzap", ignoreCase = true)) {
+                        val uri = Uri.withAppendedPath(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(idCol).toString())
+                        found.add(uri to cursor.getString(nameCol))
+                    }
+                }
+            }
+        } catch (_: Exception) { }
+        found
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Downloads", style = MaterialTheme.typography.headlineMedium)
+        Text("Files saved by Vidzap in Downloads/Vidzap")
+        OutlinedButton(onClick = { refresh++ }) { Text("Refresh") }
+        if (items.isEmpty()) Text("No Vidzap downloads found yet.")
+        items.forEach { (uri, name) ->
+            Card(Modifier.fillMaxWidth(), onClick = {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                try { context.startActivity(intent) } catch (_: Exception) { }
+            }) {
+                Text(name, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
+    var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
+    var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
+    var autoDetect by remember { mutableStateOf(prefs.getBoolean("auto_detect", true)) }
+    var qualityOpen by remember { mutableStateOf(false) }
+    var locationOpen by remember { mutableStateOf(false) }
+    val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
+    val locations = listOf("Downloads/Vidzap", "Movies/Vidzap")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        Text("Downloads", style = MaterialTheme.typography.titleMedium)
+        ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
+            OutlinedTextField(value = quality, onValueChange = {}, readOnly = true, label = { Text("Default quality") },
+                modifier = Modifier.fillMaxWidth().menuAnchor())
+            ExposedDropdownMenu(expanded = qualityOpen, onDismissRequest = { qualityOpen = false }) {
+                qualities.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = {
+                    quality = item; prefs.edit().putString("default_quality", item).apply(); qualityOpen = false
+                }) }
+            }
+        }
+        ExposedDropdownMenuBox(expanded = locationOpen, onExpandedChange = { locationOpen = !locationOpen }) {
+            OutlinedTextField(value = location, onValueChange = {}, readOnly = true, label = { Text("Download location") },
+                modifier = Modifier.fillMaxWidth().menuAnchor())
+            ExposedDropdownMenu(expanded = locationOpen, onDismissRequest = { locationOpen = false }) {
+                locations.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = {
+                    location = item; prefs.edit().putString("download_location", item).apply(); locationOpen = false
+                }) }
+            }
+        }
+        HorizontalDivider()
+        Text("Browser", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Text("Automatic video detection", style = MaterialTheme.typography.bodyLarge)
+                Text("Show a prompt when a page exposes media URLs.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = autoDetect, onCheckedChange = {
+                autoDetect = it; prefs.edit().putBoolean("auto_detect", it).apply()
+            })
+        }
+        Text("Vidzap downloads only media you own or are authorized to save. Website support depends on yt-dlp and the source site.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun AboutScreen() {
+    val context = LocalContext.current
+    fun open(url: String) {
+        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("About Vidzap", style = MaterialTheme.typography.headlineMedium)
+        Text("Vidzap", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+        Text("A lightweight video downloader built with Android, Kotlin, Jetpack Compose and yt-dlp.")
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text("inzyhere", style = MaterialTheme.typography.titleLarge)
+                Text("Independent developer · Creator of Vidzap")
+            }
+        }
+        OutlinedButton(onClick = { open("https://github.com/inzyhere") }, modifier = Modifier.fillMaxWidth()) { Text("GitHub profile · @inzyhere") }
+        Button(onClick = { open("https://github.com/inzyhere/UniversalVideoExtractor") }, modifier = Modifier.fillMaxWidth()) { Text("Vidzap source repository") }
+        Text("Version 0.2.0 · Public-link mode", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
