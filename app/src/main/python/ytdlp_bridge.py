@@ -168,6 +168,29 @@ def analyze(url):
         })
 
 
+def _progress_hook(progress_path, control_path):
+    def hook(data):
+        if os.path.isfile(control_path):
+            try:
+                with open(control_path, 'r', encoding='utf-8') as control:
+                    if control.read().strip() == 'pause':
+                        raise yt_dlp.utils.DownloadError('VIDZAP_PAUSE_REQUESTED')
+            except OSError:
+                pass
+        if data.get('status') == 'downloading':
+            total = data.get('total_bytes') or data.get('total_bytes_estimate') or 0
+            downloaded = data.get('downloaded_bytes') or 0
+            percent = int(downloaded * 100 / total) if total else 0
+            speed = data.get('speed') or 0
+            payload = {'percent': max(0, min(percent, 99)), 'speed': ('%.1f MB/s' % (speed / 1048576)) if speed else ''}
+            try:
+                with open(progress_path + '.tmp', 'w', encoding='utf-8') as stream:
+                    json.dump(payload, stream)
+                os.replace(progress_path + '.tmp', progress_path)
+            except OSError:
+                pass
+    return hook
+
 def _download_single_format(url, format_id, output_dir, suffix, progress_path=None, control_path=None):
     options = {
         "quiet": True,
@@ -179,6 +202,8 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
         ),
         "restrictfilenames": True,
         "overwrites": True,
+        "continuedl": True,
+        "progress_hooks": [_progress_hook(progress_path, control_path)] if progress_path and control_path else [],
     }
     with YoutubeDL(options) as ydl:
         info = ydl.extract_info(url, download=True)
@@ -222,9 +247,16 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None):
         "outtmpl": os.path.join(output_dir, "%(title).120s [%(id)s].%(ext)s"),
         "restrictfilenames": True,
         "overwrites": True,
+        "continuedl": True,
+        "progress_hooks": [_progress_hook(progress_path, control_path)] if progress_path and control_path else [],
     }
-    with YoutubeDL(options) as ydl:
-        info = ydl.extract_info(url, download=True)
+    try:
+        with YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except yt_dlp.utils.DownloadError as exc:
+        if "VIDZAP_PAUSE_REQUESTED" in str(exc):
+            return json.dumps({"ok": True, "paused": True})
+        raise
         path = ydl.prepare_filename(info)
     if not os.path.isfile(path):
         base, _ = os.path.splitext(path)
