@@ -18,6 +18,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +97,7 @@ private fun ExtractorApp() {
 @Composable
 private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val context = LocalContext.current
+    var activeTab by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
@@ -195,8 +198,20 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar {
+                val tabs = listOf("Home", "Browser", "Downloads", "Settings", "About")
+                val glyphs = listOf("⌂", "◎", "↓", "⚙", "ⓘ")
+                tabs.forEachIndexed { index, label ->
+                    NavigationBarItem(selected = activeTab == index, onClick = { activeTab = index },
+                        icon = { Text(glyphs[index], style = MaterialTheme.typography.titleMedium) },
+                        label = { Text(label, maxLines = 1) })
+                }
+            }
+        }
     ) { padding ->
+        if (activeTab == 0) {
         Column(
             modifier = Modifier.fillMaxSize()
                 .padding(padding)
@@ -365,6 +380,20 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
             )
             Spacer(Modifier.height(8.dp))
+        }
+        } else {
+            when (activeTab) {
+                1 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                    BrowserScreen { pageUrl ->
+                        url = pageUrl
+                        activeTab = 0
+                        scope.launch { analyze() }
+                    }
+                }
+                2 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
+                3 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen() }
+                4 -> Box(Modifier.fillMaxSize().padding(padding)) { AboutScreen() }
+            }
         }
     }
 }
