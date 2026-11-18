@@ -4,11 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Environment
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import com.cefrium.CefriumBrowser
+import com.cefrium.CefriumExperimental
+import com.cefrium.CefriumResourceInterceptor
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -112,13 +111,14 @@ private data class BrowserMediaInfo(
     val extractor: String,
     val subtitles: List<String>,
     val chapters: List<BrowserChapter>,
-    val formats: List<VideoFormat>
+    val formats: List<VideoFormat>,
+    val sourceUrl: String
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, CefriumExperimental::class)
 class BrowserActivity : ComponentActivity() {
     companion object { const val EXTRA_URL = "com.inzyhere.vidzap.BROWSER_URL" }
-    private var pageView by mutableStateOf<WebView?>(null)
+    private var pageView by mutableStateOf<CefriumBrowser?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,7 +151,8 @@ class BrowserActivity : ComponentActivity() {
 
             fun analyzePage() {
                 if (analyzing) return
-                val target = pageView?.url?.takeIf { it.startsWith("http") } ?: address
+                val detected = detectedMediaUrl.takeIf { it.startsWith("http") && isStandaloneMediaUrl(it) }
+                val target = detected ?: pageView?.url?.takeIf { it.startsWith("http") } ?: address
                 analyzing = true
                 analysisMessage = "Analyzing this page with yt-dlp…"
                 scope.launch {
@@ -202,7 +203,8 @@ class BrowserActivity : ComponentActivity() {
                             extractor = json.optString("extractor", "yt-dlp"),
                             subtitles = subtitleLanguages,
                             chapters = chapters,
-                            formats = found
+                            formats = found,
+                            sourceUrl = target
                         )
                         mediaInfo = info
                         selectedFormat = found.firstOrNull()?.id.orEmpty()
@@ -224,7 +226,7 @@ class BrowserActivity : ComponentActivity() {
                 val info = mediaInfo ?: return
                 val selected = selectedFormat
                 if (selected.isBlank()) return
-                val target = pageView?.url?.takeIf { it.startsWith("http") } ?: address
+                val target = info.sourceUrl.ifBlank { pageView?.url?.takeIf { it.startsWith("http") } ?: address }
                 val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/${java.util.UUID.randomUUID()}")
                 val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                     .setInputData(Data.Builder()
@@ -285,55 +287,69 @@ class BrowserActivity : ComponentActivity() {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
-                            WebView(ctx).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.loadsImagesAutomatically = true
-                                settings.mediaPlaybackRequiresUserGesture = true
-                                settings.javaScriptCanOpenWindowsAutomatically = false
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onReceivedTitle(view: WebView, title: String?) { }
+                            val browser = CefriumBrowser.createWithSurface(this@BrowserActivity)
+                            browser.setJavaScriptEnabled(true)
+                            browser.setResourceInterceptor(object : CefriumResourceInterceptor {
+                                override fun shouldBlockRequest(request: CefriumBrowser.ResourceRequest): Boolean {
+                                    val requestUrl = request.url.orEmpty()
+                                    val direct = isStandaloneMediaUrl(requestUrl)
+                                    val mediaRequest = request.resourceType == CefriumBrowser.ResourceRequest.TYPE_MEDIA
+                                    if ((direct || mediaRequest) &&
+                                        getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)
+                                    ) {
+                                        runOnUiThread {
+                                            detectedMediaUrl = if (direct) requestUrl else "__PAGE_MEDIA__"
+                                        }
+                                    }
+                                    return false
                                 }
-                                webViewClient = object : WebViewClient() {
-                                    private fun detect(candidate: String?) {
-                                        val value = candidate?.trim().orEmpty()
-                                        if (value.isBlank() || value.startsWith("blob:") || value.startsWith("data:")) return
-                                        val path = runCatching { android.net.Uri.parse(value).lastPathSegment.orEmpty().lowercase() }.getOrDefault("")
-                                        val mediaLike = path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".webm") ||
-                                            path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".mp3") ||
-                                            path.endsWith(".m4a") || path.endsWith(".aac") || path.endsWith(".ts")
-                                        if (!mediaLike || !getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) return
-                                        runOnUiThread { detectedMediaUrl = value }
-                                    }
-
-                                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                        detect(request.url.toString())
-                                        return super.shouldInterceptRequest(view, request)
-                                    }
-
-                                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                                        super.onPageStarted(view, url, favicon)
+                            })
+                            browser.setCallback(object : CefriumBrowser.Callback() {
+                                override fun onUrlChanged(url: String) {
+                                    runOnUiThread {
+                                        address = url
                                         detectedMediaUrl = ""
                                         mediaInfo = null
                                     }
+                                }
 
-                                    override fun onPageFinished(view: WebView, url: String) {
-                                        super.onPageFinished(view, url)
-                                        address = url
-                                        val script = """(function(){var found=[];document.querySelectorAll('video, audio, video source, audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)found.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac)(\?|$)/i.test(u))found.push(u)});return JSON.stringify(Array.from(new Set(found)))}())"""
-                                        view.evaluateJavascript(script) { raw ->
+                                override fun onLoadingStateChanged(
+                                    isLoading: Boolean,
+                                    canGoBack: Boolean,
+                                    canGoForward: Boolean
+                                ) {
+                                    if (!isLoading) {
+                                        val currentUrl = browser.url.orEmpty()
+                                        runOnUiThread { if (currentUrl.isNotBlank()) address = currentUrl }
+                                        val script = """(function(){var found=[];document.querySelectorAll('video, audio, video source, audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)found.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac)(\\?|$)/i.test(u))found.push(u)});return JSON.stringify(Array.from(new Set(found)))})()"""
+                                        browser.evaluateJavaScript(script) { raw ->
                                             try {
                                                 val value = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
                                                 val candidates = org.json.JSONArray(value)
-                                                if (candidates.length() > 0 && getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
-                                                    detectedMediaUrl = candidates.optString(0)
+                                                for (i in 0 until candidates.length()) {
+                                                    val candidate = candidates.optString(i)
+                                                    if (isStandaloneMediaUrl(candidate) &&
+                                                        getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)
+                                                    ) {
+                                                        detectedMediaUrl = candidate
+                                                        break
+                                                    }
                                                 }
                                             } catch (_: Exception) { }
                                         }
                                     }
                                 }
-                                pageView = this
-                                loadUrl(startUrl)
+                            })
+                            pageView = browser
+                            FrameLayout(ctx).apply {
+                                addView(
+                                    browser.surfaceContainer,
+                                    FrameLayout.LayoutParams(
+                                        FrameLayout.LayoutParams.MATCH_PARENT,
+                                        FrameLayout.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                                browser.loadUrl(startUrl)
                             }
                         },
                         update = { pageView = it }
@@ -404,8 +420,18 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        pageView?.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pageView?.onResume()
+    }
+
     override fun onDestroy() {
-        pageView?.apply { stopLoading(); loadUrl("about:blank"); clearHistory(); removeAllViews(); destroy() }
+        pageView?.close()
         pageView = null
         super.onDestroy()
     }
@@ -442,4 +468,16 @@ private fun browserFormatSize(bytes: Long): String =
 private fun formatChapterTime(seconds: Double): String {
     val total = seconds.toInt().coerceAtLeast(0)
     return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
+}
+
+
+private fun isStandaloneMediaUrl(value: String): Boolean {
+    if (!value.startsWith("http://", true) && !value.startsWith("https://", true)) return false
+    val uri = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return false
+    val path = uri.path.orEmpty().lowercase()
+    val query = uri.query.orEmpty().lowercase()
+    val extension = path.substringAfterLast('.', "")
+    if (extension in setOf("mp4", "m4v", "webm", "m3u8", "mpd", "mp3", "m4a", "aac", "mov", "mkv")) return true
+    return query.contains("mime=video") || query.contains("mime=audio") ||
+        query.contains("format=m3u8") || query.contains("type=application/vnd.apple.mpegurl")
 }
