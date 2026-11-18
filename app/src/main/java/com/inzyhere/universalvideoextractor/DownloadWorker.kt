@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
+import androidx.documentfile.provider.DocumentFile
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -144,11 +145,29 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private fun publish(source: File): android.net.Uri? {
         if (Build.VERSION.SDK_INT < 29) return null
         val prefs = applicationContext.getSharedPreferences("vidzap_settings", 0)
+        val customTree = prefs.getString("download_tree_uri", null)
         val movies = (prefs.getString("download_location", "Downloads/Vidzap") ?: "").startsWith("Movies/")
         val path = if (movies) Environment.DIRECTORY_MOVIES + "/Vidzap" else Environment.DIRECTORY_DOWNLOADS + "/Vidzap"
         val mime = when (source.extension.lowercase()) {
             "mp4", "m4v" -> "video/mp4"; "webm" -> "video/webm"; "mp3" -> "audio/mpeg"
             "m4a", "aac" -> "audio/mp4"; else -> "application/octet-stream"
+        }
+        if (!customTree.isNullOrBlank()) {
+            val tree = DocumentFile.fromTreeUri(applicationContext, android.net.Uri.parse(customTree))
+                ?: throw IllegalStateException("The selected download folder is no longer available.")
+            if (!tree.canWrite()) throw IllegalStateException("Vidzap cannot write to the selected folder. Choose it again in Settings.")
+            val target = tree.createFile(mime, source.name)
+                ?: throw IllegalStateException("Could not create the download file in the selected folder.")
+            try {
+                applicationContext.contentResolver.openOutputStream(target.uri)?.use { out ->
+                    source.inputStream().use { it.copyTo(out) }
+                } ?: throw IllegalStateException("Could not open the selected folder for writing.")
+                source.delete()
+                return target.uri
+            } catch (e: Exception) {
+                target.delete()
+                throw e
+            }
         }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
