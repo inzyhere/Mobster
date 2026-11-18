@@ -285,36 +285,33 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         }
                     }
                 }
-                Card(shape = cardShape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically,
+                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 19.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer,
                             modifier = Modifier.size(48.dp)) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.DownloadForOffline, null,
-                                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(25.dp))
                             }
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Downloads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text("View progress and saved files", style = MaterialTheme.typography.bodySmall,
+                            Text("Downloads", style = MaterialTheme.typography.titleMedium)
+                            Text("Progress and saved files", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { activeTab = 1 }) {
-                            Icon(Icons.Outlined.ArrowForward, "Open downloads",
-                                tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Outlined.ArrowForward, "Open downloads", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
                 if (title.isNotBlank() || status != "Paste a video link to get started.") {
-                    Card(shape = cardShape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))) {
+                    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Link analysis", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Link analysis", style = MaterialTheme.typography.titleMedium)
                             Text(status, style = MaterialTheme.typography.bodyMedium)
-                            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondary)
                             if (diagnostics.isNotBlank()) Text(diagnostics, style = MaterialTheme.typography.bodySmall)
                             if (title.isNotBlank()) {
                                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
