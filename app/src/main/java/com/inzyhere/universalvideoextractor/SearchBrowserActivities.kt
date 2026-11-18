@@ -4,11 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Environment
-import android.widget.FrameLayout
-import com.cefrium.CefriumBrowser
-import com.cefrium.CefriumExperimental
-import com.cefrium.CefriumResourceInterceptor
 import android.widget.Toast
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -115,10 +115,10 @@ private data class BrowserMediaInfo(
     val sourceUrl: String
 )
 
-@OptIn(ExperimentalMaterial3Api::class, CefriumExperimental::class)
+@OptIn(ExperimentalMaterial3Api::class)
 class BrowserActivity : ComponentActivity() {
     companion object { const val EXTRA_URL = "com.inzyhere.vidzap.BROWSER_URL" }
-    private var pageView by mutableStateOf<CefriumBrowser?>(null)
+    private var pageView by mutableStateOf<WebView?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,7 +158,7 @@ class BrowserActivity : ComponentActivity() {
                 scope.launch {
                     try {
                         val jsonText = withContext(Dispatchers.IO) {
-                            Python.getInstance().getModule("ytdlp_bridge").callAttr("analyze", target).toString()
+                            Python.getInstance().getModule("ytdlp_bridge").callAttr("analyze", target, applicationInfo.nativeLibraryDir + "/libqjs.so").toString()
                         }
                         val json = JSONObject(jsonText)
                         if (!json.optBoolean("ok", true)) {
@@ -287,43 +287,34 @@ class BrowserActivity : ComponentActivity() {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
-                            val browser = CefriumBrowser.createWithSurface(this@BrowserActivity)
-                            browser.setJavaScriptEnabled(true)
-                            browser.setResourceInterceptor(object : CefriumResourceInterceptor {
-                                override fun shouldBlockRequest(request: CefriumBrowser.ResourceRequest): Boolean {
-                                    val requestUrl = request.url.orEmpty()
-                                    val direct = isStandaloneMediaUrl(requestUrl)
-                                    val segment = isMediaSegmentUrl(requestUrl)
-                                    val mediaRequest = request.resourceType == CefriumBrowser.ResourceRequest.TYPE_MEDIA
-                                    if ((direct || segment || mediaRequest) &&
-                                        getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)
-                                    ) {
-                                        runOnUiThread {
-                                            detectedMediaUrl = if (direct) requestUrl else "__PAGE_MEDIA__"
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): WebResourceResponse? {
+                                        val requestUrl = request?.url?.toString().orEmpty()
+                                        val direct = isStandaloneMediaUrl(requestUrl)
+                                        val segment = isMediaSegmentUrl(requestUrl)
+                                        if ((direct || segment) &&
+                                            getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)
+                                        ) {
+                                            runOnUiThread {
+                                                detectedMediaUrl = if (direct) requestUrl else "__PAGE_MEDIA__"
+                                            }
                                         }
+                                        return super.shouldInterceptRequest(view, request)
                                     }
-                                    return false
-                                }
-                            })
-                            browser.setCallback(object : CefriumBrowser.Callback() {
-                                override fun onUrlChanged(url: String) {
-                                    runOnUiThread {
-                                        address = url
-                                        detectedMediaUrl = ""
-                                        mediaInfo = null
-                                    }
-                                }
 
-                                override fun onLoadingStateChanged(
-                                    isLoading: Boolean,
-                                    canGoBack: Boolean,
-                                    canGoForward: Boolean
-                                ) {
-                                    if (!isLoading) {
-                                        val currentUrl = browser.url.orEmpty()
-                                        runOnUiThread { if (currentUrl.isNotBlank()) address = currentUrl }
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        val currentUrl = url.orEmpty()
+                                        if (currentUrl.isNotBlank()) address = currentUrl
                                         val script = """(function(){var found=[];document.querySelectorAll('video, audio, video source, audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)found.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac)(\?|$)/i.test(u))found.push(u)});return JSON.stringify(Array.from(new Set(found)))})()"""
-                                        browser.evaluateJavaScript(script) { raw ->
+                                        evaluateJavascript(script) { raw ->
                                             try {
                                                 val value = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
                                                 val candidates = org.json.JSONArray(value)
@@ -340,19 +331,10 @@ class BrowserActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                            })
-                            pageView = browser
-                            FrameLayout(ctx).apply {
-                                addView(
-                                    browser.surfaceContainer,
-                                    FrameLayout.LayoutParams(
-                                        FrameLayout.LayoutParams.MATCH_PARENT,
-                                        FrameLayout.LayoutParams.MATCH_PARENT
-                                    )
-                                )
-                                browser.loadUrl(startUrl)
+                                pageView = this
+                                loadUrl(startUrl)
                             }
-                        },
+                        }
                     )
                 }
             }
@@ -431,7 +413,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        pageView?.close()
+        pageView?.destroy()
         pageView = null
         super.onDestroy()
     }
