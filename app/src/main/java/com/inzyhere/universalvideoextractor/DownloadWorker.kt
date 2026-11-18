@@ -5,10 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import android.media.MediaMuxer
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -17,6 +13,8 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.Data
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +24,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.UUID
 
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -73,7 +70,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val source = if (json.optBoolean("needs_merge", false)) {
                 val video = File(json.getString("video_path"))
                 val audio = File(json.getString("audio_path"))
-                val merged = withContext(Dispatchers.IO) { mergeStreams(video, audio) }
+                setProgress(Data.Builder().putInt("percent", 99).putString("status", "Merging audio and video with FFmpeg").build())
+                setForeground(foregroundInfo(title, 99, "Merging audio and video"))
+                val merged = withContext(Dispatchers.IO) { mergeWithFfmpeg(video, audio) }
                 video.delete(); audio.delete()
                 merged
             } else File(json.getString("path"))
@@ -155,29 +154,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private fun mergeStreams(video: File, audio: File): File {
+    private fun mergeWithFfmpeg(video: File, audio: File): File {
         val output = File(video.parentFile, video.nameWithoutExtension + "_Vidzap.mp4")
-        val ve = MediaExtractor(); val ae = MediaExtractor()
-        var muxer: MediaMuxer? = null; var started = false
-        try {
-            ve.setDataSource(video.absolutePath); ae.setDataSource(audio.absolutePath)
-            var vt = -1; var at = -1; var vf: MediaFormat? = null; var af: MediaFormat? = null
-            for (i in 0 until ve.trackCount) { val f=ve.getTrackFormat(i); if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/")==true) { vt=i; vf=f; break } }
-            for (i in 0 until ae.trackCount) { val f=ae.getTrackFormat(i); if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/")==true) { at=i; af=f; break } }
-            if (vt<0 || at<0 || vf==null || af==null) error("Downloaded streams are not compatible with MP4 merging.")
-            ve.selectTrack(vt); ae.selectTrack(at)
-            muxer=MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val ov=muxer.addTrack(vf); val oa=muxer.addTrack(af); muxer.start(); started=true
-            fun copy(ex: MediaExtractor, track: Int, f: MediaFormat) {
-                val max=if(f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 1024*1024
-                val buffer=ByteBuffer.allocateDirect(maxOf(max, 1024*1024)); val info=MediaCodec.BufferInfo()
-                while(true) { buffer.clear(); val size=ex.readSampleData(buffer,0); if(size<0) break
-                    info.set(0,size,ex.sampleTime,ex.sampleFlags); muxer!!.writeSampleData(track,buffer,info); if(!ex.advance()) break }
-            }
-            copy(ve,ov,vf); copy(ae,oa,af)
-            return output
-        } catch(e: Exception) { output.delete(); throw e }
-        finally { if(started) try { muxer?.stop() } catch(_:Exception){}; try{muxer?.release()}catch(_:Exception){}; ve.release(); ae.release() }
+        output.delete()
+        val command = "-y -i '${video.absolutePath}' -i '${audio.absolutePath}' " +
+            "-map 0:v:0 -map 1:a:0 -c copy -movflags +faststart '${output.absolutePath}'"
+        val session = FFmpegKit.execute(command)
+        if (!ReturnCode.isSuccess(session.returnCode)) {
+            output.delete()
+            val details = session.failStackTrace ?: "FFmpeg exit code: ${session.returnCode}"
+            throw IllegalStateException("FFmpeg could not merge the selected streams: $details")
+        }
+        if (!output.exists() || output.length() == 0L) {
+            output.delete()
+            throw IllegalStateException("FFmpeg reported success but produced an empty MP4 file.")
+        }
+        return output
     }
 
     companion object {
