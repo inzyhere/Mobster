@@ -8,6 +8,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -50,12 +51,19 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Browser", style = MaterialTheme.typography.headlineMedium)
-        OutlinedTextField(
+        TextField(
             value = address,
             onValueChange = { address = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            label = { Text("Website address") },
+            placeholder = { Text("Search or enter website address") },
+            shape = RoundedCornerShape(20.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
+            ),
             trailingIcon = {
                 TextButton(onClick = {
                     val target = if (address.startsWith("http://") || address.startsWith("https://")) address
@@ -68,11 +76,18 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
         )
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             shortcuts.forEach { (name, url) ->
-                SuggestionChip(onClick = {
-                    address = url
-                    currentPage = url
-                    webView?.loadUrl(url)
-                }, label = { Text(name) })
+                Surface(
+                    onClick = {
+                        address = url
+                        currentPage = url
+                        webView?.loadUrl(url)
+                    },
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(name, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                }
             }
         }
         AndroidView(
@@ -193,7 +208,7 @@ fun DownloadsScreen() {
             val failed = work.state == WorkInfo.State.FAILED
             val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
             val status = when { paused -> "Paused"; failed -> work.outputData.getString("error") ?: "Failed"; work.state == WorkInfo.State.SUCCEEDED -> "Completed"; else -> work.progress.getString("status") ?: work.state.toString().lowercase() }
-            Card(Modifier.fillMaxWidth()) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(name, style = MaterialTheme.typography.titleMedium)
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -216,18 +231,27 @@ fun DownloadsScreen() {
                 }
             }
         }
-        HorizontalDivider()
         Text("Saved files", style = MaterialTheme.typography.titleLarge)
-        OutlinedButton(onClick = { refresh++ }) { Text("Refresh") }
+        TextButton(onClick = { refresh++ }) { Text("Refresh", color = MaterialTheme.colorScheme.primary) }
         if (items.isEmpty()) Text("No Vidzap downloads found yet.")
         items.forEach { (uri, name) ->
-            Card(onClick = {
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            Surface(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try { context.startActivity(intent) } catch (_: Exception) { }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Text("Open", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
-                try { context.startActivity(intent) } catch (_: Exception) { }
-            }, modifier = Modifier.fillMaxWidth()) { Text(name, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
+            }
         }
     }
 }
@@ -261,15 +285,21 @@ fun SettingsScreen() {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
         Text("Downloads", style = MaterialTheme.typography.titleMedium)
         ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
-            OutlinedTextField(value = quality, onValueChange = {}, readOnly = true, label = { Text("Default quality") },
-                modifier = Modifier.fillMaxWidth().menuAnchor())
+            TextField(value = quality, onValueChange = {}, readOnly = true, label = { Text("Default quality") },
+                modifier = Modifier.fillMaxWidth().menuAnchor(), shape = RoundedCornerShape(18.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
+                ))
             ExposedDropdownMenu(expanded = qualityOpen, onDismissRequest = { qualityOpen = false }) {
                 qualities.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = {
                     quality = item; prefs.edit().putString("default_quality", item).apply(); qualityOpen = false
                 }) }
             }
         }
-        Card(Modifier.fillMaxWidth()) {
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Download folder", style = MaterialTheme.typography.titleMedium)
                 Text(if (customFolderName.isNotBlank()) "Custom: $customFolderName" else "Default: ${location}",
@@ -314,7 +344,7 @@ fun AboutScreen() {
         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("About Vidzap", style = MaterialTheme.typography.headlineMedium)
+        Text("About", style = MaterialTheme.typography.headlineMedium)
         Text("Vidzap", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
         Text("A lightweight video downloader built with Android, Kotlin, Jetpack Compose and yt-dlp.")
         Card(Modifier.fillMaxWidth()) {
@@ -326,6 +356,6 @@ fun AboutScreen() {
         }
         OutlinedButton(onClick = { open("https://github.com/inzyhere") }, modifier = Modifier.fillMaxWidth()) { Text("GitHub profile · @inzyhere") }
         Button(onClick = { open("https://github.com/inzyhere/UniversalVideoExtractor") }, modifier = Modifier.fillMaxWidth()) { Text("Vidzap source repository") }
-        Text("Version 0.4.0 · FFmpeg stream merging", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Version 0.5.1 · FFmpeg stream merging", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
