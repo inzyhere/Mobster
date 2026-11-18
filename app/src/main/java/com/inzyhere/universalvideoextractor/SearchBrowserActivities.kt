@@ -53,7 +53,7 @@ import java.io.File
 import java.net.URL
 import java.text.DecimalFormat
 
-private fun vidzapActivityScheme(dark: Boolean) = if (dark) darkColorScheme(primary = Color(0xFF8DB4FF), background = Color.Black, surface = Color(0xFF101010), onSurface = Color.White, onBackground = Color.White) else lightColorScheme(primary = Color(0xFF2864D7), background = Color.White, surface = Color.White, onSurface = Color(0xFF102544), onBackground = Color(0xFF102544))
+
 
 class SearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,7 +75,7 @@ class SearchActivity : ComponentActivity() {
                 keyboard?.hide()
             }
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
-            MaterialTheme(colorScheme = vidzapActivityScheme(dark)) {
+            VidzapTheme(dark) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
