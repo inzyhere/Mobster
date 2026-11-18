@@ -57,14 +57,15 @@ def analyze(url):
             info = ydl.extract_info(url, download=False)
 
         formats = []
-        for item in info.get("formats", []):
-            # First version intentionally offers only formats containing both
-            # audio and video. Separate streams need an FFmpeg integration.
+        raw_formats = info.get("formats", [])
+
+        # Keep native combined formats when the site provides them.
+        for item in raw_formats:
             if item.get("vcodec") in (None, "none") or item.get("acodec") in (None, "none"):
                 continue
             if not item.get("format_id"):
                 continue
-            size = item.get("filesize") or item.get("filesize_approx")
+            size = item.get("filesize") or item.get("filesize_approx") or 0
             formats.append({
                 "format_id": str(item["format_id"]),
                 "ext": item.get("ext") or "video",
@@ -72,10 +73,58 @@ def analyze(url):
                     str(item.get("height")) + "p" if item.get("height") else "Unknown"
                 ),
                 "height": item.get("height") or 0,
-                "filesize": size or 0,
+                "filesize": size,
                 "format_note": item.get("format_note") or "",
+                "separate": False,
             })
 
+        # Many services (including YouTube) publish video and audio separately.
+        # Offer MP4 video + M4A audio pairs which Android MediaMuxer can combine
+        # without transcoding on supported devices.
+        audio_only = [
+            item for item in raw_formats
+            if item.get("vcodec") in (None, "none")
+            and item.get("acodec") not in (None, "none")
+            and item.get("ext") in ("m4a", "mp4")
+            and item.get("format_id")
+        ]
+        video_only = [
+            item for item in raw_formats
+            if item.get("vcodec") not in (None, "none")
+            and item.get("acodec") in (None, "none")
+            and item.get("ext") == "mp4"
+            and item.get("format_id")
+        ]
+
+        if audio_only:
+            audio = max(
+                audio_only,
+                key=lambda item: (
+                    item.get("abr") or 0,
+                    item.get("asr") or 0,
+                    item.get("filesize") or item.get("filesize_approx") or 0,
+                ),
+            )
+            audio_size = audio.get("filesize") or audio.get("filesize_approx") or 0
+            for video in video_only:
+                video_size = video.get("filesize") or video.get("filesize_approx") or 0
+                height = video.get("height") or 0
+                formats.append({
+                    "format_id": str(video["format_id"]) + "::" + str(audio["format_id"]),
+                    "video_format_id": str(video["format_id"]),
+                    "audio_format_id": str(audio["format_id"]),
+                    "ext": "mp4",
+                    "resolution": video.get("resolution") or (
+                        str(height) + "p" if height else "Unknown"
+                    ),
+                    "height": height,
+                    "filesize": video_size + audio_size,
+                    "format_note": "Separate streams · merged to MP4",
+                    "separate": True,
+                })
+
+        # Prefer higher resolutions while keeping combined entries and merged
+        # entries in one quality list.
         formats.sort(key=lambda f: (f["height"], f["filesize"]), reverse=True)
         return json.dumps({
             "ok": True,
