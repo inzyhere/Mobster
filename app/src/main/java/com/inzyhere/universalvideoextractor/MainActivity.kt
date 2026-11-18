@@ -169,7 +169,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
             val source = File(json.getString("path"))
             val savedUri = withContext(Dispatchers.IO) { copyToDownloads(source, context) }
             status = if (savedUri != null) {
-                "Saved to Downloads/UniversalVideoExtractor: ${source.name}"
+                "Saved to Downloads/Vidzap: ${source.name}"
             } else {
                 "Downloaded to app storage: ${source.absolutePath}"
             }
