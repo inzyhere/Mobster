@@ -17,6 +17,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONArray
+import androidx.work.WorkManager
+import androidx.work.WorkInfo
+import androidx.work.Data
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.ExistingWorkPolicy
+import kotlinx.coroutines.flow.collect
+import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -134,13 +141,14 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
 @Composable
 fun DownloadsScreen() {
     val context = LocalContext.current
+    val workManager = remember { WorkManager.getInstance(context) }
+    val jobs by workManager.getWorkInfosByTagFlow(DownloadWorker.TAG).collectAsState(initial = emptyList())
     var refresh by remember { mutableIntStateOf(0) }
     val items = remember(refresh) {
         val found = mutableListOf<Pair<Uri, String>>()
         val projection = arrayOf(android.provider.MediaStore.MediaColumns._ID, android.provider.MediaStore.MediaColumns.DISPLAY_NAME, android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
         try {
-            context.contentResolver.query(android.provider.MediaStore.Files.getContentUri("external"), projection, null, null,
-                android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
+            context.contentResolver.query(android.provider.MediaStore.Files.getContentUri("external"), projection, null, null, android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns._ID)
                 val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
                 val pathCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
@@ -155,9 +163,42 @@ fun DownloadsScreen() {
         } catch (_: Exception) { }
         found
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
-        Text("Files saved by Vidzap in your selected folder")
+        Text("Background transfers stay in the queue if you leave Vidzap.")
+        if (jobs.isEmpty()) Text("No background downloads yet.")
+        jobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
+            val name = work.inputData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
+            val percent = work.progress.getInt("percent", 0)
+            val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
+            val failed = work.state == WorkInfo.State.FAILED
+            val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
+            val status = when { paused -> "Paused"; failed -> work.outputData.getString("error") ?: "Failed"; work.state == WorkInfo.State.SUCCEEDED -> "Completed"; else -> work.progress.getString("status") ?: work.state.name.lowercase() }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(name, style = MaterialTheme.typography.titleMedium)
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (running || paused) LinearProgressIndicator(progress = { if (paused) percent / 100f else percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (running && work.state == WorkInfo.State.RUNNING) OutlinedButton(onClick = {
+                            val dir = work.inputData.getString(DownloadWorker.KEY_JOB_DIR)
+                            if (dir != null) File(dir, "control").writeText("pause")
+                        }) { Text("Pause") }
+                        if (paused || failed) Button(onClick = {
+                            val dir = work.inputData.getString(DownloadWorker.KEY_JOB_DIR) ?: return@Button
+                            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                                .setInputData(Data.Builder().putString(DownloadWorker.KEY_URL, work.inputData.getString(DownloadWorker.KEY_URL))
+                                    .putString(DownloadWorker.KEY_FORMAT, work.inputData.getString(DownloadWorker.KEY_FORMAT))
+                                    .putString(DownloadWorker.KEY_TITLE, name).putString(DownloadWorker.KEY_JOB_DIR, dir).build())
+                                .addTag(DownloadWorker.TAG).build()
+                            workManager.enqueueUniqueWork("vidzap-download-${File(dir).name}", ExistingWorkPolicy.REPLACE, request)
+                        }) { Text(if (paused) "Resume" else "Retry") }
+                    }
+                }
+            }
+        }
+        HorizontalDivider()
+        Text("Saved files", style = MaterialTheme.typography.titleLarge)
         OutlinedButton(onClick = { refresh++ }) { Text("Refresh") }
         if (items.isEmpty()) Text("No Vidzap downloads found yet.")
         items.forEach { (uri, name) ->
@@ -167,9 +208,7 @@ fun DownloadsScreen() {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 try { context.startActivity(intent) } catch (_: Exception) { }
-            }) {
-                Text(name, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-            }
+            }) { Text(name, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
         }
     }
 }
