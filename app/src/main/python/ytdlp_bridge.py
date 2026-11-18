@@ -47,6 +47,12 @@ def _classify_access_error(error_text, diagnostic_text):
     """Classify access failures without claiming that every 403 is a paywall."""
     text = (str(error_text) + "\\n" + str(diagnostic_text)).lower()
     if any(term in text for term in (
+        "http error 429", "429 too many requests", "too many requests",
+        "http 429", "status code 429"
+    )):
+        return ("rate_limited",
+                "This website is temporarily rate-limiting requests (HTTP 429). Wait a few minutes before retrying. Repeated attempts may extend the block.")
+    if any(term in text for term in (
         "widevine", "playready", "fairplay", "drm-protected",
         "drm protected", "encrypted media extensions"
     )):
@@ -321,9 +327,15 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
         "progress_hooks": [_progress_hook(progress_path, control_path)] if progress_path and control_path else [],
     }
     options.update(_js_runtime_options(qjs_path))
-    with YoutubeDL(options) as ydl:
-        info = ydl.extract_info(url, download=True)
-        path = ydl.prepare_filename(info)
+    try:
+        with YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=True)
+            path = ydl.prepare_filename(info)
+    except yt_dlp.utils.DownloadError as exc:
+        state, message = _classify_access_error(str(exc), "")
+        if state == "rate_limited":
+            raise RuntimeError(message) from exc
+        raise
     if not os.path.isfile(path):
         base, _ = os.path.splitext(path)
         candidates = [
@@ -377,6 +389,9 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
     except yt_dlp.utils.DownloadError as exc:
         if "VIDZAP_PAUSE_REQUESTED" in str(exc):
             return json.dumps({"ok": True, "paused": True})
+        state, message = _classify_access_error(str(exc), "")
+        if state == "rate_limited":
+            raise RuntimeError(message) from exc
         raise
     if not os.path.isfile(path):
         base, _ = os.path.splitext(path)
