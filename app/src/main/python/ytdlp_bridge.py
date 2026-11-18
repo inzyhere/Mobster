@@ -78,7 +78,9 @@ def analyze(url):
                 "separate": False,
             })
 
-        if info.get("has_drm") or info.get("is_drm"):
+        if info.get("has_drm") or info.get("is_drm") or any(
+            item.get("has_drm") or item.get("drm_family") for item in raw_formats
+        ):
             return json.dumps({
                 "ok": False,
                 "error": "This stream is DRM-protected. Vidzap cannot download DRM-protected media.",
