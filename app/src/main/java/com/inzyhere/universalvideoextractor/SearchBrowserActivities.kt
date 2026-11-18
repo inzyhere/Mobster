@@ -82,12 +82,19 @@ class SearchActivity : ComponentActivity() {
                             IconButton(onClick = { finish() }) { Icon(Icons.Outlined.ArrowBack, "Back") }
                             Text("Search the web", style = MaterialTheme.typography.titleLarge)
                         }
-                        OutlinedTextField(
+                        TextField(
                             value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().focusRequester(focus),
                             placeholder = { Text("Search or enter website address") }, singleLine = true,
-                            shape = RoundedCornerShape(18.dp), trailingIcon = {
+                            shape = RoundedCornerShape(20.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            ),
+                            trailingIcon = {
                                 IconButton(onClick = { openSearch() }, enabled = query.isNotBlank()) {
-                                    Icon(Icons.Outlined.Search, "Search", tint = MaterialTheme.colorScheme.primary)
+                                    Icon(Icons.Outlined.Search, "Search", tint = MaterialTheme.colorScheme.onSurface)
                                 }
                             }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                             keyboardActions = KeyboardActions(onGo = { openSearch() })
@@ -261,14 +268,20 @@ class BrowserActivity : ComponentActivity() {
                         IconButton(onClick = { if (pageView?.canGoBack() == true) pageView?.goBack() else finish() }) {
                             Icon(Icons.Outlined.ArrowBack, "Back")
                         }
-                        OutlinedTextField(
+                        TextField(
                             value = address,
                             onValueChange = { address = it },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             textStyle = MaterialTheme.typography.bodySmall,
                             placeholder = { Text("Search or enter address") },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            ),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                             keyboardActions = KeyboardActions(onGo = { navigate(address) })
                         )
@@ -349,7 +362,7 @@ class BrowserActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text("Download media", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        if (analyzing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (analyzing) LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondary)
                         mediaInfo?.let { info ->
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 BrowserThumbnail(info.thumbnail, Modifier.size(width = 124.dp, height = 82.dp))
@@ -360,7 +373,6 @@ class BrowserActivity : ComponentActivity() {
                                     if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            HorizontalDivider()
                             Text("Quality", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             if (info.formats.isEmpty()) {
                                 Text(analysisMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -378,12 +390,10 @@ class BrowserActivity : ComponentActivity() {
                                 }
                             }
                             if (info.subtitles.isNotEmpty()) {
-                                HorizontalDivider()
                                 Text("Subtitles", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(info.subtitles.take(20).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (info.chapters.isNotEmpty()) {
-                                HorizontalDivider()
                                 Text("Chapters", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 info.chapters.take(12).forEach { chapter ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
