@@ -2,7 +2,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
-        android:label="Universal Video Extractor"
+        android:label="Vidzap"
+        android:icon="@drawable/ic_vidzap"
+        android:roundIcon="@drawable/ic_vidzap"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity
