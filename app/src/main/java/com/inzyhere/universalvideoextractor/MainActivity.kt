@@ -17,6 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -195,19 +197,14 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit)
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(15.dp),
-                        color = MaterialTheme.colorScheme.primary,
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_vidzap),
+                        contentDescription = "Vidzap logo",
                         modifier = Modifier.size(46.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("U", color = MaterialTheme.colorScheme.onPrimary,
-                                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Universal", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("VIDEO EXTRACTOR", style = MaterialTheme.typography.labelSmall,
+                        Text("Vidzap", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("VIDEO DOWNLOADER", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
                     }
                 }
