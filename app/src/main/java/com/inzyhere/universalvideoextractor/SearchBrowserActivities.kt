@@ -1,6 +1,5 @@
 package com.inzyhere.universalvideoextractor
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import android.webkit.WebChromeClient
@@ -102,7 +101,6 @@ class BrowserActivity : ComponentActivity() {
                             modifier = Modifier.weight(1f))
                     }
                     AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
-                        @SuppressLint("SetJavaScriptEnabled")
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
