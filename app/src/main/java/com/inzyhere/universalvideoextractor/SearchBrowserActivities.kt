@@ -207,7 +207,7 @@ class BrowserActivity : ComponentActivity() {
                             sourceUrl = target
                         )
                         mediaInfo = info
-                        selectedFormat = found.firstOrNull()?.id.orEmpty()
+                        selectedFormat = json.optString("default_format_id").ifBlank { found.firstOrNull()?.id.orEmpty() }
                         analysisMessage = if (found.isEmpty()) {
                             "The page was recognized, but yt-dlp did not find a downloadable format."
                         } else {
@@ -321,7 +321,7 @@ class BrowserActivity : ComponentActivity() {
                                     if (!isLoading) {
                                         val currentUrl = browser.url.orEmpty()
                                         runOnUiThread { if (currentUrl.isNotBlank()) address = currentUrl }
-                                        val script = """(function(){var found=[];document.querySelectorAll('video, audio, video source, audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)found.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac)(\\?|$)/i.test(u))found.push(u)});return JSON.stringify(Array.from(new Set(found)))})()"""
+                                        val script = """(function(){var found=[];document.querySelectorAll('video, audio, video source, audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)found.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac)(\?|$)/i.test(u))found.push(u)});return JSON.stringify(Array.from(new Set(found)))})()"""
                                         browser.evaluateJavaScript(script) { raw ->
                                             try {
                                                 val value = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
@@ -352,7 +352,6 @@ class BrowserActivity : ComponentActivity() {
                                 browser.loadUrl(startUrl)
                             }
                         },
-                        update = { pageView = it }
                     )
                 }
             }
