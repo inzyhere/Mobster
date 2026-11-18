@@ -91,7 +91,7 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
                             """.trimIndent()
                             view.evaluateJavascript(script) { raw ->
                                 try {
-                                    val cleaned = raw?.removeSurrounding("\"", "\"")?.replace("\\\\\"", "\"") ?: "[]"
+                                    val cleaned = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
                                     val items = JSONArray(cleaned)
                                     if (items.length() > 0 && context.getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
                                         detectedPage = url
