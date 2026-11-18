@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +51,7 @@ private fun ExtractorScreen() {
     var selected by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Paste a video URL to get started.") }
     var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     suspend fun analyze() {
         busy = true
@@ -130,13 +132,13 @@ private fun ExtractorScreen() {
                 singleLine = true
             )
             Button(
-                onClick = { androidx.compose.runtime.LaunchedEffect(Unit) {} },
-                enabled = false,
+                onClick = { scope.launch { analyze() } },
+                enabled = !busy && url.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Analyze") }
             Button(
-                onClick = { /* handled by the coroutine launcher below */ },
-                enabled = false,
+                onClick = { scope.launch { startDownload() } },
+                enabled = !busy && formats.isNotEmpty() && selected.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Download") }
             Text(status, style = MaterialTheme.typography.bodyMedium)
