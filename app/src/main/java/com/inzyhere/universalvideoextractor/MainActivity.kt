@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.Icons
+import Icons.Outlined.*
 
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -223,21 +224,21 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
 
     var menuExpanded by remember { mutableStateOf(false) }
     val shortcuts = listOf(
-        Triple("YouTube", "https://m.youtube.com", androidx.compose.material.icons.outlined.SmartDisplay),
-        Triple("Instagram", "https://www.instagram.com", androidx.compose.material.icons.outlined.PhotoCamera),
-        Triple("Facebook", "https://m.facebook.com", androidx.compose.material.icons.outlined.Public),
-        Triple("X", "https://x.com", androidx.compose.material.icons.outlined.AlternateEmail),
-        Triple("Vimeo", "https://vimeo.com", androidx.compose.material.icons.outlined.OndemandVideo),
-        Triple("Dailymotion", "https://www.dailymotion.com", androidx.compose.material.icons.outlined.VideoLibrary)
+        Triple("YouTube", "https://m.youtube.com", Icons.Outlined.SmartDisplay),
+        Triple("Instagram", "https://www.instagram.com", Icons.Outlined.PhotoCamera),
+        Triple("Facebook", "https://m.facebook.com", Icons.Outlined.Public),
+        Triple("X", "https://x.com", Icons.Outlined.AlternateEmail),
+        Triple("Vimeo", "https://vimeo.com", Icons.Outlined.OndemandVideo),
+        Triple("Dailymotion", "https://www.dailymotion.com", Icons.Outlined.VideoLibrary)
     )
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
-                    icon = { Icon(androidx.compose.material.icons.outlined.Home, null) }, label = { Text("Home") })
+                    icon = { Icon(Icons.Outlined.Home, null) }, label = { Text("Home") })
                 NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
-                    icon = { Icon(androidx.compose.material.icons.outlined.Download, null) }, label = { Text("Downloads") })
+                    icon = { Icon(Icons.Outlined.Download, null) }, label = { Text("Downloads") })
             }
         }
     ) { padding ->
@@ -259,20 +260,20 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { context.startActivity(android.content.Intent(context, SearchActivity::class.java)) }) {
-                            Icon(androidx.compose.material.icons.outlined.Search, "Search", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Outlined.Search, "Search", tint = MaterialTheme.colorScheme.primary)
                         }
                         Box {
                             IconButton(onClick = { menuExpanded = true }) {
-                                Icon(androidx.compose.material.icons.outlined.MoreVert, "More options", tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Outlined.MoreVert, "More options", tint = MaterialTheme.colorScheme.primary)
                             }
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(androidx.compose.material.icons.outlined.Settings, null) },
+                                DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
                                     onClick = { menuExpanded = false; activeTab = 2 })
-                                DropdownMenuItem(text = { Text("About Vidzap") }, leadingIcon = { Icon(androidx.compose.material.icons.outlined.Info, null) },
+                                DropdownMenuItem(text = { Text("About Vidzap") }, leadingIcon = { Icon(Icons.Outlined.Info, null) },
                                     onClick = { menuExpanded = false; activeTab = 3 })
                                 HorizontalDivider()
                                 DropdownMenuItem(text = { Text(if (darkMode) "Light mode" else "Dark mode") },
-                                    leadingIcon = { Icon(if (darkMode) androidx.compose.material.icons.outlined.LightMode else androidx.compose.material.icons.outlined.DarkMode, null) },
+                                    leadingIcon = { Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, null) },
                                     onClick = { menuExpanded = false; onThemeChange(!darkMode) })
                             }
                         }
@@ -318,7 +319,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
                             modifier = Modifier.size(48.dp)) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(androidx.compose.material.icons.outlined.DownloadForOffline, null,
+                                Icon(Icons.Outlined.DownloadForOffline, null,
                                     tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
                             }
                         }
@@ -328,7 +329,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { activeTab = 1 }) {
-                            Icon(androidx.compose.material.icons.outlined.ArrowForward, "Open downloads",
+                            Icon(Icons.Outlined.ArrowForward, "Open downloads",
                                 tint = MaterialTheme.colorScheme.primary)
                         }
                     }
