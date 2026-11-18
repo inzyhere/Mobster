@@ -139,7 +139,7 @@ fun DownloadsScreen() {
         val found = mutableListOf<Pair<Uri, String>>()
         val projection = arrayOf(android.provider.MediaStore.MediaColumns._ID, android.provider.MediaStore.MediaColumns.DISPLAY_NAME, android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
         try {
-            context.contentResolver.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, null, null,
+            context.contentResolver.query(android.provider.MediaStore.Files.getContentUri("external"), projection, null, null,
                 android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns._ID)
                 val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
@@ -147,7 +147,7 @@ fun DownloadsScreen() {
                 while (cursor.moveToNext()) {
                     val path = cursor.getString(pathCol) ?: ""
                     if (path.contains("Vidzap", ignoreCase = true)) {
-                        val uri = Uri.withAppendedPath(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(idCol).toString())
+                        val uri = Uri.withAppendedPath(android.provider.MediaStore.Files.getContentUri("external"), cursor.getLong(idCol).toString())
                         found.add(uri to cursor.getString(nameCol))
                     }
                 }
@@ -157,7 +157,7 @@ fun DownloadsScreen() {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
-        Text("Files saved by Vidzap in Downloads/Vidzap")
+        Text("Files saved by Vidzap in your selected folder")
         OutlinedButton(onClick = { refresh++ }) { Text("Refresh") }
         if (items.isEmpty()) Text("No Vidzap downloads found yet.")
         items.forEach { (uri, name) ->
