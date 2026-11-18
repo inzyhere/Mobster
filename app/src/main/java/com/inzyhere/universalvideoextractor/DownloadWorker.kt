@@ -39,7 +39,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val title = inputData.getString(KEY_TITLE) ?: "Vidzap download"
         val root = File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs")
         if (!root.exists()) root.mkdirs()
-        val jobDir = File(root, id.toString()).apply { mkdirs() }
+        val jobDir = File(inputData.getString(KEY_JOB_DIR) ?: File(root, id.toString()).absolutePath).apply { mkdirs() }
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
         controlFile.delete()
@@ -180,7 +180,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     companion object {
-        const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"
+        const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"
         const val TAG = "vidzap-download"
         fun uniqueName(id: UUID) = "vidzap-download-$id"
     }
