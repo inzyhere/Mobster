@@ -12,6 +12,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.documentfile.provider.DocumentFile
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -230,9 +233,22 @@ fun SettingsScreen() {
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
     var autoDetect by remember { mutableStateOf(prefs.getBoolean("auto_detect", true)) }
     var qualityOpen by remember { mutableStateOf(false) }
-    var locationOpen by remember { mutableStateOf(false) }
+    val customTree = remember { prefs.getString("download_tree_uri", null) }
+    var customFolderName by remember { mutableStateOf(customTree?.let {
+        DocumentFile.fromTreeUri(context, Uri.parse(it))?.name
+    } ?: "") }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                prefs.edit().putString("download_tree_uri", uri.toString()).apply()
+                customFolderName = DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder"
+                location = "Custom folder"
+            } catch (_: Exception) { }
+        }
+    }
     val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
-    val locations = listOf("Downloads/Vidzap", "Movies/Vidzap")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
         Text("Downloads", style = MaterialTheme.typography.titleMedium)
@@ -245,13 +261,25 @@ fun SettingsScreen() {
                 }) }
             }
         }
-        ExposedDropdownMenuBox(expanded = locationOpen, onExpandedChange = { locationOpen = !locationOpen }) {
-            OutlinedTextField(value = location, onValueChange = {}, readOnly = true, label = { Text("Download location") },
-                modifier = Modifier.fillMaxWidth().menuAnchor())
-            ExposedDropdownMenu(expanded = locationOpen, onDismissRequest = { locationOpen = false }) {
-                locations.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = {
-                    location = item; prefs.edit().putString("download_location", item).apply(); locationOpen = false
-                }) }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Download folder", style = MaterialTheme.typography.titleMedium)
+                Text(if (customFolderName.isNotBlank()) "Custom: $customFolderName" else "Default: ${location}",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = { folderPicker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Choose custom folder")
+                }
+                if (customFolderName.isNotBlank()) {
+                    TextButton(onClick = {
+                        prefs.edit().remove("download_tree_uri").apply()
+                        customFolderName = ""
+                        location = "Downloads/Vidzap"
+                        prefs.edit().putString("download_location", location).apply()
+                    }) { Text("Use default Downloads folder") }
+                } else {
+                    Text("Choose any folder available to Android. Vidzap will save completed downloads there.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         HorizontalDivider()
