@@ -78,50 +78,76 @@ def analyze(url):
                 "separate": False,
             })
 
-        # Many services (including YouTube) publish video and audio separately.
-        # Offer MP4 video + M4A audio pairs which Android MediaMuxer can combine
-        # without transcoding on supported devices.
+        if info.get("has_drm") or info.get("is_drm"):
+            return json.dumps({
+                "ok": False,
+                "error": "This stream is DRM-protected. Vidzap cannot download DRM-protected media.",
+                "diagnostics": "The extractor identified a DRM-protected stream.",
+                "host": urlsplit(url).hostname or "unknown host",
+                "yt_dlp_version": yt_dlp.version.__version__,
+            })
+
+        # Adaptive services publish video-only and audio-only renditions.
+        # Pair each video rendition with the highest-quality audio track that
+        # produces a sensible output container; FFmpeg performs a stream-copy mux.
         audio_only = [
             item for item in raw_formats
             if item.get("vcodec") in (None, "none")
-            and str(item.get("acodec") or "").startswith("mp4a")
-            and item.get("ext") in ("m4a", "mp4")
+            and item.get("acodec") not in (None, "none")
             and item.get("format_id")
         ]
         video_only = [
             item for item in raw_formats
             if item.get("vcodec") not in (None, "none")
             and item.get("acodec") in (None, "none")
-            and item.get("ext") == "mp4"
             and item.get("format_id")
         ]
 
+        def merge_container(video, audio):
+            video_codec = str(video.get("vcodec") or "").lower()
+            audio_codec = str(audio.get("acodec") or "").lower()
+            video_ext = str(video.get("ext") or "").lower()
+            audio_ext = str(audio.get("ext") or "").lower()
+            mp4_video = video_codec.startswith(("avc", "h264", "hev", "hvc", "av01")) or video_ext in ("mp4", "m4v", "mov")
+            aac_audio = audio_codec.startswith(("mp4a", "aac")) or audio_ext in ("m4a", "mp4")
+            webm_video = video_codec.startswith(("vp8", "vp9", "av01")) or video_ext == "webm"
+            webm_audio = audio_codec.startswith(("opus", "vorbis")) or audio_ext == "webm"
+            if mp4_video and aac_audio:
+                return "mp4"
+            if webm_video and webm_audio:
+                return "webm"
+            return "mkv"
+
+        separate_formats = []
         if audio_only:
-            audio = max(
-                audio_only,
-                key=lambda item: (
-                    item.get("abr") or 0,
-                    item.get("asr") or 0,
-                    item.get("filesize") or item.get("filesize_approx") or 0,
-                ),
-            )
-            audio_size = audio.get("filesize") or audio.get("filesize_approx") or 0
             for video in video_only:
+                audio = max(
+                    audio_only,
+                    key=lambda item: (
+                        merge_container(video, item) != "mkv",
+                        item.get("abr") or 0,
+                        item.get("asr") or 0,
+                        item.get("filesize") or item.get("filesize_approx") or 0,
+                    ),
+                )
                 video_size = video.get("filesize") or video.get("filesize_approx") or 0
+                audio_size = audio.get("filesize") or audio.get("filesize_approx") or 0
                 height = video.get("height") or 0
-                formats.append({
-                    "format_id": str(video["format_id"]) + "::" + str(audio["format_id"]),
+                output_ext = merge_container(video, audio)
+                separate_formats.append({
+                    "format_id": str(video["format_id"]) + "::" + str(audio["format_id"]) + "::" + output_ext,
                     "video_format_id": str(video["format_id"]),
                     "audio_format_id": str(audio["format_id"]),
-                    "ext": "mp4",
+                    "ext": output_ext,
                     "resolution": video.get("resolution") or (
                         str(height) + "p" if height else "Unknown"
                     ),
                     "height": height,
                     "filesize": video_size + audio_size,
-                    "format_note": "Separate streams · merged to MP4",
+                    "format_note": "Best compatible audio + video · merged to " + output_ext.upper(),
                     "separate": True,
                 })
+        formats.extend(separate_formats)
 
         # Offer audio-only formats as ordinary playable audio files too.
         for item in raw_formats:
@@ -144,6 +170,17 @@ def analyze(url):
         # Prefer higher resolutions while keeping combined, merged and audio-only
         # entries in one quality list.
         formats.sort(key=lambda f: (f["height"], f["filesize"]), reverse=True)
+        default_candidate = max(
+            separate_formats,
+            key=lambda item: (item["height"], item["filesize"]),
+            default=None,
+        )
+        if default_candidate is None:
+            default_candidate = max(
+                (item for item in formats if not item.get("separate") and item["height"] > 0),
+                key=lambda item: (item["height"], item["filesize"]),
+                default=(formats[0] if formats else None),
+            )
         subtitle_languages = sorted(
             set((info.get("subtitles") or {}).keys()) |
             set((info.get("automatic_captions") or {}).keys())
@@ -165,6 +202,7 @@ def analyze(url):
             "subtitle_languages": subtitle_languages,
             "chapters": chapters,
             "formats": formats,
+            "default_format_id": default_candidate.get("format_id") if default_candidate else "",
             "yt_dlp_version": yt_dlp.version.__version__,
         })
     except Exception as exc:
@@ -240,18 +278,21 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None):
     os.makedirs(output_dir, exist_ok=True)
     selected = str(format_id)
 
-    # A virtual format ID represents a video-only MP4 plus an audio-only M4A.
-    # Download them independently; Android MediaMuxer combines the tracks.
+    # A virtual format ID represents compatible video/audio renditions plus
+    # the output container chosen during analysis.
     if "::" in selected:
-        video_id, audio_id = selected.split("::", 1)
-        if not video_id or not audio_id:
+        parts = selected.split("::", 2)
+        if len(parts) < 2 or not parts[0] or not parts[1]:
             raise RuntimeError("The selected separate-stream format is invalid.")
+        video_id, audio_id = parts[0], parts[1]
+        output_ext = parts[2] if len(parts) > 2 and parts[2] in ("mp4", "webm", "mkv") else "mp4"
         video_path = _download_single_format(url, video_id, output_dir, "video", progress_path, control_path)
         audio_path = _download_single_format(url, audio_id, output_dir, "audio", progress_path, control_path)
         return json.dumps({
             "needs_merge": True,
             "video_path": video_path,
             "audio_path": audio_path,
+            "output_ext": output_ext,
             "title": os.path.basename(video_path),
         })
 
