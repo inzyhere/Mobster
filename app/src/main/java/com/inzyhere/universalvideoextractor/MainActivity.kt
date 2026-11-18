@@ -238,7 +238,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         }
                         Box {
                             IconButton(onClick = { menuExpanded = true }) {
-                                Icon(Icons.Outlined.MoreVert, "More options", tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Outlined.Settings, "Settings and appearance", tint = MaterialTheme.colorScheme.onSurface)
                             }
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                 DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
