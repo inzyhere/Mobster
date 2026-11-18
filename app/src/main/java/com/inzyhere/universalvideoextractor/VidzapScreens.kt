@@ -18,13 +18,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONArray
 import androidx.work.WorkManager
-import androidx.work.getWorkInfosByTagFlow
 import androidx.work.WorkInfo
 import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.ExistingWorkPolicy
-import kotlinx.coroutines.flow.collect
 import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -143,7 +144,12 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
 fun DownloadsScreen() {
     val context = LocalContext.current
     val workManager = remember { WorkManager.getInstance(context) }
-    val jobs by workManager.getWorkInfosByTagFlow(DownloadWorker.TAG).collectAsState(initial = emptyList())
+    val jobs by produceState(initialValue = emptyList<WorkInfo>(), workManager) {
+        while (true) {
+            value = withContext(Dispatchers.IO) { workManager.getWorkInfosByTag(DownloadWorker.TAG).get() }
+            delay(1000)
+        }
+    }
     var refresh by remember { mutableIntStateOf(0) }
     val items = remember(refresh) {
         val found = mutableListOf<Pair<Uri, String>>()
@@ -169,12 +175,13 @@ fun DownloadsScreen() {
         Text("Background transfers stay in the queue if you leave Vidzap.")
         if (jobs.isEmpty()) Text("No background downloads yet.")
         jobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
-            val name = work.inputData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
+            val jobData = if (work.progress.getString(DownloadWorker.KEY_URL) != null) work.progress else work.outputData
+            val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
             val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
             val percent = if (paused) work.outputData.getInt("percent", 0) else work.progress.getInt("percent", 0)
             val failed = work.state == WorkInfo.State.FAILED
             val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
-            val status = when { paused -> "Paused"; failed -> work.outputData.getString("error") ?: "Failed"; work.state == WorkInfo.State.SUCCEEDED -> "Completed"; else -> work.progress.getString("status") ?: work.state.name.lowercase() }
+            val status = when { paused -> "Paused"; failed -> work.outputData.getString("error") ?: "Failed"; work.state == WorkInfo.State.SUCCEEDED -> "Completed"; else -> work.progress.getString("status") ?: work.state.toString().lowercase() }
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(name, style = MaterialTheme.typography.titleMedium)
@@ -182,14 +189,14 @@ fun DownloadsScreen() {
                     if (running || paused) LinearProgressIndicator(progress = { if (paused) percent / 100f else percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (running && work.state == WorkInfo.State.RUNNING) OutlinedButton(onClick = {
-                            val dir = work.inputData.getString(DownloadWorker.KEY_JOB_DIR)
+                            val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR)
                             if (dir != null) File(dir, "control").writeText("pause")
                         }) { Text("Pause") }
                         if (paused || failed) Button(onClick = {
-                            val dir = work.inputData.getString(DownloadWorker.KEY_JOB_DIR) ?: return@Button
+                            val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR) ?: return@Button
                             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                                .setInputData(Data.Builder().putString(DownloadWorker.KEY_URL, work.inputData.getString(DownloadWorker.KEY_URL))
-                                    .putString(DownloadWorker.KEY_FORMAT, work.inputData.getString(DownloadWorker.KEY_FORMAT))
+                                .setInputData(Data.Builder().putString(DownloadWorker.KEY_URL, jobData.getString(DownloadWorker.KEY_URL))
+                                    .putString(DownloadWorker.KEY_FORMAT, jobData.getString(DownloadWorker.KEY_FORMAT))
                                     .putString(DownloadWorker.KEY_TITLE, name).putString(DownloadWorker.KEY_JOB_DIR, dir).build())
                                 .addTag(DownloadWorker.TAG).build()
                             workManager.enqueueUniqueWork("vidzap-download-${File(dir).name}", ExistingWorkPolicy.REPLACE, request)
@@ -203,13 +210,13 @@ fun DownloadsScreen() {
         OutlinedButton(onClick = { refresh++ }) { Text("Refresh") }
         if (items.isEmpty()) Text("No Vidzap downloads found yet.")
         items.forEach { (uri, name) ->
-            Card(Modifier.fillMaxWidth(), onClick = {
+            Card(onClick = {
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 try { context.startActivity(intent) } catch (_: Exception) { }
-            }) { Text(name, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
+            }, modifier = Modifier.fillMaxWidth()) { Text(name, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
         }
     }
 }
