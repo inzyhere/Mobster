@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:allowBackup="false"
+        android:hardwareAccelerated="true"
         android:label="Vidzap"
         android:icon="@drawable/ic_vidzap"
         android:roundIcon="@drawable/ic_vidzap"
