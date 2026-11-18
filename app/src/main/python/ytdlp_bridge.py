@@ -84,7 +84,7 @@ def analyze(url):
         audio_only = [
             item for item in raw_formats
             if item.get("vcodec") in (None, "none")
-            and item.get("acodec") not in (None, "none")
+            and str(item.get("acodec") or "").startswith("mp4a")
             and item.get("ext") in ("m4a", "mp4")
             and item.get("format_id")
         ]
