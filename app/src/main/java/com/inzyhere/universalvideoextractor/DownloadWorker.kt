@@ -21,6 +21,8 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -46,8 +48,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         setForeground(foregroundInfo(title, 0, "Preparing download"))
         try {
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
-            val task = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.currentCoroutineContext())
-            val downloader = kotlinx.coroutines.async(Dispatchers.IO) {
+            val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
                 Python.getInstance().getModule("ytdlp_bridge")
                     .callAttr("download", url, format, jobDir.absolutePath,
                         progressFile.absolutePath, controlFile.absolutePath).toString()
