@@ -50,7 +50,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
                 Python.getInstance().getModule("ytdlp_bridge")
                     .callAttr("download", url, format, jobDir.absolutePath,
-                        progressFile.absolutePath, controlFile.absolutePath).toString()
+                        progressFile.absolutePath, controlFile.absolutePath, applicationContext.applicationInfo.nativeLibraryDir + "/libqjs.so").toString()
             }
             while (!downloader.isCompleted) {
                 val progress = readProgress(progressFile)
