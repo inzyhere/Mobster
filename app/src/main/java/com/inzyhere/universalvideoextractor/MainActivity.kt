@@ -294,17 +294,12 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     items(shortcuts.size) { index ->
                         val item = shortcuts[index]
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Surface(
+                            IconButton(
                                 onClick = { context.startActivity(android.content.Intent(context, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, item.second)) },
-                                shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                                shadowElevation = if (darkMode) 0.dp else 2.dp,
                                 modifier = Modifier.size(66.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(item.third, contentDescription = item.first, tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(29.dp))
-                                }
+                                Icon(item.third, contentDescription = item.first, tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(34.dp))
                             }
                             Text(item.first, style = MaterialTheme.typography.labelSmall, maxLines = 1,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
