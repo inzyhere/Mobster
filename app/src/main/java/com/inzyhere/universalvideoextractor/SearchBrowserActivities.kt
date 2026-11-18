@@ -43,7 +43,7 @@ private fun vidzapActivityScheme(dark: Boolean) = if (dark) darkColorScheme(prim
                 if (raw.isBlank()) return
                 val target = when {
                     raw.startsWith("https://", true) || raw.startsWith("http://", true) -> raw
-                    raw.matches(Regex("^[\\w-]+(\.[\\w-]+)+(:\\d+)?(/.*)?$")) -> "https://$raw"
+                    android.util.Patterns.WEB_URL.matcher(raw).matches() -> "https://$raw"
                     else -> "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
                 }
                 startActivity(Intent(this, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, target))
