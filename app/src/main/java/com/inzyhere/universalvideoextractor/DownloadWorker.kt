@@ -86,7 +86,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (controlFile.exists() && controlFile.readText().trim() == "pause") {
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
                 updateNotification(title, savedPercent, "Paused")
-                return Result.success(jobResult("paused", savedPercent))
+                return Result.success(jobResult("paused", savedPercent).build())
             }
             updateNotification(title, 0, "Download failed")
             return if (runAttemptCount < 3) Result.retry()
