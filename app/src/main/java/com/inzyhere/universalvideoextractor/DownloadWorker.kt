@@ -43,6 +43,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         createChannel()
         setForeground(foregroundInfo(title, 0, "Preparing download"))
+        setProgress(jobProgress(0, "Preparing download"))
         try {
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
@@ -55,22 +56,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val percent = progress.optInt("percent", 0).coerceIn(0, 100)
                 val speed = progress.optString("speed", "")
                 val line = if (speed.isNotBlank()) "$percent% · $speed" else "$percent% downloaded"
-                setProgress(Data.Builder().putInt("percent", percent).putString("status", line).build())
+                setProgress(jobProgress(percent, line))
                 setForeground(foregroundInfo(title, percent, line))
                 delay(800)
             }
             val json = JSONObject(downloader.await())
             if (json.optBoolean("paused", false)) {
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
-                setProgress(Data.Builder().putInt("percent", savedPercent).putString("status", "Paused").build())
+                setProgress(jobProgress(savedPercent, "Paused"))
                 updateNotification(title, savedPercent, "Paused")
-                return Result.success(Data.Builder().putString("status", "paused").putInt("percent", savedPercent).build())
+                return Result.success(jobResult("paused", savedPercent))
             }
             if (!json.optBoolean("ok", true)) throw IllegalStateException(json.optString("error", "Download failed"))
             val source = if (json.optBoolean("needs_merge", false)) {
                 val video = File(json.getString("video_path"))
                 val audio = File(json.getString("audio_path"))
-                setProgress(Data.Builder().putInt("percent", 99).putString("status", "Merging audio and video with FFmpeg").build())
+                setProgress(jobProgress(99, "Merging audio and video with FFmpeg"))
                 setForeground(foregroundInfo(title, 99, "Merging audio and video"))
                 val merged = withContext(Dispatchers.IO) { mergeWithFfmpeg(video, audio) }
                 video.delete(); audio.delete()
@@ -78,20 +79,36 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             } else File(json.getString("path"))
             val uri = withContext(Dispatchers.IO) { publish(source) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
-            setProgress(Data.Builder().putInt("percent", 100).putString("status", "Completed").build())
+            setProgress(jobProgress(100, "Completed"))
             updateNotification(title, 100, "Download complete")
-            return Result.success(Data.Builder().putString("status", "completed").putString("uri", uri.toString()).build())
+            return Result.success(jobResult("completed", 100).toBuilder().putString("uri", uri.toString()).build())
         } catch (e: Exception) {
             if (controlFile.exists() && controlFile.readText().trim() == "pause") {
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
                 updateNotification(title, savedPercent, "Paused")
-                return Result.success(Data.Builder().putString("status", "paused").putInt("percent", savedPercent).build())
+                return Result.success(jobResult("paused", savedPercent))
             }
             updateNotification(title, 0, "Download failed")
             return if (runAttemptCount < 3) Result.retry()
-                else Result.failure(Data.Builder().putString("error", e.message ?: "Download failed").build())
+                else Result.failure(jobResult("failed", 0).toBuilder().putString("error", e.message ?: "Download failed").build())
         }
     }
+
+    private fun jobProgress(percent: Int, status: String): Data = Data.Builder()
+        .putInt("percent", percent).putString("status", status)
+        .putString(KEY_URL, inputData.getString(KEY_URL))
+        .putString(KEY_FORMAT, inputData.getString(KEY_FORMAT))
+        .putString(KEY_TITLE, inputData.getString(KEY_TITLE))
+        .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
+        .build()
+
+    private fun jobResult(status: String, percent: Int): Data = Data.Builder()
+        .putString("status", status).putInt("percent", percent)
+        .putString(KEY_URL, inputData.getString(KEY_URL))
+        .putString(KEY_FORMAT, inputData.getString(KEY_FORMAT))
+        .putString(KEY_TITLE, inputData.getString(KEY_TITLE))
+        .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
+        .build()
 
     private fun readProgress(file: File): JSONObject = try {
         if (file.exists()) JSONObject(file.readText()) else JSONObject()
