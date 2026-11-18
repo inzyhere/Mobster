@@ -43,7 +43,7 @@ private fun vidzapActivityScheme(dark: Boolean) = if (dark) darkColorScheme(prim
                 if (raw.isBlank()) return
                 val target = when {
                     raw.startsWith("https://", true) || raw.startsWith("http://", true) -> raw
-                    raw.matches(Regex("^[\\w-]+(\\.[\\w-]+)+(:\\d+)?(/.*)?$")) -> "https://$raw"
+                    raw.matches(Regex("^[\\w-]+(\.[\\w-]+)+(:\\d+)?(/.*)?$")) -> "https://$raw"
                     else -> "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
                 }
                 startActivity(Intent(this, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, target))
@@ -113,7 +113,7 @@ class BrowserActivity : ComponentActivity() {
                                 override fun onPageFinished(view: WebView, url: String) {
                                     super.onPageFinished(view, url)
                                     pageTitle = view.title?.takeIf { it.isNotBlank() } ?: android.net.Uri.parse(url).host ?: "Browser"
-                                    val js = """(function(){var f=[];document.querySelectorAll('video,video source,audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)f.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a)(\\?|$)/i.test(u))f.push(u)});return JSON.stringify(Array.from(new Set(f)))}())"""
+                                    val js = """(function(){var f=[];document.querySelectorAll('video,video source,audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)f.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a)(\?|$)/i.test(u))f.push(u)});return JSON.stringify(Array.from(new Set(f)))}())"""
                                     view.evaluateJavascript(js) { raw ->
                                         try {
                                             val parsed = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
