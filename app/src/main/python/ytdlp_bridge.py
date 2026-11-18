@@ -33,7 +33,16 @@ class DiagnosticLogger:
         self.messages = self.messages[-12:]
 
 
-def analyze(url):
+def _js_runtime_options(qjs_path):
+    # QuickJS is shipped in Android's nativeLibraryDir by the CI workflow.
+    # yt-dlp invokes it as an executable to run its external-JS challenge solver.
+    if qjs_path and os.path.isfile(qjs_path):
+        return {"js_runtimes": {"quickjs": {"path": qjs_path}}}
+    # Do not silently assume a desktop Deno/Node runtime exists on Android.
+    return {"js_runtimes": {}}
+
+
+def analyze(url, qjs_path=None):
     url = (url or "").strip()
     if not url.startswith(("https://", "http://")):
         return json.dumps({
@@ -53,6 +62,7 @@ def analyze(url):
             "verbose": True,
             "logger": logger,
         }
+        options.update(_js_runtime_options(qjs_path))
         with YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=False)
 
@@ -252,7 +262,7 @@ def _progress_hook(progress_path, control_path):
                 pass
     return hook
 
-def _download_single_format(url, format_id, output_dir, suffix, progress_path=None, control_path=None):
+def _download_single_format(url, format_id, output_dir, suffix, progress_path=None, control_path=None, qjs_path=None):
     options = {
         "quiet": True,
         "no_warnings": True,
@@ -266,6 +276,7 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
         "continuedl": True,
         "progress_hooks": [_progress_hook(progress_path, control_path)] if progress_path and control_path else [],
     }
+    options.update(_js_runtime_options(qjs_path))
     with YoutubeDL(options) as ydl:
         info = ydl.extract_info(url, download=True)
         path = ydl.prepare_filename(info)
@@ -281,7 +292,7 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
     return path
 
 
-def download(url, format_id, output_dir, progress_path=None, control_path=None):
+def download(url, format_id, output_dir, progress_path=None, control_path=None, qjs_path=None):
     os.makedirs(output_dir, exist_ok=True)
     selected = str(format_id)
 
@@ -293,8 +304,8 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None):
             raise RuntimeError("The selected separate-stream format is invalid.")
         video_id, audio_id = parts[0], parts[1]
         output_ext = parts[2] if len(parts) > 2 and parts[2] in ("mp4", "webm", "mkv") else "mp4"
-        video_path = _download_single_format(url, video_id, output_dir, "video", progress_path, control_path)
-        audio_path = _download_single_format(url, audio_id, output_dir, "audio", progress_path, control_path)
+        video_path = _download_single_format(url, video_id, output_dir, "video", progress_path, control_path, qjs_path)
+        audio_path = _download_single_format(url, audio_id, output_dir, "audio", progress_path, control_path, qjs_path)
         return json.dumps({
             "needs_merge": True,
             "video_path": video_path,
@@ -314,6 +325,7 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None):
         "continuedl": True,
         "progress_hooks": [_progress_hook(progress_path, control_path)] if progress_path and control_path else [],
     }
+    options.update(_js_runtime_options(qjs_path))
     try:
         with YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
