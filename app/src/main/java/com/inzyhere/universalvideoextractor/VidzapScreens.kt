@@ -6,6 +6,8 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -331,6 +333,30 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 } else {
                     Text("Choose any folder available to Android. Vidzap will save completed downloads there.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Text("Background activity", style = MaterialTheme.typography.titleMedium)
+        val powerManager = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager }
+        val batteryUnrestricted = remember {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+                powerManager.isIgnoringBatteryOptimizations(context.packageName)
+            else true
+        }
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (batteryUnrestricted) "Battery optimisation is not restricting Vidzap" else "Battery optimisation may limit background work",
+                    style = MaterialTheme.typography.bodyLarge)
+                Text("Open Android's battery settings to allow unrestricted background activity. This can improve long downloads, but may use more battery. Android and your device manufacturer still control background limits.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = {
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    } catch (_: Exception) {
+                        context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Manage battery optimisation")
                 }
             }
         }
