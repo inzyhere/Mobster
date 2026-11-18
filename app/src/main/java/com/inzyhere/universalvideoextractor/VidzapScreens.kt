@@ -7,6 +7,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONArray
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
     val context = LocalContext.current
@@ -52,7 +54,7 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
                 }) { Text("Go") }
             }
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             shortcuts.forEach { (name, url) ->
                 SuggestionChip(onClick = {
                     address = url
@@ -91,7 +93,7 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
                                 try {
                                     val cleaned = raw?.removeSurrounding("\"", "\"")?.replace("\\\\\"", "\"") ?: "[]"
                                     val items = JSONArray(cleaned)
-                                    if (items.length() > 0) {
+                                    if (items.length() > 0 && context.getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
                                         detectedPage = url
                                         showDetection = true
                                     }
