@@ -197,7 +197,7 @@ class BrowserActivity : ComponentActivity() {
                         val info = BrowserMediaInfo(
                             title = json.optString("title", "Video"),
                             thumbnail = json.optString("thumbnail", ""),
-                            duration = if (seconds > 0) "\${seconds / 60}:\${(seconds % 60).toString().padStart(2, '0')}" else "",
+                            duration = if (seconds > 0) "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}" else "",
                             uploader = json.optString("uploader", ""),
                             extractor = json.optString("extractor", "yt-dlp"),
                             subtitles = subtitleLanguages,
@@ -209,10 +209,10 @@ class BrowserActivity : ComponentActivity() {
                         analysisMessage = if (found.isEmpty()) {
                             "The page was recognized, but yt-dlp did not find a downloadable format."
                         } else {
-                            "Found \${found.size} format(s). Choose a quality to continue."
+                            "Found ${found.size} format(s). Choose a quality to continue."
                         }
                     } catch (error: Exception) {
-                        analysisMessage = "Analysis failed: \${error.message ?: "Unknown error"}"
+                        analysisMessage = "Analysis failed: ${error.message ?: "Unknown error"}"
                         mediaInfo = null
                     } finally {
                         analyzing = false
@@ -225,7 +225,7 @@ class BrowserActivity : ComponentActivity() {
                 val selected = selectedFormat
                 if (selected.isBlank()) return
                 val target = pageView?.url?.takeIf { it.startsWith("http") } ?: address
-                val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/\${java.util.UUID.randomUUID()}")
+                val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/${java.util.UUID.randomUUID()}")
                 val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                     .setInputData(Data.Builder()
                         .putString(DownloadWorker.KEY_URL, target)
@@ -236,7 +236,7 @@ class BrowserActivity : ComponentActivity() {
                     .addTag(DownloadWorker.TAG)
                     .build()
                 WorkManager.getInstance(context).enqueueUniqueWork(
-                    "vidzap-download-\${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+                    "vidzap-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
                 )
                 Toast.makeText(context, "Download added to queue", Toast.LENGTH_SHORT).show()
                 showDownloadCard = false
@@ -439,5 +439,5 @@ private fun browserFormatSize(bytes: Long): String =
 
 private fun formatChapterTime(seconds: Double): String {
     val total = seconds.toInt().coerceAtLeast(0)
-    return "\${total / 60}:\${(total % 60).toString().padStart(2, '0')}"
+    return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
 }
