@@ -10,7 +10,7 @@
 - **Format selection:** Inspect available formats before starting a download.
 - **Built-in browser:** Open pages inside Vidzap and request media analysis from the browser toolbar.
 - **Background downloads:** Queue supported downloads through AndroidX WorkManager.
-- **Media detection (best effort):** Accessibility-based observation of URLs and text exposed by the foreground app. A floating download bubble is shown only after Vidzap identifies a candidate with usable formats.
+- **Media detection (best effort):** Accessibility-based observation plus an optional Android media-session listener. The latter can receive a media URI only when the source app publishes one in its playback metadata. A floating download bubble is shown only after Vidzap identifies usable formats.
 - **Clipboard and sharing:** Detect copied links and accept media or links explicitly shared to Vidzap through Android.
 - **Shared-file import:** Import a local media file when another app explicitly shares an accessible Android `content://` URI.
 - **Media processing:** FFmpegKit is included for supported media-processing operations.
@@ -24,7 +24,7 @@ Vidzap has several separate input paths. They should not be confused with unrest
 |---|---|---|
 | Vidzap built-in browser | WebView URL and visible media/resource inspection; yt-dlp analysis | Some sites use blob/MSE streams, short-lived URLs, or app-scoped authentication that cannot be handed to yt-dlp as a normal URL |
 | Chrome and other external browsers | Android Accessibility Service reads URL/text exposed in the visible accessibility tree | It cannot inspect a browser's private DOM, hidden requests, or internal tab data |
-| Instagram, Facebook, YouTube and other apps | Best-effort accessibility-visible text/URL observation, then yt-dlp URL extraction | A visible post or player does not guarantee that its original media URL is exposed or extractable |
+| Instagram, Facebook, YouTube and other apps | Accessibility-visible URLs plus optional Android media-session metadata URI | Most apps do not publish their private stream URL in session metadata; a visible player is not enough |
 | Clipboard | Analyze a copied URL | Requires a usable URL; copying does not grant access to app-private media |
 | Android Share sheet | Resolve a shared URL or import a shared local media URI | Only content the source app explicitly shares is available |
 
@@ -32,7 +32,7 @@ Vidzap has several separate input paths. They should not be confused with unrest
 
 For background observation of visible content in other apps, Android requires the user to enable Vidzap's Accessibility Service in system settings. Android may also require the user to allow restricted settings for a sideloaded app on newer Android versions. Vidzap cannot silently enable this system permission.
 
-The service can read only information that the source app exposes through Android's accessibility framework. It does **not** provide access to hidden HTTPS requests, private app databases, private player state, or decrypted network traffic.
+The service can read only information that the source app exposes through Android's accessibility framework. The optional notification listener can read the URI in a media session only when the source app publishes it. Neither service provides access to hidden HTTPS requests, private app databases, private player state, or decrypted network traffic.
 
 ### Platform extractors
 
@@ -43,8 +43,8 @@ The implementation notes and current platform capability table are in [docs/plat
 ## Known limitations and security boundaries
 
 - **No universal media detection:** Android app sandboxing prevents one app from freely inspecting another app's internal state.
-- **No hidden HTTPS URL extraction:** Per-UID traffic counters can help correlate activity, but they do not reveal full HTTPS URLs or media payloads.
-- **No TLS interception:** Vidzap does not install a certificate, perform man-in-the-middle interception, or bypass app transport security.
+- **No universal private URL extraction:** Android does not expose another app's private player URL to an ordinary third-party app. Per-UID traffic counters can correlate activity but do not reveal full HTTPS URLs or media payloads. Media-session metadata helps only when the source app publishes a URI.
+- **No TLS interception:** Mobster does not currently install a certificate or perform man-in-the-middle interception. PCAPdroid is a possible opt-in companion for traffic diagnostics, but its TLS inspection is limited by certificate trust, certificate pinning, app-specific protocols and unsupported QUIC traffic.
 - **No DRM circumvention:** DRM-protected, encrypted, private, paywalled, or otherwise access-controlled media is not decrypted or downloaded.
 - **No cross-app cookie theft:** Cookies and login sessions from Chrome, YouTube, Instagram, or other apps are not copied into Vidzap. Signing in within Vidzap's own browser is separate and site-dependent.
 - **No private-folder scraping:** Vidzap cannot read another app's private WhatsApp, Snapchat, Instagram, or other app storage. Use Android's Share action when the source app exposes a file.
