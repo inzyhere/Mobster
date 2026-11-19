@@ -98,7 +98,9 @@ class MediaAccessibilityService : AccessibilityService() {
                 sessionTracker.onForegroundAppChanged(packageName)
             }
             val settings = getSharedPreferences("vidzap_settings", MODE_PRIVATE)
-            if (!settings.getBoolean("auto_detect", false)) return
+            if (!settings.getBoolean("auto_detect", false) ||
+                !settings.getBoolean("accessibility_disclosure_accepted", false)
+            ) return
             verifyCandidate(url, sourcePackage, source, fingerprint)
         }
     }
