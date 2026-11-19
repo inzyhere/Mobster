@@ -56,7 +56,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val progress = readProgress(progressFile)
                 val percent = progress.optInt("percent", 0).coerceIn(0, 100)
                 val speed = progress.optString("speed", "")
-                val line = if (speed.isNotBlank()) "$percent% · $speed" else "$percent% downloaded"
+                val line = if (speed.isNotBlank()) "$percent% · $speed" else progress.optString("status", "$percent% downloaded")
                 setProgress(jobProgress(percent, line))
                 setForeground(foregroundInfo(title, percent, line))
                 delay(800)
@@ -67,6 +67,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 setProgress(jobProgress(savedPercent, "Paused"))
                 updateNotification(title, savedPercent, "Paused")
                 return Result.success(jobResult("paused", savedPercent).build())
+            }
+            if (json.optBoolean("cancelled", false)) {
+                return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
             }
             if (!json.optBoolean("ok", true)) throw IllegalStateException(json.optString("error", "Download failed"))
             val source = if (json.optBoolean("needs_merge", false)) {
@@ -85,7 +88,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             updateNotification(title, 100, "Download complete")
             return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
         } catch (e: Exception) {
-            if (controlFile.exists() && controlFile.readText().trim() == "pause") {
+            val controlCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
+            if (controlCommand == "cancel") {
+                return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
+            }
+            if (controlCommand == "pause") {
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
                 updateNotification(title, savedPercent, "Paused")
                 return Result.success(jobResult("paused", savedPercent).build())
