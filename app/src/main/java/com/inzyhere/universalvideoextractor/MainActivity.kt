@@ -65,11 +65,32 @@ data class VideoFormat(
 )
 
 private fun extractSharedUrl(intent: android.content.Intent): String? {
-    if (intent.action != android.content.Intent.ACTION_SEND) return null
-    val shared = intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-    if (shared.isBlank()) return null
-    val match = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(shared)?.value ?: return null
-    return match.trimEnd('.', ',', ')', ']', '}', '>')
+    val action = intent.action
+    if (action !in setOf(
+            android.content.Intent.ACTION_SEND,
+            android.content.Intent.ACTION_SEND_MULTIPLE,
+            android.content.Intent.ACTION_PROCESS_TEXT,
+            android.content.Intent.ACTION_VIEW
+        )
+    ) return null
+
+    val sharedParts = ArrayList<String>()
+    intent.dataString?.let(sharedParts::add)
+    intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.toString()?.let(sharedParts::add)
+    intent.getCharSequenceExtra(android.content.Intent.EXTRA_PROCESS_TEXT)?.toString()?.let(sharedParts::add)
+    intent.getCharSequenceExtra("android.intent.extra.HTML_TEXT")?.toString()?.let(sharedParts::add)
+    intent.getCharSequenceArrayListExtra(android.content.Intent.EXTRA_TEXT)?.forEach {
+        sharedParts.add(it.toString())
+    }
+    intent.clipData?.let { clip ->
+        for (index in 0 until clip.itemCount) {
+            clip.getItemAt(index).coerceToText(null)?.toString()?.let(sharedParts::add)
+            clip.getItemAt(index).uri?.toString()?.let(sharedParts::add)
+        }
+    }
+    val match = Regex("https?://[^\\s\\\"<>]+", RegexOption.IGNORE_CASE)
+        .find(sharedParts.joinToString(" "))?.value ?: return null
+    return match.trimEnd('.', ',', ';', ')', ']', '}', '>')
 }
 
 internal fun ensureVidzapPython(context: android.content.Context) {
