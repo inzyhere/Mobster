@@ -121,7 +121,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         videos = [item for item in videos if is_short(item)]
         # A generic search phrase can return long-form videos. Retry with
         # explicit Shorts-oriented terms before reporting an empty feed.
-        if not videos:
+        if len(videos) < min(8, limit):
             for fallback_query in ("viral #shorts", "YouTube Shorts trending",
                                     "short videos under 60 seconds"):
                 try:
