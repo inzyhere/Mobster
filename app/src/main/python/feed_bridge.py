@@ -266,22 +266,52 @@ def _subtitle_tracks(info):
                 return tracks
     return tracks
 
-def _media_headers(media_format, info):
+def _safe_context_headers(headers_json):
+    """Parse only non-sensitive browser request context; never forward cookies or credentials."""
+    allowed = {
+        "user-agent": "User-Agent",
+        "referer": "Referer",
+        "origin": "Origin",
+        "accept": "Accept",
+        "accept-language": "Accept-Language",
+    }
+    try:
+        raw = json.loads(headers_json) if isinstance(headers_json, str) else headers_json
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    safe = {}
+    for key, value in raw.items():
+        name = allowed.get(str(key).strip().lower())
+        text = str(value).strip()
+        if name and text and len(text) <= 4096 and "\r" not in text and "\n" not in text:
+            safe[name] = text
+    return safe
+
+
+def _media_headers(media_format, info, context_headers=None):
     """Forward only ordinary playback headers needed by the native HTTP data source."""
     allowed = {"user-agent", "referer", "origin", "accept", "accept-language"}
     merged = {}
-    for source in (info.get("http_headers") or {}, (media_format or {}).get("http_headers") or {}):
+    sources = (
+        info.get("http_headers") or {},
+        (media_format or {}).get("http_headers") or {},
+        context_headers or {},
+    )
+    for source in sources:
         for key, value in source.items():
             name = str(key).strip()
             text = str(value).strip()
-            if name.lower() in allowed and text and "\\r" not in text and "\\n" not in text:
+            if name.lower() in allowed and text and len(text) <= 4096 and "\r" not in text and "\n" not in text:
                 merged[name] = text
     return merged
 
 
-def resolve_playback_url(page_url, qjs_path=None):
+def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
+        request_headers = _safe_context_headers(headers_json)
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
@@ -296,6 +326,8 @@ def resolve_playback_url(page_url, qjs_path=None):
         }
         if qjs_path and os.path.isfile(qjs_path):
             options["js_runtimes"] = {"quickjs": {"path": qjs_path}}
+        if request_headers:
+            options["http_headers"] = request_headers
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(page_url, download=False)
         formats = info.get("formats") or []
@@ -308,8 +340,8 @@ def resolve_playback_url(page_url, qjs_path=None):
                     "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
                     "title": info.get("title") or "", "description": info.get("description") or "",
                     "subtitles": _subtitle_tracks(info),
-                    "video_headers": _media_headers(video, info),
-                    "audio_headers": _media_headers(audio, info),
+                    "video_headers": _media_headers(video, info, request_headers),
+                    "audio_headers": _media_headers(audio, info, request_headers),
                     "mode": "merged_tracks",
                 })
 
@@ -324,7 +356,7 @@ def resolve_playback_url(page_url, qjs_path=None):
             return json.dumps({"ok": True, "url": direct, "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
-                               "http_headers": _media_headers(candidates[0], info), "mode": "combined"})
+                               "http_headers": _media_headers(candidates[0], info, request_headers), "mode": "combined"})
 
         # Some extractors expose a single HLS/DASH manifest instead of a combined format.
         manifests = [f for f in formats if f.get("url") and
@@ -334,13 +366,13 @@ def resolve_playback_url(page_url, qjs_path=None):
             return json.dumps({"ok": True, "url": manifests[0]["url"], "video_url": "",
                                "audio_url": "", "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
-                               "http_headers": _media_headers(manifests[0], info), "mode": "manifest"})
+                               "http_headers": _media_headers(manifests[0], info, request_headers), "mode": "manifest"})
 
         if info.get("url"):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
-                               "http_headers": _media_headers(info, info), "mode": "direct"})
+                               "http_headers": _media_headers(info, info, request_headers), "mode": "direct"})
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                            "error": "This source did not expose a compatible stream."})
     except Exception as exc:
