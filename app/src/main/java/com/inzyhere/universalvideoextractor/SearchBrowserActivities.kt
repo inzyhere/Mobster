@@ -358,6 +358,14 @@ class BrowserActivity : ComponentActivity() {
                                     }
                                 }
                                 webViewClient = object : WebViewClient() {
+                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                        super.onPageStarted(view, url, favicon)
+                                        detectedMediaUrl = ""
+                                        mediaInfo = null
+                                        selectedFormat = ""
+                                        showDownloadCard = false
+                                    }
+
                                     override fun shouldInterceptRequest(
                                         view: WebView?,
                                         request: WebResourceRequest?
