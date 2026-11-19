@@ -418,6 +418,11 @@ class BrowserActivity : ComponentActivity() {
                                                     val result = JSONObject(value)
                                                     if (getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
                                                         val candidates = result.optJSONArray("urls")
+                                                        val mediaFingerprint = buildString {
+                                                            append(result.optBoolean("hasVideo", false))
+                                                            append('|')
+                                                            append(candidates?.toString().orEmpty())
+                                                        }
                                                         var matched = false
                                                         if (candidates != null) for (i in 0 until candidates.length()) {
                                                             val candidate = candidates.optString(i)
@@ -425,7 +430,7 @@ class BrowserActivity : ComponentActivity() {
                                                                 detectedMediaUrl = if (isStandaloneMediaUrl(candidate)) candidate else "__PAGE_MEDIA__"
                                                                 val resolvedCandidate = if (isStandaloneMediaUrl(candidate)) candidate else currentUrl
                                                                 if (resolvedCandidate.startsWith("http", true)) {
-                                                                    MediaDetectionCoordinator.submit(this@BrowserActivity, resolvedCandidate, "browser-dom")
+                                                                    MediaDetectionCoordinator.submit(this@BrowserActivity, resolvedCandidate, "browser-dom", fingerprint = mediaFingerprint)
                                                                 }
                                                                 matched = true
                                                                 break
@@ -434,7 +439,7 @@ class BrowserActivity : ComponentActivity() {
                                                         if (!matched && result.optBoolean("hasVideo", false)) {
                                                             detectedMediaUrl = "__PAGE_MEDIA__"
                                                             if (currentUrl.startsWith("http", true)) {
-                                                                MediaDetectionCoordinator.submit(this@BrowserActivity, currentUrl, "browser-video-element")
+                                                                MediaDetectionCoordinator.submit(this@BrowserActivity, currentUrl, "browser-video-element", fingerprint = mediaFingerprint)
                                                             }
                                                         }
                                                     }
