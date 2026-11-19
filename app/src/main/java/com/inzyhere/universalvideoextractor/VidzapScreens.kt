@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Intent
+import android.content.ComponentName
 import android.net.Uri
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -298,6 +299,16 @@ fun DownloadsScreen() {
     }
 }
 
+
+private fun isMediaAccessibilityEnabled(context: android.content.Context): Boolean {
+    val expected = ComponentName(context, MediaAccessibilityService::class.java).flattenToString()
+    val enabled = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    ).orEmpty()
+    return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
@@ -362,44 +373,41 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 }
             }
         }
-        Text("Floating download bubble", style = MaterialTheme.typography.titleMedium)
-        var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
-        var bubbleEnabled by remember { mutableStateOf(prefs.getBoolean("floating_bubble_enabled", false)) }
-        val overlayPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            overlayAllowed = Settings.canDrawOverlays(context)
+        Text("Automatic detection", style = MaterialTheme.typography.titleMedium)
+        var accessibilityEnabled by remember {
+            mutableStateOf(isMediaAccessibilityEnabled(context))
+        }
+        val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) {
+            accessibilityEnabled = isMediaAccessibilityEnabled(context)
         }
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(
-                    if (bubbleEnabled) "Floating bubble is enabled" else if (overlayAllowed) "Ready to enable the floating bubble" else "Display over other apps permission required",
+                    if (accessibilityEnabled) "Accessibility detection is enabled" else "Accessibility detection needs setup",
                     style = MaterialTheme.typography.bodyLarge
                 )
-                Text("Keep a small draggable Vidzap bubble above other apps. Tap it to enter a link and send it to Vidzap for analysis. The bubble does not read other apps' screens.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = {
-                    if (!overlayAllowed) {
-                        val permissionIntent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${context.packageName}"))
-                        overlayPermissionLauncher.launch(permissionIntent)
-                    } else if (bubbleEnabled) {
-                        context.stopService(Intent(context, FloatingBubbleService::class.java))
-                        bubbleEnabled = false
-                        prefs.edit().putBoolean("floating_bubble_enabled", false).apply()
-                    } else {
-                        try {
-                            context.startForegroundService(Intent(context, FloatingBubbleService::class.java))
-                            bubbleEnabled = true
-                            prefs.edit().putBoolean("floating_bubble_enabled", true).apply()
-                        } catch (e: Exception) {
-                            bubbleEnabled = false
-                            prefs.edit().putBoolean("floating_bubble_enabled", false).apply()
-                        }
-                    }
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (!overlayAllowed) "Allow display over other apps" else if (bubbleEnabled) "Turn off floating bubble" else "Enable floating bubble")
+                Text(
+                    "Required for automatic detection in other apps. Vidzap checks visible links and text exposed by Android Accessibility. It does not record screenshots or inspect encrypted network traffic. Candidate links are analysed on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (accessibilityEnabled) "Review accessibility settings" else "Enable Vidzap accessibility")
                 }
-                Text("Android will show a persistent notification while the floating controls are active. You can also turn them off from that notification.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!accessibilityEnabled) {
+                    Text(
+                        "Find Vidzap media detection in Downloaded apps / Installed services and switch it on. Return here after enabling.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
         Text("Background activity", style = MaterialTheme.typography.titleMedium)
@@ -441,7 +449,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Automatic video detection", style = MaterialTheme.typography.bodyLarge)
-                Text("Show a prompt when a page exposes media URLs.", style = MaterialTheme.typography.bodySmall,
+                Text("Allow Vidzap to analyse supported media candidates and show the floating download button only when formats are found.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = autoDetect, onCheckedChange = {
