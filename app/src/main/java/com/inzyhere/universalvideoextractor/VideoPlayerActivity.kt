@@ -75,6 +75,7 @@ class VideoPlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val url = intent.getStringExtra(EXTRA_PLAYER_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" }
+        val requestHeadersJson = intent.getStringExtra(EXTRA_PLAYER_HEADERS).orEmpty()
         if (!isValidPlayerUrl(url)) {
             finish()
             return
@@ -95,6 +96,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     url = url,
                     title = title,
                     youtubeId = youtubeVideoId(url),
+                    requestHeadersJson = requestHeadersJson,
                     onBack = { finish() },
                     onPlaybackStarted = {
                         if (!historyRecorded) {
@@ -115,6 +117,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_THUMBNAIL = "com.inzyhere.mobster.PLAYER_THUMBNAIL"
         const val EXTRA_PLAYER_UPLOADER = "com.inzyhere.mobster.PLAYER_UPLOADER"
         const val EXTRA_PLAYER_PLATFORM = "com.inzyhere.mobster.PLAYER_PLATFORM"
+        const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
     }
 }
 
@@ -135,6 +138,7 @@ private fun PlayerScreen(
     url: String,
     title: String,
     youtubeId: String?,
+    requestHeadersJson: String,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
 ) {
@@ -167,7 +171,12 @@ private fun PlayerScreen(
 
     if (fullscreen) {
         Box(Modifier.fillMaxSize()) {
-            ResolvedMediaPlayer(url, Modifier.fillMaxSize(), onPlaybackStarted) { description = it }
+            ResolvedMediaPlayer(
+                pageUrl = url,
+                requestHeadersJson = requestHeadersJson,
+                modifier = Modifier.fillMaxSize(),
+                onPlaybackStarted = onPlaybackStarted
+            ) { description = it }
             Surface(
                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 shape = RoundedCornerShape(50),
@@ -187,9 +196,10 @@ private fun PlayerScreen(
                 IconButton(onClick = { fullscreen = true }) { Text("⛶", style = MaterialTheme.typography.titleLarge) }
             }
             ResolvedMediaPlayer(
-                url,
-                Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                onPlaybackStarted
+                pageUrl = url,
+                requestHeadersJson = requestHeadersJson,
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                onPlaybackStarted = onPlaybackStarted
             ) { description = it }
             Column(
                 Modifier.weight(1f).fillMaxWidth().padding(18.dp),
@@ -230,7 +240,12 @@ private fun PlayerScreen(
         }
     }
     if (showDownloadOptions) {
-        DownloadOptionsSheet(url = url, mediaTitle = title, onDismiss = { showDownloadOptions = false })
+        DownloadOptionsSheet(
+            url = url,
+            mediaTitle = title,
+            onDismiss = { showDownloadOptions = false },
+            headersJson = requestHeadersJson
+        )
     }
 }
 
@@ -315,22 +330,23 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
 @Composable
 private fun ResolvedMediaPlayer(
     pageUrl: String,
+    requestHeadersJson: String,
     modifier: Modifier = Modifier,
     onPlaybackStarted: () -> Unit,
     onMetadata: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    var streamUrl by remember(pageUrl) { mutableStateOf("") }
-    var videoTrackUrl by remember(pageUrl) { mutableStateOf("") }
-    var audioTrackUrl by remember(pageUrl) { mutableStateOf("") }
-    var httpHeaders by remember(pageUrl) { mutableStateOf(emptyMap<String, String>()) }
-    var videoHeaders by remember(pageUrl) { mutableStateOf(emptyMap<String, String>()) }
-    var audioHeaders by remember(pageUrl) { mutableStateOf(emptyMap<String, String>()) }
-    var subtitleConfigurations by remember(pageUrl) {
+    var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
+    var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
+    var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
+    var httpHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
+    var videoHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
+    var audioHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
+    var subtitleConfigurations by remember(pageUrl, requestHeadersJson) {
         mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
     }
-    var error by remember(pageUrl) { mutableStateOf("") }
-    LaunchedEffect(pageUrl) {
+    var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
+    LaunchedEffect(pageUrl, requestHeadersJson) {
         streamUrl = ""
         videoTrackUrl = ""
         audioTrackUrl = ""
@@ -345,7 +361,8 @@ private fun ResolvedMediaPlayer(
                 Python.getInstance().getModule("feed_bridge")
                     .callAttr(
                         "resolve_playback_url", pageUrl,
-                        context.applicationInfo.nativeLibraryDir + "/libqjs.so"
+                        context.applicationInfo.nativeLibraryDir + "/libqjs.so",
+                        requestHeadersJson
                     ).toString()
             }
             val json = JSONObject(raw)
