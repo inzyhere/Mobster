@@ -92,7 +92,7 @@ def _classify_access_error(error_text, diagnostic_text):
     return ("unknown", "")
 
 
-def _platform_profile(url, source_package=None):
+def _platform_profile(url, source_package=None, source_kind=None):
     """Describe the public URL extractor path; never infer private app traffic."""
     parsed = urlsplit(url or "")
     host = (parsed.hostname or "").lower().removeprefix("www.")
@@ -112,6 +112,15 @@ def _platform_profile(url, source_package=None):
         "com.pinterest": "Pinterest",
         "tv.twitch.android.app": "Twitch",
         "org.telegram.messenger": "Telegram",
+        "com.android.chrome": "Chrome",
+        "com.sec.android.app.sbrowser": "Samsung Internet",
+        "com.brave.browser": "Brave",
+        "com.microsoft.emmx": "Microsoft Edge",
+        "com.opera.browser": "Opera",
+        "com.vivaldi.browser": "Vivaldi",
+        "com.kiwibrowser.browser": "Kiwi Browser",
+        "com.yandex.browser": "Yandex Browser",
+        "org.mozilla.firefox": "Firefox",
     }
     source_app = source_apps.get(source_package or "", "Browser or shared link")
 
@@ -120,7 +129,7 @@ def _platform_profile(url, source_package=None):
          "youtube_shorts" if path.startswith("/shorts/") else "youtube", "native_extractor"),
         (("instagram.com",), "Instagram Reels" if path.startswith("/reel/") else "Instagram",
          "instagram_reels" if path.startswith("/reel/") else "instagram", "native_extractor"),
-        (("facebook.com", "fb.watch"), "Facebook Reels" if "/reel" in path else "Facebook Video",
+        (("facebook.com", "fb.watch"), "Facebook Reels" if "/reel" in path or path.startswith("/share/r/") else "Facebook Video",
          "facebook_reels" if "/reel" in path else "facebook_video", "native_extractor"),
         (("tiktok.com",), "TikTok", "tiktok", "native_extractor"),
         (("x.com", "twitter.com"), "X", "x", "native_extractor"),
@@ -130,7 +139,12 @@ def _platform_profile(url, source_package=None):
         (("dailymotion.com",), "Dailymotion", "dailymotion", "native_extractor"),
         (("pinterest.com",), "Pinterest", "pinterest", "native_extractor"),
         (("snapchat.com",), "Snapchat", "snapchat", "generic_fallback"),
-        (("whatsapp.com",), "WhatsApp", "whatsapp", "generic_fallback"),
+        (("whatsapp.com",), "WhatsApp link", "whatsapp_link", "share_only"),
+        (("bilibili.com",), "Bilibili", "bilibili", "native_extractor"),
+        (("vk.com",), "VK Video", "vk", "native_extractor"),
+        (("rumble.com",), "Rumble", "rumble", "native_extractor"),
+        (("bluesky.app",), "Bluesky", "bluesky", "native_extractor"),
+        (("kick.com",), "Kick", "kick", "native_extractor"),
     ]
     for domains, label, key, support in profiles:
         if any(host == domain or host.endswith("." + domain) for domain in domains):
@@ -143,6 +157,7 @@ def _platform_profile(url, source_package=None):
                 ),
                 "extractor_support": support,
                 "source_app": source_app,
+                "source_kind": source_kind or "unknown",
             }
     return {
         "platform": "Generic web media",
@@ -150,12 +165,13 @@ def _platform_profile(url, source_package=None):
         "content_type": "unknown",
         "extractor_support": "generic_fallback",
         "source_app": source_app,
+        "source_kind": source_kind or "unknown",
     }
 
 
 def analyze(url, qjs_path=None, source_package=None, source_kind=None):
     url = (url or "").strip()
-    platform_profile = _platform_profile(url, source_package)
+    platform_profile = _platform_profile(url, source_package, source_kind)
 
     if not url.startswith(("https://", "http://")):
         return json.dumps({
