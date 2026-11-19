@@ -79,6 +79,7 @@ class MediaAccessibilityService : AccessibilityService() {
     private var scannedNodes = 0
     private var activePackage = ""
     private var analysisGeneration = 0
+    private var candidateClearRunnable: Runnable? = null
 
     private val candidateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -151,10 +152,14 @@ class MediaAccessibilityService : AccessibilityService() {
 
     private fun scanVisibleWindow(expectedPackage: String) {
         if (activePackage != expectedPackage) return
-        val root = rootInActiveWindow ?: return
+        val root = rootInActiveWindow ?: run {
+            scheduleCandidateClear(expectedPackage)
+            return
+        }
         val rootPackage = root.packageName?.toString().orEmpty()
         if (rootPackage.isNotBlank() && rootPackage != expectedPackage) {
             root.recycle()
+            scheduleCandidateClear(expectedPackage)
             return
         }
         val candidates = LinkedHashSet<String>()
@@ -173,6 +178,8 @@ class MediaAccessibilityService : AccessibilityService() {
                     (candidate.startsWith("https://", true) || candidate.startsWith("http://", true))
             }
         if (candidate != null) {
+            candidateClearRunnable?.let(mainHandler::removeCallbacks)
+            candidateClearRunnable = null
             val urlProfile = PlatformSourceRegistry.forUrl(candidate)
             val source = "accessibility:${appProfile.key}:${urlProfile.key}"
             MediaDetectionCoordinator.submit(
@@ -183,10 +190,21 @@ class MediaAccessibilityService : AccessibilityService() {
                 fingerprint = contentFingerprint(candidate, visibleContent + appProfile.key + urlProfile.key)
             )
         } else {
-            clearActiveCandidate()
+            // Accessibility trees can briefly lose URL nodes while feeds/player UI updates.
+            // Keep the active candidate through short gaps; expire it only after a quiet window.
+            scheduleCandidateClear(expectedPackage)
         }
     }
 
+    private fun scheduleCandidateClear(expectedPackage: String) {
+        candidateClearRunnable?.let(mainHandler::removeCallbacks)
+        val task = Runnable {
+            candidateClearRunnable = null
+            if (activePackage == expectedPackage) clearActiveCandidate()
+        }
+        candidateClearRunnable = task
+        mainHandler.postDelayed(task, 3000L)
+    }
 
     private fun contentFingerprint(url: String, visibleContent: List<String>): String {
         val payload = url + "|" + visibleContent.joinToString("|").take(12000)
@@ -196,6 +214,8 @@ class MediaAccessibilityService : AccessibilityService() {
     }
 
     private fun clearActiveCandidate() {
+        candidateClearRunnable?.let(mainHandler::removeCallbacks)
+        candidateClearRunnable = null
         analysisGeneration++
         analysisInProgress = false
         currentUrl = ""
@@ -580,6 +600,8 @@ class MediaAccessibilityService : AccessibilityService() {
         networkMonitor.stop()
         sessionTracker.clear()
         scanRunnable?.let(mainHandler::removeCallbacks)
+        candidateClearRunnable?.let(mainHandler::removeCallbacks)
+        candidateClearRunnable = null
         serviceScope.cancel()
         removeOptionsCard()
         removeDownloadButton()
