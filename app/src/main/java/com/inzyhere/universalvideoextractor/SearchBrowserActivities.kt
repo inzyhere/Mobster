@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -146,6 +147,7 @@ class BrowserActivity : ComponentActivity() {
             var analysisMessage by remember { mutableStateOf("Media detected. Analyze this page to inspect available downloads.") }
             var mediaInfo by remember { mutableStateOf<BrowserMediaInfo?>(null) }
             var selectedFormat by remember { mutableStateOf("") }
+            var requestHeadersJson by remember { mutableStateOf("{}") }
 
             fun navigate(raw: String) {
                 val value = raw.trim()
@@ -165,13 +167,24 @@ class BrowserActivity : ComponentActivity() {
                 if (analyzing) return
                 val detected = detectedMediaUrl.takeIf { it.startsWith("http") && isStandaloneMediaUrl(it) }
                 val target = detected ?: pageView?.url?.takeIf { it.startsWith("http") } ?: address
+                val headers = JSONObject()
+                runCatching { pageView?.settings?.userAgentString }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }?.let { headers.put("User-Agent", it) }
+                runCatching { CookieManager.getInstance().getCookie(target) }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }?.let { headers.put("Cookie", it) }
+                val referer = pageView?.url?.takeIf { it.startsWith("http", true) } ?: target
+                if (referer.isNotBlank()) headers.put("Referer", referer)
+                requestHeadersJson = headers.toString()
                 analyzing = true
-                analysisMessage = "Analyzing this page with yt-dlp…"
+                analysisMessage = "Analyzing this page…"
                 scope.launch {
                     try {
                         val jsonText = withContext(Dispatchers.IO) {
                             ensureVidzapPython(applicationContext)
-                            Python.getInstance().getModule("ytdlp_bridge").callAttr("analyze", target, applicationInfo.nativeLibraryDir + "/libqjs.so").toString()
+                            Python.getInstance().getModule("ytdlp_bridge").callAttr(
+                                "analyze", target, applicationInfo.nativeLibraryDir + "/libqjs.so",
+                                this@BrowserActivity.packageName, "built_in_browser", requestHeadersJson
+                            ).toString()
                         }
                         val json = JSONObject(jsonText)
                         if (!json.optBoolean("ok", true)) {
@@ -241,6 +254,14 @@ class BrowserActivity : ComponentActivity() {
                 if (selected.isBlank()) return
                 val target = info.sourceUrl.ifBlank { pageView?.url?.takeIf { it.startsWith("http") } ?: address }
                 val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/${java.util.UUID.randomUUID()}")
+                val headersFile = File(context.cacheDir, "vidzap_request_headers/${jobDir.name}.json")
+                try {
+                    headersFile.parentFile?.mkdirs()
+                    headersFile.writeText(requestHeadersJson)
+                } catch (error: Exception) {
+                    Toast.makeText(context, "Could not prepare the browser session for download: ${error.message}", Toast.LENGTH_LONG).show()
+                    return
+                }
                 val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                     .setConstraints(DownloadWorker.networkConstraints())
                     .setInputData(Data.Builder()
@@ -248,6 +269,7 @@ class BrowserActivity : ComponentActivity() {
                         .putString(DownloadWorker.KEY_FORMAT, selected)
                         .putString(DownloadWorker.KEY_TITLE, info.title)
                         .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                        .putString(DownloadWorker.KEY_HEADERS_FILE, headersFile.absolutePath)
                         .build())
                     .addTag(DownloadWorker.TAG)
                     .build()
@@ -462,12 +484,15 @@ class BrowserActivity : ComponentActivity() {
                     )
                 }
                 if (showDownloadCard) {
-                ModalBottomSheet(
-                    onDismissRequest = { showDownloadCard = false },
-                    containerColor = MaterialTheme.colorScheme.surface
-                ) {
+                Dialog(onDismissRequest = { showDownloadCard = false }) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 6.dp
+                    ) {
                     Column(
-                        Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 30.dp),
+                        Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 22.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
                         Text("Download media", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -518,7 +543,7 @@ class BrowserActivity : ComponentActivity() {
                             }
                         }
                     }
-                }
+                    }
                 }
             }
         }
