@@ -36,6 +36,8 @@ def rank_candidates(videos, profile=None, surface="home"):
     liked = Counter(t for title in profile.get("liked_titles", []) for t in _tokens(title))
     disliked = Counter(t for title in profile.get("disliked_titles", []) for t in _tokens(title))
     skipped = Counter(t for title in profile.get("skipped_titles", []) for t in _tokens(title))
+    creator_affinity = profile.get("creator_affinity", {}) or {}
+    topic_affinity = profile.get("topic_affinity", {}) or {}
     seen_urls = set(profile.get("seen_urls", []))
     now = datetime.now(timezone.utc)
 
@@ -43,10 +45,14 @@ def rank_candidates(videos, profile=None, surface="home"):
     for index, item in enumerate(videos):
         title_tokens = set(_tokens(item.get("title", "")))
         creator_tokens = set(_tokens(item.get("uploader", "")))
+        creator = str(item.get("uploader") or "")
+        topic = str(item.get("category") or item.get("topic") or "")
         positive = sum(watched[t] * 0.9 + searched[t] * 0.45 + liked[t] * 2.2
-                       for t in title_tokens | creator_tokens)
+                       for t in title_tokens)
+        positive += max(-5, min(8, int(creator_affinity.get(creator, 0))))
+        positive += max(-5, min(8, int(topic_affinity.get(topic, 0))))
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
-                       for t in title_tokens | creator_tokens)
+                       for t in title_tokens)
         novelty = 0.0 if item.get("url") in seen_urls else 0.65
         freshness = 0.0
         date_value = item.get("upload_date")
