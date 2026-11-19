@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -58,7 +59,7 @@ fun DownloadOptionsSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var formats by remember(url, headersJson) { mutableStateOf(emptyList<SheetDownloadFormat>()) }
-    var selected by remember(url, headersJson) { mutableStateOf("") }
+    var selected by remember(url, headersJson) { mutableStateOf<Set<String>>(emptySet()) }
     var status by remember(url, headersJson) { mutableStateOf("Checking available qualities…") }
     var analyzing by remember(url, headersJson) { mutableStateOf(true) }
     var queueing by remember(url, headersJson) { mutableStateOf(false) }
@@ -92,9 +93,10 @@ fun DownloadOptionsSheet(
             formats = found
             val preferred = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
                 .getString("default_quality", "Best available") ?: "Best available"
-            selected = json.optString("default_format_id").takeIf { id -> id.isNotBlank() && found.any { it.id == id } }
+            val preferredId = json.optString("default_format_id").takeIf { id -> id.isNotBlank() && found.any { it.id == id } }
                 ?: found.firstOrNull { it.label.startsWith(preferred, true) }?.id
                 ?: found.firstOrNull()?.id.orEmpty()
+            selected = if (preferredId.isBlank()) emptySet() else setOf(preferredId)
             status = if (found.isEmpty()) json.optString("error",
                 "No downloadable formats were exposed by this source.")
                 else "Choose a quality, then tap Download."
@@ -122,50 +124,62 @@ fun DownloadOptionsSheet(
             } else {
                 Text(status, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                formats.take(16).forEach { format ->
+                Text("${selected.size} format(s) selected", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary)
+                formats.forEach { format ->
                     Surface(
-                        modifier = Modifier.fillMaxWidth().clickable { selected = format.id },
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            selected = if (format.id in selected) selected - format.id else selected + format.id
+                        },
                         shape = RoundedCornerShape(16.dp),
-                        color = if (selected == format.id) MaterialTheme.colorScheme.secondaryContainer
+                        color = if (format.id in selected) MaterialTheme.colorScheme.secondaryContainer
                             else MaterialTheme.colorScheme.surfaceVariant,
                         shadowElevation = if (selected == format.id) 8.dp else 2.dp,
                         tonalElevation = 2.dp
                     ) {
                         Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected == format.id, onClick = { selected = format.id })
+                            Checkbox(checked = format.id in selected, onCheckedChange = { checked ->
+                                selected = if (checked) selected + format.id else selected - format.id
+                            })
                             Text(format.label, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
                 Button(
                     onClick = {
-                        if (selected.isBlank() || queueing) return@Button
+                        if (selected.isEmpty() || queueing) return@Button
                         queueing = true
-                        val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                            "mobster_jobs/${UUID.randomUUID()}")
-                        val headerFile = MediaRequestHeaders.persist(jobDir, headersJson)
-                        val input = Data.Builder()
-                            .putString(DownloadWorker.KEY_URL, url)
-                            .putString(DownloadWorker.KEY_FORMAT, selected)
-                            .putString(DownloadWorker.KEY_TITLE, mediaTitle.ifBlank { "Mobster download" })
-                            .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
-                        headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
-                        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                            .setConstraints(DownloadWorker.networkConstraints())
-                            .setInputData(input.build())
-                            .addTag(DownloadWorker.TAG)
-                            .build()
-                        WorkManager.getInstance(context).enqueueUniqueWork(
-                            "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
-                        )
+                        val manager = WorkManager.getInstance(context)
+                        selected.forEachIndexed { index, formatId ->
+                            val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                                "mobster_jobs/${UUID.randomUUID()}")
+                            val headerFile = MediaRequestHeaders.persist(jobDir, headersJson)
+                            val formatLabel = formats.firstOrNull { it.id == formatId }?.label.orEmpty()
+                            val baseTitle = mediaTitle.ifBlank { "Mobster download" }
+                            val jobTitle = if (selected.size > 1) "$baseTitle · $formatLabel" else baseTitle
+                            val input = Data.Builder()
+                                .putString(DownloadWorker.KEY_URL, url)
+                                .putString(DownloadWorker.KEY_FORMAT, formatId)
+                                .putString(DownloadWorker.KEY_TITLE, jobTitle)
+                                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                            headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
+                            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                                .setConstraints(DownloadWorker.networkConstraints())
+                                .setInputData(input.build())
+                                .addTag(DownloadWorker.TAG)
+                                .build()
+                            manager.enqueueUniqueWork(
+                                "mobster-download-${jobDir.name}", ExistingWorkPolicy.KEEP, request
+                            )
+                        }
                         onDismiss()
                     },
-                    enabled = selected.isNotBlank() && !queueing,
+                    enabled = selected.isNotEmpty() && !queueing,
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = RoundedCornerShape(17.dp)
                 ) {
-                    Text(if (queueing) "Starting…" else "Download")
+                    Text(if (queueing) "Starting…" else if (selected.size > 1) "Download ${selected.size} formats" else "Download")
                 }
             }
             Spacer(Modifier.height(4.dp))
