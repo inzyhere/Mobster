@@ -56,7 +56,12 @@ private data class DetectedDownloadFormat(
 class MediaAccessibilityService : AccessibilityService() {
     private lateinit var windowManager: WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val networkMonitor by lazy { AppNetworkActivityMonitor(this) }
+    private val sessionTracker by lazy { MediaSessionTracker(this) }
+    private val networkMonitor by lazy {
+        AppNetworkActivityMonitor(this) { app, rx, tx, elapsed ->
+            sessionTracker.onTraffic(app, rx, tx, elapsed)
+        }
+    }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var scanRunnable: Runnable? = null
     private var receiverRegistered = false
@@ -84,8 +89,12 @@ class MediaAccessibilityService : AccessibilityService() {
             } else {
                 activePackage
             }
-            if (sourcePackage == packageName) activePackage = packageName
-            verifyCandidate(url, sourcePackage)
+            if (sourcePackage == packageName && activePackage != packageName) {
+                activePackage = packageName
+                clearActiveCandidate()
+                sessionTracker.onForegroundAppChanged(packageName)
+            }
+            verifyCandidate(url, sourcePackage, source)
         }
     }
 
@@ -123,14 +132,16 @@ class MediaAccessibilityService : AccessibilityService() {
                 .getBoolean("auto_detect", true)
         ) {
             networkMonitor.stop()
+            sessionTracker.clear()
             clearActiveCandidate()
             return
         }
-        networkMonitor.watch(eventPackage)
         if (activePackage != eventPackage) {
             activePackage = eventPackage
             clearActiveCandidate()
+            sessionTracker.onForegroundAppChanged(eventPackage)
         }
+        networkMonitor.watch(eventPackage)
         scanRunnable?.let(mainHandler::removeCallbacks)
         val task = Runnable { scanVisibleWindow(eventPackage) }
         scanRunnable = task
@@ -227,8 +238,13 @@ class MediaAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun verifyCandidate(url: String, sourcePackage: String = activePackage) {
+    private fun verifyCandidate(
+        url: String,
+        sourcePackage: String = activePackage,
+        source: String = "accessibility"
+    ) {
         if (sourcePackage.isBlank() || sourcePackage != activePackage) return
+        if (!sessionTracker.onCandidate(sourcePackage, url, source)) return
         val now = SystemClock.uptimeMillis()
         if (url == currentUrl && (analysisInProgress || currentFormats.isNotEmpty())) return
         if (url == lastCandidate && now - lastCandidateAt < 900L) return
@@ -479,6 +495,7 @@ class MediaAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         networkMonitor.stop()
+        sessionTracker.clear()
         removeOptionsCard()
         removeDownloadButton()
         if (receiverRegistered) {
@@ -490,6 +507,7 @@ class MediaAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         networkMonitor.stop()
+        sessionTracker.clear()
         scanRunnable?.let(mainHandler::removeCallbacks)
         serviceScope.cancel()
         removeOptionsCard()
