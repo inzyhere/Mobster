@@ -15,32 +15,25 @@ The platform registry does not inspect another app's private player state, app d
 
 ## Platform capability tiers
 
-| Platform | URL route | Current capability |
-|---|---|---|---|
-| Firefox for Android | Mobster Media Bridge WebExtension | Observes active HTML video/resource timing; requires add-on installation and a user tap to hand off a candidate |
-| Cross-app media session | Notification Access + `METADATA_KEY_MEDIA_URI` | Optional; only when the source app publishes an HTTP(S) URI |
-| YouTube / Shorts | yt-dlp YouTube extractor | Native extractor |
-| Instagram / Reels / Stories / posts | yt-dlp Instagram extractors | Native extractor; per-link access may vary |
-| Facebook videos / Reels | yt-dlp Facebook extractors | Native extractor; per-link access may vary |
-| TikTok | yt-dlp TikTok extractor | Native extractor |
-| X / Twitter | yt-dlp Twitter extractor | Native extractor |
-| Reddit | yt-dlp Reddit extractor | Native extractor |
-| Twitch | yt-dlp Twitch extractors | Native extractor |
-| Vimeo | yt-dlp Vimeo extractor | Native extractor |
-| Dailymotion | yt-dlp Dailymotion extractor | Native extractor |
-| Pinterest | yt-dlp Pinterest extractor | Native extractor |
-| Bilibili | yt-dlp Bilibili extractors | Native extractor |
-| Bluesky | yt-dlp Bluesky extractor | Native extractor |
-| VK | yt-dlp VK extractor | Native extractor |
-| Rumble | yt-dlp Rumble extractor | Native extractor |
-| Kick | yt-dlp Kick extractors | Native extractor |
-| Snapchat Spotlight | yt-dlp SnapchatSpotlight extractor | Native extractor for public Spotlight URLs; not all Stories/Discover content |
-| Snapchat app-local media | Android Share to Mobster | Import only when the user explicitly shares a media file |
-| WhatsApp chat media | Android Share to Mobster | Import only when the user explicitly shares a media file |
-| WhatsApp links | Resolve the original destination URL | Extract according to the destination platform |
-| Other websites | yt-dlp generic extractor | Best-effort fallback; not guaranteed |
+| Platform | How Mobster receives the source | What Mobster attempts |
+|---|---|---|
+| **Chrome for Android** | Chrome menu → Share → Mobster; Android may also offer Open with Mobster for a web link | Receives the shared page URL and analyzes it with the bundled extractor. Chrome Android does not support browser extensions, so this is an explicit handoff, not automatic tab/network inspection |
+| Other Android browsers | Share → Mobster or Open with Mobster | Same shared-link route; accessibility can additionally read only URLs actually exposed in the visible UI |
+| Firefox for Android | Optional Mobster Media Bridge WebExtension | Can observe eligible HTML video/resource timing in the page and hand the candidate to Mobster after a user tap |
+| YouTube / Shorts | YouTube Share → Mobster | Bundled yt-dlp YouTube extractor attempts the public shared URL |
+| Instagram Reels / posts | Instagram Share → Mobster | Bundled Instagram extractor attempts public/reachable links; private, login-gated or ephemeral content may fail |
+| Facebook videos / Reels | Facebook Share → Mobster | Bundled Facebook extractor attempts the shared URL; availability varies by link and access state |
+| TikTok | TikTok Share → Mobster | Bundled TikTok extractor attempts the shared URL, including supported short-link redirects |
+| X / Twitter | X Share → Mobster | Bundled X/Twitter extractor attempts the post URL |
+| Reddit | Reddit Share → Mobster | Bundled Reddit extractor attempts the post URL |
+| Twitch, Vimeo, Dailymotion | App/site Share → Mobster | Bundled platform extractor attempts supported video/VOD URLs |
+| Pinterest, Bilibili, Bluesky, VK, Rumble, Kick, SoundCloud | App/site Share → Mobster | Bundled platform extractor attempts supported public URLs |
+| Snapchat Spotlight | Share a public Spotlight link → Mobster | Extractor attempts supported public Spotlight URLs; not all Stories/Discover content |
+| Snapchat / WhatsApp / Telegram local media | Share the actual video/audio file → Mobster | Imports the shared file; does not browse the app's private storage |
+| WhatsApp links | Share the link → Mobster | Resolves the original destination URL and tries that destination's extractor |
+| Other websites | Share/Open with Mobster | yt-dlp generic extractor is tried as a best-effort fallback |
 
-A listed yt-dlp extractor is not a guarantee that every URL works. Sites change, and access can depend on region, login, rate limits, or the particular media item. The supported-sites list itself recommends testing the exact URL.
+The Android share-target accepts `text/plain`, `text/html` and `text/uri-list` inputs. The dedicated analyzer also accepts normal HTTP(S) `ACTION_VIEW` links. A listed extractor is not a guarantee that every URL works: sites change, and access can depend on region, login, rate limits, media privacy, and the particular item. The upstream supported-sites list explicitly warns that listed extractors can break; each platform needs real URL smoke tests.
 
 ## Firefox for Android browser extension
 
@@ -68,14 +61,29 @@ The package list is an explicit allowlist for source attribution and per-UID tra
 
 ## Android sharing path
 
-For WhatsApp, Snapchat and other apps that share a local video/audio/image through Android's standard share sheet:
+### Chrome for Android
 
-- The user chooses **Share > Mobster**.
+Chrome's mobile app has no extension API for Mobster to inject into. The supported Chrome workflow is:
+
+1. Open the page in Chrome.
+2. Tap **⋮ → Share**.
+3. Choose **Mobster** (use the Android Sharesheet's More list if it is not in the first row).
+4. Mobster opens its dedicated analyzer and checks the shared page URL for available formats.
+
+The same Android Sharesheet handoff works when another app shares a public post/video URL. Android may also expose **Open with Mobster** for an HTTP(S) link. These handoffs are user-initiated; Mobster does not silently observe Chrome tabs, read Chrome cookies, or inspect Chrome's hidden request list.
+
+### Famous apps and shared files
+
+For YouTube, Instagram, Facebook, TikTok, X, Reddit, Pinterest, Twitch and similar apps, choose **Share → Mobster** on the post/video. Mobster passes the shared public URL to the corresponding bundled extractor and only offers a download when the extractor returns usable formats. The link being recognized is not proof that its media is downloadable.
+
+For WhatsApp, Snapchat, Telegram and other apps that share a local video/audio/image through Android's standard share sheet:
+
+- The user chooses **Share → Mobster** on the actual media file.
 - Mobster consumes the granted URI permission while its Activity is open.
 - Mobster copies the file into its own cache on an IO dispatcher.
 - A WorkManager task publishes it under `Downloads/Mobster`.
 
-This does not grant Mobster access to the sender app's private folders or all of its messages/statuses. If an app does not expose a shareable URI or public URL, Mobster cannot extract that private media.
+This does not grant Mobster access to the sender app's private folders, chats, Stories, or status directories. If an app does not expose a shareable file URI or public URL, Mobster cannot extract that private media.
 
 ## Authentication and protected media
 
