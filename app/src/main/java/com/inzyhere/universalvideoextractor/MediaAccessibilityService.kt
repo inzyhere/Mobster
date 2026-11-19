@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -68,6 +69,8 @@ class MediaAccessibilityService : AccessibilityService() {
     private var lastCandidate = ""
     private var lastCandidateAt = 0L
     private var scannedNodes = 0
+    private var activePackage = ""
+    private var analysisGeneration = 0
 
     private val candidateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -103,19 +106,33 @@ class MediaAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || event.packageName?.toString() == packageName) return
+        if (event == null) return
+        val eventPackage = event.packageName?.toString().orEmpty()
+        if (eventPackage.isBlank() || eventPackage == packageName) return
         if (!getSharedPreferences("vidzap_settings", MODE_PRIVATE)
                 .getBoolean("auto_detect", true)
-        ) return
-
+        ) {
+            clearActiveCandidate()
+            return
+        }
+        if (activePackage != eventPackage) {
+            activePackage = eventPackage
+            clearActiveCandidate()
+        }
         scanRunnable?.let(mainHandler::removeCallbacks)
-        val task = Runnable { scanVisibleWindow() }
+        val task = Runnable { scanVisibleWindow(eventPackage) }
         scanRunnable = task
-        mainHandler.postDelayed(task, 450)
+        mainHandler.postDelayed(task, 160)
     }
 
-    private fun scanVisibleWindow() {
+    private fun scanVisibleWindow(expectedPackage: String) {
+        if (activePackage != expectedPackage) return
         val root = rootInActiveWindow ?: return
+        val rootPackage = root.packageName?.toString().orEmpty()
+        if (rootPackage.isNotBlank() && rootPackage != expectedPackage) {
+            root.recycle()
+            return
+        }
         val candidates = LinkedHashSet<String>()
         scannedNodes = 0
         try {
@@ -123,7 +140,19 @@ class MediaAccessibilityService : AccessibilityService() {
         } finally {
             root.recycle()
         }
-        candidates.firstOrNull(::isLikelyMediaPage)?.let(::verifyCandidate)
+        val candidate = candidates.toList().asReversed().firstOrNull(::isLikelyMediaPage)
+        if (candidate != null) verifyCandidate(candidate, expectedPackage)
+        else clearActiveCandidate()
+    }
+
+    private fun clearActiveCandidate() {
+        analysisGeneration++
+        analysisInProgress = false
+        currentUrl = ""
+        currentTitle = ""
+        currentFormats = emptyList()
+        removeOptionsCard()
+        removeDownloadButton()
     }
 
     private fun collectCandidates(
@@ -186,12 +215,14 @@ class MediaAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun verifyCandidate(url: String) {
-        if (analysisInProgress) return
-        val now = System.currentTimeMillis()
-        if (url == lastCandidate && now - lastCandidateAt < 45_000L) return
+    private fun verifyCandidate(url: String, sourcePackage: String = activePackage) {
+        if (sourcePackage.isBlank() || sourcePackage != activePackage) return
+        val now = SystemClock.uptimeMillis()
+        if (url == currentUrl && (analysisInProgress || currentFormats.isNotEmpty())) return
+        if (url == lastCandidate && now - lastCandidateAt < 900L) return
         if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return
 
+        val generation = ++analysisGeneration
         lastCandidate = url
         lastCandidateAt = now
         currentUrl = url
@@ -209,6 +240,7 @@ class MediaAccessibilityService : AccessibilityService() {
                         .callAttr("analyze", url, applicationInfo.nativeLibraryDir + "/libqjs.so")
                         .toString()
                 }
+                if (generation != analysisGeneration || activePackage != sourcePackage || currentUrl != url) return@launch
                 val json = JSONObject(result)
                 if (!json.optBoolean("ok", true)) return@launch
                 val array = json.optJSONArray("formats") ?: return@launch
@@ -238,7 +270,7 @@ class MediaAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
                 // No floating control for pages the extractor cannot resolve.
             } finally {
-                analysisInProgress = false
+                if (generation == analysisGeneration) analysisInProgress = false
             }
         }
     }
@@ -275,6 +307,19 @@ class MediaAccessibilityService : AccessibilityService() {
         runCatching {
             windowManager.addView(button, params)
             downloadButton = button
+            button.scaleX = 0.55f
+            button.scaleY = 0.55f
+            button.alpha = 0f
+            fun pulse(remaining: Int) {
+                if (remaining <= 0 || downloadButton !== button) return
+                button.animate().alpha(1f).scaleX(1.14f).scaleY(1.14f)
+                    .setDuration(250L).withEndAction {
+                        button.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                            .setDuration(250L).withEndAction { pulse(remaining - 1) }
+                            .start()
+                    }.start()
+            }
+            pulse(4)
         }
     }
 
