@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Environment
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
@@ -282,9 +284,9 @@ private fun ShortVideoPage(
                 saved = !saved
                 onSave()
             }
-            ShortActionButton(Icons.Outlined.Block, "Not interested", onNotInterested)
-            ShortActionButton(Icons.Outlined.Download, "Download this short", onDownload)
-            ShortActionButton(Icons.Outlined.OpenInNew, "Open player", onOpen)
+            ShortActionButton(Icons.Outlined.Block, "Not interested", onClick = onNotInterested)
+            ShortActionButton(Icons.Outlined.Download, "Download this short", onClick = onDownload)
+            ShortActionButton(Icons.Outlined.OpenInNew, "Open player", onClick = onOpen)
         }
     }
 }
