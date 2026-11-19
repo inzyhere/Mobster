@@ -172,7 +172,8 @@ class MediaAccessibilityService : AccessibilityService() {
             root.recycle()
         }
         val appProfile = PlatformSourceRegistry.forPackage(expectedPackage)
-        val candidate = candidates.toList().asReversed().firstOrNull(::isLikelyMediaPage)
+        val candidate = candidates.firstOrNull { it == currentUrl && isLikelyMediaPage(it) }
+            ?: candidates.toList().asReversed().firstOrNull(::isLikelyMediaPage)
             // No generic URL fallback: a page mentioning video is not proof of media.
         if (candidate != null) {
             candidateClearRunnable?.let(mainHandler::removeCallbacks)
@@ -298,11 +299,11 @@ class MediaAccessibilityService : AccessibilityService() {
         fingerprint: String = ""
     ) {
         if (sourcePackage.isBlank() || sourcePackage != activePackage) return
+        // Accessibility trees mutate constantly while a feed scrolls. If the media URL
+        // itself has not changed, do not restart extraction or flicker the floating action.
+        if (url == currentUrl && (analysisInProgress || currentFormats.isNotEmpty())) return
         if (!sessionTracker.onCandidate(sourcePackage, url, source, fingerprint)) return
         val now = SystemClock.uptimeMillis()
-        if (url == currentUrl && fingerprint == lastCandidateFingerprint &&
-            (analysisInProgress || currentFormats.isNotEmpty())
-        ) return
         if (url == lastCandidate && fingerprint == lastCandidateFingerprint &&
             now - lastCandidateAt < 900L
         ) return
