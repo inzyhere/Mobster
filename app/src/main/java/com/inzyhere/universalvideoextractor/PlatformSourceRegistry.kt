@@ -40,7 +40,8 @@ internal object PlatformSourceRegistry {
     private val otherBrowsers = mapOf(
         "org.mozilla.firefox" to "Firefox",
         "org.mozilla.firefox_beta" to "Firefox Beta",
-        "org.mozilla.fenix" to "Firefox Focus"
+        "org.mozilla.focus" to "Firefox Focus",
+        "org.mozilla.fenix" to "Firefox Nightly"
     )
 
     private val socialApps = mapOf(
@@ -77,30 +78,62 @@ internal object PlatformSourceRegistry {
         val path = uri.path.orEmpty().lowercase()
         return when {
             host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be" ->
-                if (path.startsWith("/shorts/")) Profile("youtube_shorts", "YouTube Shorts", Kind.SOCIAL_APP)
-                else Profile("youtube", "YouTube", Kind.SOCIAL_APP)
+                when {
+                    path.startsWith("/shorts/") -> Profile("youtube_shorts", "YouTube Shorts", Kind.SOCIAL_APP)
+                    path == "/watch" || path.startsWith("/live/") || (host == "youtu.be" && path.length > 1) ->
+                        Profile("youtube", "YouTube", Kind.SOCIAL_APP)
+                    else -> Profile("generic", "Web page", Kind.UNKNOWN)
+                }
             host == "instagram.com" || host.endsWith(".instagram.com") ->
-                if (path.startsWith("/reel/")) Profile("instagram_reels", "Instagram Reels", Kind.SOCIAL_APP)
-                else Profile("instagram", "Instagram", Kind.SOCIAL_APP)
-            host == "facebook.com" || host.endsWith(".facebook.com") || host.endsWith(".fb.watch") ->
-                if (path.contains("/reel")) Profile("facebook_reels", "Facebook Reels", Kind.SOCIAL_APP)
-                else Profile("facebook_video", "Facebook Video", Kind.SOCIAL_APP)
+                when {
+                    path.startsWith("/reel/") -> Profile("instagram_reels", "Instagram Reels", Kind.SOCIAL_APP)
+                    path.startsWith("/p/") || path.startsWith("/tv/") -> Profile("instagram", "Instagram", Kind.SOCIAL_APP)
+                    else -> Profile("generic", "Web page", Kind.UNKNOWN)
+                }
+            host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.watch" || host.endsWith(".fb.watch") ->
+                when {
+                    path.contains("/reel") || path.startsWith("/share/r/") ->
+                        Profile("facebook_reels", "Facebook Reels", Kind.SOCIAL_APP)
+                    path.contains("/watch") || path.contains("/videos/") || path.startsWith("/share/v/") ->
+                        Profile("facebook_video", "Facebook Video", Kind.SOCIAL_APP)
+                    else -> Profile("generic", "Web page", Kind.UNKNOWN)
+                }
             host == "tiktok.com" || host.endsWith(".tiktok.com") ->
-                Profile("tiktok", "TikTok", Kind.SOCIAL_APP)
+                if (path.contains("/video/") || host.startsWith("vm.") || host.startsWith("vt.")) Profile("tiktok", "TikTok", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "x.com" || host == "twitter.com" || host.endsWith(".x.com") ->
-                Profile("x", "X", Kind.SOCIAL_APP)
+                if (path.contains("/status/")) Profile("x", "X", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "reddit.com" || host.endsWith(".reddit.com") ->
-                Profile("reddit", "Reddit", Kind.SOCIAL_APP)
+                if (path.contains("/comments/") || path.startsWith("/gallery/")) Profile("reddit", "Reddit", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "vimeo.com" || host.endsWith(".vimeo.com") ->
-                Profile("vimeo", "Vimeo", Kind.UNKNOWN)
+                if (path.count { it == '/' } >= 1) Profile("vimeo", "Vimeo", Kind.UNKNOWN)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "twitch.tv" || host.endsWith(".twitch.tv") ->
-                Profile("twitch", "Twitch", Kind.SOCIAL_APP)
+                if (path.startsWith("/videos/") || path.startsWith("/clip/") || path.contains("/clip/")) Profile("twitch", "Twitch", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "dailymotion.com" || host.endsWith(".dailymotion.com") ->
-                Profile("dailymotion", "Dailymotion", Kind.UNKNOWN)
+                if (path.startsWith("/video/")) Profile("dailymotion", "Dailymotion", Kind.UNKNOWN)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "snapchat.com" || host.endsWith(".snapchat.com") ->
-                Profile("snapchat", "Snapchat", Kind.SOCIAL_APP)
-            host == "whatsapp.com" || host.endsWith(".whatsapp.com") ->
-                Profile("whatsapp", "WhatsApp", Kind.SOCIAL_APP)
+                if (path.startsWith("/spotlight/") || path.startsWith("/t/")) Profile("snapchat", "Snapchat", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
+            host == "pinterest.com" || host.endsWith(".pinterest.com") ->
+                if (path.startsWith("/pin/")) Profile("pinterest", "Pinterest", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
+            host == "linkedin.com" || host.endsWith(".linkedin.com") ->
+                if (path.contains("/posts/") || path.contains("/feed/update/")) Profile("linkedin", "LinkedIn", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
+            host == "bilibili.com" || host.endsWith(".bilibili.com") ->
+                if (path.startsWith("/video/")) Profile("bilibili", "Bilibili", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
+            host == "vk.com" || host.endsWith(".vk.com") ->
+                if (path.startsWith("/video")) Profile("vk", "VK Video", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
+            host == "rumble.com" || host.endsWith(".rumble.com") ->
+                if (path.startsWith("/v")) Profile("rumble", "Rumble", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
             else -> Profile("generic", "Web media", Kind.UNKNOWN)
         }
     }
