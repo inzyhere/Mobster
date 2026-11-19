@@ -76,6 +76,7 @@ class SearchActivity : ComponentActivity() {
                 var title by remember { mutableStateOf(incomingTitle) }
                 var requestHeaders by remember { mutableStateOf(incomingRequestHeaders) }
                 var playlistEntries by remember { mutableStateOf(emptyList<PlaylistMediaEntry>()) }
+                var playlistTotalCount by remember { mutableIntStateOf(0) }
                 var selectedPlaylistUrls by remember { mutableStateOf(emptySet<String>()) }
                 var playlistQueueing by remember { mutableStateOf(false) }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
@@ -95,6 +96,7 @@ class SearchActivity : ComponentActivity() {
                         link = text
                         requestHeaders = ""
                         playlistEntries = emptyList()
+                        playlistTotalCount = 0
                         selectedPlaylistUrls = emptySet()
                         formats = emptyList()
                         selected = ""
@@ -216,6 +218,7 @@ class SearchActivity : ComponentActivity() {
                         attempted = true
                         formats = emptyList()
                         playlistEntries = emptyList()
+                        playlistTotalCount = 0
                         selectedPlaylistUrls = emptySet()
                         selected = ""
                         resolvedUrl = ""
@@ -253,6 +256,7 @@ class SearchActivity : ComponentActivity() {
                                         }
                                         if (foundEntries.isNotEmpty()) {
                                             playlistEntries = foundEntries
+                                            playlistTotalCount = playlistJson.optInt("playlist_count", foundEntries.size).coerceAtLeast(foundEntries.size)
                                             selectedPlaylistUrls = foundEntries.map { it.url }.toSet()
                                             resolvedUrl = candidate
                                             title = playlistJson.optString("title", "Playlist")
@@ -376,7 +380,11 @@ class SearchActivity : ComponentActivity() {
                         if (playlistEntries.isNotEmpty()) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "${playlistEntries.size} videos detected · ${selectedPlaylistUrls.size} selected",
+                                if (playlistTotalCount > playlistEntries.size) {
+                                    "Showing first ${playlistEntries.size} of ${playlistTotalCount} videos · ${selectedPlaylistUrls.size} selected"
+                                } else {
+                                    "${playlistEntries.size} videos detected · ${selectedPlaylistUrls.size} selected"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
