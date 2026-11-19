@@ -25,6 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -52,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -261,9 +268,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
             Box(Modifier.animateItem()) {
             FeedVideoCard(
                 video = video,
-                onLike = { FeedEngagement.record(context, "like", video.url, video.title, video.uploader, video.platform, query) },
-                onDislike = { FeedEngagement.record(context, "dislike", video.url, video.title, video.uploader, video.platform, query) },
-                onSave = { FeedEngagement.record(context, "save", video.url, video.title, video.uploader, video.platform, query) },
+                onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform, query) },
+                onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform, query) },
+                onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform, query) },
                 onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform, query) },
                 onPlay = {
                     FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, query)
@@ -331,7 +338,9 @@ private fun FeedVideoCard(
     onOpen: () -> Unit,
     onCopy: () -> Unit
 ) {
-    var menuExpanded by remember(video.url) { mutableStateOf(false) }
+    var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(LocalContext.current, video.url)) }
+    var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(LocalContext.current, video.url)) }
+    var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(LocalContext.current, video.url)) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -389,32 +398,55 @@ private fun FeedVideoCard(
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-                Box {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "Video options")
-                    }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Download") },
-                            leadingIcon = { Icon(Icons.Outlined.Download, null) },
-                            onClick = { menuExpanded = false; onDownload() }
-                        )
-                        DropdownMenuItem(text = { Text("Like") }, onClick = { menuExpanded = false; onLike() })
-                        DropdownMenuItem(text = { Text("Dislike") }, onClick = { menuExpanded = false; onDislike() })
-                        DropdownMenuItem(text = { Text("Save") }, onClick = { menuExpanded = false; onSave() })
-                        DropdownMenuItem(text = { Text("Not interested") }, onClick = { menuExpanded = false; onNotInterested() })
-                        DropdownMenuItem(
-                            text = { Text("Open original") },
-                            onClick = { menuExpanded = false; onOpen() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Copy video link") },
-                            onClick = { menuExpanded = false; onCopy() }
-                        )
-                    }
+                IconButton(onClick = onOpen) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "Open video options")
                 }
             }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FeedActionButton(Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF4F79)) {
+                    liked = !liked
+                    if (liked) disliked = false
+                    onLike()
+                }
+                FeedActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked, Color(0xFFFFB454)) {
+                    disliked = !disliked
+                    if (disliked) liked = false
+                    onDislike()
+                }
+                FeedActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, MaterialTheme.colorScheme.primary) {
+                    saved = !saved
+                    onSave()
+                }
+                FeedActionButton(Icons.Outlined.Download, "Download") { onDownload() }
+                FeedActionButton(Icons.Outlined.Share, "Share") { onCopy() }
+            }
         }
+    }
+}
+
+@Composable
+private fun FeedActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    selected: Boolean = false,
+    selectedColor: Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit
+) {
+    val tint by animateColorAsState(
+        targetValue = if (selected) selectedColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "feed-action-tint"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.14f else 1f,
+        label = "feed-action-scale"
+    )
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+        Icon(icon, contentDescription = description, tint = tint,
+            modifier = Modifier.size(23.dp).graphicsLayer { scaleX = scale; scaleY = scale })
     }
 }
 
