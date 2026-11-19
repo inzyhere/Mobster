@@ -79,13 +79,12 @@ private fun extractSharedUrl(intent: android.content.Intent): String? {
     intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.toString()?.let(sharedParts::add)
     intent.getCharSequenceExtra(android.content.Intent.EXTRA_PROCESS_TEXT)?.toString()?.let(sharedParts::add)
     intent.getCharSequenceExtra("android.intent.extra.HTML_TEXT")?.toString()?.let(sharedParts::add)
-    intent.getCharSequenceArrayListExtra(android.content.Intent.EXTRA_TEXT)?.forEach {
-        sharedParts.add(it.toString())
-    }
     intent.clipData?.let { clip ->
         for (index in 0 until clip.itemCount) {
-            clip.getItemAt(index).coerceToText(null)?.toString()?.let(sharedParts::add)
-            clip.getItemAt(index).uri?.toString()?.let(sharedParts::add)
+            val item = clip.getItemAt(index)
+            item.text?.toString()?.let(sharedParts::add)
+            item.htmlText?.let(sharedParts::add)
+            item.uri?.toString()?.let(sharedParts::add)
         }
     }
     val match = Regex("https?://[^\\s\\\"<>]+", RegexOption.IGNORE_CASE)
