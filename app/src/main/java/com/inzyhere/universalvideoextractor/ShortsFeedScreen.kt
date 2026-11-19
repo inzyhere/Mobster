@@ -48,6 +48,9 @@ import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.util.UUID
 
@@ -69,6 +72,21 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             .getBoolean("auto_scroll", false))
     }
     val pager = rememberPagerState(pageCount = { videos.size })
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var screenResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> screenResumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> screenResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var error by remember { mutableStateOf("") }
 
     fun downloadShort(video: ShortFeedVideo) {
@@ -195,7 +213,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 val video = videos[index]
                 ShortVideoPage(
                     video = video,
-                    isActive = index == pager.settledPage,
+                    isActive = index == pager.settledPage && screenResumed,
                     onEnded = {
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
                             video.uploader, video.platform, value = video.duration.toLong())
