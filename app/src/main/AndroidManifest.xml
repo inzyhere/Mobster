@@ -82,6 +82,14 @@
             </intent-filter>
         </service>
         <activity android:name=".SearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ExtensionCaptureActivity" android:exported="true" android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mobster" android:host="capture" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".MainActivity" android:launchMode="singleTop"
             android:exported="true">
