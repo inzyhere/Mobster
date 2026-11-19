@@ -73,7 +73,8 @@ class MediaAccessibilityService : AccessibilityService() {
     private var selectedIndex = 0
     private var analysisInProgress = false
     private var lastCandidate = ""
-    private var lastCandidateAt = 0L\n    private var lastCandidateFingerprint = ""
+    private var lastCandidateAt = 0L
+    private var lastCandidateFingerprint = ""
     private var scannedNodes = 0
     private var activePackage = ""
     private var analysisGeneration = 0
@@ -84,7 +85,8 @@ class MediaAccessibilityService : AccessibilityService() {
             val url = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_URL)
                 ?.takeIf { it.isNotBlank() } ?: return
             val source = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_SOURCE).orEmpty()
-            val fingerprint = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_FINGERPRINT).orEmpty()\n            val sourcePackage = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_SOURCE_PACKAGE)
+            val fingerprint = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_FINGERPRINT).orEmpty()
+            val sourcePackage = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_SOURCE_PACKAGE)
                 ?.takeIf { it.isNotBlank() }
                 ?: if (source.startsWith("browser") || source == "clipboard") packageName else activePackage
             if (sourcePackage == packageName && activePackage != packageName) {
@@ -252,8 +254,12 @@ class MediaAccessibilityService : AccessibilityService() {
         if (sourcePackage.isBlank() || sourcePackage != activePackage) return
         if (!sessionTracker.onCandidate(sourcePackage, url, source, fingerprint)) return
         val now = SystemClock.uptimeMillis()
-        if (url == currentUrl && fingerprint == lastCandidateFingerprint &&\n            (analysisInProgress || currentFormats.isNotEmpty())\n        ) return
-        if (url == lastCandidate && fingerprint == lastCandidateFingerprint &&\n            now - lastCandidateAt < 900L\n        ) return
+        if (url == currentUrl && fingerprint == lastCandidateFingerprint &&
+            (analysisInProgress || currentFormats.isNotEmpty())
+        ) return
+        if (url == lastCandidate && fingerprint == lastCandidateFingerprint &&
+            now - lastCandidateAt < 900L
+        ) return
         if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return
 
         val generation = ++analysisGeneration
