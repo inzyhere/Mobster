@@ -236,7 +236,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             putExtra(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
+            (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         return PendingIntent.getBroadcast(applicationContext, notificationId, intent, flags)
     }
 
