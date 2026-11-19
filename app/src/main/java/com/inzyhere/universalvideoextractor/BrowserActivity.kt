@@ -176,12 +176,13 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                                 lower.contains(".aac") || lower.contains(".ogg")
                             if (candidate && (raw.startsWith("https://") || raw.startsWith("http://"))) {
                                 val requestHeaders = request?.requestHeaders.orEmpty()
-                                post {
-                                    val pageUrl = this.url ?: currentUrl.value
+                                val webView = view ?: return null
+                                webView.post {
+                                    val pageUrl = webView.url ?: currentUrl.value
                                     detectedHeaders.value = MediaRequestHeaders.fromMap(
                                         requestHeaders,
                                         fallbackReferer = pageUrl,
-                                        fallbackUserAgent = settings.userAgentString
+                                        fallbackUserAgent = webView.settings.userAgentString
                                     )
                                     detectedMedia.value = raw
                                 }
