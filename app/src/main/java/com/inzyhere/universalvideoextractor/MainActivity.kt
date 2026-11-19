@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
                             ?: originalName.substringAfterLast('.', "").takeIf { it.isNotBlank() }
                             ?: "media"
                         val safeBase = originalName.substringBeforeLast('.', originalName)
-                            .replace(Regex("[\\\\/:*?\\"<>|]+"), "_")
+                            .filter { it.isLetterOrDigit() || it == ' ' || it == '_' || it == '-' || it == '.' }
                             .trim()
                             .take(80)
                             .ifBlank { "Shared_media" }
