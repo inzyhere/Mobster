@@ -121,6 +121,73 @@ class SearchActivity : ComponentActivity() {
                     finishAffinity()
                 }
 
+                fun queueSelectedPlaylist() {
+                    val selectedEntries = playlistEntries.filter { it.url in selectedPlaylistUrls }
+                    if (selectedEntries.isEmpty() || playlistQueueing) return
+                    scope.launch {
+                        playlistQueueing = true
+                        status = "Checking the best available quality for ${selectedEntries.size} selected videos…"
+                        try {
+                            val prepared = withContext(Dispatchers.IO) {
+                                ensureVidzapPython(this@SearchActivity)
+                                val module = Python.getInstance().getModule("ytdlp_bridge")
+                                selectedEntries.mapNotNull { entry ->
+                                    try {
+                                        val raw = module.callAttr(
+                                            "analyze",
+                                            entry.url,
+                                            applicationInfo.nativeLibraryDir + "/libqjs.so",
+                                            intent.getStringExtra(EXTRA_SOURCE_PACKAGE).orEmpty(),
+                                            intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty().ifBlank { "playlist" },
+                                            requestHeaders
+                                        ).toString()
+                                        val result = JSONObject(raw)
+                                        val formatId = result.optString("default_format_id")
+                                        if (result.optBoolean("ok", true) && formatId.isNotBlank()) {
+                                            Triple(entry, formatId, result.optString("title", entry.title))
+                                        } else null
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
+                            }
+                            prepared.forEach { preparedItem ->
+                                val entry = preparedItem.first
+                                val formatId = preparedItem.second
+                                val extractedTitle = preparedItem.third
+                                val jobDir = File(
+                                    getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                                    "mobster_jobs/${UUID.randomUUID()}"
+                                )
+                                val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
+                                val input = Data.Builder()
+                                    .putString(DownloadWorker.KEY_URL, entry.url)
+                                    .putString(DownloadWorker.KEY_FORMAT, formatId)
+                                    .putString(DownloadWorker.KEY_TITLE, extractedTitle.ifBlank { entry.title })
+                                    .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
+                                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                                    .setConstraints(DownloadWorker.networkConstraints())
+                                    .setInputData(input.build())
+                                    .addTag(DownloadWorker.TAG)
+                                    .build()
+                                WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
+                                    "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+                                )
+                            }
+                            status = if (prepared.isEmpty()) {
+                                "None of the selected playlist items exposed downloadable formats."
+                            } else {
+                                "Queued ${prepared.size} of ${selectedEntries.size} selected videos. Downloads will run in the background."
+                            }
+                        } catch (error: Exception) {
+                            status = "Could not queue playlist: ${error.message ?: "unknown error"}"
+                        } finally {
+                            playlistQueueing = false
+                        }
+                    }
+                }
+
                 fun analyzeLink() {
                     val pageCandidate = link.trim()
                     val candidates = buildList {
