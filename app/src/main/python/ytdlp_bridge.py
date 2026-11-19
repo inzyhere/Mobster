@@ -142,8 +142,10 @@ def _platform_profile(url, source_package=None, source_kind=None):
         (("bilibili.com",), "Bilibili", "bilibili", "native_extractor"),
         (("vk.com",), "VK Video", "vk", "native_extractor"),
         (("rumble.com",), "Rumble", "rumble", "native_extractor"),
-        (("bluesky.app",), "Bluesky", "bluesky", "native_extractor"),
+        (("bsky.app",), "Bluesky", "bluesky", "native_extractor"),
         (("kick.com",), "Kick", "kick", "native_extractor"),
+        (("soundcloud.com",), "SoundCloud", "soundcloud", "native_extractor"),
+        (("vkvideo.ru",), "VK Video", "vk", "native_extractor"),
     ]
     if (host == "snapchat.com" or host.endswith(".snapchat.com")) and (
         "/spotlight/" in path or path.startswith("/t/")
