@@ -70,6 +70,57 @@
     }
   }
 
+  let overlayHost = null;
+  let overlayButton = null;
+  let overlayCandidate = { pageUrl: "", mediaUrl: "", title: "" };
+
+  function hideDownloadOverlay() {
+    if (overlayHost && overlayHost.isConnected) overlayHost.remove();
+    overlayHost = null;
+    overlayButton = null;
+  }
+
+  function showDownloadOverlay(pageUrl, mediaUrl, title) {
+    if (!document.documentElement) return;
+    overlayCandidate = { pageUrl, mediaUrl, title };
+    if (overlayHost && overlayHost.isConnected) return;
+
+    overlayHost = document.createElement("div");
+    overlayHost.setAttribute("data-mobster-bridge", "true");
+    const shadow = overlayHost.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = `
+      :host { all: initial; position: fixed; right: 16px;
+        bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+        z-index: 2147483647; contain: layout style; }
+      button { all: initial; box-sizing: border-box; display: flex;
+        align-items: center; gap: 7px; min-height: 46px; padding: 0 16px;
+        border-radius: 24px; color: #fff; background: #fa233b;
+        box-shadow: 0 5px 22px rgba(0,0,0,.34);
+        font: 600 14px/1 system-ui, sans-serif; cursor: pointer;
+        -webkit-tap-highlight-color: transparent; }
+      button:active { transform: scale(.97); }
+      .arrow { font-size: 19px; line-height: 1; }
+    `;
+    overlayButton = document.createElement("button");
+    overlayButton.type = "button";
+    overlayButton.setAttribute("aria-label", "Analyze playing media in Mobster");
+    overlayButton.innerHTML = '<span class="arrow" aria-hidden="true">↓</span><span>Mobster</span>';
+    overlayButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const candidate = overlayCandidate;
+      if (!candidate.pageUrl) return;
+      const deepLink = new URL("mobster://capture");
+      deepLink.searchParams.set("url", candidate.pageUrl);
+      if (candidate.mediaUrl) deepLink.searchParams.set("media", candidate.mediaUrl);
+      if (candidate.title) deepLink.searchParams.set("title", candidate.title.slice(0, 180));
+      window.location.assign(deepLink.toString());
+    });
+    shadow.append(style, overlayButton);
+    document.documentElement.appendChild(overlayHost);
+  }
+
   function reportPlayback() {
     if (document.visibilityState === "hidden") return;
     const videos = [];
@@ -79,7 +130,10 @@
       .filter((video) => !video.paused && !video.ended && video.readyState >= 2)
       .sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight))[0];
 
-    if (!activeVideo) return;
+    if (!activeVideo) {
+      hideDownloadOverlay();
+      return;
+    }
     scanPerformanceEntries();
 
     const pageUrl = httpUrl(location.href);
@@ -91,6 +145,7 @@
       /\.(?:m3u8|mpd)(?:$|[?#])/i.test(item)
     ) || "";
     const mediaUrl = directSource || manifestSource;
+    showDownloadOverlay(pageUrl, mediaUrl, document.title || "");
     const key = pageUrl + "|" + mediaUrl + "|" + rawCurrentSource.slice(0, 240);
     const now = Date.now();
 
