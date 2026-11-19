@@ -138,7 +138,7 @@ def _platform_profile(url, source_package=None, source_kind=None):
         (("vimeo.com",), "Vimeo", "vimeo", "native_extractor"),
         (("dailymotion.com",), "Dailymotion", "dailymotion", "native_extractor"),
         (("pinterest.com",), "Pinterest", "pinterest", "native_extractor"),
-        (("snapchat.com",), "Snapchat", "snapchat", "generic_fallback"),
+        (("snapchat.com",), "Snapchat Spotlight", "snapchat_spotlight", "native_extractor"),
         (("whatsapp.com",), "WhatsApp link", "whatsapp_link", "share_only"),
         (("bilibili.com",), "Bilibili", "bilibili", "native_extractor"),
         (("vk.com",), "VK Video", "vk", "native_extractor"),
@@ -152,7 +152,7 @@ def _platform_profile(url, source_package=None, source_kind=None):
                 "platform": label,
                 "platform_key": key,
                 "content_type": (
-                    "short_video" if key in ("youtube_shorts", "instagram_reels", "facebook_reels")
+                    "short_video" if key in ("youtube_shorts", "instagram_reels", "facebook_reels", "snapchat_spotlight")
                     else "video"
                 ),
                 "extractor_support": support,
