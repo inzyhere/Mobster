@@ -173,6 +173,7 @@ private fun PlayerScreen(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
     var playing by remember(videoId) { mutableStateOf(false) }
     Column(modifier) {
@@ -222,7 +223,7 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
         ) {
             IconButton(onClick = {
                 webView?.evaluateJavascript("mobsterReplay()", null)
-                FeedEngagement.record(context, "replay", url, title)
+                FeedEngagement.record(context, "replay", "https://www.youtube.com/watch?v=$videoId", videoId)
                 playing = true
             }) { Icon(Icons.Outlined.Replay, contentDescription = "Replay") }
             IconButton(onClick = {
