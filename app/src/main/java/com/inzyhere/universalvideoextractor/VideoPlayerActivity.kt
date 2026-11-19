@@ -333,7 +333,10 @@ private fun ResolvedMediaPlayer(
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("resolve_playback_url", pageUrl).toString()
+                    .callAttr(
+                        "resolve_playback_url", pageUrl,
+                        context.applicationInfo.nativeLibraryDir + "/libqjs.so"
+                    ).toString()
             }
             val json = JSONObject(raw)
             if (json.optBoolean("ok")) {
