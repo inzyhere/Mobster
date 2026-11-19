@@ -126,7 +126,19 @@ fun VideoDiscoverySection() {
             listOf("For you", "Music", "Gaming", "Sports", "Movies", "Technology", "Comedy").forEach { category ->
                 TextButton(enabled = !loading, onClick = {
                     val term = when (category) {
-                        "For you" -> context.getSharedPreferences("mobster_discovery", 0).getString("last_query", "popular videos") ?: "popular videos"
+                        "For you" -> {
+                            val watched = context.getSharedPreferences("mobster_discovery", 0)
+                                .getString("watched_titles", "").orEmpty()
+                            val stopWords = setOf("the", "and", "for", "with", "from", "this", "that", "how",
+                                "what", "when", "where", "your", "you", "are", "was", "has", "have", "into")
+                            val topic = watched.split("\\n").take(12)
+                                .flatMap { it.lowercase().split(Regex("[^a-z0-9]+")) }
+                                .filter { it.length > 3 && it !in stopWords }
+                                .groupingBy { it }.eachCount()
+                                .entries.sortedByDescending { it.value }.take(3)
+                                .joinToString(" ") { it.key }
+                            if (topic.isBlank()) "popular videos" else "$topic videos"
+                        }
                         else -> "$category videos"
                     }
                     query = term
