@@ -75,6 +75,7 @@ class MediaAccessibilityService : AccessibilityService() {
     private var lastCandidate = ""
     private var lastCandidateAt = 0L
     private var lastCandidateFingerprint = ""
+    private var lastCandidateFingerprint = ""
     private var scannedNodes = 0
     private var activePackage = ""
     private var analysisGeneration = 0
@@ -157,6 +158,7 @@ class MediaAccessibilityService : AccessibilityService() {
             return
         }
         val candidates = LinkedHashSet<String>()
+        val visibleContent = ArrayList<String>()
         scannedNodes = 0
         try {
             collectCandidates(root, candidates, visibleContent, 0)
@@ -169,11 +171,20 @@ class MediaAccessibilityService : AccessibilityService() {
                 this,
                 candidate,
                 "accessibility",
-                expectedPackage
+                expectedPackage,
+                fingerprint = contentFingerprint(candidate, visibleContent)
             )
         } else {
             clearActiveCandidate()
         }
+    }
+
+
+    private fun contentFingerprint(url: String, visibleContent: List<String>): String {
+        val payload = url + "|" + visibleContent.joinToString("|").take(12000)
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(payload.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte) }
     }
 
     private fun clearActiveCandidate() {
@@ -189,6 +200,7 @@ class MediaAccessibilityService : AccessibilityService() {
     private fun collectCandidates(
         node: AccessibilityNodeInfo,
         output: MutableSet<String>,
+        visibleContent: MutableList<String>,
         depth: Int
     ) {
         if (depth > 24 || output.size >= 30 || scannedNodes >= 500) return
@@ -199,6 +211,10 @@ class MediaAccessibilityService : AccessibilityService() {
             if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() else null
         )
         for (value in values) {
+            val normalizedText = value.trim().replace(Regex("\\s+"), " ")
+            if (normalizedText.isNotBlank() && visibleContent.size < 160) {
+                visibleContent.add(normalizedText.take(240))
+            }
             URL_PATTERN.findAll(value).forEach { match ->
                 var candidate = match.value.trim().trimEnd('.', ',', ';', ')', ']', '}', '>')
                 if (!candidate.startsWith("http://", true) && !candidate.startsWith("https://", true)) {
@@ -249,7 +265,8 @@ class MediaAccessibilityService : AccessibilityService() {
     private fun verifyCandidate(
         url: String,
         sourcePackage: String = activePackage,
-        source: String = "accessibility"
+        source: String = "accessibility",
+        fingerprint: String = ""
     ) {
         if (sourcePackage.isBlank() || sourcePackage != activePackage) return
         if (!sessionTracker.onCandidate(sourcePackage, url, source, fingerprint)) return
@@ -264,6 +281,7 @@ class MediaAccessibilityService : AccessibilityService() {
 
         val generation = ++analysisGeneration
         lastCandidate = url
+        lastCandidateFingerprint = fingerprint
         lastCandidateAt = now
         currentUrl = url
         currentFormats = emptyList()
