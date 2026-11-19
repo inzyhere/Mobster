@@ -134,7 +134,7 @@ fun DownloadOptionsSheet(
                         shape = RoundedCornerShape(16.dp),
                         color = if (format.id in selected) MaterialTheme.colorScheme.secondaryContainer
                             else MaterialTheme.colorScheme.surfaceVariant,
-                        shadowElevation = if (selected == format.id) 8.dp else 2.dp,
+                        shadowElevation = if (format.id in selected) 8.dp else 2.dp,
                         tonalElevation = 2.dp
                     ) {
                         Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
