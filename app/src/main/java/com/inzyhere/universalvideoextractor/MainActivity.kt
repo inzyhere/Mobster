@@ -173,10 +173,17 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     val f = array.getJSONObject(i)
                     val bytes = f.optLong("filesize", 0L)
                     val size = if (bytes > 0) " • " + formatSize(bytes) else ""
+                    val resolution = f.optString("resolution", "Unknown")
+                    val isAudioOnly = resolution.startsWith("Audio only")
+                    val formatHint = when {
+                        isAudioOnly -> ""
+                        f.optBoolean("separate", false) -> " • Merge required"
+                        else -> " • Audio + video"
+                    }
                     add(VideoFormat(
                         f.getString("format_id"),
-                        f.optString("resolution", "Unknown") + " • " +
-                            f.optString("ext", "video") + size,
+                        resolution + " • " + f.optString("ext", "video") +
+                            formatHint + size,
                         f.optString("ext", "mp4"),
                         bytes
                     ))
@@ -186,7 +193,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             val preferredQuality = context.getSharedPreferences("vidzap_settings", 0)
                 .getString("default_quality", "Best available") ?: "Best available"
             selected = when (preferredQuality) {
-                "Best available" -> found.firstOrNull()?.id.orEmpty()
+                "Best available" -> json.optString("default_format_id")
+                    .takeIf { id -> id.isNotBlank() && found.any { it.id == id } }
+                    ?: found.firstOrNull()?.id.orEmpty()
                 "Audio only" -> found.firstOrNull { it.label.startsWith("Audio only") }?.id
                     ?: found.firstOrNull()?.id.orEmpty()
                 else -> found.firstOrNull { it.label.startsWith(preferredQuality) }?.id
