@@ -382,7 +382,17 @@ private fun ResolvedMediaPlayer(
             else Text(error, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
-        val player = remember(streamUrl, videoTrackUrl, audioTrackUrl) { ExoPlayer.Builder(context).build() }
+        val player = remember(streamUrl, videoTrackUrl, audioTrackUrl) {
+            runCatching { ExoPlayer.Builder(context).build() }
+                .onFailure { android.util.Log.e("MobsterPlayer", "Could not create Media3 player", it) }
+                .getOrNull()
+        }
+        if (player == null) {
+            Box(modifier, contentAlignment = Alignment.Center) {
+                Text("The video player could not be initialized. Try another video.",
+                    Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
         LaunchedEffect(player) {
             var lastRecordedSecond = 0L
             while (true) {
@@ -463,6 +473,7 @@ private fun ResolvedMediaPlayer(
                     Text("CC", style = MaterialTheme.typography.labelLarge)
                 }
             }
+        }
         }
     }
 }
