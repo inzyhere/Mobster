@@ -377,7 +377,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 AsyncImage(model = thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
-            if (isActive && failure.isBlank()) CircularProgressIndicator(color = Color.White)
+            if (isActive && failure.isBlank()) ShortsVideoLoader()
             else if (isActive) Text(failure, Modifier.padding(24.dp), color = Color.White)
         }
     } else {
@@ -483,22 +483,26 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     }
                 }, update = { it.player = player })
                 if (isActive && (!firstFrameRendered || buffering)) {
-                    Box(Modifier.align(Alignment.Center)) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color.Black.copy(alpha = .62f)
-                        ) {
-                            Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(27.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.5.dp
-                                )
-                            }
-                        }
-                    }
+                    Box(Modifier.align(Alignment.Center)) { ShortsVideoLoader() }
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun ShortsVideoLoader() {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Black.copy(alpha = .62f)
+    ) {
+        Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(27.dp),
+                color = Color.White,
+                strokeWidth = 2.5.dp
+            )
         }
     }
 }
