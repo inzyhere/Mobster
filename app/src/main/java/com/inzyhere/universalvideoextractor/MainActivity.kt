@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.ContentValues
+import android.content.ClipboardManager
 import android.net.Uri
 import android.media.MediaExtractor
 import android.media.MediaMuxer
@@ -106,7 +107,27 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var diagnostics by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var analyzed by remember { mutableStateOf(false) }
+    var clipboardUrl by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
+    DisposableEffect(context) {
+        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
+        fun inspectClipboard() {
+            val raw = runCatching {
+                clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                    ?.coerceToText(context)?.toString()?.trim().orEmpty()
+            }.getOrDefault("")
+            val candidate = raw.takeIf {
+                (it.startsWith("https://", true) || it.startsWith("http://", true)) &&
+                    android.util.Patterns.WEB_URL.matcher(it).matches()
+            }.orEmpty()
+            if (candidate.isNotBlank() && candidate != clipboardUrl) clipboardUrl = candidate
+        }
+        val listener = ClipboardManager.OnPrimaryClipChangedListener { inspectClipboard() }
+        clipboard.addPrimaryClipChangedListener(listener)
+        inspectClipboard()
+        onDispose { clipboard.removePrimaryClipChangedListener(listener) }
+    }
     BackHandler(enabled = activeTab != 0) { activeTab = 0 }
 
     suspend fun analyze() {
@@ -176,6 +197,13 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
         if (!initialAnalyzeUrl.isNullOrBlank()) { url = initialAnalyzeUrl; analyze() }
     }
 
+    LaunchedEffect(clipboardUrl) {
+        if (clipboardUrl.isNotBlank() && clipboardUrl != url) {
+            url = clipboardUrl
+            analyze()
+        }
+    }
+
     fun startDownload() {
         val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/${java.util.UUID.randomUUID()}")
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
@@ -205,6 +233,23 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     )
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        floatingActionButton = {
+            if (clipboardUrl.isNotBlank()) {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        if (formats.isNotEmpty() && selected.isNotBlank()) startDownload()
+                        else if (!busy) scope.launch { analyze() }
+                    },
+                    icon = {
+                        Icon(Icons.Outlined.Download, contentDescription = null,
+                            modifier = Modifier.size(21.dp))
+                    },
+                    text = { Text(if (busy) "Checking link…" else if (formats.isNotEmpty()) "Download" else "Check link") },
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 0.dp) {
                 val navColors = NavigationBarItemDefaults.colors(
@@ -215,20 +260,20 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     indicatorColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
                 )
                 NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
-                    icon = { Icon(Icons.Outlined.Home, null) }, label = { Text("Home") }, colors = navColors)
+                    icon = { Icon(Icons.Outlined.Home, null, modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f)) }, label = { Text("Home") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
-                    icon = { Icon(Icons.Outlined.Download, null) }, label = { Text("Downloads") }, colors = navColors)
+                    icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f)) }, label = { Text("Downloads") }, colors = navColors)
             }
         }
     ) { padding ->
         when (activeTab) {
             0 -> Column(
                 modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
+                    .padding(horizontal = 22.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(26.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Image(painter = painterResource(id = R.drawable.ic_vidzap), contentDescription = "Vidzap",
                             modifier = Modifier.size(44.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -257,14 +302,14 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         }
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Explore", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                     Text("Pick a platform or search any website.", style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     for (row in 0..1) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             for (column in 0..2) {
                                 val item = shortcuts.getOrNull(row * 3 + column)
                                 if (item != null) {
@@ -275,21 +320,21 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                                                     .putExtra(BrowserActivity.EXTRA_URL, item.second)
                                             )
                                         },
-                                        modifier = Modifier.weight(1f).height(82.dp),
+                                        modifier = Modifier.weight(1f).height(92.dp),
                                         color = Color.Transparent,
                                         tonalElevation = 0.dp,
                                         shadowElevation = 0.dp,
                                         shape = RoundedCornerShape(12.dp)
                                     ) {
                                         Column(
-                                            Modifier.fillMaxSize().padding(vertical = 8.dp),
+                                            Modifier.fillMaxSize().padding(vertical = 10.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center
                                         ) {
                                             Icon(item.third, contentDescription = item.first,
                                                 tint = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.size(25.dp))
-                                            Spacer(Modifier.height(5.dp))
+                                                modifier = Modifier.size(22.dp))
+                                            Spacer(Modifier.height(9.dp))
                                             Text(item.first, style = MaterialTheme.typography.labelSmall,
                                                 maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
@@ -309,7 +354,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                             modifier = Modifier.size(48.dp)) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.DownloadForOffline, null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(25.dp))
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
                             }
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
