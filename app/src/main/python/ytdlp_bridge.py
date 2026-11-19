@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 import yt_dlp
 from yt_dlp import YoutubeDL
@@ -296,7 +298,7 @@ def analyze(url, qjs_path=None):
         })
 
 
-def _progress_hook(progress_path, control_path):
+def _progress_hook(progress_path, control_path, stream_name=None, shared_state=None, shared_lock=None):
     def hook(data):
         if os.path.isfile(control_path):
             try:
@@ -308,21 +310,30 @@ def _progress_hook(progress_path, control_path):
                         raise yt_dlp.utils.DownloadError('VIDZAP_CANCEL_REQUESTED')
             except OSError:
                 pass
-        if data.get('status') == 'downloading':
+        if data.get('status') in ('downloading', 'finished'):
             total = data.get('total_bytes') or data.get('total_bytes_estimate') or 0
             downloaded = data.get('downloaded_bytes') or 0
-            percent = int(downloaded * 100 / total) if total else 0
+            percent = 100 if data.get('status') == 'finished' else (int(downloaded * 100 / total) if total else 0)
             speed = data.get('speed') or 0
-            payload = {'percent': max(0, min(percent, 99)), 'speed': ('%.1f MB/s' % (speed / 1048576)) if speed else '', 'status': 'Downloading', 'filename': data.get('filename') or ''}
+            lock = shared_lock or threading.Lock()
             try:
-                with open(progress_path + '.tmp', 'w', encoding='utf-8') as stream:
-                    json.dump(payload, stream)
-                os.replace(progress_path + '.tmp', progress_path)
+                with lock:
+                    if shared_state is not None and stream_name:
+                        shared_state[stream_name] = (max(0, min(percent, 100)), speed)
+                        values = list(shared_state.values())
+                        combined_percent = int(sum(item[0] for item in values) / 2)
+                        combined_speed = sum(item[1] for item in values)
+                        payload = {'percent': combined_percent, 'speed': ('%.1f MB/s' % (combined_speed / 1048576)) if combined_speed else '', 'status': 'Downloading video + audio', 'filename': data.get('filename') or ''}
+                    else:
+                        payload = {'percent': max(0, min(percent, 99)), 'speed': ('%.1f MB/s' % (speed / 1048576)) if speed else '', 'status': 'Downloading', 'filename': data.get('filename') or ''}
+                    with open(progress_path + '.tmp', 'w', encoding='utf-8') as stream:
+                        json.dump(payload, stream)
+                    os.replace(progress_path + '.tmp', progress_path)
             except OSError:
                 pass
     return hook
 
-def _download_single_format(url, format_id, output_dir, suffix, progress_path=None, control_path=None, qjs_path=None):
+def _download_single_format(url, format_id, output_dir, suffix, progress_path=None, control_path=None, qjs_path=None, progress_label=None, progress_state=None, progress_lock=None):
     options = {
         "quiet": True,
         "no_warnings": True,
@@ -339,7 +350,7 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
         "fragment_retries": 5,
         "file_access_retries": 3,
         "concurrent_fragment_downloads": 3,
-        "progress_hooks": [_progress_hook(progress_path, control_path)] if progress_path and control_path else [],
+        "progress_hooks": [_progress_hook(progress_path, control_path, progress_label, progress_state, progress_lock)] if progress_path and control_path else [],
     }
     options.update(_js_runtime_options(qjs_path))
     try:
@@ -375,8 +386,19 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
             raise RuntimeError("The selected separate-stream format is invalid.")
         video_id, audio_id = parts[0], parts[1]
         output_ext = parts[2] if len(parts) > 2 and parts[2] in ("mp4", "webm", "mkv") else "mp4"
-        video_path = _download_single_format(url, video_id, output_dir, "video", progress_path, control_path, qjs_path)
-        audio_path = _download_single_format(url, audio_id, output_dir, "audio", progress_path, control_path, qjs_path)
+        progress_state = {}
+        progress_lock = threading.Lock()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            video_future = pool.submit(
+                _download_single_format, url, video_id, output_dir, "video",
+                progress_path, control_path, qjs_path, "video", progress_state, progress_lock
+            )
+            audio_future = pool.submit(
+                _download_single_format, url, audio_id, output_dir, "audio",
+                progress_path, control_path, qjs_path, "audio", progress_state, progress_lock
+            )
+            video_path = video_future.result()
+            audio_path = audio_future.result()
         return json.dumps({
             "needs_merge": True,
             "video_path": video_path,
