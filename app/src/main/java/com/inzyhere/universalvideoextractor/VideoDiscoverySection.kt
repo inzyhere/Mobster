@@ -2,6 +2,8 @@ package com.inzyhere.universalvideoextractor
 
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,7 +60,7 @@ private data class FeedVideo(
 fun VideoDiscoverySection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("popular videos") }
+    var query by remember { mutableStateOf(context.getSharedPreferences("mobster_discovery", 0).getString("last_query", "popular videos") ?: "popular videos") }
     var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Discovering videos…") }
@@ -86,7 +89,8 @@ fun VideoDiscoverySection() {
                         }
                     }
                 }
-                message = if (videos.isEmpty()) "No videos found. Try another search." else "YouTube results · " + videos.size + " videos"
+                context.getSharedPreferences("mobster_discovery", 0).edit().putString("last_query", search).apply()
+                message = if (videos.isEmpty()) "No videos found. Try another search." else "Recommended from: " + search + " · " + videos.size + " videos"
             }
         } catch (_: Exception) {
             videos = emptyList()
@@ -96,7 +100,7 @@ fun VideoDiscoverySection() {
         }
     }
 
-    LaunchedEffect(Unit) { load("popular videos") }
+    LaunchedEffect(Unit) { load(query) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -117,6 +121,19 @@ fun VideoDiscoverySection() {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { if (!loading && query.isNotBlank()) scope.launch { load(query.trim()) } })
         )
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("For you", "Music", "Gaming", "Sports", "Movies", "Technology", "Comedy").forEach { category ->
+                TextButton(enabled = !loading, onClick = {
+                    val term = when (category) {
+                        "For you" -> context.getSharedPreferences("mobster_discovery", 0).getString("last_query", "popular videos") ?: "popular videos"
+                        else -> "$category videos"
+                    }
+                    query = term
+                    scope.launch { load(term) }
+                }) { Text(category) }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(message, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -128,8 +145,15 @@ fun VideoDiscoverySection() {
         videos.forEach { video ->
             Card(
                 onClick = {
-                    context.startActivity(Intent(context, SearchActivity::class.java).apply {
-                        putExtra(EXTRA_ANALYZE_URL, video.url)
+                    val prefs = context.getSharedPreferences("mobster_discovery", 0)
+                    val history = prefs.getString("watched_titles", "").orEmpty().split("\n")
+                        .filter { it.isNotBlank() }.toMutableList()
+                    history.remove(video.title)
+                    history.add(0, video.title)
+                    prefs.edit().putString("watched_titles", history.take(30).joinToString("\n")).apply()
+                    context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
                     })
                 },
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(19.dp),
