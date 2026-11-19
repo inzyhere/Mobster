@@ -79,7 +79,18 @@ internal object PlatformSourceRegistry {
             Profile(packageName, chromiumBrowsers.getValue(packageName), Kind.CHROMIUM_BROWSER)
         otherBrowsers.containsKey(packageName) ->
             Profile(packageName, otherBrowsers.getValue(packageName), Kind.OTHER_BROWSER)
-        else -> Profile(packageName, packageName.substringAfterLast('.'), Kind.UNKNOWN)
+        else -> {
+            val normalized = packageName.lowercase()
+            val browserLike = listOf(
+                "browser", "chromium", "chrome", "brave", "opera", "vivaldi",
+                "kiwi", "yandex", "coccoc", "ucbrowser", "samsung"
+            ).any(normalized::contains)
+            Profile(
+                packageName,
+                packageName.substringAfterLast('.'),
+                if (browserLike) Kind.CHROMIUM_BROWSER else Kind.UNKNOWN
+            )
+        }
     }
 
     fun forUrl(value: String): Profile {
