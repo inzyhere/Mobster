@@ -275,7 +275,6 @@ private fun ShortVideoPage(
 }
 
 @Composable
-@Composable
 private fun ShortActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
