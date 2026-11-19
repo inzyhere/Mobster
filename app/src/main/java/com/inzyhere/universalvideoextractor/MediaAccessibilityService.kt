@@ -84,11 +84,9 @@ class MediaAccessibilityService : AccessibilityService() {
             val url = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_URL)
                 ?.takeIf { it.isNotBlank() } ?: return
             val source = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_SOURCE).orEmpty()
-            val sourcePackage = if (source.startsWith("browser") || source == "clipboard") {
-                packageName
-            } else {
-                activePackage
-            }
+            val sourcePackage = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_SOURCE_PACKAGE)
+                ?.takeIf { it.isNotBlank() }
+                ?: if (source.startsWith("browser") || source == "clipboard") packageName else activePackage
             if (sourcePackage == packageName && activePackage != packageName) {
                 activePackage = packageName
                 clearActiveCandidate()
@@ -164,8 +162,16 @@ class MediaAccessibilityService : AccessibilityService() {
             root.recycle()
         }
         val candidate = candidates.toList().asReversed().firstOrNull(::isLikelyMediaPage)
-        if (candidate != null) verifyCandidate(candidate, expectedPackage)
-        else clearActiveCandidate()
+        if (candidate != null) {
+            MediaDetectionCoordinator.submit(
+                this,
+                candidate,
+                "accessibility",
+                expectedPackage
+            )
+        } else {
+            clearActiveCandidate()
+        }
     }
 
     private fun clearActiveCandidate() {
