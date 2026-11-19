@@ -12,5 +12,6 @@ class VidzapApplication : Application(), Configuration.Provider {
         get() = Configuration.Builder()
             .setMaxSchedulerLimit(20)
             .setExecutor(java.util.concurrent.Executors.newFixedThreadPool(3))
+            .setWorkerCoroutineContext(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3))
             .build()
 }
