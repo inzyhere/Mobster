@@ -53,6 +53,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -85,6 +86,8 @@ class VideoPlayerActivity : ComponentActivity() {
                     onPlaybackStarted = {
                         if (!historyRecorded) {
                             WatchHistoryStore.record(this, historyEntry)
+                            FeedEngagement.record(this, "watch_start", url, title,
+                                historyEntry.uploader, historyEntry.platform)
                             historyRecorded = true
                         }
                     },
@@ -278,10 +281,29 @@ private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier, 
         }
     } else {
         val player = remember(streamUrl, videoTrackUrl, audioTrackUrl) { ExoPlayer.Builder(context).build() }
+        LaunchedEffect(player) {
+            var lastRecordedSecond = 0L
+            while (true) {
+                if (player.isPlaying) {
+                    val second = player.currentPosition / 1000L
+                    if (second >= lastRecordedSecond + 5L) {
+                        FeedEngagement.record(context, "watch_duration", pageUrl, pageUrl,
+                            value = second)
+                        lastRecordedSecond = second
+                    }
+                }
+                delay(1000)
+            }
+        }
         DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl) {
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) onPlaybackStarted()
+                }
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) {
+                        FeedEngagement.record(context, "watch_complete", pageUrl, pageUrl)
+                    }
                 }
             }
             player.addListener(listener)
