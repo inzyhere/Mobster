@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -234,10 +235,6 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(detectedMediaUrl) {
-                if (detectedMediaUrl.isNotBlank() && mediaInfo == null && !analyzing) analyzePage()
-            }
-
             fun queueDownload() {
                 val info = mediaInfo ?: return
                 val selected = selectedFormat
@@ -271,7 +268,7 @@ class BrowserActivity : ComponentActivity() {
             VidzapTheme(dark) {
                 Column(Modifier.fillMaxSize().imePadding()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                        Modifier.fillMaxWidth().zIndex(1f).padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -300,7 +297,7 @@ class BrowserActivity : ComponentActivity() {
                         }
                         IconButton(onClick = {
                             showDownloadCard = true
-                            if (mediaInfo == null && !analyzing) analyzePage()
+                            if (!analyzing && (mediaInfo == null || mediaInfo?.formats?.isEmpty() == true)) analyzePage()
                         }) {
                             Icon(
                                 Icons.Outlined.Download,
@@ -314,7 +311,7 @@ class BrowserActivity : ComponentActivity() {
                         // The browser must occupy only the space below the toolbar.
                         // Giving it the remaining Column height prevents the native WebView
                         // from competing with the Compose toolbar's touch area.
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        modifier = Modifier.weight(1f).fillMaxWidth().zIndex(0f),
                         factory = { ctx ->
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
@@ -464,9 +461,7 @@ class BrowserActivity : ComponentActivity() {
                         }
                     )
                 }
-            }
-
-            if (showDownloadCard) {
+                if (showDownloadCard) {
                 ModalBottomSheet(
                     onDismissRequest = { showDownloadCard = false },
                     containerColor = MaterialTheme.colorScheme.surface
@@ -517,10 +512,13 @@ class BrowserActivity : ComponentActivity() {
                                 }
                             }
                         } ?: Text(analysisMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (mediaInfo == null && !analyzing) {
-                            Button(onClick = { analyzePage() }, modifier = Modifier.fillMaxWidth()) { Text("Analyze page") }
+                        if ((mediaInfo == null || mediaInfo?.formats?.isEmpty() == true) && !analyzing) {
+                            Button(onClick = { analyzePage() }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (mediaInfo == null) "Analyze page" else "Retry analysis")
+                            }
                         }
                     }
+                }
                 }
             }
         }
