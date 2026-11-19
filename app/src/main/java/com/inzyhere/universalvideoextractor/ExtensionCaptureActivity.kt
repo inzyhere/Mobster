@@ -30,6 +30,7 @@ class ExtensionCaptureActivity : ComponentActivity() {
             putExtra(SearchActivity.EXTRA_ANALYZE_URL, pageUrl ?: mediaUrl)
             putExtra(SearchActivity.EXTRA_MEDIA_URL, mediaUrl)
             putExtra(SearchActivity.EXTRA_TITLE, title)
+            putExtra(SearchActivity.EXTRA_SOURCE_KIND, "browser_extension")
         })
         finish()
     }
