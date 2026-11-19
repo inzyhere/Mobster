@@ -5,8 +5,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Environment
+import android.widget.Toast
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.documentfile.provider.DocumentFile
@@ -60,7 +62,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             if (queuedCommand == "pause") {
                 removeHeadersAfterFinish = true
-                updateNotification(title, 0, "Paused")
+                postPausedNotification(title, 0)
                 return Result.success(jobResult("paused", 0).build())
             }
             setForeground(foregroundInfo(title, 0, "Preparing download"))
@@ -72,11 +74,20 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         progressFile.absolutePath, controlFile.absolutePath,
                         applicationContext.applicationInfo.nativeLibraryDir + "/libqjs.so", headersJson).toString()
             }
+            var startToastShown = false
+            val resumingExistingJob = readProgress(progressFile).optInt("percent", 0) > 0
             while (!downloader.isCompleted) {
                 val progress = readProgress(progressFile)
                 val percent = progress.optInt("percent", 0).coerceIn(0, 100)
                 val speed = progress.optString("speed", "")
-                val line = if (speed.isNotBlank()) "$percent% · $speed" else progress.optString("status", "$percent% downloaded")
+                val status = progress.optString("status", "")
+                if (!startToastShown && (percent > 0 || status.contains("download", true))) {
+                    Toast.makeText(applicationContext,
+                        if (resumingExistingJob) "Download resumed" else "Downloading started",
+                        Toast.LENGTH_SHORT).show()
+                    startToastShown = true
+                }
+                val line = if (speed.isNotBlank()) "$percent% · $speed" else status.ifBlank { "$percent% downloaded" }
                 setProgress(jobProgress(percent, line))
                 setForeground(foregroundInfo(title, percent, line))
                 delay(800)
@@ -86,7 +97,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 removeHeadersAfterFinish = true
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
                 setProgress(jobProgress(savedPercent, "Paused"))
-                updateNotification(title, savedPercent, "Paused")
+                postPausedNotification(title, savedPercent)
                 return Result.success(jobResult("paused", savedPercent).build())
             }
             if (json.optBoolean("cancelled", false)) {
@@ -107,6 +118,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val uri = withContext(Dispatchers.IO) { publish(source) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
+            Toast.makeText(applicationContext, "Download finished", Toast.LENGTH_SHORT).show()
             postCompletionNotification(title)
             removeHeadersAfterFinish = true
             return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
@@ -123,7 +135,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (controlCommand == "pause") {
                 removeHeadersAfterFinish = true
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
-                updateNotification(title, savedPercent, "Paused")
+                postPausedNotification(title, savedPercent)
                 return Result.success(jobResult("paused", savedPercent).build())
             }
             updateNotification(title, 0, "Download failed")
@@ -195,6 +207,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setOngoing(percent in 0..99 && message != "Paused")
             .setProgress(100, percent, percent == 0)
             .addAction(
+                android.R.drawable.ic_media_pause,
+                "Pause",
+                actionPendingIntent(DownloadActionReceiver.ACTION_PAUSE)
+            )
+            .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 "Cancel",
                 WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
@@ -205,6 +222,41 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val n = notification(title, percent, message)
         return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(notificationId, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             else ForegroundInfo(notificationId, n)
+    }
+
+    private fun actionPendingIntent(action: String): PendingIntent {
+        val intent = Intent(applicationContext, DownloadActionReceiver::class.java).apply {
+            this.action = action
+            putExtra(KEY_URL, inputData.getString(KEY_URL))
+            putExtra(KEY_FORMAT, inputData.getString(KEY_FORMAT))
+            putExtra(KEY_TITLE, inputData.getString(KEY_TITLE))
+            putExtra(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR)
+                ?: File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                    "vidzap_jobs/$id").absolutePath)
+            putExtra(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
+        return PendingIntent.getBroadcast(applicationContext, notificationId, intent, flags)
+    }
+
+    private fun postPausedNotification(title: String, percent: Int) {
+        val pausedId = DownloadActionReceiver.pausedNotificationId(
+            inputData.getString(KEY_JOB_DIR) ?: id.toString()
+        )
+        val notification = NotificationCompat.Builder(applicationContext, channelId)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText("Paused · $percent% downloaded")
+            .setOnlyAlertOnce(true)
+            .setOngoing(false)
+            .setProgress(100, percent, false)
+            .addAction(android.R.drawable.ic_media_play, "Resume",
+                actionPendingIntent(DownloadActionReceiver.ACTION_RESUME))
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel",
+                actionPendingIntent(DownloadActionReceiver.ACTION_CANCEL))
+            .build()
+        applicationContext.getSystemService(NotificationManager::class.java).notify(pausedId, notification)
     }
 
     private fun updateNotification(title: String, percent: Int, message: String) {
