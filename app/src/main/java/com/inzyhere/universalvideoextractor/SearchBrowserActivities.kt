@@ -134,7 +134,6 @@ class BrowserActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!Python.isStarted()) Python.start(AndroidPlatform(this))
         val startUrl = intent.getStringExtra(EXTRA_URL) ?: "https://www.google.com"
         setContent {
             val context = LocalContext.current
@@ -170,6 +169,7 @@ class BrowserActivity : ComponentActivity() {
                 scope.launch {
                     try {
                         val jsonText = withContext(Dispatchers.IO) {
+                            ensureVidzapPython(applicationContext)
                             Python.getInstance().getModule("ytdlp_bridge").callAttr("analyze", target, applicationInfo.nativeLibraryDir + "/libqjs.so").toString()
                         }
                         val json = JSONObject(jsonText)
