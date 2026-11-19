@@ -118,7 +118,7 @@ internal object PlatformSourceRegistry {
                 if (path.startsWith("/video/")) Profile("dailymotion", "Dailymotion", Kind.UNKNOWN)
                 else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "snapchat.com" || host.endsWith(".snapchat.com") ->
-                if (path.startsWith("/spotlight/") || path.startsWith("/t/")) Profile("snapchat", "Snapchat", Kind.SOCIAL_APP)
+                if (path.startsWith("/spotlight/") || path.startsWith("/t/")) Profile("snapchat_spotlight", "Snapchat Spotlight", Kind.SOCIAL_APP)
                 else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "pinterest.com" || host.endsWith(".pinterest.com") ->
                 if (path.startsWith("/pin/")) Profile("pinterest", "Pinterest", Kind.SOCIAL_APP)
