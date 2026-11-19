@@ -35,8 +35,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,19 +86,6 @@ fun HomeDashboard(
             }
             IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Search") }
             IconButton(onClick = onOpenSettings) { Icon(Icons.Outlined.Settings, "Settings") }
-        }
-
-        Surface(
-            onClick = onSearch,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(17.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant
-        ) {
-            Row(Modifier.padding(horizontal = 15.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Search, null, tint = muted)
-                Spacer(Modifier.width(10.dp))
-                Text("Search or paste a link", color = muted, style = MaterialTheme.typography.bodyMedium)
-            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
