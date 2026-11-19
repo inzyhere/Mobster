@@ -396,7 +396,7 @@ class BrowserActivity : ComponentActivity() {
                                             });
                                             performance.getEntriesByType('resource').forEach(function(e){
                                                 var u=e.name||'';
-                                                if(/\\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac|ts|m4s)(?:[?#]|$)/i.test(u)||/videoplayback/i.test(u)) urls.push(u);
+                                                if(/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac|ts|m4s)(?:[?#]|$)/i.test(u)||/videoplayback/i.test(u)) urls.push(u);
                                             });
                                             return JSON.stringify({hasVideo:hasVideo,urls:Array.from(new Set(urls))});
                                         })()"""
