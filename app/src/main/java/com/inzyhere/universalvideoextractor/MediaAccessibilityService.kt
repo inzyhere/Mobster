@@ -290,23 +290,27 @@ class MediaAccessibilityService : AccessibilityService() {
         ) || query.contains("mime=video", true) || query.contains("mime=audio", true)
         if (directMedia) return true
 
-        val registeredProfile = PlatformSourceRegistry.forUrl(candidate)
-        if (registeredProfile.key != "generic") return true
-
+        // A platform profile is not proof of video. Some registered routes are
+        // ordinary posts, image pins, text threads or creator pages. Only treat
+        // a URL as self-evidently media-specific when its path identifies a
+        // video/playback resource; all other page URLs need playback evidence
+        // from the accessibility tree before they are submitted for extraction.
         return when {
             host == "youtube.com" || host.endsWith(".youtube.com") ->
-                path == "/watch" || path.startsWith("/shorts/") || path.startsWith("/live/")
+                path == "/watch" || path.startsWith("/shorts/") || path.startsWith("/live/") || path.startsWith("/clip/")
             host == "youtu.be" -> path.length > 1
-            host == "vimeo.com" || host.endsWith(".vimeo.com") -> path.count { it == '/' } >= 1
-            host == "tiktok.com" || host.endsWith(".tiktok.com") -> path.contains("/video/")
+            host == "vimeo.com" || host.endsWith(".vimeo.com") ->
+                path.trim('/').matches(Regex("\\d+"))
+            host == "tiktok.com" || host.endsWith(".tiktok.com") ->
+                Regex("/video/\\d+").containsMatchIn(path)
             host == "instagram.com" || host.endsWith(".instagram.com") ->
-                path.startsWith("/reel/") || path.startsWith("/p/") || path.startsWith("/tv/")
+                path.startsWith("/reel/") || path.startsWith("/tv/")
             host == "facebook.com" || host.endsWith(".facebook.com") ->
-                path.contains("/watch") || path.contains("/videos/") || path.contains("/reel/")
-            host == "x.com" || host == "twitter.com" || host.endsWith(".x.com") ->
-                path.contains("/status/")
+                path.contains("/watch") || Regex("/videos?/\\d+").containsMatchIn(path) || path.contains("/reel/")
             host == "dailymotion.com" || host.endsWith(".dailymotion.com") ->
-                path.startsWith("/video/")
+                Regex("/video/[a-z0-9]+").containsMatchIn(path)
+            host == "twitch.tv" || host.endsWith(".twitch.tv") ->
+                path.startsWith("/videos/") || path.contains("/clip/")
             else -> false
         }
     }
