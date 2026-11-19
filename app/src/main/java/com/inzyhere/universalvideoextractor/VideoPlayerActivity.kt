@@ -131,6 +131,7 @@ private fun PlayerScreen(
     onPlaybackStarted: () -> Unit,
     onDownload: () -> Unit
 ) {
+    val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -221,6 +222,7 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
         ) {
             IconButton(onClick = {
                 webView?.evaluateJavascript("mobsterReplay()", null)
+                FeedEngagement.record(context, "replay", url, title)
                 playing = true
             }) { Icon(Icons.Outlined.Replay, contentDescription = "Replay") }
             IconButton(onClick = {
