@@ -46,7 +46,7 @@ class VideoPlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val url = intent.getStringExtra(EXTRA_PLAYER_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" }
-        if (!isHttpUrl(url)) {
+        if (!isValidPlayerUrl(url)) {
             finish()
             return
         }
@@ -181,4 +181,9 @@ private fun DirectMediaPlayer(url: String, modifier: Modifier = Modifier) {
         factory = { ctx -> PlayerView(ctx).apply { this.player = player } },
         update = { it.player = player }
     )
+}
+
+private fun isValidPlayerUrl(value: String): Boolean {
+    val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return false
+    return (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank()
 }
