@@ -211,13 +211,13 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     IconButton(enabled = !loading && query.isNotBlank(),
-                        onClick = { page = 0; hasMore = true; scope.launch { load(query.trim(), 0, false) } }) {
+                        onClick = { page = 0; hasMore = true; FeedEngagement.record(context, "search", "", query.trim()); scope.launch { load(query.trim(), 0, false) } }) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
-                    if (!loading && query.isNotBlank()) { page = 0; hasMore = true; scope.launch { load(query.trim(), 0, false) } }
+                    if (!loading && query.isNotBlank()) { page = 0; hasMore = true; FeedEngagement.record(context, "search", "", query.trim()); scope.launch { load(query.trim(), 0, false) } }
                 })
             )
         }
