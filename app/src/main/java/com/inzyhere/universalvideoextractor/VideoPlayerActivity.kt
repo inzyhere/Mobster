@@ -267,20 +267,17 @@ private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier, 
             else Text(error, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
-        val player = remember(streamUrl) {
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(streamUrl))
-                prepare()
-                playWhenReady = true
-            }
-        }
-        DisposableEffect(player) {
+        val player = remember(streamUrl) { ExoPlayer.Builder(context).build() }
+        DisposableEffect(player, streamUrl) {
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) onPlaybackStarted()
                 }
             }
             player.addListener(listener)
+            player.setMediaItem(MediaItem.fromUri(streamUrl))
+            player.prepare()
+            player.playWhenReady = true
             onDispose {
                 player.removeListener(listener)
                 player.release()
