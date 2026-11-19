@@ -99,10 +99,24 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     }
     pending = set(futures)
     deadline = time.monotonic() + (8.0 if surface == "home" else 5.0)
+    first_result_at = None
     try:
+        # Once the first source responds, allow a short aggregation window for
+        # other providers. Breaking on the first non-empty result made the feed
+        # effectively single-platform even though all providers were queried.
         while pending and time.monotonic() < deadline:
-            done, pending = wait(pending, timeout=max(0.0, deadline - time.monotonic()),
-                                 return_when=FIRST_COMPLETED)
+            remaining = deadline - time.monotonic()
+            if first_result_at is not None:
+                remaining = min(remaining, max(0.0, first_result_at + 1.5 - time.monotonic()))
+            if remaining <= 0:
+                break
+            done, pending = wait(
+                pending,
+                timeout=min(remaining, 0.6 if first_result_at is not None else remaining),
+                return_when=FIRST_COMPLETED,
+            )
+            if not done:
+                continue
             for future in done:
                 label, domain, prefix = futures[future]
                 try:
@@ -137,8 +151,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                         })
                 except Exception as exc:
                     errors.append("%s: %s" % (label, str(exc)[:140]))
-            if videos:
-                break
+            if videos and first_result_at is None:
+                first_result_at = time.monotonic()
     finally:
         # Do not block this request while slow providers finish in the background.
         pool.shutdown(wait=False, cancel_futures=True)
