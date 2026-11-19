@@ -184,8 +184,11 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
 private fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit) {
     var expanded by remember(entry.url) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-        Surface(Modifier.size(width = 124.dp, height = 76.dp).clip(RoundedCornerShape(9.dp)),
-            onClick = onPlay, color = MaterialTheme.colorScheme.surfaceVariant) {
+        Surface(
+            onClick = onPlay,
+            modifier = Modifier.size(width = 124.dp, height = 76.dp).clip(RoundedCornerShape(9.dp)),
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
             if (entry.thumbnail.isNotBlank()) AsyncImage(entry.thumbnail, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
