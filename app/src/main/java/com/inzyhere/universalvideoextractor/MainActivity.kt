@@ -394,7 +394,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                 )
                 NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
                     icon = { Icon(Icons.Outlined.Home, null, modifier = Modifier.size(21.dp)) }, label = { Text("Home") }, colors = navColors)
-                NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 },
+                NavigationBarItem(selected = false, onClick = { context.startActivity(android.content.Intent(context, SearchActivity::class.java)) },
                     icon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(21.dp)) }, label = { Text("Search") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
                     icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp)) }, label = { Text("Downloads") }, colors = navColors)
@@ -412,16 +412,15 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     onOpenSettings = { activeTab = 2 },
                     onToggleTheme = { onThemeChange(!darkMode) },
                     onOpenSource = { target ->
-                        context.startActivity(android.content.Intent(context, BrowserActivity::class.java)
-                            .putExtra(BrowserActivity.EXTRA_URL, target))
+                        runCatching {
+                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(target)))
+                        }
                     }
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             2 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
-            4 -> Box(Modifier.fillMaxSize().padding(padding)) { BrowserScreen(onAnalyzePage = { candidate -> url = candidate; activeTab = 0; scope.launch { analyze() } }) }
-            5 -> Box(Modifier.fillMaxSize().padding(padding)) { AboutScreen() }
         }
     }
 }
