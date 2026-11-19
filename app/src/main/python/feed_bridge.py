@@ -266,6 +266,19 @@ def _subtitle_tracks(info):
                 return tracks
     return tracks
 
+def _media_headers(media_format, info):
+    """Forward only ordinary playback headers needed by the native HTTP data source."""
+    allowed = {"user-agent", "referer", "origin", "accept", "accept-language"}
+    merged = {}
+    for source in (info.get("http_headers") or {}, (media_format or {}).get("http_headers") or {}):
+        for key, value in source.items():
+            name = str(key).strip()
+            text = str(value).strip()
+            if name.lower() in allowed and text and "\\r" not in text and "\\n" not in text:
+                merged[name] = text
+    return merged
+
+
 def resolve_playback_url(page_url, qjs_path=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
@@ -293,7 +306,11 @@ def resolve_playback_url(page_url, qjs_path=None):
             if video and audio and video.get("url") and audio.get("url"):
                 return json.dumps({
                     "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
-                    "title": info.get("title") or "", "description": info.get("description") or "", "subtitles": _subtitle_tracks(info), "mode": "merged_tracks",
+                    "title": info.get("title") or "", "description": info.get("description") or "",
+                    "subtitles": _subtitle_tracks(info),
+                    "video_headers": _media_headers(video, info),
+                    "audio_headers": _media_headers(audio, info),
+                    "mode": "merged_tracks",
                 })
 
         candidates = [
@@ -305,7 +322,9 @@ def resolve_playback_url(page_url, qjs_path=None):
             candidates.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             direct = candidates[0]["url"]
             return json.dumps({"ok": True, "url": direct, "video_url": "", "audio_url": "",
-                               "title": info.get("title") or "", "description": info.get("description") or "", "subtitles": _subtitle_tracks(info), "mode": "combined"})
+                               "title": info.get("title") or "", "description": info.get("description") or "",
+                               "subtitles": _subtitle_tracks(info),
+                               "http_headers": _media_headers(candidates[0], info), "mode": "combined"})
 
         # Some extractors expose a single HLS/DASH manifest instead of a combined format.
         manifests = [f for f in formats if f.get("url") and
@@ -313,11 +332,15 @@ def resolve_playback_url(page_url, qjs_path=None):
         if manifests:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             return json.dumps({"ok": True, "url": manifests[0]["url"], "video_url": "",
-                               "audio_url": "", "title": info.get("title") or "", "description": info.get("description") or "", "subtitles": _subtitle_tracks(info), "mode": "manifest"})
+                               "audio_url": "", "title": info.get("title") or "", "description": info.get("description") or "",
+                               "subtitles": _subtitle_tracks(info),
+                               "http_headers": _media_headers(manifests[0], info), "mode": "manifest"})
 
         if info.get("url"):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
-                               "title": info.get("title") or "", "description": info.get("description") or "", "subtitles": _subtitle_tracks(info), "mode": "direct"})
+                               "title": info.get("title") or "", "description": info.get("description") or "",
+                               "subtitles": _subtitle_tracks(info),
+                               "http_headers": _media_headers(info, info), "mode": "direct"})
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                            "error": "This source did not expose a compatible stream."})
     except Exception as exc:
