@@ -322,6 +322,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     var customFolderName by remember { mutableStateOf(customTree?.let {
         DocumentFile.fromTreeUri(context, Uri.parse(it))?.name
     } ?: "") }
+    var accessibilityEnabled by remember { mutableStateOf(isMediaAccessibilityEnabled(context)) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
@@ -333,125 +334,166 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             } catch (_: Exception) { }
         }
     }
+    val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { accessibilityEnabled = isMediaAccessibilityEnabled(context) }
     val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium)
-        Text("Downloads", style = MaterialTheme.typography.titleMedium)
-        ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
-            TextField(value = quality, onValueChange = {}, readOnly = true, label = { Text("Default quality") },
-                modifier = Modifier.fillMaxWidth().menuAnchor(), shape = RoundedCornerShape(18.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
-                ))
-            ExposedDropdownMenu(expanded = qualityOpen, onDismissRequest = { qualityOpen = false }) {
-                qualities.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = {
-                    quality = item; prefs.edit().putString("default_quality", item).apply(); qualityOpen = false
-                }) }
+    val powerManager = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager }
+    val batteryUnrestricted = remember {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+            powerManager.isIgnoringBatteryOptimizations(context.packageName)
+        else true
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(19.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("Settings", style = MaterialTheme.typography.headlineMedium)
+            Text("Make Mobster work the way you want.", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        SettingsGroup("GENERAL") {
+            SettingsPreferenceRow("Appearance", if (darkMode) "Dark mode" else "Light mode") {
+                onThemeChange(!darkMode)
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            SettingsPreferenceRow("Language", "System default") { }
         }
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Download folder", style = MaterialTheme.typography.titleMedium)
-                Text(if (customFolderName.isNotBlank()) "Custom: $customFolderName" else "Default: ${location}",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = { folderPicker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Choose custom folder")
-                }
-                if (customFolderName.isNotBlank()) {
-                    TextButton(onClick = {
-                        prefs.edit().remove("download_tree_uri").apply()
-                        customFolderName = ""
-                        location = "Downloads/Vidzap"
-                        prefs.edit().putString("download_location", location).apply()
-                    }) { Text("Use default Downloads folder") }
-                } else {
-                    Text("Choose any folder available to Android. Mobster will save completed downloads there.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        Text("Automatic detection", style = MaterialTheme.typography.titleMedium)
-        var accessibilityEnabled by remember {
-            mutableStateOf(isMediaAccessibilityEnabled(context))
-        }
-        val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.StartActivityForResult()
-        ) {
-            accessibilityEnabled = isMediaAccessibilityEnabled(context)
-        }
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text(
-                    if (accessibilityEnabled) "Accessibility detection is enabled" else "Accessibility detection needs setup",
-                    style = MaterialTheme.typography.bodyLarge
+
+        SettingsGroup("DOWNLOADS") {
+            ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
+                TextField(
+                    value = quality, onValueChange = {}, readOnly = true,
+                    label = { Text("Default quality") },
+                    modifier = Modifier.fillMaxWidth().menuAnchor(),
+                    shape = RoundedCornerShape(15.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                        unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
+                    )
                 )
+                ExposedDropdownMenu(expanded = qualityOpen, onDismissRequest = { qualityOpen = false }) {
+                    qualities.forEach { item ->
+                        DropdownMenuItem(text = { Text(item) }, onClick = {
+                            quality = item
+                            prefs.edit().putString("default_quality", item).apply()
+                            qualityOpen = false
+                        })
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Storage path", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Required for automatic detection in other apps. Vidzap checks visible links and text exposed by Android Accessibility. It does not record screenshots or inspect encrypted network traffic. Candidate links are analysed on this device.",
+                    if (customFolderName.isNotBlank()) customFolderName else location,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Button(
-                    onClick = {
-                        accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (accessibilityEnabled) "Review accessibility settings" else "Enable Vidzap accessibility")
-                }
-
-            }
-        }
-        Text("Background detection", style = MaterialTheme.typography.titleMedium)
-        val powerManager = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager }
-        val batteryUnrestricted = remember {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
-                powerManager.isIgnoringBatteryOptimizations(context.packageName)
-            else true
-        }
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (batteryUnrestricted) "Battery optimisation is not restricting Vidzap" else "Battery optimisation may limit background work",
-                    style = MaterialTheme.typography.bodyLarge)
-                Text("The accessibility detector can remain active after Mobster is removed from Recents while Android keeps the service enabled. WorkManager handles queued downloads separately. Battery restrictions may delay work; force-stop, reboot before service recovery, or manufacturer task killers can still interrupt detection.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = {
-                    try {
-                        context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    } catch (_: Exception) {
-                        context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { folderPicker.launch(null) }) { Text("Choose folder") }
+                    if (customFolderName.isNotBlank()) {
+                        TextButton(onClick = {
+                            prefs.edit().remove("download_tree_uri").putString("download_location", "Downloads/Vidzap").apply()
+                            customFolderName = ""
+                            location = "Downloads/Vidzap"
+                        }) { Text("Reset") }
                     }
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Manage battery optimisation")
                 }
             }
         }
-        Text("Appearance", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Dark appearance", style = MaterialTheme.typography.bodyLarge)
-                Text("Use the warm midnight palette.", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = darkMode, onCheckedChange = onThemeChange)
+
+        SettingsGroup("AUTOMATIC DETECTION") {
+            SettingsPreferenceRow(
+                "Detect media in other apps",
+                if (autoDetect) "Enabled" else "Disabled",
+                trailing = {
+                    Switch(checked = autoDetect, onCheckedChange = {
+                        autoDetect = it
+                        prefs.edit().putBoolean("auto_detect", it).apply()
+                    })
+                }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            Text(
+                if (accessibilityEnabled) "Accessibility service is enabled." else "Accessibility service needs to be enabled in Android Settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "Mobster can only inspect information an app exposes through Android's accessibility interface. It cannot read another app's private player data or decrypt its HTTPS traffic.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            androidx.compose.material3.Button(
+                onClick = { accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection") }
         }
-        Text("Browser", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Automatic video detection", style = MaterialTheme.typography.bodyLarge)
-                Text("Allow Vidzap to analyse supported media candidates and show the floating download button only when formats are found.", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = autoDetect, onCheckedChange = {
-                autoDetect = it; prefs.edit().putBoolean("auto_detect", it).apply()
-            })
+
+        SettingsGroup("BACKGROUND ACTIVITY") {
+            Text(
+                if (batteryUnrestricted) "Battery optimisation is not restricting Mobster." else "Battery optimisation may delay background detection and queued work.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                "Android and device manufacturers can still stop background services. Force-stopping Mobster disables its services until you open it again.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = {
+                try {
+                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Exception) {
+                    context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            }) { Text("Manage battery optimisation") }
         }
-        Text("Mobster downloads only media you own or are authorized to save. Website support depends on yt-dlp and the source site.", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        SettingsGroup("NOTIFICATIONS") {
+            SettingsPreferenceRow("Download notifications", "Progress and completion alerts") { }
+        }
+        SettingsGroup("HELP & SUPPORT") {
+            SettingsPreferenceRow("About Mobster", "Version 0.5.1") {
+                context.startActivity(Intent(context, MainActivity::class.java).putExtra("open_about", true))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroup(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        }
+    }
+}
+
+@Composable
+private fun SettingsPreferenceRow(
+    title: String,
+    summary: String,
+    trailing: @Composable () -> Unit = { Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+    onClick: () -> Unit
+) {
+    Surface(onClick = onClick, color = androidx.compose.ui.graphics.Color.Transparent) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            trailing()
+        }
     }
 }
 
