@@ -233,7 +233,7 @@ def _probe_direct_media(url, headers=None):
             return None
         size = 0
         content_range = response.headers.get("Content-Range", "")
-        match = re.search(r"/(\\d+)$", content_range)
+        match = re.search(r"/(\d+)$", content_range)
         if match:
             size = int(match.group(1))
         elif response.headers.get("Content-Length", "").isdigit():
