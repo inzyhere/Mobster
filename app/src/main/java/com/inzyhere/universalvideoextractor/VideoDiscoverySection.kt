@@ -145,14 +145,25 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) { load(query, 0, false) }
 
-    LaunchedEffect(listState, videos) {
+    LaunchedEffect(listState, videos, query) {
+        var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
             videos.getOrNull(info.index - 4)
         } }.collect { visible ->
+            val currentUrls = visible.map { it.url }.toSet()
             visible.forEach { video ->
                 FeedEngagement.record(context, "impression", video.url, video.title,
                     video.uploader, video.platform, query)
             }
+            (previouslyVisible - currentUrls).forEach { url ->
+                videos.firstOrNull { it.url == url }?.let { departed ->
+                    if (!FeedEngagement.wasWatched(context, departed.url)) {
+                        FeedEngagement.record(context, "swipe_away", departed.url, departed.title,
+                            departed.uploader, departed.platform, query)
+                    }
+                }
+            }
+            previouslyVisible = currentUrls
         }
     }
 
