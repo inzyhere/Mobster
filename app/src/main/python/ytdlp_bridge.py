@@ -130,7 +130,7 @@ def _platform_profile(url, source_package=None, source_kind=None):
         (("instagram.com",), "Instagram Reels" if path.startswith("/reel/") else "Instagram",
          "instagram_reels" if path.startswith("/reel/") else "instagram", "native_extractor"),
         (("facebook.com", "fb.watch"), "Facebook Reels" if "/reel" in path or path.startswith("/share/r/") else "Facebook Video",
-         "facebook_reels" if "/reel" in path else "facebook_video", "native_extractor"),
+         "facebook_reels" if "/reel" in path or path.startswith("/share/r/") else "facebook_video", "native_extractor"),
         (("tiktok.com",), "TikTok", "tiktok", "native_extractor"),
         (("x.com", "twitter.com"), "X", "x", "native_extractor"),
         (("reddit.com",), "Reddit", "reddit", "native_extractor"),
