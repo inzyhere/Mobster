@@ -94,25 +94,35 @@ object WatchHistoryStore {
 fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var entries by remember { mutableStateOf(WatchHistoryStore.all(context)) }
+    var savedEntries by remember { mutableStateOf(FeedEngagement.savedEntries(context)) }
+    var likedEntries by remember { mutableStateOf(FeedEngagement.likedEntries(context)) }
+    var collection by remember { mutableStateOf("history") }
     var query by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) entries = WatchHistoryStore.all(context)
+            if (event == Lifecycle.Event.ON_RESUME) { entries = WatchHistoryStore.all(context); savedEntries = FeedEngagement.savedEntries(context); likedEntries = FeedEngagement.likedEntries(context) }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val filtered = entries.filter {
+    val sourceEntries = when (collection) {
+        "liked" -> likedEntries
+        "saved" -> savedEntries
+        else -> entries
+    }
+    val filtered = sourceEntries.filter {
         query.isBlank() || it.title.contains(query, true) || it.uploader.contains(query, true) || it.platform.contains(query, true)
     }
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("History", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text("Videos you've watched", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(when (collection) { "liked" -> "Liked videos"; "saved" -> "Watch later"; else -> "History" },
+                    style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(when (collection) { "liked" -> "Videos you've liked"; "saved" -> "Videos you've saved"; else -> "Videos you've watched" },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
                 IconButton(onClick = { menu = true }, enabled = entries.isNotEmpty()) {
@@ -125,6 +135,11 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                 }
             }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = collection == "history", onClick = { collection = "history" }, label = { Text("History") })
+            FilterChip(selected = collection == "liked", onClick = { collection = "liked" }, label = { Text("Liked") })
+            FilterChip(selected = collection == "saved", onClick = { collection = "saved" }, label = { Text("Saved") })
+        }
         OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
             singleLine = true, shape = RoundedCornerShape(16.dp), placeholder = { Text("Search watch history") },
             leadingIcon = { Icon(Icons.Outlined.Search, null) })
@@ -132,8 +147,13 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Outlined.History, null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(if (entries.isEmpty()) "Your watch history is empty" else "No matching videos", style = MaterialTheme.typography.titleMedium)
-                    Text(if (entries.isEmpty()) "Videos you play in Mobster will appear here." else "Try another title, creator or platform.",
+                    val emptyMessage = when (collection) {
+                        "liked" -> "You haven't liked any videos yet"
+                        "saved" -> "Your Watch later list is empty"
+                        else -> "Your watch history is empty"
+                    }
+                    Text(if (sourceEntries.isEmpty()) emptyMessage else "No matching videos", style = MaterialTheme.typography.titleMedium)
+                    Text(if (sourceEntries.isEmpty()) "Videos you interact with in Mobster will appear here." else "Try another title, creator or platform.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -156,7 +176,14 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                                     putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, entry.platform)
                                 })
                             },
-                            onRemove = { WatchHistoryStore.remove(context, entry.url); entries = entries.filterNot { it.url == entry.url } }
+                            onRemove = {
+                                when (collection) {
+                                    "liked" -> { FeedEngagement.removeLike(context, entry.url); likedEntries = FeedEngagement.likedEntries(context) }
+                                    "saved" -> { FeedEngagement.removeSaved(context, entry.url); savedEntries = FeedEngagement.savedEntries(context) }
+                                    else -> { WatchHistoryStore.remove(context, entry.url); entries = entries.filterNot { it.url == entry.url } }
+                                }
+                            },
+                            removeLabel = when (collection) { "liked" -> "Remove like"; "saved" -> "Remove from Watch later"; else -> "Remove from watch history" }
                         )
                     }
                 }
@@ -181,7 +208,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit) {
+private fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit, removeLabel: String) {
     var expanded by remember(entry.url) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
         Surface(
@@ -204,7 +231,7 @@ private fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: (
         Box {
             IconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, "History item options") }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                DropdownMenuItem(text = { Text("Remove from watch history") },
+                DropdownMenuItem(text = { Text(removeLabel) },
                     leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) }, onClick = { expanded = false; onRemove() })
             }
         }
