@@ -129,7 +129,7 @@ VidMate has a task manager and service boundary rather than handing every select
 | Subtitles | Subtitle file/path/state represented in download task | Subtitle metadata/sidecar support is limited; native player has subtitle tracks |
 | Playback | Separate online/local player flows, persistent player service and YouTube/SABR paths | Media3 player with yt-dlp-resolved streams; YouTube iframe player fallback; no verified device parity |
 
-This comparison is source-code architecture analysis, not a claim that every VidMate feature was exercised at runtime. The first concrete browser-context gap is now addressed with a deliberately limited header allowlist and no cookie/auth forwarding. Playlist selection is now implemented for common URL patterns, but remains a bounded best-effort flow: it is not a replica of VidMate's dedicated extractor service or remote playlist backend, and individual items can still fail independently. Remaining large gaps include VidMate's separate extractor/service backend, true multi-format selection across all playlist items, SABR-specific playback, native codec parity, and exhaustive device-tested platform support.
+This comparison is source-code architecture analysis, not a claim that every VidMate feature was exercised at runtime. The first concrete browser-context gap is addressed with a deliberately limited header allowlist and no cookie/auth forwarding. Playlist selection is implemented for common URL patterns, but remains a bounded best-effort flow: it is not a replica of VidMate's dedicated extractor service or remote playlist backend, and individual items can still fail independently. The download options sheet now supports selecting multiple extracted formats and queues each as an independent WorkManager job, preserving a separate job directory and request context for each selected format. This is an initial multi-format workflow; it does not yet provide atomic multi-selection across every playlist entry or a unified persistent queue UI. Remaining large gaps include VidMate's separate extractor/service backend, true multi-format selection across all playlist items, SABR-specific playback, native codec parity, and exhaustive device-tested platform support.
 
 
 
@@ -158,10 +158,12 @@ The host declares storage, network, notification, wake-lock, overlay, package-in
 
 ## Next analysis tasks
 
-1. Finish JADX and Apktool decompilation of the recovered plugin APK.
-2. Identify the plugin's browser, extraction, format-selection, download manager, media player, and storage workflows.
-3. Trace relevant extractors and network calls, separating app-owned code from embedded SDKs/advertising.
-4. Compare each flow to Mobster's existing implementation.
-5. Implement independently developed equivalents on the Mobster feature branch, with focused build/tests and explicit runtime-validation notes.
+1. Finish Smali cross-checks for obfuscated extractor and player call paths; JADX output has known decompilation errors.
+2. Trace the plugin's browser-to-extractor request lifecycle, including page scripts, service calls and playlist/format response models.
+3. Compare download-task persistence, retry, segmented range recovery, merge and subtitle flows against Mobster's WorkManager implementation.
+4. Build a unified download queue/history surface with per-task progress, retry, pause/resume, cancellation and recovery after process death.
+5. Expand format selection to playlist-wide per-item quality choices and improve size/container compatibility reporting.
+6. Trace player session, subtitle and audio/video data-source paths; add independent equivalents where public formats permit.
+7. Run focused Python/Kotlin tests and Android CI, then perform real-device smoke tests for browser capture, extraction, downloads, merge, pause/resume and playback.
 
 This is interoperability-oriented analysis of application behaviour and architecture. It does not reproduce proprietary source in Mobster or attempt to decrypt DRM-protected streams.
