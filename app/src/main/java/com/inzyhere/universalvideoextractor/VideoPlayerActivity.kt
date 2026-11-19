@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
@@ -243,9 +245,13 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
 private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier, onPlaybackStarted: () -> Unit) {
     val context = LocalContext.current
     var streamUrl by remember(pageUrl) { mutableStateOf("") }
+    var videoTrackUrl by remember(pageUrl) { mutableStateOf("") }
+    var audioTrackUrl by remember(pageUrl) { mutableStateOf("") }
     var error by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl) {
         streamUrl = ""
+        videoTrackUrl = ""
+        audioTrackUrl = ""
         error = ""
         try {
             val raw = withContext(Dispatchers.IO) {
@@ -254,28 +260,41 @@ private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier, 
                     .callAttr("resolve_playback_url", pageUrl).toString()
             }
             val json = JSONObject(raw)
-            if (json.optBoolean("ok")) streamUrl = json.optString("url")
-            else error = json.optString("error", "This source did not expose a playable stream.")
+            if (json.optBoolean("ok")) {
+                streamUrl = json.optString("url")
+                videoTrackUrl = json.optString("video_url")
+                audioTrackUrl = json.optString("audio_url")
+            } else error = json.optString("error", "This source did not expose a playable stream.")
         } catch (e: Exception) {
             error = e.message ?: "Could not resolve this video."
         }
     }
 
-    if (streamUrl.isBlank()) {
+    val resolved = streamUrl.isNotBlank() || (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank())
+    if (!resolved) {
         Box(modifier, contentAlignment = Alignment.Center) {
             if (error.isBlank()) androidx.compose.material3.CircularProgressIndicator()
             else Text(error, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
-        val player = remember(streamUrl) { ExoPlayer.Builder(context).build() }
-        DisposableEffect(player, streamUrl) {
+        val player = remember(streamUrl, videoTrackUrl, audioTrackUrl) { ExoPlayer.Builder(context).build() }
+        DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl) {
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) onPlaybackStarted()
                 }
             }
             player.addListener(listener)
-            player.setMediaItem(MediaItem.fromUri(streamUrl))
+            if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
+                // Media3 merges the separately delivered video-only and audio-only
+                // tracks into one playback timeline; no temporary re-encode is needed.
+                val factory = DefaultMediaSourceFactory(context)
+                val videoSource = factory.createMediaSource(MediaItem.fromUri(videoTrackUrl))
+                val audioSource = factory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
+                player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+            } else {
+                player.setMediaItem(MediaItem.fromUri(streamUrl))
+            }
             player.prepare()
             player.playWhenReady = true
             onDispose {
