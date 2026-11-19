@@ -1,5 +1,34 @@
 import json
 import yt_dlp
+from urllib.parse import urlparse
+
+
+def _platform_name(url, extractor, fallback):
+    host = (urlparse(url).hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    domains = [
+        (("youtube.com", "youtu.be"), "YouTube"),
+        (("instagram.com",), "Instagram"),
+        (("facebook.com", "fb.watch"), "Facebook"),
+        (("tiktok.com",), "TikTok"),
+        (("vimeo.com",), "Vimeo"),
+        (("dailymotion.com", "dai.ly"), "Dailymotion"),
+        (("soundcloud.com",), "SoundCloud"),
+        (("reddit.com", "redd.it"), "Reddit"),
+        (("x.com", "twitter.com"), "X"),
+        (("rumble.com",), "Rumble"),
+        (("twitch.tv",), "Twitch"),
+    ]
+    for hosts, label in domains:
+        if any(host == domain or host.endswith("." + domain) for domain in hosts):
+            return label
+    name = str(extractor or "").lower()
+    if "soundcloud" in name:
+        return "SoundCloud"
+    if "youtube" in name:
+        return "YouTube"
+    return fallback or "Web video"
 
 
 def _entry_thumbnail(entry, video_id, extractor):
@@ -58,9 +87,7 @@ def search_videos(query, limit=24, page=0):
                     continue
                 seen.add(url)
                 extractor = entry.get("extractor_key") or entry.get("extractor") or fallback_name
-                platform = "YouTube" if "youtube" in str(extractor).lower() else (
-                    "SoundCloud" if "soundcloud" in str(extractor).lower() else str(extractor)
-                )
+                platform = _platform_name(url, extractor, fallback_name)
                 videos.append({
                     "id": video_id or url,
                     "title": entry.get("title") or "Untitled video",
@@ -112,9 +139,9 @@ def resolve_playback_url(page_url):
             direct = info.get("url")
         elif candidates:
             candidates.sort(key=lambda item: (
+                item.get("acodec") != "none",
                 item.get("height") or 0,
-                item.get("tbr") or 0,
-                item.get("acodec") != "none"
+                item.get("tbr") or 0
             ), reverse=True)
             direct = candidates[0].get("url")
         else:
