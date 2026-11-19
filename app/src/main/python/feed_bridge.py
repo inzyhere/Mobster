@@ -58,7 +58,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     query = (query or "").strip() or "popular videos"
     limit = max(1, min(int(limit or 24), 32))
     page = max(0, int(page or 0))
-    per_source = max(3, limit // len(PLATFORM_SEARCHES))
+    per_source = max(20 if surface == "shorts" else 8, limit // len(PLATFORM_SEARCHES))
     offset = page * per_source
     end = offset + per_source
     videos, errors, source_has_more = [], [], False
@@ -67,6 +67,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     for prefix, label, domain in PLATFORM_SEARCHES:
         try:
             search_query = query if not domain else "%s site:%s" % (query, domain)
+            if surface == "shorts":
+                search_query = (search_query + (" #shorts" if prefix == "ytsearch" else " short video")).strip()
             search_term = "%s%d:%s" % (prefix, end, search_query)
             options = {
                 "quiet": True, "no_warnings": True, "skip_download": True,
