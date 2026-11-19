@@ -14,9 +14,11 @@ def _entry_thumbnail(entry, video_id, extractor):
     return thumbnail
 
 
-def search_videos(query, limit=24):
+def search_videos(query, limit=24, page=0):
     query = (query or "").strip() or "popular videos"
     limit = max(1, min(int(limit or 24), 30))
+    page = max(0, int(page or 0))
+    per_source = max(4, limit // 3)
     providers = [
         ("ytsearch", "YouTube"),
         ("scsearch", "SoundCloud"),
@@ -32,12 +34,13 @@ def search_videos(query, limit=24):
                 "no_warnings": True,
                 "skip_download": True,
                 "extract_flat": "in_playlist",
-                "playlistend": max(4, limit // len(providers)),
+                "playliststart": page * per_source + 1,
+                "playlistend": (page + 1) * per_source,
                 "noplaylist": False,
             }
             with yt_dlp.YoutubeDL(options) as ydl:
                 result = ydl.extract_info(
-                    "%s%d:%s" % (prefix, max(4, limit // len(providers)), query),
+                    "%s%d:%s" % (prefix, per_source, query),
                     download=False,
                 )
             for entry in result.get("entries") or []:
