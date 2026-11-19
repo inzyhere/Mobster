@@ -19,15 +19,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -35,6 +37,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,110 +58,143 @@ fun HomeDashboard(
     onToggleTheme: () -> Unit,
     onOpenSource: (String) -> Unit
 ) {
-    val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val accent = MaterialTheme.colorScheme.primary
     val platforms = listOf(
-        Triple("YouTube", "Videos · Shorts · Music", Color(0xFFFF3038)),
-        Triple("Instagram", "Reels · Posts · Stories", Color(0xFFC13584)),
-        Triple("TikTok", "Short videos", Color(0xFF25C8C8))
+        Triple("YouTube", "https://www.youtube.com", Icons.Outlined.SmartDisplay),
+        Triple("Instagram", "https://www.instagram.com", Icons.Outlined.PhotoCamera),
+        Triple("Facebook", "https://m.facebook.com", Icons.Outlined.Public),
+        Triple("Vimeo", "https://vimeo.com", Icons.Outlined.VideoLibrary)
     )
-    val categories = listOf(
-        Triple("Music", Icons.Outlined.MusicNote, "music"),
-        Triple("Movies", Icons.Outlined.Movie, "movies"),
-        Triple("Series", Icons.Outlined.Tv, "series")
-    )
+
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+        modifier = Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(38.dp).clip(RoundedCornerShape(13.dp))
-                    .background(MaterialTheme.colorScheme.primary),
+                Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFFFF2D55), Color(0xFFDA173B)))),
                 contentAlignment = Alignment.Center
             ) {
-                Text("M", color = Color.White, fontWeight = FontWeight.Black)
+                Text("M", color = Color.White, fontWeight = FontWeight.Black,
+                    style = MaterialTheme.typography.titleLarge)
             }
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text("Mobster", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("YOUR DOWNLOAD SPACE", style = MaterialTheme.typography.labelSmall, color = muted)
+                Text("YOUR MEDIA, ONE PLACE", style = MaterialTheme.typography.labelSmall,
+                    color = muted, letterSpacing = androidx.compose.ui.unit.sp(1.1f))
             }
-            IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Search") }
-            IconButton(onClick = onOpenSettings) { Icon(Icons.Outlined.Settings, "Settings") }
+            IconButton(onClick = onToggleTheme) {
+                Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                    contentDescription = if (darkMode) "Switch to light mode" else "Switch to dark mode")
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Text("Make it yours", style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold)
+            Text("Find a supported video, choose its quality, and keep the download in one queue.",
+                style = MaterialTheme.typography.bodyMedium, color = muted)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(27.dp),
+                color = Color.Transparent
+            ) {
+                Column(
+                    Modifier.background(
+                        Brush.linearGradient(
+                            if (darkMode) listOf(Color(0xFF421A27), Color(0xFF241D27), Color(0xFF171A22))
+                            else listOf(Color(0xFFFFE5EA), Color(0xFFFFF0F2), Color(0xFFF5EEF2))
+                        )
+                    ).padding(21.dp),
+                    verticalArrangement = Arrangement.spacedBy(15.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = CircleShape, color = Color(0xFFFF2D55).copy(alpha = 0.13f)) {
+                            Text("MEDIA DOWNLOADER", Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (darkMode) Color(0xFFFF8FA4) else Color(0xFFB51D3D),
+                                fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Icon(Icons.Outlined.PlayArrow, null, tint = Color(0xFFFF2D55),
+                            modifier = Modifier.size(27.dp))
+                    }
+                    Text("Save what
+matters.", style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = MaterialTheme.typography.headlineLarge.lineHeight)
+                    Text("Paste a link or share media to Mobster. Available formats depend on the source.",
+                        style = MaterialTheme.typography.bodyMedium, color = muted)
+                    Button(
+                        onClick = onSearch,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFFA233B),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(Icons.Outlined.Search, null, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(9.dp))
+                        Text("Analyze a link", fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        Icon(Icons.Outlined.ArrowForward, null, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Trending videos", style = MaterialTheme.typography.headlineSmall)
-                    Text("Open a platform to browse supported media", style = MaterialTheme.typography.bodySmall, color = muted)
+                    Text("Browse sources", style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold)
+                    Text("Open a site, then use a supported capture method",
+                        style = MaterialTheme.typography.bodySmall, color = muted)
                 }
-                Text("Explore", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(11.dp)
             ) {
                 platforms.forEach { platform ->
-                    val target = when (platform.first) {
-                        "YouTube" -> "https://m.youtube.com"
-                        "Instagram" -> "https://www.instagram.com"
-                        else -> "https://www.tiktok.com"
-                    }
                     Card(
-                        onClick = { onOpenSource(target) },
-                        modifier = Modifier.width(154.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        elevation = CardDefaults.cardElevation(defaultElevation = if (darkMode) 0.dp else 3.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(
-                                Modifier.fillMaxWidth().height(92.dp)
-                                    .background(Brush.linearGradient(listOf(platform.third.copy(alpha = 0.92f), platform.third.copy(alpha = 0.45f)))),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    Modifier.size(46.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.95f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Outlined.PlayArrow, null, tint = platform.third, modifier = Modifier.size(30.dp))
-                                }
-                            }
-                            Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 13.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(platform.first, style = MaterialTheme.typography.titleMedium)
-                                Text(platform.second, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Open platform", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(Icons.Outlined.ArrowForward, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Categories", style = MaterialTheme.typography.headlineSmall)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                categories.forEach { category ->
-                    Surface(
-                        onClick = onSearch,
-                        modifier = Modifier.weight(1f),
+                        onClick = { onOpenSource(platform.second) },
+                        modifier = Modifier.width(126.dp),
                         shape = RoundedCornerShape(19.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = if (darkMode) 0.dp else 1.dp)
                     ) {
                         Column(
-                            Modifier.padding(vertical = 17.dp, horizontal = 5.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                            Modifier.padding(horizontal = 14.dp, vertical = 15.dp),
+                            verticalArrangement = Arrangement.spacedBy(11.dp)
                         ) {
-                            Icon(category.second, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
-                            Text(category.first, style = MaterialTheme.typography.labelLarge, color = ink)
+                            Box(
+                                Modifier.size(39.dp).clip(RoundedCornerShape(13.dp))
+                                    .background(Color(0xFFFF2D55).copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(platform.third, null, tint = accent, modifier = Modifier.size(22.dp))
+                            }
+                            Text(platform.first, style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Open site", style = MaterialTheme.typography.labelSmall, color = accent)
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Outlined.ArrowForward, null, tint = accent,
+                                    modifier = Modifier.size(13.dp))
+                            }
                         }
                     }
                 }
@@ -166,27 +203,34 @@ fun HomeDashboard(
 
         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Top downloads", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                Text("See all", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                Column(Modifier.weight(1f)) {
+                    Text("Your library", style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold)
+                    Text("Everything you download, together", style = MaterialTheme.typography.bodySmall,
+                        color = muted)
+                }
+                Text("View all", style = MaterialTheme.typography.labelLarge, color = accent)
             }
             Surface(
                 onClick = onOpenDownloads,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(21.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
                 Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(44.dp).clip(RoundedCornerShape(13.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                        Modifier.size(48.dp).clip(RoundedCornerShape(15.dp))
+                            .background(Color(0xFFFF2D55).copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Download, null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Outlined.Download, null, tint = accent, modifier = Modifier.size(24.dp))
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(13.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Your downloads", style = MaterialTheme.typography.titleMedium)
-                        Text("View active transfers and saved files", style = MaterialTheme.typography.bodySmall, color = muted)
+                        Text("Downloads", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold)
+                        Text("Active transfers and saved files", style = MaterialTheme.typography.bodySmall,
+                            color = muted)
                     }
                     Icon(Icons.Outlined.ArrowForward, null, tint = muted)
                 }
@@ -194,15 +238,16 @@ fun HomeDashboard(
         }
 
         Surface(
-            onClick = onOpenDownloads,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(17.dp),
             color = MaterialTheme.colorScheme.surface
         ) {
-            Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Info, null, tint = muted, modifier = Modifier.size(18.dp))
+            Row(Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.Top) {
+                Icon(Icons.Outlined.Info, null, tint = muted, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(9.dp))
-                Text("Downloads are managed in one queue. Website support varies by source.", style = MaterialTheme.typography.bodySmall, color = muted)
+                Text("Mobster only offers downloads when a source exposes a supported, accessible media stream. Protected streams may not be available.",
+                    style = MaterialTheme.typography.bodySmall, color = muted)
             }
         }
         Spacer(Modifier.height(8.dp))
