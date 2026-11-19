@@ -401,13 +401,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 ) {
                     Text(if (accessibilityEnabled) "Review accessibility settings" else "Enable Vidzap accessibility")
                 }
-                if (!accessibilityEnabled) {
-                    Text(
-                        "1. Find Vidzap media detection under Downloaded apps / Installed services and switch it on. 2. If Android shows “App was denied access” or “Restricted setting”, leave Settings, open Android Settings > Apps > Vidzap > tap the ⋮ menu > Allow restricted settings, and confirm. 3. Return to Accessibility and enable Vidzap. This extra confirmation is Android's protection for APKs installed outside a recognised app store; Vidzap cannot grant it for you.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+
             }
         }
         Text("Background activity", style = MaterialTheme.typography.titleMedium)
