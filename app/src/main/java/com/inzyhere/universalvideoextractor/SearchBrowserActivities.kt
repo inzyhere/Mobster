@@ -309,12 +309,15 @@ class BrowserActivity : ComponentActivity() {
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
-                                settings.mediaPlaybackRequiresUserGesture = true
+                                settings.mediaPlaybackRequiresUserGesture = false
                                 settings.loadsImagesAutomatically = true
                                 settings.allowContentAccess = true
                                 settings.javaScriptCanOpenWindowsAutomatically = true
                                 settings.setSupportMultipleWindows(true)
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                settings.userAgentString = settings.userAgentString.replace("; wv", "")
+                                settings.cacheMode = WebSettings.LOAD_DEFAULT
+                                setLayerType(View.LAYER_TYPE_HARDWARE, null)
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 webChromeClient = object : WebChromeClient() {
@@ -361,8 +364,8 @@ class BrowserActivity : ComponentActivity() {
                                     ): WebResourceResponse? {
                                         val requestUrl = request?.url?.toString().orEmpty()
                                         val direct = isStandaloneMediaUrl(requestUrl)
-                                        val segment = isMediaSegmentUrl(requestUrl)
-                                        if ((direct || segment) &&
+                                        val mediaRequest = isMediaSegmentUrl(requestUrl) || isLikelyMediaRequest(requestUrl)
+                                        if ((direct || mediaRequest) &&
                                             getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)
                                         ) {
                                             runOnUiThread {
@@ -376,18 +379,36 @@ class BrowserActivity : ComponentActivity() {
                                         super.onPageFinished(view, url)
                                         val currentUrl = url.orEmpty()
                                         if (currentUrl.isNotBlank()) address = currentUrl
-                                        val script = """(function(){var found=[];document.querySelectorAll('video, audio, video source, audio source').forEach(function(e){var u=e.currentSrc||e.src||'';if(u&&u.indexOf('blob:')!==0)found.push(u)});performance.getEntriesByType('resource').forEach(function(e){var u=e.name||'';if(/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac)(\?|$)/i.test(u))found.push(u)});return JSON.stringify(Array.from(new Set(found)))})()"""
+                                        val script = """(function(){
+                                            var urls=[], hasVideo=false;
+                                            document.querySelectorAll('video,audio,video source,audio source').forEach(function(e){
+                                                var u=e.currentSrc||e.src||'';
+                                                if(e.tagName==='VIDEO'||e.tagName==='AUDIO'||(e.parentElement&&(e.parentElement.tagName==='VIDEO'||e.parentElement.tagName==='AUDIO'))) hasVideo=true;
+                                                if(u&&u.indexOf('blob:')!==0) urls.push(u);
+                                            });
+                                            performance.getEntriesByType('resource').forEach(function(e){
+                                                var u=e.name||'';
+                                                if(/\\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac|ts|m4s)(?:[?#]|$)/i.test(u)||/videoplayback/i.test(u)) urls.push(u);
+                                            });
+                                            return JSON.stringify({hasVideo:hasVideo,urls:Array.from(new Set(urls))});
+                                        })()"""
                                         evaluateJavascript(script) { raw ->
                                             try {
-                                                val value = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
-                                                val candidates = org.json.JSONArray(value)
-                                                for (i in 0 until candidates.length()) {
-                                                    val candidate = candidates.optString(i)
-                                                    if (isStandaloneMediaUrl(candidate) &&
-                                                        getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)
-                                                    ) {
-                                                        detectedMediaUrl = candidate
-                                                        break
+                                                val value = org.json.JSONTokener(raw ?: "\"{}\"").nextValue() as? String ?: "{}"
+                                                val result = JSONObject(value)
+                                                if (getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
+                                                    val candidates = result.optJSONArray("urls")
+                                                    var matched = false
+                                                    if (candidates != null) for (i in 0 until candidates.length()) {
+                                                        val candidate = candidates.optString(i)
+                                                        if (isStandaloneMediaUrl(candidate) || isLikelyMediaRequest(candidate)) {
+                                                            detectedMediaUrl = if (isStandaloneMediaUrl(candidate)) candidate else "__PAGE_MEDIA__"
+                                                            matched = true
+                                                            break
+                                                        }
+                                                    }
+                                                    if (!matched && result.optBoolean("hasVideo", false)) {
+                                                        detectedMediaUrl = "__PAGE_MEDIA__"
                                                     }
                                                 }
                                             } catch (_: Exception) { }
@@ -512,6 +533,19 @@ private fun formatChapterTime(seconds: Double): String {
     return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
 }
 
+
+private fun isLikelyMediaRequest(value: String): Boolean {
+    if (!value.startsWith("http://", true) && !value.startsWith("https://", true)) return false
+    val uri = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return false
+    val host = uri.host.orEmpty().lowercase()
+    val path = uri.path.orEmpty().lowercase()
+    val query = uri.encodedQuery.orEmpty().lowercase()
+    return (host.endsWith("googlevideo.com") && path.contains("videoplayback")) ||
+        query.contains("mime=video") || query.contains("mime=audio") ||
+        path.contains(".m3u8") || path.contains(".mpd") ||
+        path.contains(".mp4") || path.contains(".webm") ||
+        isMediaSegmentUrl(value)
+}
 
 private fun isStandaloneMediaUrl(value: String): Boolean {
     if (!value.startsWith("http://", true) && !value.startsWith("https://", true)) return false
