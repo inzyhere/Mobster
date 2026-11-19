@@ -385,6 +385,10 @@ class BrowserActivity : ComponentActivity() {
                                         ) {
                                             runOnUiThread {
                                                 detectedMediaUrl = if (direct) requestUrl else "__PAGE_MEDIA__"
+                                                val candidate = if (direct) requestUrl else view?.url.orEmpty()
+                                                if (candidate.startsWith("http", true)) {
+                                                    MediaDetectionCoordinator.submit(this@BrowserActivity, candidate, "browser-network")
+                                                }
                                             }
                                         }
                                         return super.shouldInterceptRequest(view, request)
@@ -419,12 +423,19 @@ class BrowserActivity : ComponentActivity() {
                                                             val candidate = candidates.optString(i)
                                                             if (isStandaloneMediaUrl(candidate) || isLikelyMediaRequest(candidate)) {
                                                                 detectedMediaUrl = if (isStandaloneMediaUrl(candidate)) candidate else "__PAGE_MEDIA__"
+                                                                val resolvedCandidate = if (isStandaloneMediaUrl(candidate)) candidate else currentUrl
+                                                                if (resolvedCandidate.startsWith("http", true)) {
+                                                                    MediaDetectionCoordinator.submit(this@BrowserActivity, resolvedCandidate, "browser-dom")
+                                                                }
                                                                 matched = true
                                                                 break
                                                             }
                                                         }
                                                         if (!matched && result.optBoolean("hasVideo", false)) {
                                                             detectedMediaUrl = "__PAGE_MEDIA__"
+                                                            if (currentUrl.startsWith("http", true)) {
+                                                                MediaDetectionCoordinator.submit(this@BrowserActivity, currentUrl, "browser-video-element")
+                                                            }
                                                         }
                                                     }
                                                 } catch (_: Exception) { }
