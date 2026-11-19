@@ -1,6 +1,7 @@
 import json
 import os
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+import time
 from urllib.parse import urlparse
 import yt_dlp
 import recommendation_engine
@@ -87,46 +88,60 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     seen = set()
 
 
-    # Search independent public sources concurrently. Sequential extraction
-    # made the first feed batch wait for every slow provider in turn.
-    with ThreadPoolExecutor(max_workers=min(8, len(PLATFORM_SEARCHES))) as pool:
-        futures = {
-            pool.submit(_fetch_platform_page, prefix, label, domain, query,
-                        surface, offset, per_source): (label, domain, prefix)
-            for prefix, label, domain in PLATFORM_SEARCHES
-        }
-        for future in as_completed(futures):
-            label, domain, prefix = futures[future]
-            try:
-                entries = future.result()
-                if len(entries) >= per_source:
-                    source_has_more = True
-                for entry in entries:
-                    if not entry:
-                        continue
-                    video_id = str(entry.get("id") or "")
-                    url = (entry.get("webpage_url") or entry.get("original_url")
-                           or entry.get("url") or "")
-                    if not url.startswith(("https://", "http://")) and video_id and prefix == "ytsearch":
-                        url = "https://www.youtube.com/watch?v=" + video_id
-                    if not url.startswith(("https://", "http://")):
-                        continue
-                    host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
-                    if domain and host_platform != label:
-                        continue
-                    if url in seen:
-                        continue
-                    seen.add(url)
-                    extractor = entry.get("extractor_key") or entry.get("extractor") or label
-                    videos.append({
-                        "id": video_id or url,
-                        "title": entry.get("title") or "Untitled video",
-                        "url": url,
-                        "thumbnail": _entry_thumbnail(entry, video_id, extractor),
-                        "uploader": entry.get("uploader") or entry.get("channel") or "",
-                        "duration": int(entry.get("duration") or 0),
-                        "platform": host_platform,
-                    })
+    # Return a useful first batch on a bounded deadline. The previous
+    # executor context manager waited for every provider (up to 9 seconds),
+    # so one slow Google-indexed source held the entire Home feed hostage.
+    pool = ThreadPoolExecutor(max_workers=min(8, len(PLATFORM_SEARCHES)))
+    futures = {
+        pool.submit(_fetch_platform_page, prefix, label, domain, query,
+                    surface, offset, per_source): (label, domain, prefix)
+        for prefix, label, domain in PLATFORM_SEARCHES
+    }
+    pending = set(futures)
+    deadline = time.monotonic() + (2.6 if surface == "home" else 3.0)
+    try:
+        while pending and time.monotonic() < deadline:
+            done, pending = wait(pending, timeout=max(0.0, deadline - time.monotonic()),
+                                 return_when=FIRST_COMPLETED)
+            for future in done:
+                label, domain, prefix = futures[future]
+                try:
+                    entries = future.result()
+                    if len(entries) >= per_source:
+                        source_has_more = True
+                    for entry in entries:
+                        if not entry:
+                            continue
+                        video_id = str(entry.get("id") or "")
+                        url = (entry.get("webpage_url") or entry.get("original_url")
+                               or entry.get("url") or "")
+                        if not url.startswith(("https://", "http://")) and video_id and prefix == "ytsearch":
+                            url = "https://www.youtube.com/watch?v=" + video_id
+                        if not url.startswith(("https://", "http://")):
+                            continue
+                        host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
+                        if domain and host_platform != label:
+                            continue
+                        if url in seen:
+                            continue
+                        seen.add(url)
+                        extractor = entry.get("extractor_key") or entry.get("extractor") or label
+                        videos.append({
+                            "id": video_id or url,
+                            "title": entry.get("title") or "Untitled video",
+                            "url": url,
+                            "thumbnail": _entry_thumbnail(entry, video_id, extractor),
+                            "uploader": entry.get("uploader") or entry.get("channel") or "",
+                            "duration": int(entry.get("duration") or 0),
+                            "platform": host_platform,
+                        })
+                except Exception as exc:
+                    errors.append("%s: %s" % (label, str(exc)[:140]))
+    finally:
+        # Do not block this request while slow providers finish in the background.
+        pool.shutdown(wait=False, cancel_futures=True)
+    if pending:
+        source_has_more = True
             except Exception as exc:
                 errors.append("%s: %s" % (label, str(exc)[:140]))
 
