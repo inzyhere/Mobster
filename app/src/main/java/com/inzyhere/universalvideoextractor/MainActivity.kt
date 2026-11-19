@@ -284,11 +284,11 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { context.startActivity(android.content.Intent(context, SearchActivity::class.java)) }) {
-                            Icon(Icons.Outlined.Search, "Search", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Outlined.Search, "Search", modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f))
                         }
                         Box {
                             IconButton(onClick = { menuExpanded = true }) {
-                                Icon(Icons.Outlined.Settings, "Settings and appearance", tint = MaterialTheme.colorScheme.onSurface)
+                                Icon(Icons.Outlined.Settings, "Settings and appearance", modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f))
                             }
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                 DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
@@ -332,7 +332,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                                             verticalArrangement = Arrangement.Center
                                         ) {
                                             Icon(item.third, contentDescription = item.first,
-                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                                                 modifier = Modifier.size(22.dp))
                                             Spacer(Modifier.height(9.dp))
                                             Text(item.first, style = MaterialTheme.typography.labelSmall,
@@ -363,7 +363,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { activeTab = 1 }) {
-                            Icon(Icons.Outlined.ArrowForward, "Open downloads", tint = MaterialTheme.colorScheme.onSurface)
+                            Icon(Icons.Outlined.ArrowForward, "Open downloads", modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f))
                         }
                     }
                 }
