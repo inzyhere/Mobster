@@ -165,7 +165,7 @@ def _platform_profile(url, source_package=None, source_kind=None):
                 "platform": label,
                 "platform_key": key,
                 "content_type": (
-                    "short_video" if key in ("youtube_shorts", "instagram_reels", "facebook_reels", "snapchat_spotlight")
+                    "short_video" if key in ("youtube_shorts", "instagram_reels", "instagram_story", "facebook_reels", "snapchat_spotlight")
                     else "video"
                 ),
                 "extractor_support": support,
