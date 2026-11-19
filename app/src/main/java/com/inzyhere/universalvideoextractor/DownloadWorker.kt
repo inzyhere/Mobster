@@ -127,7 +127,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return Result.success(jobResult("paused", savedPercent).build())
             }
             updateNotification(title, 0, "Download failed")
-            if (runAttemptCount < 3) {
+            return if (runAttemptCount < 3) {
                 Result.retry()
             } else {
                 removeHeadersAfterFinish = true
