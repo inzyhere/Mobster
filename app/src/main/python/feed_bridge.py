@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 import yt_dlp
 import recommendation_engine
@@ -53,6 +54,26 @@ def _entry_thumbnail(entry, video_id, extractor):
     return thumbnail
 
 
+
+def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
+    search_query = query if not domain else "%s site:%s" % (query, domain)
+    if surface == "shorts":
+        search_query = (search_query + (" #shorts" if prefix == "ytsearch" else " short video")).strip()
+    search_term = "%s%d:%s" % (prefix, per_source, search_query)
+    options = {
+        "quiet": True, "no_warnings": True, "skip_download": True,
+        "extract_flat": "in_playlist", "noplaylist": False,
+        "playliststart": offset + 1,
+        "playlistend": offset + per_source,
+        "socket_timeout": 9,
+        "retries": 1,
+        "extractor_retries": 1,
+    }
+    with yt_dlp.YoutubeDL(options) as ydl:
+        result = ydl.extract_info(search_term, download=False)
+    return (result or {}).get("entries") or []
+
+
 def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     """Build one mixed feed from YouTube plus Google-indexed public video pages on other platforms."""
     query = (query or "").strip() or "popular videos"
@@ -64,57 +85,49 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     videos, errors, source_has_more = [], [], False
     seen = set()
 
-    for prefix, label, domain in PLATFORM_SEARCHES:
-        try:
-            search_query = query if not domain else "%s site:%s" % (query, domain)
-            if surface == "shorts":
-                search_query = (search_query + (" #shorts" if prefix == "ytsearch" else " short video")).strip()
-            search_term = "%s%d:%s" % (prefix, per_source, search_query)
-            options = {
-                "quiet": True, "no_warnings": True, "skip_download": True,
-                "extract_flat": "in_playlist", "noplaylist": False,
-                # Use yt-dlp's playlist slice so capped search providers can
-                # still return later pages instead of re-slicing page one.
-                "playliststart": offset + 1,
-                "playlistend": end,
-                "socket_timeout": 9,
-                "retries": 1,
-                "extractor_retries": 1,
-            }
-            with yt_dlp.YoutubeDL(options) as ydl:
-                result = ydl.extract_info(search_term, download=False)
-            entries = (result or {}).get("entries") or []
-            if len(entries) >= per_source:
-                source_has_more = True
-            for entry in entries:
-                if not entry:
-                    continue
-                video_id = str(entry.get("id") or "")
-                url = (entry.get("webpage_url") or entry.get("original_url")
-                       or entry.get("url") or "")
-                if not url.startswith(("https://", "http://")) and video_id and prefix == "ytsearch":
-                    url = "https://www.youtube.com/watch?v=" + video_id
-                if not url.startswith(("https://", "http://")):
-                    continue
-                host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
-                # A site-scoped search must not silently relabel results from a different site.
-                if domain and host_platform != label:
-                    continue
-                if url in seen:
-                    continue
-                seen.add(url)
-                extractor = entry.get("extractor_key") or entry.get("extractor") or label
-                videos.append({
-                    "id": video_id or url,
-                    "title": entry.get("title") or "Untitled video",
-                    "url": url,
-                    "thumbnail": _entry_thumbnail(entry, video_id, extractor),
-                    "uploader": entry.get("uploader") or entry.get("channel") or "",
-                    "duration": int(entry.get("duration") or 0),
-                    "platform": host_platform,
-                })
-        except Exception as exc:
-            errors.append("%s: %s" % (label, str(exc)[:140]))
+
+    # Search independent public sources concurrently. Sequential extraction
+    # made the first feed batch wait for every slow provider in turn.
+    with ThreadPoolExecutor(max_workers=min(8, len(PLATFORM_SEARCHES))) as pool:
+        futures = {
+            pool.submit(_fetch_platform_page, prefix, label, domain, query,
+                        surface, offset, per_source): (label, domain, prefix)
+            for prefix, label, domain in PLATFORM_SEARCHES
+        }
+        for future in as_completed(futures):
+            label, domain, prefix = futures[future]
+            try:
+                entries = future.result()
+                if len(entries) >= per_source:
+                    source_has_more = True
+                for entry in entries:
+                    if not entry:
+                        continue
+                    video_id = str(entry.get("id") or "")
+                    url = (entry.get("webpage_url") or entry.get("original_url")
+                           or entry.get("url") or "")
+                    if not url.startswith(("https://", "http://")) and video_id and prefix == "ytsearch":
+                        url = "https://www.youtube.com/watch?v=" + video_id
+                    if not url.startswith(("https://", "http://")):
+                        continue
+                    host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
+                    if domain and host_platform != label:
+                        continue
+                    if url in seen:
+                        continue
+                    seen.add(url)
+                    extractor = entry.get("extractor_key") or entry.get("extractor") or label
+                    videos.append({
+                        "id": video_id or url,
+                        "title": entry.get("title") or "Untitled video",
+                        "url": url,
+                        "thumbnail": _entry_thumbnail(entry, video_id, extractor),
+                        "uploader": entry.get("uploader") or entry.get("channel") or "",
+                        "duration": int(entry.get("duration") or 0),
+                        "platform": host_platform,
+                    })
+            except Exception as exc:
+                errors.append("%s: %s" % (label, str(exc)[:140]))
 
     if surface == "shorts":
         def is_short(item):
