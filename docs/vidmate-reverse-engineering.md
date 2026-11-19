@@ -1,6 +1,6 @@
 # VidMate 6.0302 static reverse-engineering notes
 
-**Status:** APK verified; host APK decompiled; embedded Shadow plugin recovered. Apktool produced the plugin's complete Smali/resources; JADX generated Java for most classes but reported 267 decompilation errors. Feature analysis and Mobster implementation are in progress.
+**Status:** APK verified; host APK decompiled; embedded Shadow plugin recovered. Apktool produced the plugin's complete Smali/resources; JADX generated Java for most classes but reported 267 decompilation errors. Feature analysis is ongoing; the first two Mobster parity improvements are implemented on the feature branch and awaiting Android build verification.
 
 ## Binary identity
 
@@ -119,18 +119,31 @@ VidMate has a task manager and service boundary rather than handing every select
 
 | Capability | VidMate 6.0302 evidence | Mobster current implementation |
 |---|---|---|
-| In-app browser | App-owned WebView, page scripts/bridge, request interception, download listener, referrer/user-agent context | WebView with DOM video scan and URL-pattern interception; detected candidate currently carries no request-header context |
+| In-app browser | App-owned WebView, page scripts/bridge, request interception, download listener, referrer/user-agent context | WebView detection now carries an allowlisted User-Agent, Referer, Origin, Accept and Accept-Language context into analyzer, player and queued downloads; cookies/auth are explicitly excluded |
 | Extractor | Separate service-client/data-source boundary and extractor runtime, partly dynamically loaded and backed by native app services | Bundled yt-dlp Python bridge; site support depends on yt-dlp and public access |
-| Format UI | Multiple variants and multi-selection; separate playlist client | Single selection for one URL |
-| Playlist | Dedicated playlist extraction/selection path | Current analyzer sets noplaylist=True; no playlist batch-selection UI |
-| Queue | Persistent task state, explicit manager API, retry/Wi-Fi handling, concurrent tasks | WorkManager jobs with foreground notifications, pause/resume and retry; no equivalent playlist-aware batch UI |
+| Format UI | Multiple variants and multi-selection; separate playlist client | Single-video quality picker remains; playlist items are analyzed individually and each receives its own default quality ID |
+| Playlist | Dedicated playlist extraction/selection path | Common YouTube list, /playlist, SoundCloud /sets and /albums URLs are inspected; up to 30 flat entries are selectable, then each selected item is analyzed before queueing |
+| Queue | Persistent task state, explicit manager API, retry/Wi-Fi handling, concurrent tasks | WorkManager jobs with foreground notifications, pause/resume and retry; playlist selection enqueues separate jobs; safe request-context files now survive pause/resume |
 | Segmentation | Parallel range-part model with resume offsets and validators | Three-part byte-range fallback only for ordinary direct files; yt-dlp handles other formats/fragments |
 | Audio/video | Separate audio/video task files and native merge/conversion operations | yt-dlp combined/separate format selection and FFmpegKit stream-copy merge |
 | Subtitles | Subtitle file/path/state represented in download task | Subtitle metadata/sidecar support is limited; native player has subtitle tracks |
 | Playback | Separate online/local player flows, persistent player service and YouTube/SABR paths | Media3 player with yt-dlp-resolved streams; YouTube iframe player fallback; no verified device parity |
 
-This comparison is source-code architecture analysis, not a claim that every VidMate feature was exercised at runtime. The first concrete Mobster gaps to address are carrying in-app browser request context (especially Referer and User-Agent) into analyzer/player/background downloader, and true playlist analysis/selection rather than forcing every link through noplaylist=True.
+This comparison is source-code architecture analysis, not a claim that every VidMate feature was exercised at runtime. The first concrete browser-context gap is now addressed with a deliberately limited header allowlist and no cookie/auth forwarding. Playlist selection is now implemented for common URL patterns, but remains a bounded best-effort flow: it is not a replica of VidMate's dedicated extractor service or remote playlist backend, and individual items can still fail independently. Remaining large gaps include VidMate's separate extractor/service backend, true multi-format selection across all playlist items, SABR-specific playback, native codec parity, and exhaustive device-tested platform support.
 
+
+
+## Mobster implementation changes informed by this analysis
+
+The Mobster feature branch now includes these changes (Android build verification is pending at the time of this note):
+
+1. **Browser request context** — BrowserActivity keeps only User-Agent, Referer, Origin, Accept and Accept-Language from the detected WebResourceRequest. A DOM-detected video uses the current page URL as Referer and the WebView's User-Agent as fallback.
+2. **Safe propagation** — The filtered JSON context is carried into SearchActivity, yt-dlp analysis, feed/player resolution and DownloadOptionsSheet. The same context is persisted beside the WorkManager job and supplied to the background downloader.
+3. **Credential exclusion** — Cookies, Authorization, proxy credentials and arbitrary headers are not forwarded. Both Kotlin and Python enforce the allowlist; values containing CR/LF or oversized values are discarded.
+4. **Pause/resume correctness** — The worker no longer deletes the persisted request-context file when it returns a paused state. Resume can therefore retry the same protected-by-origin public media URL with its original non-sensitive request context.
+5. **Playlist selection** — A bounded flat extractor returns at most 30 playlist entries for common playlist/album URL patterns. The user can select/deselect items; Mobster analyzes each selected item concurrently (maximum three at once), chooses a valid format ID per item, and enqueues separate WorkManager jobs. Failed entries remain selected so they can be retried.
+
+These are independently implemented interoperability improvements, not copied VidMate code. CI success will prove compilation/package integrity only; on-device browser extraction, playback, pause/resume and playlist smoke tests are still required.
 
 ## Host capabilities visible from manifest
 
