@@ -234,7 +234,7 @@ class FloatingBubbleService : Service() {
             minOf(resources.displayMetrics.widthPixels - dp(32), dp(360)),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
@@ -245,11 +245,18 @@ class FloatingBubbleService : Service() {
             panel = root
             panelParams = params
         }
-        input.requestFocus()
+        input.post {
+            input.requestFocus()
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
     private fun removePanel() {
-        panel?.let { runCatching { windowManager.removeView(it) } }
+        panel?.let {
+            runCatching { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(it.windowToken, 0) }
+            runCatching { windowManager.removeView(it) }
+        }
         panel = null
         panelParams = null
     }
@@ -261,6 +268,7 @@ class FloatingBubbleService : Service() {
         bubble?.let { runCatching { windowManager.removeView(it) } }
         bubble = null
         bubbleParams = null
+        getSharedPreferences("vidzap_settings", MODE_PRIVATE).edit().putBoolean("floating_bubble_enabled", false).apply()
         super.onDestroy()
     }
 
