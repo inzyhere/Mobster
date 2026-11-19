@@ -101,7 +101,7 @@ internal object PlatformSourceRegistry {
             host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be" ->
                 when {
                     path.startsWith("/shorts/") -> Profile("youtube_shorts", "YouTube Shorts", Kind.SOCIAL_APP)
-                    path == "/watch" || path.startsWith("/live/") || (host == "youtu.be" && path.length > 1) ->
+                    path == "/watch" || path.startsWith("/live/") || path.startsWith("/clip/") || (host == "youtu.be" && path.length > 1) ->
                         Profile("youtube", "YouTube", Kind.SOCIAL_APP)
                     else -> Profile("generic", "Web page", Kind.UNKNOWN)
                 }
