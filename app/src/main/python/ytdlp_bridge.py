@@ -228,14 +228,21 @@ def analyze(url, qjs_path=None):
         # Prefer higher resolutions while keeping combined, merged and audio-only
         # entries in one quality list.
         formats.sort(key=lambda f: (f["height"], f["filesize"]), reverse=True)
+        # Prefer a native progressive file (audio + video in one download)
+        # whenever the source offers one. Only require a separate-stream merge
+        # when no combined video format exists.
+        combined_video_formats = [
+            item for item in formats
+            if not item.get("separate") and item["height"] > 0
+        ]
         default_candidate = max(
-            separate_formats,
+            combined_video_formats,
             key=lambda item: (item["height"], item["filesize"]),
             default=None,
         )
         if default_candidate is None:
             default_candidate = max(
-                (item for item in formats if not item.get("separate") and item["height"] > 0),
+                separate_formats,
                 key=lambda item: (item["height"], item["filesize"]),
                 default=(formats[0] if formats else None),
             )
