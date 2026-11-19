@@ -97,4 +97,89 @@ object FeedEngagement {
             .put("skipped_titles", skipped).put("saved_titles", saved)
             .put("seen_urls", seen).put("creator_affinity", creators).put("topic_affinity", topics)
     }
+
+    private const val STATES = "video_states"
+
+    private fun stateStore(context: Context): JSONObject = runCatching {
+        JSONObject(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(STATES, "{}") ?: "{}")
+    }.getOrElse { JSONObject() }
+
+    private fun writeState(context: Context, url: String, title: String, creator: String,
+                           platform: String, liked: Boolean, disliked: Boolean, saved: Boolean) {
+        if (url.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val all = stateStore(context)
+        all.put(url, JSONObject().put("url", url).put("title", title).put("creator", creator)
+            .put("platform", platform).put("liked", liked).put("disliked", disliked)
+            .put("saved", saved).put("updatedAt", System.currentTimeMillis()))
+        prefs.edit().putString(STATES, all.toString()).apply()
+    }
+
+    fun isLiked(context: Context, url: String): Boolean =
+        stateStore(context).optJSONObject(url)?.optBoolean("liked", false) == true
+
+    fun isDisliked(context: Context, url: String): Boolean =
+        stateStore(context).optJSONObject(url)?.optBoolean("disliked", false) == true
+
+    fun isSaved(context: Context, url: String): Boolean =
+        stateStore(context).optJSONObject(url)?.optBoolean("saved", false) == true
+
+    fun toggleReaction(context: Context, type: String, url: String, title: String,
+                       creator: String = "", platform: String = "", topic: String = ""): Boolean {
+        require(type == "like" || type == "dislike")
+        val old = stateStore(context).optJSONObject(url) ?: JSONObject()
+        val wasSelected = old.optBoolean(if (type == "like") "liked" else "disliked", false)
+        val selected = !wasSelected
+        val liked = if (type == "like") selected else false
+        val disliked = if (type == "dislike") selected else false
+        writeState(context, url, title, creator, platform, liked, disliked, old.optBoolean("saved", false))
+        if (selected) record(context, type, url, title, creator, platform, topic)
+        else record(context, "un$type", url, title, creator, platform, topic)
+        return selected
+    }
+
+    fun toggleSaved(context: Context, url: String, title: String,
+                    creator: String = "", platform: String = "", topic: String = ""): Boolean {
+        val old = stateStore(context).optJSONObject(url) ?: JSONObject()
+        val saved = !old.optBoolean("saved", false)
+        writeState(context, url, title, creator, platform,
+            old.optBoolean("liked", false), old.optBoolean("disliked", false), saved)
+        record(context, if (saved) "save" else "unsave", url, title, creator, platform, topic)
+        return saved
+    }
+
+    fun savedEntries(context: Context): List<WatchHistoryEntry> = stateEntries(context, "saved")
+    fun likedEntries(context: Context): List<WatchHistoryEntry> = stateEntries(context, "liked")
+
+    private fun stateEntries(context: Context, field: String): List<WatchHistoryEntry> {
+        val all = stateStore(context)
+        val result = mutableListOf<WatchHistoryEntry>()
+        val keys = all.keys()
+        while (keys.hasNext()) {
+            val item = all.optJSONObject(keys.next()) ?: continue
+            if (!item.optBoolean(field, false)) continue
+            val url = item.optString("url")
+            if (url.startsWith("https://") || url.startsWith("http://")) {
+                result.add(WatchHistoryEntry(url, item.optString("title", "Video"),
+                    uploader = item.optString("creator"), platform = item.optString("platform", "Video"),
+                    watchedAt = item.optLong("updatedAt", 0L)))
+            }
+        }
+        return result.sortedByDescending { it.watchedAt }
+    }
+
+    fun removeSaved(context: Context, url: String) {
+        val old = stateStore(context).optJSONObject(url) ?: return
+        writeState(context, url, old.optString("title"), old.optString("creator"),
+            old.optString("platform"), old.optBoolean("liked"), old.optBoolean("disliked"), false)
+        record(context, "unsave", url, old.optString("title"), old.optString("creator"), old.optString("platform"))
+    }
+
+    fun removeLike(context: Context, url: String) {
+        val old = stateStore(context).optJSONObject(url) ?: return
+        writeState(context, url, old.optString("title"), old.optString("creator"),
+            old.optString("platform"), false, old.optBoolean("disliked"), old.optBoolean("saved"))
+        record(context, "unlike", url, old.optString("title"), old.optString("creator"), old.optString("platform"))
+    }
+
 }
