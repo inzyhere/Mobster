@@ -315,7 +315,10 @@ private fun ShortInlinePlayer(pageUrl: String, thumbnail: String, modifier: Modi
                 videoTrack = result.optString("video_url")
                 audioTrack = result.optString("audio_url")
             } else failure = result.optString("error", "This source cannot be played here.")
-        } catch (t: Throwable) {
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (t: Exception) {
+            android.util.Log.e("MobsterShorts", "Short playback resolution failed for $pageUrl", t)
             failure = t.message ?: "Playback unavailable"
         }
     }
@@ -329,7 +332,18 @@ private fun ShortInlinePlayer(pageUrl: String, thumbnail: String, modifier: Modi
             else if (isActive) Text(failure, Modifier.padding(24.dp), color = Color.White)
         }
     } else {
-        val player = remember(stream, videoTrack, audioTrack) { ExoPlayer.Builder(context).build() }
+        var playerFailure by remember(pageUrl) { mutableStateOf("") }
+        val player = remember(stream, videoTrack, audioTrack) {
+            runCatching { ExoPlayer.Builder(context).build() }
+                .onFailure { android.util.Log.e("MobsterShorts", "Could not create Shorts player", it) }
+                .getOrNull()
+        }
+        if (player == null) {
+            Box(modifier, contentAlignment = Alignment.Center) {
+                Text("This video player could not be started. Try another video.", Modifier.padding(24.dp), color = Color.White)
+            }
+            return
+        }
         LaunchedEffect(player) {
             var lastRecordedSecond = 0L
             while (true) {
@@ -349,21 +363,34 @@ private fun ShortInlinePlayer(pageUrl: String, thumbnail: String, modifier: Modi
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_ENDED) onEnded()
                 }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
+                    playerFailure = error.message ?: "This video format is not supported."
+                }
             }
             player.addListener(listener)
-            if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
-                val factory = DefaultMediaSourceFactory(context)
-                player.setMediaSource(MergingMediaSource(
-                    factory.createMediaSource(MediaItem.fromUri(videoTrack)),
-                    factory.createMediaSource(MediaItem.fromUri(audioTrack))
-                ))
-            } else player.setMediaItem(MediaItem.fromUri(stream))
-            player.prepare()
-            player.playWhenReady = isActive
-            if (!isActive) player.pause()
+            try {
+                if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
+                    val factory = DefaultMediaSourceFactory(context)
+                    player.setMediaSource(MergingMediaSource(
+                        factory.createMediaSource(MediaItem.fromUri(videoTrack)),
+                        factory.createMediaSource(MediaItem.fromUri(audioTrack))
+                    ))
+                } else player.setMediaItem(MediaItem.fromUri(stream))
+                player.prepare()
+                player.playWhenReady = isActive
+                if (!isActive) player.pause()
+            } catch (error: Exception) {
+                android.util.Log.e("MobsterShorts", "Could not prepare Shorts media source: $pageUrl", error)
+                playerFailure = error.message ?: "This video could not be prepared."
+            }
             onDispose { player.removeListener(listener); player.release() }
         }
-        AndroidView(modifier = modifier, factory = { ctx ->
+        if (playerFailure.isNotBlank()) {
+            Box(modifier, contentAlignment = Alignment.Center) {
+                Text(playerFailure, Modifier.padding(24.dp), color = Color.White)
+            }
+        } else AndroidView(modifier = modifier, factory = { ctx ->
             PlayerView(ctx).apply {
                 this.player = player
                 useController = false
