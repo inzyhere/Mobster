@@ -16,6 +16,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -383,18 +384,22 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 0.dp) {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                 val navColors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    indicatorColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                 )
                 NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
-                    icon = { Icon(Icons.Outlined.Home, null, modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f)) }, label = { Text("Home") }, colors = navColors)
+                    icon = { Icon(Icons.Outlined.Home, null, modifier = Modifier.size(21.dp)) }, label = { Text("Home") }, colors = navColors)
+                NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 },
+                    icon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(21.dp)) }, label = { Text("Search") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
-                    icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f)) }, label = { Text("Downloads") }, colors = navColors)
+                    icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp)) }, label = { Text("Downloads") }, colors = navColors)
+                NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
+                    icon = { Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(21.dp)) }, label = { Text("Settings") }, colors = navColors)
             }
         }
     ) { padding ->
@@ -466,48 +471,99 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         Text(if (busy) "Checking link…" else "Check link")
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Explore", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                    Text("Pick a platform or search any website.", style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    for (row in 0..1) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            for (column in 0..2) {
-                                val item = shortcuts.getOrNull(row * 3 + column)
-                                if (item != null) {
-                                    Surface(
-                                        onClick = {
-                                            context.startActivity(
-                                                android.content.Intent(context, BrowserActivity::class.java)
-                                                    .putExtra(BrowserActivity.EXTRA_URL, item.second)
-                                            )
-                                        },
-                                        modifier = Modifier.weight(1f).height(92.dp),
-                                        color = Color.Transparent,
-                                        tonalElevation = 0.dp,
-                                        shadowElevation = 0.dp,
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Column(
-                                            Modifier.fillMaxSize().padding(vertical = 10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(item.third, contentDescription = item.first,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                                                modifier = Modifier.size(22.dp))
-                                            Spacer(Modifier.height(9.dp))
-                                            Text(item.first, style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Trending Videos", style = MaterialTheme.typography.headlineSmall)
+                            Text("Browse a source, then detect available media", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = { activeTab = 4 }) { Text("Explore") }
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(26.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shadowElevation = if (darkMode) 0.dp else 5.dp
+                    ) {
+                        Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                            val featured = listOf(
+                                Triple("YouTube", "Videos · Shorts · Music", Icons.Outlined.SmartDisplay),
+                                Triple("Instagram", "Reels · Posts · Stories", Icons.Outlined.PhotoCamera),
+                                Triple("TikTok", "Short-form videos", Icons.Outlined.PlayCircle)
+                            )
+                            featured.forEachIndexed { index, item ->
+                                Row(
+                                    Modifier.fillMaxWidth().clickable {
+                                        val target = when (item.first) {
+                                            "YouTube" -> "https://m.youtube.com"
+                                            "Instagram" -> "https://www.instagram.com"
+                                            else -> "https://www.tiktok.com"
+                                        }
+                                        context.startActivity(android.content.Intent(context, BrowserActivity::class.java)
+                                            .putExtra(BrowserActivity.EXTRA_URL, target))
+                                    }.padding(vertical = 15.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.size(48.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(item.third, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(23.dp))
                                         }
                                     }
-                                } else {
-                                    Spacer(Modifier.weight(1f))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(item.first, style = MaterialTheme.typography.titleMedium)
+                                        Text(item.second, style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Icon(Icons.Outlined.Download, "Open media source", tint = MaterialTheme.colorScheme.primary)
+                                }
+                                if (index != featured.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            }
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                    Text("Categories", style = MaterialTheme.typography.headlineSmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val categories = listOf(
+                            Triple("Music", Icons.Outlined.MusicNote, "music"),
+                            Triple("Movies", Icons.Outlined.Movie, "movies"),
+                            Triple("Series", Icons.Outlined.Tv, "series")
+                        )
+                        categories.forEach { category ->
+                            Surface(
+                                modifier = Modifier.weight(1f).clickable { activeTab = 4 },
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Column(Modifier.padding(vertical = 18.dp, horizontal = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    Icon(category.second, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(23.dp))
+                                    Text(category.first, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
+                    }
+                }
+                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+                    shadowElevation = if (darkMode) 0.dp else 4.dp) {
+                    Row(Modifier.fillMaxWidth().clickable { activeTab = 1 }.padding(horizontal = 18.dp, vertical = 19.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                            modifier = Modifier.size(48.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.TrendingUp, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Top Downloads", style = MaterialTheme.typography.titleMedium)
+                            Text("Your recent downloads and active transfers", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.Outlined.ArrowForward, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -559,7 +615,8 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             2 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
-            3 -> Box(Modifier.fillMaxSize().padding(padding)) { AboutScreen() }
+            3 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
+            4 -> Box(Modifier.fillMaxSize().padding(padding)) { BrowserScreen(onAnalyzePage = { candidate -> url = candidate; activeTab = 0; scope.launch { analyze() } }) }
         }
     }
 }
