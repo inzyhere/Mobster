@@ -67,6 +67,7 @@ class MediaAccessibilityService : AccessibilityService() {
     private var analysisInProgress = false
     private var lastCandidate = ""
     private var lastCandidateAt = 0L
+    private var scannedNodes = 0
 
     private val candidateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -116,6 +117,7 @@ class MediaAccessibilityService : AccessibilityService() {
     private fun scanVisibleWindow() {
         val root = rootInActiveWindow ?: return
         val candidates = LinkedHashSet<String>()
+        scannedNodes = 0
         try {
             collectCandidates(root, candidates, 0)
         } finally {
@@ -129,7 +131,8 @@ class MediaAccessibilityService : AccessibilityService() {
         output: MutableSet<String>,
         depth: Int
     ) {
-        if (depth > 24 || output.size >= 30) return
+        if (depth > 24 || output.size >= 30 || scannedNodes >= 500) return
+        scannedNodes++
         val values = listOfNotNull(
             node.text?.toString(),
             node.contentDescription?.toString(),
@@ -138,10 +141,10 @@ class MediaAccessibilityService : AccessibilityService() {
         for (value in values) {
             URL_PATTERN.findAll(value).forEach { match ->
                 var candidate = match.value.trim().trimEnd('.', ',', ';', ')', ']', '}', '>')
-                if (candidate.startsWith("www.", true)) candidate = "https://$candidate"
-                if (candidate.startsWith("http://", true) || candidate.startsWith("https://", true)) {
-                    output.add(candidate)
+                if (!candidate.startsWith("http://", true) && !candidate.startsWith("https://", true)) {
+                    candidate = "https://$candidate"
                 }
+                output.add(candidate)
             }
         }
         for (index in 0 until node.childCount) {
