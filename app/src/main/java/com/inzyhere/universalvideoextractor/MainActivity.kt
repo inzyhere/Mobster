@@ -411,8 +411,6 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                 )
                 NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
                     icon = { Icon(Icons.Outlined.Home, null, modifier = Modifier.size(21.dp)) }, label = { Text("Home") }, colors = navColors)
-                NavigationBarItem(selected = false, onClick = { context.startActivity(android.content.Intent(context, SearchActivity::class.java)) },
-                    icon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(21.dp)) }, label = { Text("Search") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
                     icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp)) }, label = { Text("Downloads") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
