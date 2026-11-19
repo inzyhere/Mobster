@@ -8,8 +8,14 @@ object MediaDetectionCoordinator {
     const val ACTION_CANDIDATE = "com.inzyhere.vidzap.MEDIA_CANDIDATE"
     const val EXTRA_URL = "com.inzyhere.vidzap.MEDIA_URL"
     const val EXTRA_SOURCE = "com.inzyhere.vidzap.MEDIA_SOURCE"
+    const val EXTRA_SOURCE_PACKAGE = "com.inzyhere.vidzap.MEDIA_SOURCE_PACKAGE"
 
-    fun submit(context: Context, url: String, source: String) {
+    fun submit(
+        context: Context,
+        url: String,
+        source: String,
+        sourcePackage: String = context.packageName
+    ) {
         val normalized = url.trim()
         if (!normalized.startsWith("https://", true) &&
             !normalized.startsWith("http://", true)
@@ -18,6 +24,7 @@ object MediaDetectionCoordinator {
             setPackage(context.packageName)
             putExtra(EXTRA_URL, normalized)
             putExtra(EXTRA_SOURCE, source)
+            putExtra(EXTRA_SOURCE_PACKAGE, sourcePackage)
         }
         context.sendBroadcast(intent)
     }
