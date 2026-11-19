@@ -252,6 +252,7 @@ private fun ExtractorApp(initialAnalyzeUrl: String? = null, clipboardUrl: String
 private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, initialAnalyzeUrl: String? = null, clipboardUrl: String? = null) {
     val context = LocalContext.current
     var activeTab by remember { mutableIntStateOf(0) }
+    var homeReselectKey by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
@@ -412,7 +413,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                 )
-                NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
+                NavigationBarItem(selected = activeTab == 0, onClick = { if (activeTab == 0) homeReselectKey++ else activeTab = 0 },
                     icon = { Icon(Icons.Outlined.Home, null, modifier = Modifier.size(21.dp)) }, label = { Text("Home") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
                     icon = { Icon(Icons.Outlined.History, null, modifier = Modifier.size(21.dp)) }, label = { Text("History") }, colors = navColors)
@@ -438,7 +439,8 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         context.startActivity(android.content.Intent(context, BrowserActivity::class.java).apply {
                             putExtra(BrowserActivity.EXTRA_START_URL, target)
                         })
-                    }
+                    },
+                    homeReselectKey = homeReselectKey
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
