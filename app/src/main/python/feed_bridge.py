@@ -67,9 +67,9 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         "extract_flat": "in_playlist", "noplaylist": False,
         "playliststart": offset + 1,
         "playlistend": offset + per_source,
-        "socket_timeout": 9,
-        "retries": 1,
-        "extractor_retries": 1,
+        "socket_timeout": 7,
+        "retries": 0,
+        "extractor_retries": 0,
     }
     with yt_dlp.YoutubeDL(options) as ydl:
         result = ydl.extract_info(search_term, download=False)
@@ -98,7 +98,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         for prefix, label, domain in PLATFORM_SEARCHES
     }
     pending = set(futures)
-    deadline = time.monotonic() + (2.6 if surface == "home" else 3.0)
+    deadline = time.monotonic() + (8.0 if surface == "home" else 5.0)
     try:
         while pending and time.monotonic() < deadline:
             done, pending = wait(pending, timeout=max(0.0, deadline - time.monotonic()),
@@ -137,6 +137,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                         })
                 except Exception as exc:
                     errors.append("%s: %s" % (label, str(exc)[:140]))
+            if videos:
+                break
     finally:
         # Do not block this request while slow providers finish in the background.
         pool.shutdown(wait=False, cancel_futures=True)
@@ -215,9 +217,10 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         profile = {}
     mixed = recommendation_engine.rank_candidates(mixed, profile, surface)
 
-    if not mixed and errors:
+    if not mixed:
+        detail = " | ".join(errors[:3]) if errors else "No source returned a playable public video."
         return json.dumps({"ok": False, "query": query,
-                           "error": "Video sources are temporarily unavailable. " + " | ".join(errors[:3]),
+                           "error": "Video sources are temporarily unavailable. " + detail,
                            "videos": [], "has_more": False})
     return json.dumps({
         "ok": True, "query": query, "videos": mixed[:limit],
