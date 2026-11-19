@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.chaquo.python.Python
@@ -62,13 +63,15 @@ class VideoPlayerActivity : ComponentActivity() {
             finish()
             return
         }
-        WatchHistoryStore.record(this, WatchHistoryEntry(
+
+        var historyRecorded = false
+        val historyEntry = WatchHistoryEntry(
             url = url,
             title = title,
             thumbnail = intent.getStringExtra(EXTRA_PLAYER_THUMBNAIL).orEmpty(),
             uploader = intent.getStringExtra(EXTRA_PLAYER_UPLOADER).orEmpty(),
             platform = intent.getStringExtra(EXTRA_PLAYER_PLATFORM).orEmpty().ifBlank { "Video" }
-        ))
+        )
         setContent {
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             VidzapTheme(dark) {
@@ -77,6 +80,12 @@ class VideoPlayerActivity : ComponentActivity() {
                     title = title,
                     youtubeId = youtubeVideoId(url),
                     onBack = { finish() },
+                    onPlaybackStarted = {
+                        if (!historyRecorded) {
+                            WatchHistoryStore.record(this, historyEntry)
+                            historyRecorded = true
+                        }
+                    },
                     onDownload = {
                         startActivity(android.content.Intent(this, SearchActivity::class.java).apply {
                             putExtra(SearchActivity.EXTRA_ANALYZE_URL, url)
@@ -114,6 +123,7 @@ private fun PlayerScreen(
     title: String,
     youtubeId: String?,
     onBack: () -> Unit,
+    onPlaybackStarted: () -> Unit,
     onDownload: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -126,7 +136,8 @@ private fun PlayerScreen(
         }
         ResolvedMediaPlayer(
             url,
-            Modifier.fillMaxWidth().height(if (youtubeId != null) 230.dp else 270.dp)
+            Modifier.fillMaxWidth().height(if (youtubeId != null) 230.dp else 270.dp),
+            onPlaybackStarted
         )
         Column(
             Modifier.weight(1f).fillMaxWidth().padding(18.dp),
@@ -229,7 +240,7 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
 }
 
 @Composable
-private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier) {
+private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier, onPlaybackStarted: () -> Unit) {
     val context = LocalContext.current
     var streamUrl by remember(pageUrl) { mutableStateOf("") }
     var error by remember(pageUrl) { mutableStateOf("") }
@@ -263,7 +274,18 @@ private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier) 
                 playWhenReady = true
             }
         }
-        DisposableEffect(player) { onDispose { player.release() } }
+        DisposableEffect(player) {
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (isPlaying) onPlaybackStarted()
+                }
+            }
+            player.addListener(listener)
+            onDispose {
+                player.removeListener(listener)
+                player.release()
+            }
+        }
         AndroidView(
             modifier = modifier,
             factory = { ctx -> PlayerView(ctx).apply { this.player = player } },
