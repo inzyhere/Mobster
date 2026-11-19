@@ -11,14 +11,14 @@
 - **Firefox Android extension:** The companion WebExtension observes active HTML video playback and eligible media-resource URLs in the current tab. The user explicitly taps the extension to send the page/stream candidate to Mobster for analysis.
 - **Background downloads:** Queue supported downloads through AndroidX WorkManager.
 - **Media detection (best effort):** Accessibility-based observation plus an optional Android media-session listener. The latter can receive a media URI only when the source app publishes one in its playback metadata. A floating download bubble is shown only after Mobster identifies usable formats.
-- **Clipboard and sharing:** Detect copied links and accept media or links explicitly shared to Vidzap through Android.
+- **Clipboard and sharing:** Detect copied links and accept media or links explicitly shared to Mobster through Android.
 - **Shared-file import:** Import a local media file when another app explicitly shares an accessible Android `content://` URI.
 - **Media processing:** FFmpegKit is included for supported media-processing operations.
 - **Storage:** Save completed downloads to Android's Downloads area.
 
 ## Platform detection: what to expect
 
-Vidzap has several separate input paths. They should not be confused with unrestricted access to other apps:
+Mobster has several separate input paths. They should not be confused with unrestricted access to other apps:
 
 | Source | Current approach | Important limitation |
 |---|---|---|
@@ -43,7 +43,7 @@ The service can read only information that the source app exposes through Androi
 
 ### Platform extractors
 
-Vidzap delegates supported public URLs to yt-dlp. The bundled extractor includes platform-specific extractors for services such as YouTube, Instagram, Facebook, TikTok, X/Twitter, Reddit, Twitch, Vimeo, Snapchat Spotlight, and others. This is extractor availability, **not a promise that every link on those platforms will work**. Login requirements, region restrictions, rate limits, site changes, and individual media settings can prevent extraction.
+Mobster delegates supported public URLs to yt-dlp. The bundled extractor includes platform-specific extractors for services such as YouTube, Instagram, Facebook, TikTok, X/Twitter, Reddit, Twitch, Vimeo, Snapchat Spotlight, and others. This is extractor availability, **not a promise that every link on those platforms will work**. Login requirements, region restrictions, rate limits, site changes, and individual media settings can prevent extraction.
 
 The implementation notes and current platform capability table are in [docs/platform-extraction.md](docs/platform-extraction.md).
 
@@ -53,10 +53,10 @@ The implementation notes and current platform capability table are in [docs/plat
 - **No universal private URL extraction:** Android does not expose another app's private player URL to an ordinary third-party app. Per-UID traffic counters can correlate activity but do not reveal full HTTPS URLs or media payloads. Media-session metadata helps only when the source app publishes a URI.
 - **No TLS interception:** Mobster does not currently install a certificate or perform man-in-the-middle interception. PCAPdroid is a possible opt-in companion for traffic diagnostics, but its TLS inspection is limited by certificate trust, certificate pinning, app-specific protocols and unsupported QUIC traffic.
 - **No DRM circumvention:** DRM-protected, encrypted, private, paywalled, or otherwise access-controlled media is not decrypted or downloaded.
-- **No cross-app cookie theft:** Cookies and login sessions from Chrome, YouTube, Instagram, or other apps are not copied into Vidzap. Signing in within Mobster's own browser is separate and site-dependent.
-- **No private-folder scraping:** Vidzap cannot read another app's private WhatsApp, Snapchat, Instagram, or other app storage. Use Android's Share action when the source app exposes a file.
+- **No cross-app cookie theft:** Cookies and login sessions from Chrome, YouTube, Instagram, or other apps are not copied into Mobster. Signing in within Mobster's own browser is separate and site-dependent.
+- **No private-folder scraping:** Mobster cannot read another app's private WhatsApp, Snapchat, Instagram, or other app storage. Use Android's Share action when the source app exposes a file.
 - **Blob and segmented streams:** Some web players use `blob:` URLs, Media Source Extensions, HLS/DASH manifests, or short-lived segment requests. These may not be usable as a standalone yt-dlp input.
-- **Browser session forwarding:** When analysing or downloading from Vidzap's own browser, Vidzap can pass that page's own cookies, user-agent, and referer to yt-dlp. This may help with sites that permit extraction using the browser session, but it does not bypass anti-bot checks or DRM. Cookies from Chrome or other apps are never imported.
+- **Browser session forwarding:** When analysing or downloading from Mobster's own browser, Mobster can pass that page's own cookies, user-agent, and referer to yt-dlp. This may help with sites that permit extraction using the browser session, but it does not bypass anti-bot checks or DRM. Cookies from Chrome or other apps are never imported.
 - **Format and merge support varies:** Some sources provide separate audio/video streams. Successful selection, download, and merging depend on the available formats and the current implementation.
 - **Background work is OS-managed:** Android may defer or stop background work under battery and system restrictions. A queued task is not the same as a completed download.
 - **Architecture:** Current APK builds target ARM64-v8a only.
@@ -111,8 +111,8 @@ Third-party license and notice files are maintained under `app/src/main/assets/l
 A useful report includes:
 
 - Site or app name and the public page URL (remove private tokens and query parameters first).
-- Vidzap app version and Android version.
-- Whether the issue happened in Vidzap's built-in browser, an external app, clipboard detection, or Android Share.
+- Mobster app version and Android version.
+- Whether the issue happened in Mobster's built-in browser, an external app, clipboard detection, or Android Share.
 - The exact action taken and the error text or screenshot.
 - Whether the Accessibility Service is enabled, if the issue concerns external-app detection.
 
