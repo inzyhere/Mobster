@@ -30,6 +30,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -422,7 +423,7 @@ private fun FeedVideoCard(
                     onSave()
                 }
                 FeedActionButton(Icons.Outlined.Download, "Download") { onDownload() }
-                FeedActionButton(Icons.Outlined.Share, "Share") { onCopy() }
+                FeedActionButton(Icons.Outlined.ContentCopy, "Copy link") { onCopy() }
             }
         }
     }
