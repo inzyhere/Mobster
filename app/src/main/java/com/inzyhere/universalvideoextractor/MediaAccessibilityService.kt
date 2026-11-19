@@ -169,7 +169,7 @@ class MediaAccessibilityService : AccessibilityService() {
             ?: candidates.toList().asReversed().firstOrNull { candidate ->
                 PlatformSourceRegistry.isBrowser(appProfile) &&
                     PlatformSourceRegistry.hasMediaIntent(visibleContent) &&
-                    candidate.startsWith("https://", true).or(candidate.startsWith("http://", true))
+                    candidate.startsWith("https://", true) || candidate.startsWith("http://", true)
             }
         if (candidate != null) {
             val urlProfile = PlatformSourceRegistry.forUrl(candidate)
