@@ -32,6 +32,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Validate bundled Python extractor syntax
+        run: python -m py_compile app/src/main/python/ytdlp_bridge.py
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
