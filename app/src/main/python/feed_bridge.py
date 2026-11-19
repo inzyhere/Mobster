@@ -50,7 +50,7 @@ def search_videos(query, limit=24, page=0):
     per_source = max(4, limit // 3)
     providers = [
         ("ytsearch", "YouTube"),
-        ("scsearch", "SoundCloud"),
+        ("yvsearch", "Yahoo Videos"),
         ("gvsearch", "Web video"),
     ]
     videos = []
