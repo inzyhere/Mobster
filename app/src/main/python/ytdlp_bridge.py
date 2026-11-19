@@ -394,6 +394,11 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
         "restrictfilenames": True,
         "overwrites": True,
         "continuedl": True,
+        "nopart": False,
+        "retries": 5,
+        "fragment_retries": 5,
+        "file_access_retries": 3,
+        "concurrent_fragment_downloads": 3,
         "progress_hooks": [_progress_hook(progress_path, control_path)] if progress_path and control_path else [],
     }
     options.update(_js_runtime_options(qjs_path))
