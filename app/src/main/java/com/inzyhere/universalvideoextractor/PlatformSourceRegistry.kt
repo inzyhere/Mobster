@@ -84,7 +84,7 @@ internal object PlatformSourceRegistry {
             val browserLike = listOf(
                 "browser", "chromium", "chrome", "brave", "opera", "vivaldi",
                 "kiwi", "yandex", "coccoc", "ucbrowser", "samsung"
-            ).any(normalized::contains)
+            ).any { token -> normalized.contains(token) }
             Profile(
                 packageName,
                 packageName.substringAfterLast('.'),
