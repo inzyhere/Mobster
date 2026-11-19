@@ -35,6 +35,18 @@ jobs:
       - name: Validate bundled Python extractor syntax
         run: python -m py_compile app/src/main/python/ytdlp_bridge.py
 
+      - name: Validate Firefox Android extension
+        run: |
+          python -m json.tool browser-extension/firefox/manifest.json > /dev/null
+          node --check browser-extension/firefox/background.js
+          node --check browser-extension/firefox/content.js
+          node --check browser-extension/firefox/popup.js
+
+      - name: Package Firefox Android extension
+        run: |
+          cd browser-extension/firefox
+          zip -q -r "$GITHUB_WORKSPACE/mobster-firefox-bridge.xpi" manifest.json background.js content.js popup.html popup.js
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -56,7 +68,15 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Vidzap-arm64-debug
+          name: Mobster-arm64-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Firefox Android extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mobster-Firefox-Bridge
+          path: mobster-firefox-bridge.xpi
           if-no-files-found: error
           retention-days: 14
