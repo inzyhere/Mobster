@@ -151,7 +151,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
         } }.collect { visible ->
             visible.forEach { video ->
                 FeedEngagement.record(context, "impression", video.url, video.title,
-                    video.uploader, video.platform)
+                    video.uploader, video.platform, query)
             }
         }
     }
@@ -249,12 +249,12 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
         items(videos, key = { it.url }) { video ->
             FeedVideoCard(
                 video = video,
-                onLike = { FeedEngagement.record(context, "like", video.url, video.title, video.uploader, video.platform) },
-                onDislike = { FeedEngagement.record(context, "dislike", video.url, video.title, video.uploader, video.platform) },
-                onSave = { FeedEngagement.record(context, "save", video.url, video.title, video.uploader, video.platform) },
-                onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform) },
+                onLike = { FeedEngagement.record(context, "like", video.url, video.title, video.uploader, video.platform, query) },
+                onDislike = { FeedEngagement.record(context, "dislike", video.url, video.title, video.uploader, video.platform, query) },
+                onSave = { FeedEngagement.record(context, "save", video.url, video.title, video.uploader, video.platform, query) },
+                onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform, query) },
                 onPlay = {
-                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform)
+                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, query)
                     rememberWatched(context, video.title)
                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
