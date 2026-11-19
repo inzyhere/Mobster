@@ -51,6 +51,8 @@ def rank_candidates(videos, profile=None, surface="home"):
                        for t in title_tokens)
         positive += max(-5, min(8, int(creator_affinity.get(creator, 0))))
         positive += max(-5, min(8, int(topic_affinity.get(topic, 0))))
+        positive += sum(max(-3, min(4, int(weight))) for name, weight in topic_affinity.items()
+                        if set(_tokens(name)) & title_tokens)
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
                        for t in title_tokens)
         novelty = 0.0 if item.get("url") in seen_urls else 0.65
