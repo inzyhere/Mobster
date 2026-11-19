@@ -311,7 +311,10 @@ class BrowserActivity : ComponentActivity() {
                         }
                     }
                     AndroidView(
-                        modifier = Modifier.fillMaxSize(),
+                        // The browser must occupy only the space below the toolbar.
+                        // Giving it the remaining Column height prevents the native WebView
+                        // from competing with the Compose toolbar's touch area.
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                         factory = { ctx ->
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
