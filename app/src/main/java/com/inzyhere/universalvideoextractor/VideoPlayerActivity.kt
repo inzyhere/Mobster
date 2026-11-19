@@ -51,6 +51,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -310,11 +311,15 @@ private fun ResolvedMediaPlayer(
     var streamUrl by remember(pageUrl) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl) { mutableStateOf("") }
+    var subtitleConfigurations by remember(pageUrl) {
+        mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
+    }
     var error by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl) {
         streamUrl = ""
         videoTrackUrl = ""
         audioTrackUrl = ""
+        subtitleConfigurations = emptyList()
         error = ""
         try {
             val raw = withContext(Dispatchers.IO) {
@@ -328,6 +333,26 @@ private fun ResolvedMediaPlayer(
                 videoTrackUrl = json.optString("video_url")
                 audioTrackUrl = json.optString("audio_url")
                 onMetadata(json.optString("description"))
+                val subtitleArray = json.optJSONArray("subtitles")
+                subtitleConfigurations = buildList {
+                    if (subtitleArray != null) for (index in 0 until subtitleArray.length()) {
+                        val track = subtitleArray.optJSONObject(index) ?: continue
+                        val trackUrl = track.optString("url")
+                        val language = track.optString("language")
+                        val mime = when (track.optString("ext").lowercase()) {
+                            "vtt" -> MimeTypes.TEXT_VTT
+                            "srt" -> MimeTypes.APPLICATION_SUBRIP
+                            "ttml" -> MimeTypes.APPLICATION_TTML
+                            else -> null
+                        }
+                        if (trackUrl.startsWith("https://") && mime != null) {
+                            add(MediaItem.SubtitleConfiguration.Builder(Uri.parse(trackUrl))
+                                .setMimeType(mime)
+                                .setLanguage(language)
+                                .build())
+                        }
+                    }
+                }
             } else error = json.optString("error", "This source did not expose a playable stream.")
         } catch (e: Exception) {
             error = e.message ?: "Could not resolve this video."
@@ -372,11 +397,14 @@ private fun ResolvedMediaPlayer(
                 // Media3 merges the separately delivered video-only and audio-only
                 // tracks into one playback timeline; no temporary re-encode is needed.
                 val factory = DefaultMediaSourceFactory(context)
-                val videoSource = factory.createMediaSource(MediaItem.fromUri(videoTrackUrl))
+                val videoItem = MediaItem.Builder().setUri(videoTrackUrl)
+                    .setSubtitleConfigurations(subtitleConfigurations).build()
+                val videoSource = factory.createMediaSource(videoItem)
                 val audioSource = factory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
                 player.setMediaSource(MergingMediaSource(videoSource, audioSource))
             } else {
-                player.setMediaItem(MediaItem.fromUri(streamUrl))
+                player.setMediaItem(MediaItem.Builder().setUri(streamUrl)
+                    .setSubtitleConfigurations(subtitleConfigurations).build())
             }
             player.prepare()
             player.playWhenReady = true
