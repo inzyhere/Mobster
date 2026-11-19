@@ -258,6 +258,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
             items(4, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
         }
         items(videos, key = { it.url }) { video ->
+            Box(Modifier.animateItem()) {
             FeedVideoCard(
                 video = video,
                 onLike = { FeedEngagement.record(context, "like", video.url, video.title, video.uploader, video.platform, query) },
@@ -287,6 +288,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                 },
                 onCopy = { copyFeedLink(context, video.url) }
             )
+            }
         }
         if (videos.isNotEmpty() && loading) {
             items(2, key = { "append-skeleton-$it" }) { FeedSkeletonCard() }
