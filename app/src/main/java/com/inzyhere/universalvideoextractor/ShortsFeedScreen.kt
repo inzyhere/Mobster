@@ -252,7 +252,7 @@ private fun ShortVideoPage(
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        ShortInlinePlayer(video.url, Modifier.fillMaxSize(), isActive, onEnded)
+        ShortInlinePlayer(video.url, video.thumbnail, Modifier.fillMaxSize(), isActive, onEnded)
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 82.dp, bottom = 34.dp)) {
             Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
@@ -293,7 +293,7 @@ private fun ShortActionButton(
 }
 
 @Composable
-private fun ShortInlinePlayer(pageUrl: String, modifier: Modifier, isActive: Boolean, onEnded: () -> Unit) {
+private fun ShortInlinePlayer(pageUrl: String, thumbnail: String, modifier: Modifier, isActive: Boolean, onEnded: () -> Unit) {
     val context = LocalContext.current
     var stream by remember(pageUrl) { mutableStateOf("") }
     var videoTrack by remember(pageUrl) { mutableStateOf("") }
@@ -304,7 +304,10 @@ private fun ShortInlinePlayer(pageUrl: String, modifier: Modifier, isActive: Boo
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
-                Python.getInstance().getModule("feed_bridge").callAttr("resolve_playback_url", pageUrl).toString()
+                Python.getInstance().getModule("feed_bridge").callAttr(
+                    "resolve_playback_url", pageUrl,
+                    context.applicationInfo.nativeLibraryDir + "/libqjs.so"
+                ).toString()
             }
             val result = JSONObject(raw)
             if (result.optBoolean("ok")) {
@@ -318,10 +321,12 @@ private fun ShortInlinePlayer(pageUrl: String, modifier: Modifier, isActive: Boo
     }
     if (!isActive || (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank()))) {
         Box(modifier, contentAlignment = Alignment.Center) {
-            if (!isActive) {
-                Text("", color = Color.Transparent)
-            } else if (failure.isBlank()) CircularProgressIndicator(color = Color.White)
-            else Text(failure, Modifier.padding(24.dp), color = Color.White)
+            if (thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            if (isActive && failure.isBlank()) CircularProgressIndicator(color = Color.White)
+            else if (isActive) Text(failure, Modifier.padding(24.dp), color = Color.White)
         }
     } else {
         val player = remember(stream, videoTrack, audioTrack) { ExoPlayer.Builder(context).build() }
