@@ -476,8 +476,6 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     PlayerView(ctx).apply {
                         this.player = player
                         useController = false
-                        useTextureView = true
-                        keepContentOnPlayerReset = true
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     }
