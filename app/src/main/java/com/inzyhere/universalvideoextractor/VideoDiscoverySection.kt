@@ -339,9 +339,10 @@ private fun FeedVideoCard(
     onOpen: () -> Unit,
     onCopy: () -> Unit
 ) {
-    var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(LocalContext.current, video.url)) }
-    var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(LocalContext.current, video.url)) }
-    var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(LocalContext.current, video.url)) }
+    val context = LocalContext.current
+    var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
+    var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
+    var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
