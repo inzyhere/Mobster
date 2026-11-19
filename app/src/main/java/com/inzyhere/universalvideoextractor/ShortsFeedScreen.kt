@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -251,6 +252,9 @@ private fun ShortVideoPage(
     video: ShortFeedVideo, isActive: Boolean, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
+    var liked by remember(video.url) { mutableStateOf(false) }
+    var disliked by remember(video.url) { mutableStateOf(false) }
+    var saved by remember(video.url) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         ShortInlinePlayer(video.url, video.thumbnail, Modifier.fillMaxSize(), isActive, onEnded)
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 82.dp, bottom = 34.dp)) {
@@ -264,9 +268,20 @@ private fun ShortVideoPage(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            ShortActionButton(Icons.Outlined.FavoriteBorder, "Like", onLike)
-            ShortActionButton(Icons.Outlined.ThumbDown, "Dislike", onDislike)
-            ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", onSave)
+            ShortActionButton(Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF4F79)) {
+                liked = !liked
+                if (liked) disliked = false
+                onLike()
+            }
+            ShortActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked, Color(0xFFFFB454)) {
+                disliked = !disliked
+                if (disliked) liked = false
+                onDislike()
+            }
+            ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, Color(0xFFFFB454)) {
+                saved = !saved
+                onSave()
+            }
             ShortActionButton(Icons.Outlined.Block, "Not interested", onNotInterested)
             ShortActionButton(Icons.Outlined.Download, "Download this short", onDownload)
             ShortActionButton(Icons.Outlined.OpenInNew, "Open player", onOpen)
@@ -278,17 +293,28 @@ private fun ShortVideoPage(
 private fun ShortActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
+    selected: Boolean = false,
+    selectedColor: Color = Color.White,
     onClick: () -> Unit
 ) {
-    Surface(
-        modifier = Modifier.size(58.dp),
-        shape = RoundedCornerShape(50),
-        color = Color.Black.copy(alpha = .38f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .55f))
-    ) {
-        IconButton(onClick = onClick, modifier = Modifier.fillMaxSize()) {
-            Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size(31.dp))
-        }
+    val tint by animateColorAsState(
+        targetValue = if (selected) selectedColor else Color.White,
+        label = "short-action-tint"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.16f else 1f,
+        label = "short-action-scale"
+    )
+    IconButton(onClick = onClick, modifier = Modifier.size(56.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(32.dp).graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+        )
     }
 }
 
