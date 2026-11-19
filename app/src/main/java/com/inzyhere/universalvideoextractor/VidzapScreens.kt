@@ -51,7 +51,7 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
         "Dailymotion" to "https://www.dailymotion.com"
     )
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("Browser", style = MaterialTheme.typography.headlineMedium)
         TextField(
             value = address,
@@ -76,7 +76,7 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
                 }) { Text("Go") }
             }
         )
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             shortcuts.forEach { (name, url) ->
                 Surface(
                     onClick = {
@@ -87,7 +87,7 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
-                    Text(name, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    Text(name, Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
@@ -212,7 +212,7 @@ fun DownloadsScreen() {
             found
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
         Text("Background transfers stay in the queue if you leave Vidzap.")
         if (jobs.isEmpty()) Text("No background downloads yet.")
@@ -225,7 +225,7 @@ fun DownloadsScreen() {
             val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
             val status = when { paused -> "Paused"; failed -> work.outputData.getString("error") ?: "Failed"; work.state == WorkInfo.State.SUCCEEDED -> "Completed"; else -> work.progress.getString("status") ?: work.state.toString().lowercase() }
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(name, style = MaterialTheme.typography.titleMedium)
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (running || paused) LinearProgressIndicator(progress = { if (paused) percent / 100f else percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
@@ -297,7 +297,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         }
     }
     val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
         Text("Downloads", style = MaterialTheme.typography.titleMedium)
         ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
@@ -393,12 +393,12 @@ fun AboutScreen() {
     fun open(url: String) {
         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("About", style = MaterialTheme.typography.headlineMedium)
         Text("Vidzap", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
         Text("A lightweight video downloader built with Android, Kotlin, Jetpack Compose and yt-dlp.")
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text("inzyhere", style = MaterialTheme.typography.titleLarge)
                 Text("Independent developer · Creator of Vidzap")
