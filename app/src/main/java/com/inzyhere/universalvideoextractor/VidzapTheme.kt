@@ -14,81 +14,58 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Paper = Color(0xFFFFFFFF)
-private val Porcelain = Color(0xFFFFFFFF)
-private val Parchment = Color(0xFFE7DFD2)
-private val Taupe = Color(0xFF8A7864)
-private val Brass = Color(0xFFA58B62)
-private val Espresso = Color(0xFF302C27)
-private val MutedInk = Color(0xFF71685D)
+private val Coral = Color(0xFFFA233B)
+private val LightCanvas = Color(0xFFFFFFFF)
+private val LightSurface = Color(0xFFF9FAFB)
+private val LightRaised = Color(0xFFFFFFFF)
+private val LightInk = Color(0xFF111318)
+private val LightMuted = Color(0xFF68707C)
+private val DarkCanvas = Color(0xFF0D0F14)
+private val DarkSurface = Color(0xFF181B22)
+private val DarkRaised = Color(0xFF20242E)
+private val DarkInk = Color(0xFFF5F7FA)
+private val DarkMuted = Color(0xFF9AA2B1)
 
-private val Night = Color(0xFF000000)
-private val NightSurface = Color(0xFF111111)
-private val NightRaised = Color(0xFF302D27)
-private val Champagne = Color(0xFFC2A77E)
-private val NightText = Color(0xFFE9E3D7)
-private val NightMuted = Color(0xFFB0A797)
-
-private val VidzapLightColors = lightColorScheme(
-    primary = Taupe,
-    onPrimary = Color.White,
-    primaryContainer = Parchment,
-    onPrimaryContainer = Espresso,
-    secondary = Brass,
-    onSecondary = Espresso,
-    secondaryContainer = Color(0xFFE9DFCE),
-    onSecondaryContainer = Espresso,
-    tertiary = Color(0xFF777B60),
-    background = Paper,
-    onBackground = Espresso,
-    surface = Porcelain,
-    onSurface = Espresso,
-    surfaceVariant = Parchment,
-    onSurfaceVariant = MutedInk,
-    outline = Color(0xFFCFC4B4),
-    outlineVariant = Color(0xFFE2D9CC),
-    inverseSurface = Espresso,
-    inverseOnSurface = Paper,
-    inversePrimary = Color(0xFFD7C2A0)
+private val MobsterLightColors = lightColorScheme(
+    primary = Coral, onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFE7EA), onPrimaryContainer = Color(0xFF5D0715),
+    secondary = Color(0xFF68707C), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFF0F2F5), onSecondaryContainer = LightInk,
+    tertiary = Color(0xFF68707C),
+    background = LightCanvas, onBackground = LightInk,
+    surface = LightRaised, onSurface = LightInk,
+    surfaceVariant = LightSurface, onSurfaceVariant = LightMuted,
+    outline = Color(0x1F68707C), outlineVariant = Color(0x1477808D),
+    inverseSurface = LightInk, inverseOnSurface = LightCanvas, inversePrimary = Coral
 )
 
-private val VidzapDarkColors = darkColorScheme(
-    primary = Champagne,
-    onPrimary = Night,
-    primaryContainer = Color(0xFF494033),
-    onPrimaryContainer = NightText,
-    secondary = Color(0xFFA69A7E),
-    onSecondary = Night,
-    secondaryContainer = Color(0xFF3A352C),
-    onSecondaryContainer = NightText,
-    tertiary = Color(0xFF9EA184),
-    background = Night,
-    onBackground = NightText,
-    surface = NightSurface,
-    onSurface = NightText,
-    surfaceVariant = NightRaised,
-    onSurfaceVariant = NightMuted,
-    outline = Color(0xFF5D5549),
-    outlineVariant = Color(0xFF403B33),
-    inverseSurface = NightText,
-    inverseOnSurface = Night,
-    inversePrimary = Taupe
+private val MobsterDarkColors = darkColorScheme(
+    primary = Coral, onPrimary = Color.White,
+    primaryContainer = Color(0xFF4A1720), onPrimaryContainer = Color(0xFFFFDADF),
+    secondary = DarkMuted, onSecondary = DarkCanvas,
+    secondaryContainer = Color(0xFF292E39), onSecondaryContainer = DarkInk,
+    tertiary = Color(0xFFB7C0CE),
+    background = DarkCanvas, onBackground = DarkInk,
+    surface = DarkSurface, onSurface = DarkInk,
+    surfaceVariant = DarkRaised, onSurfaceVariant = DarkMuted,
+    outline = Color(0x26FFFFFF), outlineVariant = Color(0x14FFFFFF),
+    inverseSurface = DarkInk, inverseOnSurface = DarkCanvas, inversePrimary = Coral
 )
 
-private val VidzapTypography = Typography().copy(
-    displayLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 42.sp, lineHeight = 48.sp, letterSpacing = (-1.1).sp),
-    displayMedium = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-0.7).sp),
-    headlineLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.45).sp),
-    headlineMedium = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 27.sp, lineHeight = 33.sp, letterSpacing = (-0.25).sp),
-    headlineSmall = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 23.sp, lineHeight = 29.sp),
-    titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.2).sp),
+private val MobsterTypography = Typography().copy(
+    displayLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 40.sp, lineHeight = 46.sp, letterSpacing = (-1.4).sp),
+    displayMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-1.0).sp),
+    headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.8).sp),
+    headlineMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 25.sp, lineHeight = 31.sp, letterSpacing = (-0.5).sp),
+    headlineSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 27.sp, letterSpacing = (-0.25).sp),
+    titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp),
     titleMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
     bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 24.sp),
     bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 21.sp),
-    labelSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 11.sp, letterSpacing = 0.35.sp)
+    labelSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 11.sp, letterSpacing = 0.45.sp)
 )
 
-private val VidzapShapes = Shapes(
+private val MobsterShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(14.dp),
     medium = RoundedCornerShape(18.dp),
@@ -99,9 +76,9 @@ private val VidzapShapes = Shapes(
 @Composable
 fun VidzapTheme(darkMode: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (darkMode) VidzapDarkColors else VidzapLightColors,
-        typography = VidzapTypography,
-        shapes = VidzapShapes,
+        colorScheme = if (darkMode) MobsterDarkColors else MobsterLightColors,
+        typography = MobsterTypography,
+        shapes = MobsterShapes,
         content = content
     )
 }
