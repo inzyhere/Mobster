@@ -76,8 +76,12 @@ class SearchActivity : ComponentActivity() {
                     val text = runCatching {
                         clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@SearchActivity)?.toString()
                     }.getOrNull().orEmpty().trim()
-                    if (text.isNotBlank()) link = text
-                    else Toast.makeText(this@SearchActivity, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                    if (text.isNotBlank()) {
+                        link = text
+                        formats = emptyList()
+                        selected = ""
+                        resolvedUrl = ""
+                    } else Toast.makeText(this@SearchActivity, "Clipboard is empty", Toast.LENGTH_SHORT).show()
                 }
 
                 fun queueDownload() {
