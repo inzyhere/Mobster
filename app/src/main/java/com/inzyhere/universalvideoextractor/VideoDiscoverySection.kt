@@ -94,7 +94,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
     var message by remember { mutableStateOf("Loading your feed…") }
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
-        if (loading) return
+        if (loading && append) return
         loading = true
         message = "Finding videos across platforms…"
         try {
