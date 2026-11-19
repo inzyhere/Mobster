@@ -92,7 +92,7 @@ private fun BrowserScreen(initialUrl: String) {
         address = value
         val target = if (value.startsWith("http://", true) || value.startsWith("https://", true)) {
             value
-        } else if (value.contains('.') && !value.contains(' ') && !value.startsWith("www.", true).not()) {
+        } else if (value.contains('.') && !value.contains(' ')) {
             "https://$value"
         } else {
             "https://www.google.com/search?q=" + URLEncoder.encode(value, "UTF-8")
