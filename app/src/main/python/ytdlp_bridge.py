@@ -92,14 +92,78 @@ def _classify_access_error(error_text, diagnostic_text):
     return ("unknown", "")
 
 
-def analyze(url, qjs_path=None):
+def _platform_profile(url, source_package=None):
+    """Describe the public URL extractor path; never infer private app traffic."""
+    parsed = urlsplit(url or "")
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    path = (parsed.path or "").lower()
+    source_apps = {
+        "com.google.android.youtube": "YouTube",
+        "com.instagram.android": "Instagram",
+        "com.facebook.katana": "Facebook",
+        "com.facebook.lite": "Facebook Lite",
+        "com.snapchat.android": "Snapchat",
+        "com.whatsapp": "WhatsApp",
+        "com.whatsapp.w4b": "WhatsApp Business",
+        "com.zhiliaoapp.musically": "TikTok",
+        "com.ss.android.ugc.trill": "TikTok",
+        "com.twitter.android": "X",
+        "com.reddit.frontpage": "Reddit",
+        "com.pinterest": "Pinterest",
+        "tv.twitch.android.app": "Twitch",
+        "org.telegram.messenger": "Telegram",
+    }
+    source_app = source_apps.get(source_package or "", "Browser or shared link")
+
+    profiles = [
+        (("youtube.com", "youtu.be"), "YouTube Shorts" if path.startswith("/shorts/") else "YouTube",
+         "youtube_shorts" if path.startswith("/shorts/") else "youtube", "native_extractor"),
+        (("instagram.com",), "Instagram Reels" if path.startswith("/reel/") else "Instagram",
+         "instagram_reels" if path.startswith("/reel/") else "instagram", "native_extractor"),
+        (("facebook.com", "fb.watch"), "Facebook Reels" if "/reel" in path else "Facebook Video",
+         "facebook_reels" if "/reel" in path else "facebook_video", "native_extractor"),
+        (("tiktok.com",), "TikTok", "tiktok", "native_extractor"),
+        (("x.com", "twitter.com"), "X", "x", "native_extractor"),
+        (("reddit.com",), "Reddit", "reddit", "native_extractor"),
+        (("twitch.tv",), "Twitch", "twitch", "native_extractor"),
+        (("vimeo.com",), "Vimeo", "vimeo", "native_extractor"),
+        (("dailymotion.com",), "Dailymotion", "dailymotion", "native_extractor"),
+        (("pinterest.com",), "Pinterest", "pinterest", "native_extractor"),
+        (("snapchat.com",), "Snapchat", "snapchat", "generic_fallback"),
+        (("whatsapp.com",), "WhatsApp", "whatsapp", "generic_fallback"),
+    ]
+    for domains, label, key, support in profiles:
+        if any(host == domain or host.endswith("." + domain) for domain in domains):
+            return {
+                "platform": label,
+                "platform_key": key,
+                "content_type": (
+                    "short_video" if key in ("youtube_shorts", "instagram_reels", "facebook_reels")
+                    else "video"
+                ),
+                "extractor_support": support,
+                "source_app": source_app,
+            }
+    return {
+        "platform": "Generic web media",
+        "platform_key": "generic",
+        "content_type": "unknown",
+        "extractor_support": "generic_fallback",
+        "source_app": source_app,
+    }
+
+
+def analyze(url, qjs_path=None, source_package=None, source_kind=None):
     url = (url or "").strip()
+    platform_profile = _platform_profile(url, source_package)
+
     if not url.startswith(("https://", "http://")):
         return json.dumps({
             "ok": False,
             "error": "Enter a valid http or https URL.",
             "diagnostics": "The supplied text is not an HTTP or HTTPS URL.",
             "yt_dlp_version": yt_dlp.version.__version__,
+            "platform_profile": platform_profile,
         })
 
     logger = DiagnosticLogger()
@@ -273,6 +337,7 @@ def analyze(url, qjs_path=None):
             "formats": formats,
             "default_format_id": default_candidate.get("format_id") if default_candidate else "",
             "yt_dlp_version": yt_dlp.version.__version__,
+            "platform_profile": platform_profile,
         })
     except Exception as exc:
         try:
@@ -297,6 +362,7 @@ def analyze(url, qjs_path=None):
             "diagnostics": diagnostic_text,
             "host": host,
             "yt_dlp_version": yt_dlp.version.__version__,
+            "platform_profile": platform_profile,
         })
 
 
