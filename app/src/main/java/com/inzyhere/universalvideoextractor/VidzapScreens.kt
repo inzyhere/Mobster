@@ -237,6 +237,7 @@ fun DownloadsScreen() {
                         if (paused || failed) Button(onClick = {
                             val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR) ?: return@Button
                             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                                .setConstraints(DownloadWorker.networkConstraints())
                                 .setInputData(Data.Builder().putString(DownloadWorker.KEY_URL, jobData.getString(DownloadWorker.KEY_URL))
                                     .putString(DownloadWorker.KEY_FORMAT, jobData.getString(DownloadWorker.KEY_FORMAT))
                                     .putString(DownloadWorker.KEY_TITLE, name).putString(DownloadWorker.KEY_JOB_DIR, dir).build())
