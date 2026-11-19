@@ -11,7 +11,8 @@ fun HomeDashboard(
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleTheme: () -> Unit,
-    onOpenSource: (String) -> Unit
+    onOpenSource: (String) -> Unit,
+    homeReselectKey: Int = 0
 ) {
-    VideoDiscoverySection(modifier = Modifier.fillMaxSize())
+    VideoDiscoverySection(modifier = Modifier.fillMaxSize(), homeReselectKey = homeReselectKey)
 }
