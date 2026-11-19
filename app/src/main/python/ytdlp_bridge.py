@@ -47,6 +47,26 @@ def _js_runtime_options(qjs_path):
 
 
 
+def _parse_http_headers(headers_json):
+    """Accept only a small set of headers explicitly supplied by Vidzap own WebView."""
+    if not headers_json:
+        return {}
+    try:
+        raw = json.loads(headers_json) if isinstance(headers_json, str) else headers_json
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    allowed = {"cookie", "referer", "user-agent", "accept-language", "origin"}
+    headers = {}
+    for key, value in raw.items():
+        name = str(key).strip()
+        text = str(value).strip()
+        if name.lower() in allowed and text and "\\r" not in text and "\\n" not in text:
+            headers[name] = text
+    return headers
+
+
 def _classify_access_error(error_text, diagnostic_text):
     """Classify access failures without claiming that every 403 is a paywall."""
     text = (str(error_text) + "\\n" + str(diagnostic_text)).lower()
@@ -182,7 +202,7 @@ def _platform_profile(url, source_package=None, source_kind=None):
     }
 
 
-def analyze(url, qjs_path=None, source_package=None, source_kind=None):
+def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_json=None):
     url = (url or "").strip()
     platform_profile = _platform_profile(url, source_package, source_kind)
 
@@ -206,6 +226,9 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None):
             "logger": logger,
         }
         options.update(_js_runtime_options(qjs_path))
+        request_headers = _parse_http_headers(headers_json)
+        if request_headers:
+            options["http_headers"] = request_headers
         with YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=False)
 
@@ -440,7 +463,7 @@ def _progress_hook(progress_path, control_path, stream_name=None, shared_state=N
                 pass
     return hook
 
-def _download_single_format(url, format_id, output_dir, suffix, progress_path=None, control_path=None, qjs_path=None, progress_label=None, progress_state=None, progress_lock=None):
+def _download_single_format(url, format_id, output_dir, suffix, progress_path=None, control_path=None, qjs_path=None, progress_label=None, progress_state=None, progress_lock=None, http_headers=None):
     options = {
         "quiet": True,
         "no_warnings": True,
@@ -460,6 +483,8 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
         "progress_hooks": [_progress_hook(progress_path, control_path, progress_label, progress_state, progress_lock)] if progress_path and control_path else [],
     }
     options.update(_js_runtime_options(qjs_path))
+    if http_headers:
+        options["http_headers"] = http_headers
     try:
         with YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
@@ -482,13 +507,15 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
 
 
 
-def _try_segmented_http_download(url, output_dir, progress_path, control_path):
+def _try_segmented_http_download(url, output_dir, progress_path, control_path, http_headers=None):
     """Resumable three-connection downloader for ordinary direct media files."""
     parsed = urlsplit(url)
     ext = os.path.splitext(parsed.path)[1].lower()
     if ext not in (".mp4", ".m4v", ".mov", ".webm", ".mkv", ".mp3", ".m4a", ".aac", ".ogg"):
         return None
     headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"}
+    if http_headers:
+        headers.update(http_headers)
     try:
         probe = requests.get(url, headers={**headers, "Range": "bytes=0-0"}, stream=True, allow_redirects=True, timeout=(12, 20))
     except requests.RequestException:
@@ -608,14 +635,15 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path):
 
 
 
-def download(url, format_id, output_dir, progress_path=None, control_path=None, qjs_path=None):
+def download(url, format_id, output_dir, progress_path=None, control_path=None, qjs_path=None, headers_json=None):
     os.makedirs(output_dir, exist_ok=True)
     selected = str(format_id)
+    request_headers = _parse_http_headers(headers_json)
 
     # Segment only ordinary direct media files; keep extractor/adaptive URLs on yt-dlp.
     if "::" not in selected:
         try:
-            segmented_path = _try_segmented_http_download(url, output_dir, progress_path, control_path)
+            segmented_path = _try_segmented_http_download(url, output_dir, progress_path, control_path, request_headers)
             if segmented_path:
                 return json.dumps({"path": segmented_path, "title": os.path.basename(segmented_path)})
         except RuntimeError as exc:
@@ -638,11 +666,11 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
         with ThreadPoolExecutor(max_workers=2) as pool:
             video_future = pool.submit(
                 _download_single_format, url, video_id, output_dir, "video",
-                progress_path, control_path, qjs_path, "video", progress_state, progress_lock
+                progress_path, control_path, qjs_path, "video", progress_state, progress_lock, request_headers
             )
             audio_future = pool.submit(
                 _download_single_format, url, audio_id, output_dir, "audio",
-                progress_path, control_path, qjs_path, "audio", progress_state, progress_lock
+                progress_path, control_path, qjs_path, "audio", progress_state, progress_lock, request_headers
             )
             video_path = video_future.result()
             audio_path = audio_future.result()
@@ -671,6 +699,8 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
         "progress_hooks": [_progress_hook(progress_path, control_path)] if progress_path and control_path else [],
     }
     options.update(_js_runtime_options(qjs_path))
+    if request_headers:
+        options["http_headers"] = request_headers
     try:
         with YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
