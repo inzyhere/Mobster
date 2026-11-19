@@ -174,14 +174,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .notify(notificationId, notification(title, percent, message))
     }
 
-    override fun onStopped() {
-        val jobDir = inputData.getString(KEY_JOB_DIR)
-        if (!jobDir.isNullOrBlank()) {
-            runCatching { File(jobDir, "control").writeText("cancel") }
-        }
-        super.onStopped()
-    }
-
     private fun publish(source: File): android.net.Uri? {
         if (Build.VERSION.SDK_INT < 29) return null
         val prefs = applicationContext.getSharedPreferences("vidzap_settings", 0)
