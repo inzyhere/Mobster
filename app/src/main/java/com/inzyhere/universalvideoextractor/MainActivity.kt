@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                     )
                     .build()
                 WorkManager.getInstance(this@MainActivity).enqueue(request)
-                Toast.makeText(this@MainActivity, "Shared media added to Downloads", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Importing shared media…", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(this@MainActivity, "Could not import shared media", Toast.LENGTH_SHORT).show()
             }
