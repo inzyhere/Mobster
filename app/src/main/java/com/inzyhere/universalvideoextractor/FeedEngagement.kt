@@ -38,6 +38,18 @@ object FeedEngagement {
         prefs.edit().putString(EVENTS, bounded.toString()).apply()
     }
 
+    fun wasWatched(context: Context, url: String): Boolean {
+        val rows = runCatching {
+            JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(EVENTS, "[]"))
+        }.getOrElse { JSONArray() }
+        for (i in 0 until rows.length()) {
+            val event = rows.optJSONObject(i) ?: continue
+            if (event.optString("url") == url &&
+                event.optString("type") in setOf("watch_start", "watch_duration", "watch_complete", "replay")) return true
+        }
+        return false
+    }
+
     fun profile(context: Context): JSONObject {
         val rows = runCatching {
             JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(EVENTS, "[]"))
