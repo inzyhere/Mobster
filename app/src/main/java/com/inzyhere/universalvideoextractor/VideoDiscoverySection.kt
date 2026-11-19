@@ -131,7 +131,7 @@ fun VideoDiscoverySection() {
                                 .getString("watched_titles", "").orEmpty()
                             val stopWords = setOf("the", "and", "for", "with", "from", "this", "that", "how",
                                 "what", "when", "where", "your", "you", "are", "was", "has", "have", "into")
-                            val topic = watched.split("\\n").take(12)
+                            val topic = watched.split("\n").take(12)
                                 .flatMap { it.lowercase().split(Regex("[^a-z0-9]+")) }
                                 .filter { it.length > 3 && it !in stopWords }
                                 .groupingBy { it }.eachCount()
