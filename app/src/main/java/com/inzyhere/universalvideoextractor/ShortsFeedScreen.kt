@@ -64,8 +64,10 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
+                val profile = FeedEngagement.profile(context)
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", "popular short videos reels shorts", 24, nextPage).toString()
+                    .callAttr("search_videos", "popular short videos reels shorts", 24, nextPage,
+                        profile.toString(), "shorts").toString()
             }
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
