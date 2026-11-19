@@ -1,32 +1,42 @@
 package com.inzyhere.universalvideoextractor
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,49 +62,67 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private data class FeedVideo(
-    val id: String, val title: String, val url: String,
-    val thumbnail: String, val uploader: String, val duration: Int
+    val id: String,
+    val title: String,
+    val url: String,
+    val thumbnail: String,
+    val uploader: String,
+    val duration: Int,
+    val platform: String
 )
 
 @Composable
-fun VideoDiscoverySection() {
+fun VideoDiscoverySection(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf(context.getSharedPreferences("mobster_discovery", 0).getString("last_query", "popular videos") ?: "popular videos") }
+    var query by remember {
+        mutableStateOf(context.getSharedPreferences("mobster_discovery", 0)
+            .getString("last_query", "popular videos") ?: "popular videos")
+    }
     var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
     var loading by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("Discovering videos…") }
+    var message by remember { mutableStateOf("Loading your feed…") }
 
     suspend fun load(search: String) {
+        if (loading) return
         loading = true
-        message = "Searching YouTube…"
+        message = "Finding videos across platforms…"
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
-                Python.getInstance().getModule("feed_bridge").callAttr("search_videos", search, 12).toString()
+                Python.getInstance().getModule("feed_bridge")
+                    .callAttr("search_videos", search, 24).toString()
             }
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                videos = emptyList()
-                message = json.optString("error", "Search failed. Try again.")
+                message = json.optString("error", "Couldn't load the feed.")
             } else {
                 val array = json.optJSONArray("videos")
-                videos = buildList {
+                val found = buildList {
                     if (array != null) for (i in 0 until array.length()) {
                         val item = array.optJSONObject(i) ?: continue
                         val url = item.optString("url")
-                        if (url.startsWith("https://") || url.startsWith("http://")) {
-                            add(FeedVideo(item.optString("id"), item.optString("title", "Video"),
-                                url, item.optString("thumbnail"), item.optString("uploader"), item.optInt("duration")))
-                        }
+                        if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+                        add(FeedVideo(
+                            item.optString("id", url),
+                            item.optString("title", "Video"),
+                            url,
+                            item.optString("thumbnail"),
+                            item.optString("uploader"),
+                            item.optInt("duration"),
+                            item.optString("platform", "Video")
+                        ))
                     }
                 }
-                context.getSharedPreferences("mobster_discovery", 0).edit().putString("last_query", search).apply()
-                message = if (videos.isEmpty()) "No videos found. Try another search." else "Recommended from: " + search + " · " + videos.size + " videos"
+                videos = found.distinctBy { it.url }
+                context.getSharedPreferences("mobster_discovery", 0).edit()
+                    .putString("last_query", search).apply()
+                message = if (videos.isEmpty()) "No matching videos found. Try another topic."
+                    else "Videos from multiple video sources"
             }
-        } catch (_: Exception) {
-            videos = emptyList()
-            message = "Couldn't load discovery. Check your connection and try again."
+        } catch (error: Exception) {
+            message = "Feed unavailable. Check your connection and refresh."
+            android.util.Log.e("MobsterFeed", "Feed load failed", error)
         } finally {
             loading = false
         }
@@ -102,97 +130,221 @@ fun VideoDiscoverySection() {
 
     LaunchedEffect(Unit) { load(query) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("Discover", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text("Find videos, then send a result to Mobster's downloader.", style = MaterialTheme.typography.bodySmall,
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Mobster", style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold)
+                    Text("Videos from around the web", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(enabled = !loading, onClick = { scope.launch { load(query.ifBlank { "popular videos" }) } }) {
+                    if (loading) CircularProgressIndicator(Modifier.size(21.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Outlined.Refresh, contentDescription = "Refresh feed")
+                }
+            }
+        }
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(17.dp),
+                placeholder = { Text("Search videos") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    IconButton(enabled = !loading && query.isNotBlank(),
+                        onClick = { scope.launch { load(query.trim()) } }) {
+                        Icon(Icons.Outlined.Search, contentDescription = "Search")
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (!loading && query.isNotBlank()) scope.launch { load(query.trim()) }
+                })
+            )
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("For you", "Music", "Gaming", "Sports", "Technology", "Comedy").forEach { category ->
+                    Surface(
+                        onClick = {
+                            val term = if (category == "For you") {
+                                val watched = context.getSharedPreferences("mobster_discovery", 0)
+                                    .getString("watched_titles", "").orEmpty()
+                                val topic = watched.split("\n").take(12)
+                                    .flatMap { it.lowercase().split(Regex("[^a-z0-9]+")) }
+                                    .filter { it.length > 3 }
+                                    .groupingBy { it }.eachCount().entries
+                                    .sortedByDescending { it.value }.take(3).joinToString(" ") { it.key }
+                                if (topic.isBlank()) "popular videos" else "$topic videos"
+                            } else "$category videos"
+                            query = term
+                            scope.launch { load(term) }
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(category, Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+        item {
+            Text(message, style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        OutlinedTextField(
-            value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, shape = RoundedCornerShape(17.dp),
-            placeholder = { Text("Search videos or topics") },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-            trailingIcon = {
-                IconButton(enabled = !loading && query.isNotBlank(), onClick = { scope.launch { load(query.trim()) } }) {
-                    Icon(Icons.Outlined.Search, contentDescription = "Search videos")
-                }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { if (!loading && query.isNotBlank()) scope.launch { load(query.trim()) } })
-        )
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("For you", "Music", "Gaming", "Sports", "Movies", "Technology", "Comedy").forEach { category ->
-                TextButton(enabled = !loading, onClick = {
-                    val term = when (category) {
-                        "For you" -> {
-                            val watched = context.getSharedPreferences("mobster_discovery", 0)
-                                .getString("watched_titles", "").orEmpty()
-                            val stopWords = setOf("the", "and", "for", "with", "from", "this", "that", "how",
-                                "what", "when", "where", "your", "you", "are", "was", "has", "have", "into")
-                            val topic = watched.split("\n").take(12)
-                                .flatMap { it.lowercase().split(Regex("[^a-z0-9]+")) }
-                                .filter { it.length > 3 && it !in stopWords }
-                                .groupingBy { it }.eachCount()
-                                .entries.sortedByDescending { it.value }.take(3)
-                                .joinToString(" ") { it.key }
-                            if (topic.isBlank()) "popular videos" else "$topic videos"
-                        }
-                        else -> "$category videos"
-                    }
-                    query = term
-                    scope.launch { load(term) }
-                }) { Text(category) }
-            }
+        if (videos.isEmpty() && loading) {
+            item { Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            } }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(message, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            IconButton(enabled = !loading, onClick = { scope.launch { load(query.ifBlank { "popular videos" }) } }) {
-                if (loading) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Outlined.Refresh, contentDescription = "Refresh feed")
-            }
-        }
-        videos.forEach { video ->
-            Card(
-                onClick = {
-                    val prefs = context.getSharedPreferences("mobster_discovery", 0)
-                    val history = prefs.getString("watched_titles", "").orEmpty().split("\n")
-                        .filter { it.isNotBlank() }.toMutableList()
-                    history.remove(video.title)
-                    history.add(0, video.title)
-                    prefs.edit().putString("watched_titles", history.take(30).joinToString("\n")).apply()
+        items(videos, key = { it.url }) { video ->
+            FeedVideoCard(
+                video = video,
+                onPlay = {
+                    rememberWatched(context, video.title)
                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
                     })
                 },
-                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(19.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    AsyncImage(model = video.thumbnail, contentDescription = video.title,
-                        modifier = Modifier.width(126.dp).height(78.dp).clip(RoundedCornerShape(13.dp))
-                            .background(MaterialTheme.colorScheme.surface), contentScale = ContentScale.Crop)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(video.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(video.uploader.ifBlank { "YouTube" }, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                        Text("Check download options  ›", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
+                onDownload = {
+                    context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                        putExtra(SearchActivity.EXTRA_ANALYZE_URL, video.url)
+                    })
+                },
+                onOpen = {
+                    context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                        putExtra(BrowserActivity.EXTRA_START_URL, video.url)
+                    })
+                },
+                onCopy = { copyFeedLink(context, video.url) }
+            )
         }
-        if (videos.isEmpty() && !loading) {
-            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp)) {
-                Text("Search results appear here. Select a video to check available download formats.",
-                    Modifier.padding(15.dp), style = MaterialTheme.typography.bodySmall,
+        item {
+            if (videos.isNotEmpty()) {
+                Text("Pull down to refresh for more videos.", Modifier.fillMaxWidth().padding(8.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (!loading) {
+                Text("Try searching for a topic to fill your feed.", Modifier.padding(12.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
+}
+
+@Composable
+private fun FeedVideoCard(
+    video: FeedVideo,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onOpen: () -> Unit,
+    onCopy: () -> Unit
+) {
+    var menuExpanded by remember(video.url) { mutableStateOf(false) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column {
+            Box {
+                AsyncImage(
+                    model = video.thumbnail.ifBlank { null },
+                    contentDescription = video.title,
+                    modifier = Modifier.fillMaxWidth().height(214.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(onClick = onPlay),
+                    contentScale = ContentScale.Crop
+                )
+                if (video.thumbnail.isBlank()) {
+                    Box(Modifier.fillMaxWidth().height(214.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(onClick = onPlay), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Play video",
+                            modifier = Modifier.size(54.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.75f)
+                ) {
+                    Text(video.platform, Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        color = androidx.compose.ui.graphics.Color.White,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                IconButton(
+                    onClick = onPlay,
+                    modifier = Modifier.align(Alignment.Center).size(52.dp)
+                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.48f),
+                            RoundedCornerShape(50))
+                ) {
+                    Icon(Icons.Outlined.PlayArrow, contentDescription = "Play",
+                        tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(32.dp))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(start = 13.dp, end = 5.dp, top = 11.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(video.title, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(video.uploader.ifBlank { video.platform }, video.platform)
+                            .distinct().joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Outlined.MoreVert, contentDescription = "Video options")
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Download") },
+                            leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                            onClick = { menuExpanded = false; onDownload() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Open original") },
+                            onClick = { menuExpanded = false; onOpen() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy video link") },
+                            onClick = { menuExpanded = false; onCopy() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun rememberWatched(context: Context, title: String) {
+    val prefs = context.getSharedPreferences("mobster_discovery", 0)
+    val history = prefs.getString("watched_titles", "").orEmpty().split("\n")
+        .filter { it.isNotBlank() }.toMutableList()
+    history.remove(title)
+    history.add(0, title)
+    prefs.edit().putString("watched_titles", history.take(50).joinToString("\n")).apply()
+}
+
+private fun copyFeedLink(context: Context, url: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("Video link", url))
 }
