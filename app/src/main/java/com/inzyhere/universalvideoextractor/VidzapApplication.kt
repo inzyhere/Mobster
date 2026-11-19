@@ -15,3 +15,7 @@ class VidzapApplication : Application(), Configuration.Provider {
             .setWorkerCoroutineContext(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3))
             .build()
 }
+
+object DownloadConcurrency {
+    val permits = kotlinx.coroutines.sync.Semaphore(3)
+}
