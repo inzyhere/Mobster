@@ -1,9 +1,21 @@
 import json
-import yt_dlp
 from urllib.parse import urlparse
+import yt_dlp
 
 
-def _platform_name(url, extractor, fallback):
+PLATFORM_SEARCHES = [
+    ("ytsearch", "YouTube", None),
+    ("gvsearch", "Facebook", "facebook.com"),
+    ("gvsearch", "Instagram", "instagram.com"),
+    ("gvsearch", "TikTok", "tiktok.com"),
+    ("gvsearch", "Vimeo", "vimeo.com"),
+    ("gvsearch", "Dailymotion", "dailymotion.com"),
+    ("gvsearch", "Reddit", "reddit.com"),
+    ("gvsearch", "X", "x.com"),
+]
+
+
+def _platform_name(url, extractor="", fallback=""):
     host = (urlparse(url).hostname or "").lower()
     if host.startswith("www."):
         host = host[4:]
@@ -14,18 +26,16 @@ def _platform_name(url, extractor, fallback):
         (("tiktok.com",), "TikTok"),
         (("vimeo.com",), "Vimeo"),
         (("dailymotion.com", "dai.ly"), "Dailymotion"),
-        (("soundcloud.com",), "SoundCloud"),
         (("reddit.com", "redd.it"), "Reddit"),
         (("x.com", "twitter.com"), "X"),
         (("rumble.com",), "Rumble"),
         (("twitch.tv",), "Twitch"),
+        (("soundcloud.com",), "SoundCloud"),
     ]
     for hosts, label in domains:
         if any(host == domain or host.endswith("." + domain) for domain in hosts):
             return label
     name = str(extractor or "").lower()
-    if "soundcloud" in name:
-        return "SoundCloud"
     if "youtube" in name:
         return "YouTube"
     return fallback or "Web video"
@@ -37,57 +47,53 @@ def _entry_thumbnail(entry, video_id, extractor):
         thumbnails = entry.get("thumbnails") or []
         if thumbnails:
             thumbnail = thumbnails[-1].get("url") or thumbnails[0].get("url") or ""
-    extractor_name = str(extractor or "").lower()
-    if not thumbnail and "youtube" in extractor_name and video_id:
+    if not thumbnail and "youtube" in str(extractor or "").lower() and video_id:
         thumbnail = "https://i.ytimg.com/vi/%s/hqdefault.jpg" % video_id
     return thumbnail
 
 
 def search_videos(query, limit=24, page=0):
+    """Build one mixed feed from YouTube plus Google-indexed public video pages on other platforms."""
     query = (query or "").strip() or "popular videos"
-    limit = max(1, min(int(limit or 24), 30))
+    limit = max(1, min(int(limit or 24), 32))
     page = max(0, int(page or 0))
-    per_source = max(4, limit // 3)
-    providers = [
-        ("ytsearch", "YouTube"),
-        ("yvsearch", "Yahoo Videos"),
-        ("gvsearch", "Web video"),
-    ]
-    videos = []
+    per_source = max(3, limit // len(PLATFORM_SEARCHES))
+    offset = page * per_source
+    end = offset + per_source
+    videos, errors, source_has_more = [], [], False
     seen = set()
-    errors = []
-    for prefix, fallback_name in providers:
+
+    for prefix, label, domain in PLATFORM_SEARCHES:
         try:
+            search_query = query if not domain else "%s site:%s" % (query, domain)
+            search_term = "%s%d:%s" % (prefix, end, search_query)
             options = {
-                "quiet": True,
-                "no_warnings": True,
-                "skip_download": True,
-                "extract_flat": "in_playlist",
-                "playliststart": page * per_source + 1,
-                "playlistend": (page + 1) * per_source,
-                "noplaylist": False,
+                "quiet": True, "no_warnings": True, "skip_download": True,
+                "extract_flat": "in_playlist", "noplaylist": False,
             }
             with yt_dlp.YoutubeDL(options) as ydl:
-                result = ydl.extract_info(
-                    "%s%d:%s" % (prefix, per_source, query),
-                    download=False,
-                )
-            for entry in result.get("entries") or []:
+                result = ydl.extract_info(search_term, download=False)
+            entries = (result or {}).get("entries") or []
+            if len(entries) >= end:
+                source_has_more = True
+            for entry in entries[offset:end]:
                 if not entry:
                     continue
                 video_id = str(entry.get("id") or "")
                 url = (entry.get("webpage_url") or entry.get("original_url")
                        or entry.get("url") or "")
-                if not url.startswith(("https://", "http://")) and video_id:
-                    if prefix == "ytsearch":
-                        url = "https://www.youtube.com/watch?v=" + video_id
-                    else:
-                        continue
-                if not url.startswith(("https://", "http://")) or url in seen:
+                if not url.startswith(("https://", "http://")) and video_id and prefix == "ytsearch":
+                    url = "https://www.youtube.com/watch?v=" + video_id
+                if not url.startswith(("https://", "http://")):
+                    continue
+                host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
+                # A site-scoped search must not silently relabel results from a different site.
+                if domain and host_platform != label:
+                    continue
+                if url in seen:
                     continue
                 seen.add(url)
-                extractor = entry.get("extractor_key") or entry.get("extractor") or fallback_name
-                platform = _platform_name(url, extractor, fallback_name)
+                extractor = entry.get("extractor_key") or entry.get("extractor") or label
                 videos.append({
                     "id": video_id or url,
                     "title": entry.get("title") or "Untitled video",
@@ -95,64 +101,76 @@ def search_videos(query, limit=24, page=0):
                     "thumbnail": _entry_thumbnail(entry, video_id, extractor),
                     "uploader": entry.get("uploader") or entry.get("channel") or "",
                     "duration": int(entry.get("duration") or 0),
-                    "platform": platform or fallback_name,
+                    "platform": host_platform,
                 })
         except Exception as exc:
-            errors.append("%s: %s" % (fallback_name, str(exc)[:180]))
+            errors.append("%s: %s" % (label, str(exc)[:140]))
 
-    # Interleave providers so one source cannot dominate the first screen.
-    # Round-robin by source to mix platforms in the feed.
+    # Round-robin by actual platform, not by search engine, to keep the feed mixed.
     grouped = {}
     for item in videos:
-        grouped.setdefault(item.get("platform") or "Video", []).append(item)
+        grouped.setdefault(item["platform"], []).append(item)
     mixed = []
     while any(grouped.values()):
-        for source in list(grouped):
-            if grouped[source]:
-                mixed.append(grouped[source].pop(0))
-    videos = mixed
-    if not videos and errors:
-        return json.dumps({
-            "ok": False,
-            "query": query,
-            "error": "Video search is temporarily unavailable. " + " | ".join(errors),
-            "videos": [],
-        })
+        for platform in list(grouped):
+            if grouped[platform]:
+                mixed.append(grouped[platform].pop(0))
+
+    if not mixed and errors:
+        return json.dumps({"ok": False, "query": query,
+                           "error": "Video sources are temporarily unavailable. " + " | ".join(errors[:3]),
+                           "videos": [], "has_more": False})
     return json.dumps({
-        "ok": True,
-        "query": query,
-        "videos": videos[:limit],
-        "sources": sorted(set(item["platform"] for item in videos)),
+        "ok": True, "query": query, "videos": mixed[:limit],
+        "sources": sorted(set(item["platform"] for item in mixed)),
+        "has_more": bool(source_has_more),
     })
 
 
-
 def resolve_playback_url(page_url):
-    """Resolve a public page to a direct playable media URL when the extractor exposes one."""
+    """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
-        options = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
+        options = {
+            "quiet": True, "no_warnings": True, "skip_download": True,
+            "noplaylist": True, "format": "bestvideo+bestaudio/best",
+        }
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(page_url, download=False)
         formats = info.get("formats") or []
-        # Native playback needs a self-contained audio+video stream.
+        requested = info.get("requested_formats") or []
+        if len(requested) >= 2:
+            video = next((f for f in requested if f.get("vcodec") not in (None, "none")), None)
+            audio = next((f for f in requested if f.get("acodec") not in (None, "none")), None)
+            if video and audio and video.get("url") and audio.get("url"):
+                return json.dumps({
+                    "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
+                    "title": info.get("title") or "", "mode": "merged_tracks",
+                })
+
         candidates = [
-            item for item in formats
-            if item.get("url")
-            and item.get("vcodec") not in (None, "none")
-            and item.get("acodec") not in (None, "none")
+            f for f in formats if f.get("url")
+            and f.get("vcodec") not in (None, "none")
+            and f.get("acodec") not in (None, "none")
         ]
         if candidates:
-            candidates.sort(key=lambda item: (
-                item.get("height") or 0,
-                item.get("tbr") or 0
-            ), reverse=True)
-            direct = candidates[0].get("url")
-        elif info.get("url") and info.get("acodec") not in (None, "none"):
-            direct = info.get("url")
-        else:
-            direct = ""
-        return json.dumps({"ok": bool(direct), "url": direct or "",
-                           "title": info.get("title") or "",
-                           "error": "" if direct else "No combined audio-and-video stream was exposed for native playback."})
+            candidates.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
+            direct = candidates[0]["url"]
+            return json.dumps({"ok": True, "url": direct, "video_url": "", "audio_url": "",
+                               "title": info.get("title") or "", "mode": "combined"})
+
+        # Some extractors expose a single HLS/DASH manifest instead of a combined format.
+        manifests = [f for f in formats if f.get("url") and
+                     ("m3u8" in str(f.get("protocol", "")) or "dash" in str(f.get("protocol", "")))]
+        if manifests:
+            manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
+            return json.dumps({"ok": True, "url": manifests[0]["url"], "video_url": "",
+                               "audio_url": "", "title": info.get("title") or "", "mode": "manifest"})
+
+        if info.get("url"):
+            return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
+                               "title": info.get("title") or "", "mode": "direct"})
+        return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
+                           "error": "This source did not expose a compatible stream."})
     except Exception as exc:
-        return json.dumps({"ok": False, "url": "", "error": str(exc)[:240]})
+        return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
+                           "error": str(exc)[:240]})
