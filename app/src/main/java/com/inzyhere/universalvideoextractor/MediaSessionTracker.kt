@@ -15,7 +15,7 @@ internal class MediaSessionTracker(context: Context) {
     private var sessionId = ""
     private var foregroundPackage = ""
     private var lastCandidate = ""
-    private var lastCandidateSource = ""
+    private var lastCandidateSource = ""\n    private var lastFingerprint = ""
     private var lastCandidateAt = 0L
     private var trafficEvents = 0
     private var totalRxBytes = 0L
@@ -38,7 +38,7 @@ internal class MediaSessionTracker(context: Context) {
     }
 
     @Synchronized
-    fun onCandidate(packageName: String, url: String, source: String): Boolean {
+    fun onCandidate(packageName: String, url: String, source: String, fingerprint: String = ""): Boolean {
         if (packageName.isBlank() || packageName != foregroundPackage || url.isBlank()) return false
         if (url == lastCandidate) return false
 
@@ -79,7 +79,7 @@ internal class MediaSessionTracker(context: Context) {
             .putString(KEY_SESSION_ID, sessionId)
             .putString(KEY_FOREGROUND_PACKAGE, foregroundPackage)
             .putString(KEY_CURRENT_CANDIDATE, lastCandidate)
-            .putString(KEY_CANDIDATE_SOURCE, lastCandidateSource)
+            .putString(KEY_CANDIDATE_SOURCE, lastCandidateSource)\n            .putString(KEY_CANDIDATE_FINGERPRINT, lastFingerprint)
             .putLong(KEY_CANDIDATE_AT, lastCandidateAt)
             .putInt(KEY_TRAFFIC_EVENTS, trafficEvents)
             .putLong(KEY_TOTAL_RX, totalRxBytes)
@@ -93,7 +93,7 @@ internal class MediaSessionTracker(context: Context) {
         const val KEY_SESSION_ID = "media_session_id"
         const val KEY_FOREGROUND_PACKAGE = "media_session_foreground_package"
         const val KEY_CURRENT_CANDIDATE = "media_session_current_candidate"
-        const val KEY_CANDIDATE_SOURCE = "media_session_candidate_source"
+        const val KEY_CANDIDATE_SOURCE = "media_session_candidate_source"\n        const val KEY_CANDIDATE_FINGERPRINT = "media_session_candidate_fingerprint"
         const val KEY_CANDIDATE_AT = "media_session_candidate_at"
         const val KEY_TRAFFIC_EVENTS = "media_session_traffic_events"
         const val KEY_TOTAL_RX = "media_session_total_rx"
