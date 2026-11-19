@@ -89,10 +89,12 @@ class MainActivity : ComponentActivity() {
             clipboardManager?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
                 ?.coerceToText(this)?.toString()?.trim().orEmpty()
         }.getOrDefault("")
-        clipboardLink = raw.takeIf {
+        val candidate = raw.takeIf {
             (it.startsWith("https://", true) || it.startsWith("http://", true)) &&
                 android.util.Patterns.WEB_URL.matcher(it).matches()
         }
+        clipboardLink = candidate
+        candidate?.let { MediaDetectionCoordinator.submit(this, it, "clipboard") }
     }
 
     override fun onResume() {
