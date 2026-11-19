@@ -461,6 +461,18 @@ class SearchActivity : ComponentActivity() {
     }
 }
 
+private fun isProbablePlaylistUrl(value: String): Boolean {
+    val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+    val path = uri.path.orEmpty().lowercase()
+    val query = uri.rawQuery.orEmpty().lowercase()
+    val hasPlaylistParameter = query.split('&').any { parameter ->
+        val key = parameter.substringBefore('=')
+        key == "list" || key == "playlist" || key == "album"
+    }
+    return hasPlaylistParameter || path.contains("/playlist") ||
+        path.contains("/sets/") || path.contains("/albums/")
+}
+
 private fun formatSize(bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
     return java.text.DecimalFormat("0.0").format(mb) + " MB"
