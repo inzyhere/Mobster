@@ -422,7 +422,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
                     darkMode = darkMode,
-                    onSearch = { context.startActivity(android.content.Intent(context, BrowserActivity::class.java)) },
+                    onSearch = { query -> context.startActivity(android.content.Intent(context, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_INITIAL_URL, query)) },
                     onOpenDownloads = { activeTab = 1 },
                     onOpenSettings = { activeTab = 2 },
                     onToggleTheme = { onThemeChange(!darkMode) },
