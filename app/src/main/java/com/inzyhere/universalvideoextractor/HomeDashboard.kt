@@ -98,6 +98,8 @@ fun HomeDashboard(
             }
         }
 
+        VideoDiscoverySection()
+
         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Text("Make it yours", style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.SemiBold)
