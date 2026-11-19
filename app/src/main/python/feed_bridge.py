@@ -58,7 +58,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     query = (query or "").strip() or "popular videos"
     limit = max(1, min(int(limit or 24), 32))
     page = max(0, int(page or 0))
-    per_source = max(20 if surface == "shorts" else 8, limit // len(PLATFORM_SEARCHES))
+    per_source = max(12 if surface == "shorts" else 8, limit // len(PLATFORM_SEARCHES))
     offset = page * per_source
     end = offset + per_source
     videos, errors, source_has_more = [], [], False
@@ -69,17 +69,24 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             search_query = query if not domain else "%s site:%s" % (query, domain)
             if surface == "shorts":
                 search_query = (search_query + (" #shorts" if prefix == "ytsearch" else " short video")).strip()
-            search_term = "%s%d:%s" % (prefix, end, search_query)
+            search_term = "%s%d:%s" % (prefix, per_source, search_query)
             options = {
                 "quiet": True, "no_warnings": True, "skip_download": True,
                 "extract_flat": "in_playlist", "noplaylist": False,
+                # Use yt-dlp's playlist slice so capped search providers can
+                # still return later pages instead of re-slicing page one.
+                "playliststart": offset + 1,
+                "playlistend": end,
+                "socket_timeout": 9,
+                "retries": 1,
+                "extractor_retries": 1,
             }
             with yt_dlp.YoutubeDL(options) as ydl:
                 result = ydl.extract_info(search_term, download=False)
             entries = (result or {}).get("entries") or []
-            if len(entries) >= end:
+            if len(entries) >= per_source:
                 source_has_more = True
-            for entry in entries[offset:end]:
+            for entry in entries:
                 if not entry:
                     continue
                 video_id = str(entry.get("id") or "")
@@ -128,11 +135,13 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                     with yt_dlp.YoutubeDL({
                         "quiet": True, "no_warnings": True, "skip_download": True,
                         "extract_flat": "in_playlist", "noplaylist": False,
+                        "playliststart": offset + 1, "playlistend": end,
+                        "socket_timeout": 9, "retries": 1, "extractor_retries": 1,
                     }) as ydl:
                         fallback_result = ydl.extract_info(
-                            "ytsearch%d:%s" % (end, fallback_query), download=False)
+                            "ytsearch%d:%s" % (per_source, fallback_query), download=False)
                     fallback_entries = (fallback_result or {}).get("entries") or []
-                    for entry in fallback_entries[offset:end]:
+                    for entry in fallback_entries:
                         if not entry:
                             continue
                         video_id = str(entry.get("id") or "")
@@ -157,7 +166,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                             videos.append(item)
                             seen.add(url)
                     if len(videos) >= min(8, limit):
-                        source_has_more = len(fallback_entries) >= end
+                        source_has_more = len(fallback_entries) >= per_source
                         break
                 except Exception as exc:
                     errors.append("YouTube Shorts fallback: %s" % str(exc)[:120])
