@@ -122,7 +122,9 @@ fun DownloadOptionsSheet(url: String, mediaTitle: String, onDismiss: () -> Unit)
                         modifier = Modifier.fillMaxWidth().clickable { selected = format.id },
                         shape = RoundedCornerShape(16.dp),
                         color = if (selected == format.id) MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                        shadowElevation = if (selected == format.id) 8.dp else 2.dp,
+                        tonalElevation = 2.dp
                     ) {
                         Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically) {
