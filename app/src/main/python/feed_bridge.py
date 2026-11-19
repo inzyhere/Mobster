@@ -239,7 +239,14 @@ def resolve_playback_url(page_url):
     try:
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
-            "noplaylist": True, "format": "bestvideo+bestaudio/best",
+            "noplaylist": True,
+            # A short-form feed should start quickly on mobile networks; 720p
+            # is sufficient for portrait playback and avoids slow huge variants.
+            "format": "best[height<=720]/bestvideo[height<=720]+bestaudio/bestvideo+bestaudio/best",
+            "socket_timeout": 10,
+            "retries": 1,
+            "extractor_retries": 1,
+            "fragment_retries": 1,
         }
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(page_url, download=False)
