@@ -136,6 +136,29 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     })
 
 
+
+def _subtitle_tracks(info):
+    """Expose a small set of public subtitle URLs for the native Media3 player."""
+    tracks = []
+    sources = info.get("subtitles") or {}
+    if not sources:
+        sources = info.get("automatic_captions") or {}
+    for language, entries in sources.items():
+        for entry in entries or []:
+            url = entry.get("url")
+            ext = str(entry.get("ext") or "").lower()
+            if not url or ext not in ("vtt", "ttml", "srt", "ass", "ssa"):
+                continue
+            tracks.append({
+                "url": url,
+                "language": str(language),
+                "ext": ext,
+                "name": str(entry.get("name") or language),
+            })
+            if len(tracks) >= 12:
+                return tracks
+    return tracks
+
 def resolve_playback_url(page_url):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
@@ -153,7 +176,7 @@ def resolve_playback_url(page_url):
             if video and audio and video.get("url") and audio.get("url"):
                 return json.dumps({
                     "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
-                    "title": info.get("title") or "", "description": info.get("description") or "", "mode": "merged_tracks",
+                    "title": info.get("title") or "", "description": info.get("description") or "", "subtitles": _subtitle_tracks(info), "mode": "merged_tracks",
                 })
 
         candidates = [
@@ -165,7 +188,7 @@ def resolve_playback_url(page_url):
             candidates.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             direct = candidates[0]["url"]
             return json.dumps({"ok": True, "url": direct, "video_url": "", "audio_url": "",
-                               "title": info.get("title") or "", "description": info.get("description") or "", "mode": "combined"})
+                               "title": info.get("title") or "", "description": info.get("description") or "", "subtitles": _subtitle_tracks(info), "mode": "combined"})
 
         # Some extractors expose a single HLS/DASH manifest instead of a combined format.
         manifests = [f for f in formats if f.get("url") and
@@ -173,11 +196,11 @@ def resolve_playback_url(page_url):
         if manifests:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             return json.dumps({"ok": True, "url": manifests[0]["url"], "video_url": "",
-                               "audio_url": "", "title": info.get("title") or "", "description": info.get("description") or "", "mode": "manifest"})
+                               "audio_url": "", "title": info.get("title") or "", "description": info.get("description") or "", "subtitles": _subtitle_tracks(info), "mode": "manifest"})
 
         if info.get("url"):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
-                               "title": info.get("title") or "", "description": info.get("description") or "", "mode": "direct"})
+                               "title": info.get("title") or "", "description": info.get("description") or "", "subtitles": _subtitle_tracks(info), "mode": "direct"})
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                            "error": "This source did not expose a compatible stream."})
     except Exception as exc:
