@@ -125,7 +125,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                     }
                 }
                 val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
-                hasMore = merged.size > videos.size || !append && found.isNotEmpty()
+                hasMore = json.optBoolean("has_more", false) && merged.size > videos.size
                 videos = merged
                 page = requestedPage
                 context.getSharedPreferences("mobster_discovery", 0).edit()
@@ -143,7 +143,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) { load(query, 0, false) }
 
-    LaunchedEffect(listState, videos.size, hasMore, query) {
+    LaunchedEffect(listState, videos.size, hasMore, query, loading) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
             .collect { lastVisible ->
@@ -230,9 +230,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (videos.isEmpty() && loading) {
-            item { Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            } }
+            items(4, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
         }
         items(videos, key = { it.url }) { video ->
             FeedVideoCard(
@@ -260,13 +258,29 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                 onCopy = { copyFeedLink(context, video.url) }
             )
         }
+        if (videos.isNotEmpty() && loading) {
+            items(2, key = { "append-skeleton-$it" }) { FeedSkeletonCard() }
+        }
         item {
-            if (videos.isNotEmpty()) {
-                Text("Keep scrolling for more videos.", Modifier.fillMaxWidth().padding(8.dp),
+            when {
+                loading -> Text("Loading more videos…", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (!loading) {
-                Text("Try searching for a topic to fill your feed.", Modifier.padding(12.dp),
+                hasMore && videos.isNotEmpty() -> Surface(
+                    onClick = { scope.launch { load(query, page + 1, true) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text("Load more videos", Modifier.padding(15.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                videos.isNotEmpty() -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                !loading -> Text("Try searching for a topic to fill your feed.", Modifier.padding(12.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -376,4 +390,32 @@ private fun rememberWatched(context: Context, title: String) {
 private fun copyFeedLink(context: Context, url: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText("Video link", url))
+}
+
+
+@Composable
+private fun FeedSkeletonCard() {
+    val shape = RoundedCornerShape(18.dp)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Box(
+                Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(13.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(38.dp).clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceVariant))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Box(Modifier.fillMaxWidth(0.78f).height(12.dp).clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant))
+                    Box(Modifier.fillMaxWidth(0.46f).height(10.dp).clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant))
+                }
+            }
+        }
+    }
 }
