@@ -134,20 +134,25 @@ def resolve_playback_url(page_url):
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(page_url, download=False)
         formats = info.get("formats") or []
-        candidates = [item for item in formats if item.get("url") and item.get("vcodec") != "none"]
-        if not candidates and info.get("url"):
-            direct = info.get("url")
-        elif candidates:
+        # Native playback needs a self-contained audio+video stream.
+        candidates = [
+            item for item in formats
+            if item.get("url")
+            and item.get("vcodec") not in (None, "none")
+            and item.get("acodec") not in (None, "none")
+        ]
+        if candidates:
             candidates.sort(key=lambda item: (
-                item.get("acodec") != "none",
                 item.get("height") or 0,
                 item.get("tbr") or 0
             ), reverse=True)
             direct = candidates[0].get("url")
+        elif info.get("url") and info.get("acodec") not in (None, "none"):
+            direct = info.get("url")
         else:
             direct = ""
         return json.dumps({"ok": bool(direct), "url": direct or "",
                            "title": info.get("title") or "",
-                           "error": "" if direct else "No directly playable stream was exposed."})
+                           "error": "" if direct else "No combined audio-and-video stream was exposed for native playback."})
     except Exception as exc:
         return json.dumps({"ok": False, "url": "", "error": str(exc)[:240]})
