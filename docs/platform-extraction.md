@@ -116,3 +116,10 @@ The app target SDK is set to API 36 for new-app and update submission requiremen
 Sources:
 - Google Play target API requirements: https://support.google.com/googleplay/android-developer/answer/11926878
 - WorkManager long-running workers and Android 16 quotas: https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running
+
+
+## Store-policy review
+
+Google Play prohibits apps that infringe copyright or encourage/induce users to download copyrighted works without authorization. Before store submission, keep the user-facing positioning focused on media the user owns or is authorized to save, remove marketing examples that imply unauthorized platform downloads, and obtain legal review for each source integration. A disclaimer alone does not override the policy.
+
+Source: https://support.google.com/googleplay/android-developer/answer/18265346
