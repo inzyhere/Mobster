@@ -81,6 +81,7 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <activity android:name=".BrowserActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ExtensionCaptureActivity" android:exported="true" android:noHistory="true">
             <intent-filter>
