@@ -84,7 +84,7 @@ class SearchActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { finish() }) { Icon(Icons.Outlined.ArrowBack, "Back") }
+                            IconButton(onClick = { finish() }) { Icon(Icons.Outlined.ArrowBack, "Back", modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f)) }
                             Text("Search the web", style = MaterialTheme.typography.titleLarge)
                         }
                         TextField(
@@ -270,9 +270,9 @@ class BrowserActivity : ComponentActivity() {
             VidzapTheme(dark) {
                 Column(Modifier.fillMaxSize().imePadding()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                        Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         IconButton(onClick = { if (pageView?.canGoBack() == true) pageView?.goBack() else finish() }) {
                             Icon(Icons.Outlined.ArrowBack, "Back")
@@ -295,11 +295,11 @@ class BrowserActivity : ComponentActivity() {
                             keyboardActions = KeyboardActions(onGo = { navigate(address) })
                         )
                         IconButton(onClick = { navigate(address) }) {
-                            Icon(Icons.Outlined.Search, "Go", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Outlined.Search, "Go", modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f))
                         }
                         if (mediaInfo?.formats?.isNotEmpty() == true) {
                             IconButton(onClick = { showDownloadCard = true }) {
-                                Icon(Icons.Outlined.Download, "Download detected media", tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Outlined.Download, "Download detected media", modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f))
                             }
                         }
                     }
@@ -437,15 +437,15 @@ class BrowserActivity : ComponentActivity() {
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     Column(
-                        Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 30.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
                         Text("Download media", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         if (analyzing) LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondary)
                         mediaInfo?.let { info ->
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 BrowserThumbnail(info.thumbnail, Modifier.size(width = 124.dp, height = 82.dp))
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                     Text(info.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                     if (info.uploader.isNotBlank()) Text(info.uploader, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     val meta = listOf(info.duration, info.extractor).filter { it.isNotBlank() }.joinToString(" · ")
@@ -463,7 +463,7 @@ class BrowserActivity : ComponentActivity() {
                                     }
                                 }
                                 Button(onClick = { queueDownload() }, modifier = Modifier.fillMaxWidth(), enabled = !analyzing && selectedFormat.isNotBlank()) {
-                                    Icon(Icons.Outlined.Download, null)
+                                    Icon(Icons.Outlined.Download, null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f))
                                     Spacer(Modifier.width(8.dp))
                                     Text("Add to downloads")
                                 }
