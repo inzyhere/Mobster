@@ -100,8 +100,13 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
+                val prefs = context.getSharedPreferences("mobster_discovery", 0)
+                val watchedTitles = prefs.getString("watched_titles", "").orEmpty()
+                    .split("\n").filter { it.isNotBlank() }
+                val profile = JSONObject().put("watched_titles", org.json.JSONArray(watchedTitles))
+                    .put("seen_urls", org.json.JSONArray(videos.map { it.url }))
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", search, 24, requestedPage).toString()
+                    .callAttr("search_videos", search, 24, requestedPage, profile.toString()).toString()
             }
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
