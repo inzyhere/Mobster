@@ -61,7 +61,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return Result.success(jobResult("cancelled", 0).build())
             }
             if (queuedCommand == "pause") {
-                removeHeadersAfterFinish = true
                 postPausedNotification(title, 0)
                 return Result.success(jobResult("paused", 0).build())
             }
@@ -94,7 +93,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             val json = JSONObject(downloader.await())
             if (json.optBoolean("paused", false)) {
-                removeHeadersAfterFinish = true
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
                 setProgress(jobProgress(savedPercent, "Paused"))
                 postPausedNotification(title, savedPercent)
@@ -133,7 +131,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
             }
             if (controlCommand == "pause") {
-                removeHeadersAfterFinish = true
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
                 postPausedNotification(title, savedPercent)
                 return Result.success(jobResult("paused", savedPercent).build())
