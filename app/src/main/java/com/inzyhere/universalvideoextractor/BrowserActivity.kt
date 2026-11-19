@@ -132,8 +132,18 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit) {
                         }
                     }
                     webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            detectedMedia.value = ""
+                            url?.let { currentUrl.value = it; address.value = it }
+                        }
                         override fun onPageFinished(view: WebView?, url: String?) {
                             url?.let { currentUrl.value = it; address.value = it }
+                            view?.evaluateJavascript(
+                                "(function(){var v=document.querySelectorAll('video');for(var i=0;i<v.length;i++){var s=v[i].currentSrc||v[i].src||(v[i].querySelector('source')||{}).src;if(s&&/^https?:/.test(s))return s;}return '';})()"
+                            ) { value ->
+                                val candidate = runCatching { org.json.JSONTokener(value).nextValue() as? String }.getOrNull().orEmpty()
+                                if (candidate.startsWith("https://") || candidate.startsWith("http://")) detectedMedia.value = candidate
+                            }
                         }
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
                             val raw = request?.url?.toString().orEmpty()
