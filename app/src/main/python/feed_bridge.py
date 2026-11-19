@@ -15,7 +15,7 @@ def search_videos(query, limit=12):
                 continue
             video_id = str(entry.get("id") or "")
             url = entry.get("webpage_url") or entry.get("original_url") or entry.get("url") or ""
-            if video_id and (not url or url.startswith("https://www.youtube.com/")):
+            if not url.startswith(("https://", "http://")) and video_id:
                 url = "https://www.youtube.com/watch?v=" + video_id
             if not url.startswith(("https://", "http://")):
                 continue
