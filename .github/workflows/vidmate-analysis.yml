@@ -80,13 +80,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p vidmate-analysis/jadx-sources vidmate-analysis/jadx-resources vidmate-analysis/apktool-smali vidmate-analysis/apktool-res
+          mkdir -p vidmate-analysis/jadx-sources vidmate-analysis/jadx-resources vidmate-analysis/apktool-smali vidmate-analysis/apktool-res vidmate-analysis/apktool-assets vidmate-analysis/apktool-libs
           cp -a work/jadx/sources/. vidmate-analysis/jadx-sources/
           cp work/jadx.log work/jadx.exitcode vidmate-analysis/
           if [ -d work/jadx/resources ]; then cp -a work/jadx/resources/. vidmate-analysis/jadx-resources/; fi
           cp -a work/apktool/AndroidManifest.xml work/apktool/apktool.yml vidmate-analysis/
           if compgen -G 'work/apktool/smali*' > /dev/null; then cp -a work/apktool/smali* vidmate-analysis/apktool-smali/; fi
           if [ -d work/apktool/res ]; then cp -a work/apktool/res/. vidmate-analysis/apktool-res/; fi
+          if [ -d work/apktool/assets ]; then cp -a work/apktool/assets/. vidmate-analysis/apktool-assets/; fi
+          if [ -d work/apktool/lib ]; then cp -a work/apktool/lib/. vidmate-analysis/apktool-libs/; fi
+          python - <<'PY' > vidmate-analysis/asset-inspection.txt
+          import collections, hashlib, math, pathlib
+          root = pathlib.Path("work/apktool/assets")
+          print("APK assets: filename | bytes | sha256 | entropy(bits/byte) | first 32 bytes")
+          for p in sorted(root.rglob("*")):
+              if not p.is_file():
+                  continue
+              data = p.read_bytes()
+              counts = collections.Counter(data)
+              entropy = -sum((n/len(data))*math.log2(n/len(data)) for n in counts.values()) if data else 0
+              print(f"{p.relative_to(root)} | {len(data)} | {hashlib.sha256(data).hexdigest()} | {entropy:.4f} | {data[:32].hex()}")
+          PY
           {
             echo '# VidMate 6.0302 — static analysis bundle'
             echo
