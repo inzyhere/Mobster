@@ -173,12 +173,7 @@ class MediaAccessibilityService : AccessibilityService() {
         }
         val appProfile = PlatformSourceRegistry.forPackage(expectedPackage)
         val candidate = candidates.toList().asReversed().firstOrNull(::isLikelyMediaPage)
-            ?: candidates.toList().asReversed().firstOrNull { candidate ->
-                // Source-agnostic fallback: any app exposing a URL alongside media/player
-                // language can contribute a candidate; no package allowlist is required.
-                PlatformSourceRegistry.hasMediaIntent(visibleContent) &&
-                    (candidate.startsWith("https://", true) || candidate.startsWith("http://", true))
-            }
+            // No generic URL fallback: a page mentioning video is not proof of media.
         if (candidate != null) {
             candidateClearRunnable?.let(mainHandler::removeCallbacks)
             candidateClearRunnable = null
@@ -205,7 +200,7 @@ class MediaAccessibilityService : AccessibilityService() {
             if (activePackage == expectedPackage) clearActiveCandidate()
         }
         candidateClearRunnable = task
-        mainHandler.postDelayed(task, 3000L)
+        mainHandler.postDelayed(task, 12000L)
     }
 
     private fun contentFingerprint(url: String, visibleContent: List<String>): String {
@@ -271,7 +266,7 @@ class MediaAccessibilityService : AccessibilityService() {
         val path = uri.path.orEmpty().lowercase()
         val query = uri.query.orEmpty()
         val directMedia = path.endsWithAny(
-            ".mp4", ".m4v", ".webm", ".m3u8", ".mpd", ".mp3", ".m4a", ".aac"
+            ".mp4", ".m4v", ".webm", ".m3u8", ".mpd", ".mp3", ".m4a", ".aac", ".mov", ".mkv", ".ts", ".m4s"
         ) || query.contains("mime=video", true) || query.contains("mime=audio", true)
         if (directMedia) return true
 
@@ -324,9 +319,7 @@ class MediaAccessibilityService : AccessibilityService() {
         removeOptionsCard()
         analysisInProgress = true
         analysisMessage = "Checking whether this page exposes downloadable media…"
-        // Present the action as soon as a plausible URL is found; extraction is asynchronous.
-        showDownloadButton()
-
+        // Keep the overlay hidden until extraction confirms downloadable formats.
         serviceScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -345,12 +338,16 @@ class MediaAccessibilityService : AccessibilityService() {
                 val json = JSONObject(result)
                 if (!json.optBoolean("ok", true)) {
                     val reason = json.optString("error", "The extractor did not return downloadable media.")
-                    analysisMessage = "Media was detected, but extraction failed: $reason"
+                    analysisMessage = "Media detected, but unavailable: $reason"
+                    currentFormats = emptyList()
+                    removeDownloadButton()
                     return@launch
                 }
                 val array = json.optJSONArray("formats")
                 if (array == null) {
-                    analysisMessage = "The extractor returned no format list. The source may be unsupported or require access that Mobster does not have."
+                    analysisMessage = "No downloadable formats were exposed by this source."
+                    currentFormats = emptyList()
+                    removeDownloadButton()
                     return@launch
                 }
                 val found = buildList {
@@ -372,8 +369,9 @@ class MediaAccessibilityService : AccessibilityService() {
                 }
                 if (currentUrl != url) return@launch
                 if (found.isEmpty()) {
-                    analysisMessage = "Mobster found a page URL, but the source exposed no downloadable format."
-                    if (optionsCard != null) { removeOptionsCard(); showOptionsCard() }
+                    analysisMessage = "No downloadable formats were exposed by this source."
+                    currentFormats = emptyList()
+                    removeDownloadButton()
                     return@launch
                 }
                 currentTitle = json.optString("title", "Media download").ifBlank { "Media download" }
@@ -385,18 +383,14 @@ class MediaAccessibilityService : AccessibilityService() {
                 if (optionsCard != null) { removeOptionsCard(); showOptionsCard() }
             } catch (error: Exception) {
                 if (generation == analysisGeneration) {
-                    analysisMessage = "The page was detected, but extraction failed: ${error.message ?: "unsupported or protected source"}"
-                    if (optionsCard != null) { removeOptionsCard(); showOptionsCard() }
+                    analysisMessage = "Media extraction failed: ${error.message ?: "unsupported or protected source"}"
+                    currentFormats = emptyList()
+                    removeDownloadButton()
                 }
             } finally {
                 if (generation == analysisGeneration) {
                     analysisInProgress = false
-                    // The native overlay is a snapshot of its views. Rebuild it after
-                    // analysis so the user sees formats or the final failure reason.
-                    if (optionsCard != null) {
-                        removeOptionsCard()
-                        showOptionsCard()
-                    }
+                    if (currentFormats.isEmpty()) removeDownloadButton()
                 }
             }
         }
