@@ -71,6 +71,33 @@ internal fun ensureVidzapPython(context: android.content.Context) {
 
 class MainActivity : ComponentActivity() {
     private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
+    private var clipboardLink by mutableStateOf<String?>(null)
+    private var clipboardManager: ClipboardManager? = null
+    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener { refreshClipboardLink() }
+
+    private fun refreshClipboardLink() {
+        val raw = runCatching {
+            clipboardManager?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                ?.coerceToText(this)?.toString()?.trim().orEmpty()
+        }.getOrDefault("")
+        clipboardLink = raw.takeIf {
+            (it.startsWith("https://", true) || it.startsWith("http://", true)) &&
+                android.util.Patterns.WEB_URL.matcher(it).matches()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        clipboardManager = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipboardListener)
+        refreshClipboardLink()
+    }
+
+    override fun onPause() {
+        clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
+        clipboardManager = null
+        super.onPause()
+    }
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -82,21 +109,21 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4102)
         }
         incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL)
-        setContent { ExtractorApp(incomingAnalyzeUrl) }
+        setContent { ExtractorApp(incomingAnalyzeUrl, clipboardLink) }
     }
 }
 
 @Composable
-private fun ExtractorApp(initialAnalyzeUrl: String? = null) {
+private fun ExtractorApp(initialAnalyzeUrl: String? = null, clipboardUrl: String? = null) {
     val context = LocalContext.current
     var darkMode by remember { mutableStateOf(context.getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)) }
     VidzapTheme(darkMode) {
-        ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() }, initialAnalyzeUrl = initialAnalyzeUrl)
+        ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() }, initialAnalyzeUrl = initialAnalyzeUrl, clipboardUrl = clipboardUrl)
     }
 }
 
 @Composable
-private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, initialAnalyzeUrl: String? = null) {
+private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, initialAnalyzeUrl: String? = null, clipboardUrl: String? = null) {
     val context = LocalContext.current
     var activeTab by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
@@ -107,27 +134,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var diagnostics by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var analyzed by remember { mutableStateOf(false) }
-    var clipboardUrl by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-
-    DisposableEffect(context) {
-        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
-        fun inspectClipboard() {
-            val raw = runCatching {
-                clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-                    ?.coerceToText(context)?.toString()?.trim().orEmpty()
-            }.getOrDefault("")
-            val candidate = raw.takeIf {
-                (it.startsWith("https://", true) || it.startsWith("http://", true)) &&
-                    android.util.Patterns.WEB_URL.matcher(it).matches()
-            }.orEmpty()
-            if (candidate.isNotBlank() && candidate != clipboardUrl) clipboardUrl = candidate
-        }
-        val listener = ClipboardManager.OnPrimaryClipChangedListener { inspectClipboard() }
-        clipboard.addPrimaryClipChangedListener(listener)
-        inspectClipboard()
-        onDispose { clipboard.removePrimaryClipChangedListener(listener) }
-    }
     BackHandler(enabled = activeTab != 0) { activeTab = 0 }
 
     suspend fun analyze() {
@@ -198,8 +205,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     }
 
     LaunchedEffect(clipboardUrl) {
-        if (clipboardUrl.isNotBlank() && clipboardUrl != url) {
-            url = clipboardUrl
+        val candidate = clipboardUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (candidate != url) {
+            url = candidate
             analyze()
         }
     }
@@ -234,7 +242,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            if (clipboardUrl.isNotBlank()) {
+            if (clipboardUrl?.isNotBlank() == true && activeTab == 0) {
                 ExtendedFloatingActionButton(
                     onClick = {
                         if (formats.isNotEmpty() && selected.isNotBlank()) startDownload()
