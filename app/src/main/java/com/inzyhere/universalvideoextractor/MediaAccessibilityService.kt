@@ -75,7 +75,6 @@ class MediaAccessibilityService : AccessibilityService() {
     private var lastCandidate = ""
     private var lastCandidateAt = 0L
     private var lastCandidateFingerprint = ""
-    private var lastCandidateFingerprint = ""
     private var scannedNodes = 0
     private var activePackage = ""
     private var analysisGeneration = 0
