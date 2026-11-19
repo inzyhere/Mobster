@@ -1,0 +1,84 @@
+# Vidzap platform extraction strategy
+
+Last reviewed: 2026-11-19
+
+## Design
+
+Vidzap separates three things:
+
+1. **Source detection** — identify the foreground app and a visible/shared media-page URL.
+2. **Platform extraction** — pass the URL to the bundled yt-dlp engine. yt-dlp selects the matching site extractor; Vidzap records a platform profile for diagnostics.
+3. **User-shared file import** — when another app explicitly shares a local media `content://` URI, copy it into Vidzap's private cache and publish it to Downloads using WorkManager.
+
+The platform registry does not inspect another app's private player state, app database, cookies, or decrypted network traffic.
+
+## Platform capability tiers
+
+| Platform | URL route | Current capability |
+|---|---|---|
+| YouTube / Shorts | yt-dlp YouTube extractor | Native extractor |
+| Instagram / Reels / posts | yt-dlp Instagram extractor | Native extractor; per-link access may vary |
+| Facebook videos / Reels | yt-dlp Facebook extractors | Native extractor; per-link access may vary |
+| TikTok | yt-dlp TikTok extractor | Native extractor |
+| X / Twitter | yt-dlp Twitter extractor | Native extractor |
+| Reddit | yt-dlp Reddit extractor | Native extractor |
+| Twitch | yt-dlp Twitch extractors | Native extractor |
+| Vimeo | yt-dlp Vimeo extractor | Native extractor |
+| Dailymotion | yt-dlp Dailymotion extractor | Native extractor |
+| Pinterest | yt-dlp Pinterest extractor | Native extractor |
+| Bilibili | yt-dlp Bilibili extractors | Native extractor |
+| Bluesky | yt-dlp Bluesky extractor | Native extractor |
+| VK | yt-dlp VK extractor | Native extractor |
+| Rumble | yt-dlp Rumble extractor | Native extractor |
+| Kick | yt-dlp Kick extractors | Native extractor |
+| Snapchat Spotlight | yt-dlp SnapchatSpotlight extractor | Native extractor for public Spotlight URLs; not all Stories/Discover content |
+| Snapchat app-local media | Android Share to Vidzap | Import only when the user explicitly shares a media file |
+| WhatsApp chat media | Android Share to Vidzap | Import only when the user explicitly shares a media file |
+| WhatsApp links | Resolve the original destination URL | Extract according to the destination platform |
+| Other websites | yt-dlp generic extractor | Best-effort fallback; not guaranteed |
+
+A listed yt-dlp extractor is not a guarantee that every URL works. Sites change, and access can depend on region, login, rate limits, or the particular media item. The supported-sites list itself recommends testing the exact URL.
+
+## Chromium and browser sources
+
+Known Chromium-family Android package profiles include Chrome, Samsung Internet, Brave, Edge, Opera, Opera GX, Vivaldi, Kiwi, Yandex, Cromite, Chromium, Bromite, Ecosia, DuckDuckGo, UC Browser, Cốc Cốc, Phoenix, Via, Aloha, ABP Browser, Lemur, Mises, Soul, 1DM Browser, Fulguris and Iron.
+
+Firefox packages are recognized separately as non-Chromium browsers.
+
+For external browsers, Vidzap can use the Accessibility Service to read URLs/text actually exposed in the visible accessibility tree. It cannot inject JavaScript into another browser's private tabs or inspect its internal DOM. The DOM/resource scan applies only to Vidzap's own built-in WebView.
+
+The package list is an explicit allowlist for source attribution and per-UID traffic monitoring. Unknown browsers may still surface visible URLs through accessibility, but will be classified as unknown rather than falsely labeled Chromium.
+
+## Android sharing path
+
+For WhatsApp, Snapchat and other apps that share a local video/audio/image through Android's standard share sheet:
+
+- The user chooses **Share > Vidzap**.
+- Vidzap consumes the granted URI permission while its Activity is open.
+- Vidzap copies the file into its own cache on an IO dispatcher.
+- A WorkManager task publishes it under `Downloads/Vidzap`.
+
+This does not grant Vidzap access to the sender app's private folders or all of its messages/statuses. If an app does not expose a shareable URI or public URL, Vidzap cannot extract that private media.
+
+## Authentication and protected media
+
+- Cookies from Chrome, Instagram, YouTube or other apps are not copied into Vidzap.
+- Users may sign in normally inside Vidzap's own browser where the site allows it; WebView cookies are app-scoped.
+- DRM-protected media is not decrypted or downloaded.
+- HTTPS traffic counters are correlation signals, not URL extractors.
+- No certificate interception or app-private data scraping is used.
+
+## Maintenance strategy
+
+- Keep the stable yt-dlp release pinned for reproducible production builds.
+- Recheck the official supported-sites list and release notes before changing the pin.
+- Add public, permission-safe smoke-test URLs for each platform to CI where the source permits stable fixtures.
+- Record the actual yt-dlp `extractor_key`, platform profile, and classified error state in diagnostics.
+- Promote an extractor from generic fallback to native only after an exact URL test succeeds on the bundled Android build.
+
+## Research references
+
+- yt-dlp supported sites: https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md
+- yt-dlp release channel guidance: https://github.com/yt-dlp/yt-dlp#update
+- Android WebView cookie scope: https://developer.android.com/reference/android/webkit/CookieManager
+- Android WebView scripting and security: https://developer.android.com/develop/ui/views/layout/webapps/webview
