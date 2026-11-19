@@ -406,10 +406,10 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Image(painter = painterResource(id = R.drawable.ic_vidzap), contentDescription = "Vidzap",
+                        Image(painter = painterResource(id = R.drawable.ic_vidzap), contentDescription = "Mobster",
                             modifier = Modifier.size(44.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text("Vidzap", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("Mobster", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text("YOUR MEDIA SPACE", style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -425,7 +425,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                 DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
                                     onClick = { menuExpanded = false; activeTab = 2 })
-                                DropdownMenuItem(text = { Text("About Vidzap") }, leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                                DropdownMenuItem(text = { Text("About Mobster") }, leadingIcon = { Icon(Icons.Outlined.Info, null) },
                                     onClick = { menuExpanded = false; activeTab = 3 })
                                                                 DropdownMenuItem(text = { Text(if (darkMode) "Light mode" else "Dark mode") },
                                     leadingIcon = { Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, null) },
