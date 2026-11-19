@@ -110,11 +110,9 @@ class SearchActivity : ComponentActivity() {
 
                 fun analyzeLink() {
                     val pageCandidate = link.trim()
-                    // Always retain the media URL supplied by a browser bridge as a
-                    // fallback, even if the user edits the page URL before retrying.
                     val candidates = buildList {
                         if (isHttpUrl(pageCandidate)) add(pageCandidate)
-                        if (isHttpUrl(incomingMedia)) add(incomingMedia)
+                        if (pageCandidate == incoming && isHttpUrl(incomingMedia)) add(incomingMedia)
                     }.distinct()
                     if (candidates.isEmpty()) {
                         status = "Enter a valid http or https link."
