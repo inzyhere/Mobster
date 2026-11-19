@@ -1,0 +1,194 @@
+package com.inzyhere.universalvideoextractor
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+data class WatchHistoryEntry(
+    val url: String,
+    val title: String,
+    val thumbnail: String = "",
+    val uploader: String = "",
+    val platform: String = "Video",
+    val watchedAt: Long = System.currentTimeMillis()
+)
+
+object WatchHistoryStore {
+    private const val PREFS = "mobster_watch_history"
+    private const val KEY = "entries"
+    private const val MAX_ENTRIES = 500
+
+    fun all(context: Context): List<WatchHistoryEntry> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]") ?: "[]"
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val url = item.optString("url")
+                    if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+                    add(WatchHistoryEntry(
+                        url, item.optString("title", "Video"), item.optString("thumbnail"),
+                        item.optString("uploader"), item.optString("platform", "Video"),
+                        item.optLong("watchedAt", 0L)
+                    ))
+                }
+            }.sortedByDescending { it.watchedAt }
+        }.getOrDefault(emptyList())
+    }
+
+    fun record(context: Context, entry: WatchHistoryEntry) {
+        val updated = all(context).filterNot { it.url == entry.url }.toMutableList()
+        updated.add(0, entry.copy(watchedAt = System.currentTimeMillis()))
+        save(context, updated.take(MAX_ENTRIES))
+    }
+
+    fun remove(context: Context, url: String) = save(context, all(context).filterNot { it.url == url })
+
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
+    }
+
+    private fun save(context: Context, entries: List<WatchHistoryEntry>) {
+        val array = JSONArray()
+        entries.forEach { e ->
+            array.put(JSONObject().apply {
+                put("url", e.url); put("title", e.title); put("thumbnail", e.thumbnail)
+                put("uploader", e.uploader); put("platform", e.platform); put("watchedAt", e.watchedAt)
+            })
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, array.toString()).apply()
+    }
+}
+
+@Composable
+fun WatchHistoryScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var entries by remember { mutableStateOf(WatchHistoryStore.all(context)) }
+    var query by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    val filtered = entries.filter {
+        query.isBlank() || it.title.contains(query, true) || it.uploader.contains(query, true) || it.platform.contains(query, true)
+    }
+    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("History", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("Videos you've watched", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Box {
+                IconButton(onClick = { menu = true }, enabled = entries.isNotEmpty()) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "History options")
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Clear all watch history") },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
+                        onClick = { WatchHistoryStore.clear(context); entries = emptyList(); menu = false })
+                }
+            }
+        }
+        OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+            singleLine = true, shape = RoundedCornerShape(16.dp), placeholder = { Text("Search watch history") },
+            leadingIcon = { Icon(Icons.Outlined.Search, null) })
+        if (filtered.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.History, null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (entries.isEmpty()) "Your watch history is empty" else "No matching videos", style = MaterialTheme.typography.titleMedium)
+                    Text(if (entries.isEmpty()) "Videos you play in Mobster will appear here." else "Try another title, creator or platform.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            LazyColumn(contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val groups = filtered.groupBy { historyDayLabel(it.watchedAt) }
+                groups.forEach { (day, dayEntries) ->
+                    item(key = "header-$day") {
+                        Text(day, Modifier.fillMaxWidth().padding(top = 7.dp, bottom = 2.dp),
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                    items(dayEntries, key = { it.url }) { entry ->
+                        HistoryRow(entry,
+                            onPlay = {
+                                context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, entry.url)
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, entry.title)
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, entry.uploader)
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, entry.platform)
+                                })
+                            },
+                            onRemove = { WatchHistoryStore.remove(context, entry.url); entries = entries.filterNot { it.url == entry.url } }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit) {
+    var expanded by remember(entry.url) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        Surface(Modifier.size(width = 124.dp, height = 76.dp).clip(RoundedCornerShape(9.dp)),
+            onClick = onPlay, color = MaterialTheme.colorScheme.surfaceVariant) {
+            if (entry.thumbnail.isNotBlank()) AsyncImage(entry.thumbnail, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOf(entry.uploader.ifBlank { entry.platform }, entry.platform).distinct().joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(entry.watchedAt)),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box {
+            IconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, "History item options") }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(text = { Text("Remove from watch history") },
+                    leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) }, onClick = { expanded = false; onRemove() })
+            }
+        }
+    }
+}
+
+private fun historyDayLabel(timestamp: Long): String {
+    val now = Calendar.getInstance()
+    val date = Calendar.getInstance().apply { timeInMillis = timestamp }
+    fun sameDay(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
+        a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    if (sameDay(now, date)) return "Today"
+    now.add(Calendar.DAY_OF_YEAR, -1)
+    if (sameDay(now, date)) return "Yesterday"
+    val weekAgo = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -7) }
+    if (date.after(weekAgo)) return "This week"
+    return SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(timestamp))
+}
