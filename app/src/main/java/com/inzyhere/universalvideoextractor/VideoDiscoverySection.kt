@@ -31,8 +31,8 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -399,9 +399,6 @@ private fun FeedVideoCard(
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onOpen) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = "Open video options")
-                }
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 2.dp),
@@ -423,6 +420,7 @@ private fun FeedVideoCard(
                     onSave()
                 }
                 FeedActionButton(Icons.Outlined.Download, "Download") { onDownload() }
+                FeedActionButton(Icons.Outlined.OpenInNew, "Open original") { onOpen() }
                 FeedActionButton(Icons.Outlined.ContentCopy, "Copy link") { onCopy() }
             }
         }
