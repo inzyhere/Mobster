@@ -251,7 +251,13 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             "vidzap-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
         )
         Toast.makeText(context, "Downloading started...", Toast.LENGTH_SHORT).show()
-        status = "Downloading started. It will continue in the background; check Downloads or the notification."
+        // The toast confirms queueing; dismiss the analysis card immediately.
+        title = ""
+        formats = emptyList()
+        selected = ""
+        diagnostics = ""
+        analyzed = true
+        status = "Search for a video or open a website to get started."
         busy = false
     }
 
@@ -267,7 +273,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            if (clipboardUrl?.isNotBlank() == true && activeTab == 0) {
+            if (clipboardUrl?.isNotBlank() == true && activeTab == 0 && !analyzed && !busy && formats.isEmpty()) {
                 ExtendedFloatingActionButton(
                     onClick = {
                         if (formats.isNotEmpty() && selected.isNotBlank()) startDownload()
