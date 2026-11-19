@@ -2,6 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.content.ContentValues
 import android.content.ClipboardManager
+import android.widget.Toast
 import android.net.Uri
 import android.media.MediaExtractor
 import android.media.MediaMuxer
@@ -231,7 +232,8 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
         WorkManager.getInstance(context).enqueueUniqueWork(
             "vidzap-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
         )
-        status = "Download queued. It will continue in the background; check Downloads or the notification."
+        Toast.makeText(context, "Downloading started...", Toast.LENGTH_SHORT).show()
+        status = "Downloading started. It will continue in the background; check Downloads or the notification."
         busy = false
     }
 
