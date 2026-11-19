@@ -174,7 +174,7 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
                         function onYouTubeIframeAPIReady(){
                           mobsterPlayer=new YT.Player('player',{
                             width:'100%',height:'100%',videoId:'$videoId',
-                            playerVars:{playsinline:1,controls:0,disablekb:1,fs:0,rel:0,modestbranding:1},
+                            playerVars:{playsinline:1,controls:1,disablekb:0,rel:0},
                             events:{onReady:function(){window.mobsterReady=true;}}
                           });
                         }
