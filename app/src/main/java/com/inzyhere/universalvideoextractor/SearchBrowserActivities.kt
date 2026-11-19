@@ -298,10 +298,16 @@ class BrowserActivity : ComponentActivity() {
                         IconButton(onClick = { navigate(address) }) {
                             Icon(Icons.Outlined.Search, "Go", modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f))
                         }
-                        if (mediaInfo?.formats?.isNotEmpty() == true) {
-                            IconButton(onClick = { showDownloadCard = true }) {
-                                Icon(Icons.Outlined.Download, "Download detected media", modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f))
-                            }
+                        IconButton(onClick = {
+                            showDownloadCard = true
+                            if (mediaInfo == null && !analyzing) analyzePage()
+                        }) {
+                            Icon(
+                                Icons.Outlined.Download,
+                                if (mediaInfo?.formats?.isNotEmpty() == true) "Download detected media" else "Analyze this page for media",
+                                modifier = Modifier.size(21.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.92f)
+                            )
                         }
                     }
                     AndroidView(
@@ -391,36 +397,45 @@ class BrowserActivity : ComponentActivity() {
                                         val script = """(function(){
                                             var urls=[], hasVideo=false;
                                             document.querySelectorAll('video,audio,video source,audio source').forEach(function(e){
-                                                var u=e.currentSrc||e.src||'';
+                                                var u=e.currentSrc||e.src||e.getAttribute('src')||'';
                                                 if(e.tagName==='VIDEO'||e.tagName==='AUDIO'||(e.parentElement&&(e.parentElement.tagName==='VIDEO'||e.parentElement.tagName==='AUDIO'))) hasVideo=true;
                                                 if(u&&u.indexOf('blob:')!==0) urls.push(u);
                                             });
                                             performance.getEntriesByType('resource').forEach(function(e){
                                                 var u=e.name||'';
-                                                if(/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac|ts|m4s)(?:[?#]|$)/i.test(u)||/videoplayback/i.test(u)) urls.push(u);
+                                                if(/\\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a|aac|ts|m4s)(?:[?#]|$)/i.test(u)||/videoplayback|mime=video|mime=audio/i.test(u)) urls.push(u);
                                             });
                                             return JSON.stringify({hasVideo:hasVideo,urls:Array.from(new Set(urls))});
                                         })()"""
-                                        evaluateJavascript(script) { raw ->
-                                            try {
-                                                val value = org.json.JSONTokener(raw ?: "\"{}\"").nextValue() as? String ?: "{}"
-                                                val result = JSONObject(value)
-                                                if (getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
-                                                    val candidates = result.optJSONArray("urls")
-                                                    var matched = false
-                                                    if (candidates != null) for (i in 0 until candidates.length()) {
-                                                        val candidate = candidates.optString(i)
-                                                        if (isStandaloneMediaUrl(candidate) || isLikelyMediaRequest(candidate)) {
-                                                            detectedMediaUrl = if (isStandaloneMediaUrl(candidate)) candidate else "__PAGE_MEDIA__"
-                                                            matched = true
-                                                            break
+                                        fun scanPageMedia() {
+                                            view?.evaluateJavascript(script) { raw ->
+                                                try {
+                                                    val value = org.json.JSONTokener(raw ?: "\"{}\"").nextValue() as? String ?: "{}"
+                                                    val result = JSONObject(value)
+                                                    if (getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
+                                                        val candidates = result.optJSONArray("urls")
+                                                        var matched = false
+                                                        if (candidates != null) for (i in 0 until candidates.length()) {
+                                                            val candidate = candidates.optString(i)
+                                                            if (isStandaloneMediaUrl(candidate) || isLikelyMediaRequest(candidate)) {
+                                                                detectedMediaUrl = if (isStandaloneMediaUrl(candidate)) candidate else "__PAGE_MEDIA__"
+                                                                matched = true
+                                                                break
+                                                            }
+                                                        }
+                                                        if (!matched && result.optBoolean("hasVideo", false)) {
+                                                            detectedMediaUrl = "__PAGE_MEDIA__"
                                                         }
                                                     }
-                                                    if (!matched && result.optBoolean("hasVideo", false)) {
-                                                        detectedMediaUrl = "__PAGE_MEDIA__"
-                                                    }
-                                                }
-                                            } catch (_: Exception) { }
+                                                } catch (_: Exception) { }
+                                            }
+                                        }
+                                        scanPageMedia()
+                                        // Media players often attach their source after the document load event.
+                                        listOf(1200L, 3000L, 6000L, 10000L).forEach { delay ->
+                                            view?.postDelayed({
+                                                if (view.url == currentUrl) scanPageMedia()
+                                            }, delay)
                                         }
                                     }
                                 }
