@@ -101,7 +101,6 @@ class SearchActivity : ComponentActivity() {
                     WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
                         "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
                     )
-                    Toast.makeText(this@SearchActivity, "Downloading started...", Toast.LENGTH_SHORT).show()
                     // Close the share/analyzer task after WorkManager has accepted the job.
                     // The foreground worker continues independently of this Activity.
                     finishAffinity()
