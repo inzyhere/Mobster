@@ -60,7 +60,7 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
     search_query = query if not domain else "%s site:%s" % (query, domain)
     if surface == "shorts":
         search_query = (search_query + (" #shorts" if prefix == "ytsearch" else " short video")).strip()
-    search_term = "%s%d:%s" % (prefix, per_source, search_query)
+    search_term = "%s%d:%s" % (prefix, offset + per_source, search_query)
     options = {
         "quiet": True, "no_warnings": True, "skip_download": True,
         "extract_flat": "in_playlist", "noplaylist": False,
