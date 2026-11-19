@@ -57,14 +57,16 @@ class BrowserActivity : ComponentActivity() {
         setContent {
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             VidzapTheme(dark) {
-                MobsterBrowser(startUrl = startUrl, onDownload = { mediaUrl ->
+                MobsterBrowser(startUrl = startUrl, onDownload = { mediaUrl, headersJson ->
                     startActivity(android.content.Intent(this, SearchActivity::class.java).apply {
                         putExtra(SearchActivity.EXTRA_ANALYZE_URL, mediaUrl)
+                        putExtra(SearchActivity.EXTRA_REQUEST_HEADERS, headersJson)
                     })
-                }, onPlay = { mediaUrl ->
+                }, onPlay = { mediaUrl, headersJson ->
                     startActivity(android.content.Intent(this, VideoPlayerActivity::class.java).apply {
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, "Web video")
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_HEADERS, headersJson)
                     })
                 })
             }
@@ -76,11 +78,12 @@ class BrowserActivity : ComponentActivity() {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit, onPlay: (String) -> Unit) {
+private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Unit, onPlay: (String, String) -> Unit) {
     val context = LocalContext.current
     val currentUrl = remember { mutableStateOf(startUrl) }
     val address = remember { mutableStateOf(startUrl) }
     val detectedMedia = remember { mutableStateOf("") }
+    val detectedHeaders = remember { mutableStateOf("") }
     val progress = remember { mutableStateOf(0) }
     val webViewState = remember { mutableStateOf<WebView?>(null) }
 
@@ -145,6 +148,7 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit, onPla
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             detectedMedia.value = ""
+                            detectedHeaders.value = ""
                             url?.let { currentUrl.value = it; address.value = it }
                         }
                         override fun onPageFinished(view: WebView?, url: String?) {
@@ -153,7 +157,14 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit, onPla
                                 "(function(){var v=document.querySelectorAll('video');for(var i=0;i<v.length;i++){var s=v[i].currentSrc||v[i].src||(v[i].querySelector('source')||{}).src;if(s&&/^https?:/.test(s))return s;}return '';})()"
                             ) { value ->
                                 val candidate = runCatching { org.json.JSONTokener(value).nextValue() as? String }.getOrNull().orEmpty()
-                                if (candidate.startsWith("https://") || candidate.startsWith("http://")) detectedMedia.value = candidate
+                                if (candidate.startsWith("https://") || candidate.startsWith("http://")) {
+                                    detectedMedia.value = candidate
+                                    detectedHeaders.value = MediaRequestHeaders.fromMap(
+                                        emptyMap(),
+                                        fallbackReferer = url,
+                                        fallbackUserAgent = view?.settings?.userAgentString
+                                    )
+                                }
                             }
                         }
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
@@ -163,8 +174,17 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit, onPla
                                 lower.contains(".webm") || lower.contains(".mpd") ||
                                 lower.contains(".mp3") || lower.contains(".m4a") ||
                                 lower.contains(".aac") || lower.contains(".ogg")
-                            if (candidate && raw.startsWith("https://")) {
-                                post { detectedMedia.value = raw }
+                            if (candidate && (raw.startsWith("https://") || raw.startsWith("http://"))) {
+                                val requestHeaders = request?.requestHeaders.orEmpty()
+                                post {
+                                    val pageUrl = this.url ?: currentUrl.value
+                                    detectedHeaders.value = MediaRequestHeaders.fromMap(
+                                        requestHeaders,
+                                        fallbackReferer = pageUrl,
+                                        fallbackUserAgent = settings.userAgentString
+                                    )
+                                    detectedMedia.value = raw
+                                }
                             }
                             return null
                         }
@@ -181,14 +201,14 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit, onPla
                 horizontalAlignment = Alignment.End
             ) {
                 SmallFloatingActionButton(
-                    onClick = { onPlay(detectedMedia.value) },
+                    onClick = { onPlay(detectedMedia.value, detectedHeaders.value) },
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 ) {
                     Icon(Icons.Outlined.PlayArrow, contentDescription = "Play in Mobster")
                 }
                 SmallFloatingActionButton(
-                    onClick = { onDownload(detectedMedia.value) },
+                    onClick = { onDownload(detectedMedia.value, detectedHeaders.value) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ) {
