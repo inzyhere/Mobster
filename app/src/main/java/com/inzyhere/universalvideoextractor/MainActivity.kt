@@ -190,7 +190,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
 
     var menuExpanded by remember { mutableStateOf(false) }
     val shortcuts = listOf(
-        Triple("YouTube", "https://m.youtube.com", Icons.Outlined.SmartDisplay),
+        Triple("YouTube", "https://www.youtube.com", Icons.Outlined.SmartDisplay),
         Triple("Instagram", "https://www.instagram.com", Icons.Outlined.PhotoCamera),
         Triple("Facebook", "https://m.facebook.com", Icons.Outlined.Public),
         Triple("X", "https://x.com", Icons.Outlined.AlternateEmail),
@@ -256,29 +256,41 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     Text("Pick a platform or search any website.", style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(minSize = 92.dp),
-                    modifier = Modifier.fillMaxWidth().height(216.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    userScrollEnabled = false
-                ) {
-                    items(shortcuts.size) { index ->
-                        val item = shortcuts[index]
-                        Surface(
-                            onClick = { context.startActivity(android.content.Intent(context, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, item.second)) },
-                            modifier = Modifier.fillMaxWidth().height(96.dp),
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Column(Modifier.fillMaxSize().padding(10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center) {
-                                Icon(item.third, contentDescription = item.first,
-                                    tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(27.dp))
-                                Spacer(Modifier.height(7.dp))
-                                Text(item.first, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (row in 0..1) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (column in 0..2) {
+                                val item = shortcuts.getOrNull(row * 3 + column)
+                                if (item != null) {
+                                    Surface(
+                                        onClick = {
+                                            context.startActivity(
+                                                android.content.Intent(context, BrowserActivity::class.java)
+                                                    .putExtra(BrowserActivity.EXTRA_URL, item.second)
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f).height(82.dp),
+                                        color = Color.Transparent,
+                                        tonalElevation = 0.dp,
+                                        shadowElevation = 0.dp,
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Column(
+                                            Modifier.fillMaxSize().padding(vertical = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(item.third, contentDescription = item.first,
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(25.dp))
+                                            Spacer(Modifier.height(5.dp))
+                                            Text(item.first, style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
