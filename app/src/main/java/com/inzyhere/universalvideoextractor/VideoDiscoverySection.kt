@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
@@ -92,6 +93,7 @@ private data class FeedVideo(
     val platform: String
 )
 
+@OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 0) {
     val context = LocalContext.current
