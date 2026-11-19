@@ -3,14 +3,9 @@ package com.inzyhere.universalvideoextractor
 import android.content.Intent
 import android.content.ComponentName
 import android.net.Uri
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,8 +17,6 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import org.json.JSONArray
 import androidx.work.WorkManager
 import androidx.work.WorkInfo
 import androidx.work.Data
@@ -33,133 +26,6 @@ import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
-    val context = LocalContext.current
-    var address by remember { mutableStateOf("https://www.google.com") }
-    var currentPage by remember { mutableStateOf("https://www.google.com") }
-    var detectedPage by remember { mutableStateOf("") }
-    var showDetection by remember { mutableStateOf(false) }
-    var webView by remember { mutableStateOf<WebView?>(null) }
-    val shortcuts = listOf(
-        "YouTube" to "https://m.youtube.com",
-        "Instagram" to "https://www.instagram.com",
-        "Facebook" to "https://m.facebook.com",
-        "X" to "https://x.com",
-        "Vimeo" to "https://vimeo.com",
-        "Dailymotion" to "https://www.dailymotion.com"
-    )
-
-    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Text("Browser", style = MaterialTheme.typography.headlineMedium)
-        TextField(
-            value = address,
-            onValueChange = { address = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("Search or enter website address") },
-            shape = RoundedCornerShape(20.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
-            ),
-            trailingIcon = {
-                TextButton(onClick = {
-                    val target = if (address.startsWith("http://") || address.startsWith("https://")) address
-                    else "https://$address"
-                    address = target
-                    currentPage = target
-                    webView?.loadUrl(target)
-                }) { Text("Go") }
-            }
-        )
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            shortcuts.forEach { (name, url) ->
-                Surface(
-                    onClick = {
-                        address = url
-                        currentPage = url
-                        webView?.loadUrl(url)
-                    },
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(name, Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        }
-        AndroidView(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = true
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView, url: String) {
-                            super.onPageFinished(view, url)
-                            currentPage = url
-                            address = url
-                            val script = """
-                                (function() {
-                                  var found = [];
-                                  document.querySelectorAll('video, video source, audio source').forEach(function(e) {
-                                    var u = e.currentSrc || e.src || '';
-                                    if (u && u.indexOf('blob:') !== 0) found.push(u);
-                                  });
-                                  performance.getEntriesByType('resource').forEach(function(e) {
-                                    var u = e.name || '';
-                                    if (/\.(mp4|m4v|webm|m3u8|mpd|mp3|m4a)(\?|$)/i.test(u)) found.push(u);
-                                  });
-                                  return JSON.stringify(Array.from(new Set(found)));
-                                })();
-                            """.trimIndent()
-                            view.evaluateJavascript(script) { raw ->
-                                try {
-                                    val cleaned = org.json.JSONTokener(raw ?: "\"[]\"").nextValue() as? String ?: "[]"
-                                    val items = JSONArray(cleaned)
-                                    if (items.length() > 0 && context.getSharedPreferences("vidzap_settings", 0).getBoolean("auto_detect", true)) {
-                                        detectedPage = items.optString(0, url)
-                                        showDetection = true
-                                    }
-                                } catch (_: Exception) { }
-                            }
-                        }
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            address = request.url.toString()
-                            return false
-                        }
-                    }
-                    webChromeClient = WebChromeClient()
-                    loadUrl(currentPage)
-                    webView = this
-                }
-            },
-            update = { webView = it }
-        )
-        Text("Video detection works on media URLs exposed by the page. Some protected or dynamically streamed players may not expose a downloadable link.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    if (showDetection) {
-        AlertDialog(
-            onDismissRequest = { showDetection = false },
-            title = { Text("Media detected") },
-            text = { Text("Mobster found a media URL. Analyze it with yt-dlp to check whether a supported download is available?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDetection = false
-                    onAnalyzePage(detectedPage)
-                }) { Text("Analyze media") }
-            },
-            dismissButton = { TextButton(onClick = { showDetection = false }) { Text("Not now") } }
-        )
-    }
-}
 
 @Composable
 fun DownloadsScreen() {
