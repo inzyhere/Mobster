@@ -20,6 +20,16 @@
         <package android:name="mark.via.gp" />
         <package android:name="com.aloha.browser" />
         <package android:name="com.transsion.phoenix" />
+        <package android:name="org.chromium.chrome" />
+        <package android:name="org.bromite.chromium" />
+        <package android:name="com.opera.gx" />
+        <package android:name="com.coccoc.trinhduyet" />
+        <package android:name="com.lemurbrowser.exts" />
+        <package android:name="site.mises.browser" />
+        <package android:name="com.mycompany.app.soulbrowser" />
+        <package android:name="idm.internet.download.manager" />
+        <package android:name="net.slions.fulguris.full.playstore" />
+        <package android:name="org.iron.srware" />
         <package android:name="org.adblockplus.browser" />
         <package android:name="org.mozilla.focus" />
         <package android:name="com.ss.android.ugc.trill" />
