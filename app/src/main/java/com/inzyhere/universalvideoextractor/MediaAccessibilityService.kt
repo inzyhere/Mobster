@@ -56,6 +56,7 @@ private data class DetectedDownloadFormat(
 class MediaAccessibilityService : AccessibilityService() {
     private lateinit var windowManager: WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val networkMonitor by lazy { AppNetworkActivityMonitor(this) }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var scanRunnable: Runnable? = null
     private var receiverRegistered = false
@@ -121,9 +122,11 @@ class MediaAccessibilityService : AccessibilityService() {
         if (!getSharedPreferences("vidzap_settings", MODE_PRIVATE)
                 .getBoolean("auto_detect", true)
         ) {
+            networkMonitor.stop()
             clearActiveCandidate()
             return
         }
+        networkMonitor.watch(eventPackage)
         if (activePackage != eventPackage) {
             activePackage = eventPackage
             clearActiveCandidate()
@@ -475,6 +478,7 @@ class MediaAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
+        networkMonitor.stop()
         removeOptionsCard()
         removeDownloadButton()
         if (receiverRegistered) {
@@ -485,6 +489,7 @@ class MediaAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        networkMonitor.stop()
         scanRunnable?.let(mainHandler::removeCallbacks)
         serviceScope.cancel()
         removeOptionsCard()
