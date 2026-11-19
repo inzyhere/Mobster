@@ -59,6 +59,7 @@ object FeedEngagement {
             val url = e.optString("url")
             when (e.optString("type")) {
                 "watch_start", "watch_complete", "replay" -> if (title.isNotBlank()) watched.put(title)
+                "watch_duration" -> if (e.optLong("value") >= 8L && title.isNotBlank()) watched.put(title)
                 "search" -> if (title.isNotBlank()) searched.put(title)
                 "like" -> if (title.isNotBlank()) liked.put(title)
                 "dislike" -> if (title.isNotBlank()) disliked.put(title)
