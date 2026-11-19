@@ -73,7 +73,7 @@ class MediaAccessibilityService : AccessibilityService() {
     private var selectedIndex = 0
     private var analysisInProgress = false
     private var lastCandidate = ""
-    private var lastCandidateAt = 0L
+    private var lastCandidateAt = 0L\n    private var lastCandidateFingerprint = ""
     private var scannedNodes = 0
     private var activePackage = ""
     private var analysisGeneration = 0
@@ -84,7 +84,7 @@ class MediaAccessibilityService : AccessibilityService() {
             val url = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_URL)
                 ?.takeIf { it.isNotBlank() } ?: return
             val source = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_SOURCE).orEmpty()
-            val sourcePackage = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_SOURCE_PACKAGE)
+            val fingerprint = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_FINGERPRINT).orEmpty()\n            val sourcePackage = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_SOURCE_PACKAGE)
                 ?.takeIf { it.isNotBlank() }
                 ?: if (source.startsWith("browser") || source == "clipboard") packageName else activePackage
             if (sourcePackage == packageName && activePackage != packageName) {
@@ -92,7 +92,7 @@ class MediaAccessibilityService : AccessibilityService() {
                 clearActiveCandidate()
                 sessionTracker.onForegroundAppChanged(packageName)
             }
-            verifyCandidate(url, sourcePackage, source)
+            verifyCandidate(url, sourcePackage, source, fingerprint)
         }
     }
 
@@ -157,7 +157,7 @@ class MediaAccessibilityService : AccessibilityService() {
         val candidates = LinkedHashSet<String>()
         scannedNodes = 0
         try {
-            collectCandidates(root, candidates, 0)
+            collectCandidates(root, candidates, visibleContent, 0)
         } finally {
             root.recycle()
         }
@@ -208,7 +208,7 @@ class MediaAccessibilityService : AccessibilityService() {
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             try {
-                collectCandidates(child, output, depth + 1)
+                collectCandidates(child, output, visibleContent, depth + 1)
             } finally {
                 child.recycle()
             }
@@ -250,10 +250,10 @@ class MediaAccessibilityService : AccessibilityService() {
         source: String = "accessibility"
     ) {
         if (sourcePackage.isBlank() || sourcePackage != activePackage) return
-        if (!sessionTracker.onCandidate(sourcePackage, url, source)) return
+        if (!sessionTracker.onCandidate(sourcePackage, url, source, fingerprint)) return
         val now = SystemClock.uptimeMillis()
-        if (url == currentUrl && (analysisInProgress || currentFormats.isNotEmpty())) return
-        if (url == lastCandidate && now - lastCandidateAt < 900L) return
+        if (url == currentUrl && fingerprint == lastCandidateFingerprint &&\n            (analysisInProgress || currentFormats.isNotEmpty())\n        ) return
+        if (url == lastCandidate && fingerprint == lastCandidateFingerprint &&\n            now - lastCandidateAt < 900L\n        ) return
         if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return
 
         val generation = ++analysisGeneration
