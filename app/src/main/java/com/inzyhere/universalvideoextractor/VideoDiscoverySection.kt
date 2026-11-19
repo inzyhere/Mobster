@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -42,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -57,6 +59,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.snapshotFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -81,9 +86,12 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
     }
     var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
     var loading by remember { mutableStateOf(false) }
+    var page by remember { mutableIntStateOf(0) }
+    var hasMore by remember { mutableStateOf(true) }
+    val listState = rememberLazyListState()
     var message by remember { mutableStateOf("Loading your feed…") }
 
-    suspend fun load(search: String) {
+    suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading) return
         loading = true
         message = "Finding videos across platforms…"
@@ -91,7 +99,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", search, 24).toString()
+                    .callAttr("search_videos", search, 24, requestedPage).toString()
             }
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
@@ -114,7 +122,10 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                         ))
                     }
                 }
-                videos = found.distinctBy { it.url }
+                val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
+                hasMore = merged.size > videos.size || !append && found.isNotEmpty()
+                videos = merged
+                page = requestedPage
                 context.getSharedPreferences("mobster_discovery", 0).edit()
                     .putString("last_query", search).apply()
                 message = if (videos.isEmpty()) "No matching videos found. Try another topic."
@@ -128,10 +139,22 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
         }
     }
 
-    LaunchedEffect(Unit) { load(query) }
+    LaunchedEffect(Unit) { load(query, 0, false) }
+
+    LaunchedEffect(listState, videos.size, hasMore, query) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                val total = listState.layoutInfo.totalItemsCount
+                if (!loading && hasMore && videos.isNotEmpty() && total > 0 && lastVisible >= total - 4) {
+                    load(query, page + 1, true)
+                }
+            }
+    }
 
     LazyColumn(
         modifier = modifier,
+        state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp
         ),
@@ -145,7 +168,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                     Text("Videos from around the web", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(enabled = !loading, onClick = { scope.launch { load(query.ifBlank { "popular videos" }) } }) {
+                IconButton(enabled = !loading, onClick = { page = 0; hasMore = true; scope.launch { load(query.ifBlank { "popular videos" }, 0, false) } }) {
                     if (loading) CircularProgressIndicator(Modifier.size(21.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Outlined.Refresh, contentDescription = "Refresh feed")
                 }
@@ -162,13 +185,13 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     IconButton(enabled = !loading && query.isNotBlank(),
-                        onClick = { scope.launch { load(query.trim()) } }) {
+                        onClick = { page = 0; hasMore = true; scope.launch { load(query.trim(), 0, false) } }) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
-                    if (!loading && query.isNotBlank()) scope.launch { load(query.trim()) }
+                    if (!loading && query.isNotBlank()) { page = 0; hasMore = true; scope.launch { load(query.trim(), 0, false) } }
                 })
             )
         }
@@ -188,7 +211,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                                 if (topic.isBlank()) "popular videos" else "$topic videos"
                             } else "$category videos"
                             query = term
-                            scope.launch { load(term) }
+                            page = 0; hasMore = true
+                            scope.launch { load(term, 0, false) }
                         },
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant
