@@ -126,3 +126,10 @@ Never share passwords, session cookies, authorization headers, private media URL
 ## Development
 
 The Android app is built with Gradle. The CI workflow is at [`.github/workflows/android.yml`](.github/workflows/android.yml). The platform extraction design is documented in [`docs/platform-extraction.md`](docs/platform-extraction.md).
+
+
+## Watch history and native playback
+
+- The app includes a local, on-device watch history with search, chronological day grouping, per-item removal, and clear-all controls. History is recorded when a Mobster player session is opened and stores the source URL, title, thumbnail, uploader, platform, and last-opened timestamp.
+- The native Media3 player is used when the source extractor exposes a single stream containing both audio and video. Adaptive-only sources that expose separate tracks without a directly playable combined stream may not play in this implementation.
+- YouTube stream extraction is best-effort and may stop working when YouTube changes its delivery/player implementation. It does not bypass DRM, sign-in restrictions, or other access controls. Users should only access or download content they are authorized to use.
