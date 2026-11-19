@@ -1,6 +1,7 @@
 import json
 from urllib.parse import urlparse
 import yt_dlp
+import recommendation_engine
 
 
 PLATFORM_SEARCHES = [
@@ -52,7 +53,7 @@ def _entry_thumbnail(entry, video_id, extractor):
     return thumbnail
 
 
-def search_videos(query, limit=24, page=0):
+def search_videos(query, limit=24, page=0, profile_json='{}'):
     """Build one mixed feed from YouTube plus Google-indexed public video pages on other platforms."""
     query = (query or "").strip() or "popular videos"
     limit = max(1, min(int(limit or 24), 32))
@@ -115,6 +116,12 @@ def search_videos(query, limit=24, page=0):
         for platform in list(grouped):
             if grouped[platform]:
                 mixed.append(grouped[platform].pop(0))
+
+    try:
+        profile = json.loads(profile_json or "{}")
+    except (TypeError, ValueError):
+        profile = {}
+    mixed = recommendation_engine.rank_candidates(mixed, profile, "home")
 
     if not mixed and errors:
         return json.dumps({"ok": False, "query": query,
