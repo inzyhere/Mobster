@@ -84,7 +84,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                             url.contains("tiktok.com", true) ||
                             url.contains("fb.watch", true) ||
                             url.contains("/watch/", true)
-                        if (url.startsWith("https://") && (duration == 0 || duration <= 180 || shortUrl)) {
+                        if ((url.startsWith("https://") || url.startsWith("http://")) && (duration == 0 || duration <= 180 || shortUrl)) {
                             add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                 item.optString("thumbnail"), item.optString("uploader"),
                                 item.optString("platform", "Video"), duration))
