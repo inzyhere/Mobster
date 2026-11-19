@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,7 +30,9 @@ import androidx.compose.material.icons.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +61,11 @@ class BrowserActivity : ComponentActivity() {
                     startActivity(android.content.Intent(this, SearchActivity::class.java).apply {
                         putExtra(SearchActivity.EXTRA_ANALYZE_URL, mediaUrl)
                     })
+                }, onPlay = { mediaUrl ->
+                    startActivity(android.content.Intent(this, VideoPlayerActivity::class.java).apply {
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, "Web video")
+                    })
                 })
             }
         }
@@ -68,7 +76,7 @@ class BrowserActivity : ComponentActivity() {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit) {
+private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit, onPlay: (String) -> Unit) {
     val context = LocalContext.current
     val currentUrl = remember { mutableStateOf(startUrl) }
     val address = remember { mutableStateOf(startUrl) }
@@ -116,8 +124,9 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit) {
             androidx.compose.material3.LinearProgressIndicator(progress = { progress.value / 100f },
                 modifier = Modifier.fillMaxWidth())
         }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         AndroidView(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 WebView(ctx).apply {
                     webViewState.value = this
@@ -165,6 +174,29 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit) {
             },
             update = { if (it.url.isNullOrBlank()) it.loadUrl(startUrl) }
         )
+        if (detectedMedia.value.isNotBlank()) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                SmallFloatingActionButton(
+                    onClick = { onPlay(detectedMedia.value) },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Icon(Icons.Outlined.PlayArrow, contentDescription = "Play in Mobster")
+                }
+                SmallFloatingActionButton(
+                    onClick = { onDownload(detectedMedia.value) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Icon(Icons.Outlined.Download, contentDescription = "Download detected media")
+                }
+            }
+        }
+        }
         Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,10 +205,6 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 IconButton(onClick = { webViewState.value?.reload() }) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Refresh")
-                }
-                Button(enabled = detectedMedia.value.isNotBlank(), onClick = { onDownload(detectedMedia.value) }) {
-                    Icon(Icons.Outlined.Download, contentDescription = null)
-                    Text(" Download")
                 }
             }
         }
