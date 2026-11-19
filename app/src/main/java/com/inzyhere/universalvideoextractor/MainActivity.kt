@@ -434,6 +434,38 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         }
                     }
                 }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Download from a link", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    TextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("Paste a video or post URL") },
+                        shape = RoundedCornerShape(16.dp),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Go
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onGo = { if (url.isNotBlank() && !busy) scope.launch { analyze() } }
+                        ),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent
+                        )
+                    )
+                    Button(
+                        onClick = { scope.launch { analyze() } },
+                        enabled = url.isNotBlank() && !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (busy) "Checking link…" else "Check link")
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Explore", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                     Text("Pick a platform or search any website.", style = MaterialTheme.typography.bodyMedium,
