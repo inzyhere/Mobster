@@ -109,6 +109,7 @@ internal object PlatformSourceRegistry {
                 when {
                     path.contains("/reel/") -> Profile("instagram_reels", "Instagram Reels", Kind.SOCIAL_APP)
                     path.startsWith("/p/") || path.startsWith("/tv/") -> Profile("instagram", "Instagram", Kind.SOCIAL_APP)
+                    path.startsWith("/stories/") -> Profile("instagram_story", "Instagram Story", Kind.SOCIAL_APP)
                     else -> Profile("generic", "Web page", Kind.UNKNOWN)
                 }
             host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.watch" || host.endsWith(".fb.watch") ->
@@ -156,6 +157,14 @@ internal object PlatformSourceRegistry {
             host == "rumble.com" || host.endsWith(".rumble.com") ->
                 if (path.startsWith("/v")) Profile("rumble", "Rumble", Kind.SOCIAL_APP)
                 else Profile("generic", "Web page", Kind.UNKNOWN)
+            host == "bsky.app" || host.endsWith(".bsky.app") ->
+                if (path.contains("/post/")) Profile("bluesky", "Bluesky", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
+            host == "soundcloud.com" || host.endsWith(".soundcloud.com") ->
+                if (path.count { it == '/' } >= 1) Profile("soundcloud", "SoundCloud", Kind.SOCIAL_APP)
+                else Profile("generic", "Web page", Kind.UNKNOWN)
+            host == "vkvideo.ru" || host.endsWith(".vkvideo.ru") ->
+                Profile("vk", "VK Video", Kind.SOCIAL_APP)
             else -> Profile("generic", "Web media", Kind.UNKNOWN)
         }
     }
