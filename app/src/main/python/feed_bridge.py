@@ -53,7 +53,7 @@ def _entry_thumbnail(entry, video_id, extractor):
     return thumbnail
 
 
-def search_videos(query, limit=24, page=0, profile_json='{}'):
+def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     """Build one mixed feed from YouTube plus Google-indexed public video pages on other platforms."""
     query = (query or "").strip() or "popular videos"
     limit = max(1, min(int(limit or 24), 32))
@@ -121,7 +121,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}'):
         profile = json.loads(profile_json or "{}")
     except (TypeError, ValueError):
         profile = {}
-    mixed = recommendation_engine.rank_candidates(mixed, profile, "home")
+    mixed = recommendation_engine.rank_candidates(mixed, profile, surface)
 
     if not mixed and errors:
         return json.dumps({"ok": False, "query": query,
