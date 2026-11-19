@@ -131,6 +131,13 @@ class MediaAccessibilityService : AccessibilityService() {
         if (event == null) return
         val eventPackage = event.packageName?.toString().orEmpty()
         if (eventPackage.isBlank() || eventPackage == packageName) return
+        // IMEs and System UI emit accessibility events while the underlying media
+        // app remains foreground. Treating them as app switches used to clear the
+        // active media session and make the floating action disappear unexpectedly.
+        if (eventPackage in TRANSIENT_SYSTEM_PACKAGES ||
+            eventPackage.contains("inputmethod", true) ||
+            eventPackage.contains("keyboard", true)
+        ) return
         if (!getSharedPreferences("vidzap_settings", MODE_PRIVATE)
                 .getBoolean("auto_detect", true)
         ) {
@@ -172,9 +179,16 @@ class MediaAccessibilityService : AccessibilityService() {
             root.recycle()
         }
         val appProfile = PlatformSourceRegistry.forPackage(expectedPackage)
+        // Prefer a URL that is already known to identify media. If the foreground
+        // screen exposes only a page URL, allow yt-dlp to validate it when the
+        // accessibility tree also exposes a playback cue. The floating action is
+        // still withheld until extraction returns real formats.
+        val hasPlaybackEvidence = PlatformSourceRegistry.hasMediaIntent(visibleContent)
         val candidate = candidates.firstOrNull { it == currentUrl && isLikelyMediaPage(it) }
             ?: candidates.toList().asReversed().firstOrNull(::isLikelyMediaPage)
-            // No generic URL fallback: a page mentioning video is not proof of media.
+            ?: if (hasPlaybackEvidence) candidates.toList().asReversed().firstOrNull {
+                it.startsWith("https://", true) || it.startsWith("http://", true)
+            } else null
         if (candidate != null) {
             candidateClearRunnable?.let(mainHandler::removeCallbacks)
             candidateClearRunnable = null
@@ -651,6 +665,16 @@ class MediaAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private val TRANSIENT_SYSTEM_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.google.android.inputmethod.latin",
+            "com.android.inputmethod.latin",
+            "com.samsung.android.honeyboard",
+            "com.swiftkey.swiftkeyconfigurator",
+            "com.touchtype.swiftkey",
+            "com.android.launcher",
+            "com.android.launcher3"
+        )
         private val URL_PATTERN = Regex(
             "(?i)(?:https?://)?(?:www\\.)?(?:[a-z0-9-]+\\.)+[a-z]{2,}(?:/[^\\s<>\\\"']*)?"
         )
