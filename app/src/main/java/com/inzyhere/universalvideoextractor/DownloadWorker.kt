@@ -13,6 +13,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import androidx.work.WorkManager
 import androidx.work.Data
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
@@ -100,6 +101,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             setProgress(jobProgress(100, "Completed"))
             updateNotification(title, 100, "Download complete")
             return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            runCatching { controlFile.writeText("cancel") }
+            throw e
         } catch (e: Exception) {
             val controlCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
             if (controlCommand == "cancel") {
@@ -152,6 +156,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setOnlyAlertOnce(true)
             .setOngoing(percent in 0..99 && message != "Paused")
             .setProgress(100, percent, percent == 0)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Cancel",
+                WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
+            )
             .build()
 
     private fun foregroundInfo(title: String, percent: Int, message: String): ForegroundInfo {
@@ -163,6 +172,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private fun updateNotification(title: String, percent: Int, message: String) {
         applicationContext.getSystemService(NotificationManager::class.java)
             .notify(notificationId, notification(title, percent, message))
+    }
+
+    override fun onStopped() {
+        val jobDir = inputData.getString(KEY_JOB_DIR)
+        if (!jobDir.isNullOrBlank()) {
+            runCatching { File(jobDir, "control").writeText("cancel") }
+        }
+        super.onStopped()
     }
 
     private fun publish(source: File): android.net.Uri? {
