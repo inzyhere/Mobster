@@ -173,8 +173,9 @@ class MediaAccessibilityService : AccessibilityService() {
         val appProfile = PlatformSourceRegistry.forPackage(expectedPackage)
         val candidate = candidates.toList().asReversed().firstOrNull(::isLikelyMediaPage)
             ?: candidates.toList().asReversed().firstOrNull { candidate ->
-                PlatformSourceRegistry.isBrowser(appProfile) &&
-                    PlatformSourceRegistry.hasMediaIntent(visibleContent) &&
+                // Source-agnostic fallback: any app exposing a URL alongside media/player
+                // language can contribute a candidate; no package allowlist is required.
+                PlatformSourceRegistry.hasMediaIntent(visibleContent) &&
                     (candidate.startsWith("https://", true) || candidate.startsWith("http://", true))
             }
         if (candidate != null) {
