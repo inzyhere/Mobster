@@ -153,7 +153,7 @@ def resolve_playback_url(page_url):
             if video and audio and video.get("url") and audio.get("url"):
                 return json.dumps({
                     "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
-                    "title": info.get("title") or "", "mode": "merged_tracks",
+                    "title": info.get("title") or "", "description": info.get("description") or "", "mode": "merged_tracks",
                 })
 
         candidates = [
@@ -165,7 +165,7 @@ def resolve_playback_url(page_url):
             candidates.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             direct = candidates[0]["url"]
             return json.dumps({"ok": True, "url": direct, "video_url": "", "audio_url": "",
-                               "title": info.get("title") or "", "mode": "combined"})
+                               "title": info.get("title") or "", "description": info.get("description") or "", "mode": "combined"})
 
         # Some extractors expose a single HLS/DASH manifest instead of a combined format.
         manifests = [f for f in formats if f.get("url") and
@@ -173,11 +173,11 @@ def resolve_playback_url(page_url):
         if manifests:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             return json.dumps({"ok": True, "url": manifests[0]["url"], "video_url": "",
-                               "audio_url": "", "title": info.get("title") or "", "mode": "manifest"})
+                               "audio_url": "", "title": info.get("title") or "", "description": info.get("description") or "", "mode": "manifest"})
 
         if info.get("url"):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
-                               "title": info.get("title") or "", "mode": "direct"})
+                               "title": info.get("title") or "", "description": info.get("description") or "", "mode": "direct"})
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                            "error": "This source did not expose a compatible stream."})
     except Exception as exc:
