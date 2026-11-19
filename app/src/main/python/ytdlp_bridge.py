@@ -2,6 +2,8 @@ import json
 import os
 import re
 import threading
+import requests
+from urllib.parse import unquote
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 import yt_dlp
@@ -374,9 +376,149 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
     return path
 
 
+
+def _try_segmented_http_download(url, output_dir, progress_path, control_path):
+    """Resumable three-connection downloader for ordinary direct media files."""
+    parsed = urlsplit(url)
+    ext = os.path.splitext(parsed.path)[1].lower()
+    if ext not in (".mp4", ".m4v", ".mov", ".webm", ".mkv", ".mp3", ".m4a", ".aac", ".ogg"):
+        return None
+    headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"}
+    try:
+        probe = requests.get(url, headers={**headers, "Range": "bytes=0-0"}, stream=True, allow_redirects=True, timeout=(12, 20))
+    except requests.RequestException:
+        return None
+    try:
+        if probe.status_code != 206:
+            return None
+        match = re.match(r"bytes\s+0-0/(\d+)$", probe.headers.get("Content-Range", ""), re.I)
+        if not match:
+            return None
+        total = int(match.group(1))
+        if total < 3:
+            return None
+        etag = probe.headers.get("ETag", "")
+        modified = probe.headers.get("Last-Modified", "")
+        disposition = probe.headers.get("Content-Disposition", "")
+        name_match = re.search(r'filename\*?=(?:UTF-8\'\')?["\']?([^"\';]+)', disposition, re.I)
+        filename = unquote(name_match.group(1)) if name_match else (os.path.basename(parsed.path) or "Vidzap_download" + ext)
+    finally:
+        probe.close()
+    filename = re.sub(r'[\\/:*?"<>|]+', "_", filename).strip(" .") or ("Vidzap_download" + ext)
+    count = 3
+    chunk = (total + count - 1) // count
+    manifest_path = os.path.join(output_dir, "range_manifest.json")
+    manifest = {"url": url, "total": total, "etag": etag, "modified": modified, "count": count}
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as stream:
+            old = json.load(stream)
+    except Exception:
+        old = None
+    if old != manifest:
+        for i in range(count):
+            part = os.path.join(output_dir, "range_%d.part" % i)
+            if os.path.exists(part):
+                os.remove(part)
+        with open(manifest_path, "w", encoding="utf-8") as stream:
+            json.dump(manifest, stream)
+    lock = threading.Lock()
+    completed = [0] * count
+    for i in range(count):
+        start, end = i * chunk, min(total - 1, (i + 1) * chunk - 1)
+        part = os.path.join(output_dir, "range_%d.part" % i)
+        if os.path.isfile(part):
+            completed[i] = min(os.path.getsize(part), end - start + 1)
+
+    def write_progress():
+        with lock:
+            payload = {"percent": min(99, int(sum(completed) * 100 / total)), "speed": "",
+                       "status": "Downloading in 3 connections", "filename": filename}
+            with open(progress_path + ".tmp", "w", encoding="utf-8") as stream:
+                json.dump(payload, stream)
+            os.replace(progress_path + ".tmp", progress_path)
+
+    def transfer(index):
+        start, end = index * chunk, min(total - 1, (index + 1) * chunk - 1)
+        expected = end - start + 1
+        part = os.path.join(output_dir, "range_%d.part" % index)
+        offset = os.path.getsize(part) if os.path.isfile(part) else 0
+        if offset > expected:
+            os.remove(part)
+            offset = 0
+        if offset == expected:
+            return
+        request_start = start + offset
+        request_headers = {**headers, "Range": "bytes=%d-%d" % (request_start, end)}
+        validator = etag or modified
+        if validator:
+            request_headers["If-Range"] = validator
+        with requests.get(url, headers=request_headers, stream=True, allow_redirects=True, timeout=(15, 30)) as response:
+            if response.status_code != 206:
+                raise RuntimeError("Server does not support stable byte ranges; use the standard downloader.")
+            if not response.headers.get("Content-Range", "").lower().startswith("bytes %d-" % request_start):
+                raise RuntimeError("Server returned an unexpected byte range.")
+            with open(part, "ab" if offset else "wb") as output:
+                for data in response.iter_content(chunk_size=256 * 1024):
+                    if not data:
+                        continue
+                    if os.path.isfile(control_path):
+                        with open(control_path, "r", encoding="utf-8") as control:
+                            command = control.read().strip().lower()
+                        if command == "pause":
+                            raise RuntimeError("VIDZAP_PAUSE_REQUESTED")
+                        if command == "cancel":
+                            raise RuntimeError("VIDZAP_CANCEL_REQUESTED")
+                    output.write(data)
+                    with lock:
+                        completed[index] += len(data)
+                    write_progress()
+        if os.path.getsize(part) != expected:
+            raise RuntimeError("A segment ended early; retry to resume it.")
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        futures = [pool.submit(transfer, i) for i in range(count)]
+        for future in futures:
+            future.result()
+    output_path = os.path.join(output_dir, filename)
+    temporary = output_path + ".assembling"
+    with open(temporary, "wb") as output:
+        for i in range(count):
+            with open(os.path.join(output_dir, "range_%d.part" % i), "rb") as part:
+                while True:
+                    data = part.read(1024 * 1024)
+                    if not data:
+                        break
+                    output.write(data)
+    if os.path.getsize(temporary) != total:
+        os.remove(temporary)
+        raise RuntimeError("Assembled file size does not match the server's file size.")
+    os.replace(temporary, output_path)
+    for i in range(count):
+        os.remove(os.path.join(output_dir, "range_%d.part" % i))
+    if os.path.exists(manifest_path):
+        os.remove(manifest_path)
+    with open(progress_path, "w", encoding="utf-8") as stream:
+        json.dump({"percent": 100, "speed": "", "status": "Completed", "filename": filename}, stream)
+    return output_path
+
+
+
 def download(url, format_id, output_dir, progress_path=None, control_path=None, qjs_path=None):
     os.makedirs(output_dir, exist_ok=True)
     selected = str(format_id)
+
+    # Segment only ordinary direct media files; keep extractor/adaptive URLs on yt-dlp.
+    if "::" not in selected:
+        try:
+            segmented_path = _try_segmented_http_download(url, output_dir, progress_path, control_path)
+            if segmented_path:
+                return json.dumps({"path": segmented_path, "title": os.path.basename(segmented_path)})
+        except RuntimeError as exc:
+            if "VIDZAP_PAUSE_REQUESTED" in str(exc):
+                return json.dumps({"ok": True, "paused": True})
+            if "VIDZAP_CANCEL_REQUESTED" in str(exc):
+                return json.dumps({"ok": True, "cancelled": True})
+            raise
 
     # A virtual format ID represents compatible video/audio renditions plus
     # the output container chosen during analysis.
