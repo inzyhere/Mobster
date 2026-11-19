@@ -128,8 +128,7 @@ fun HomeDashboard(
                         Icon(Icons.Outlined.PlayArrow, null, tint = Color(0xFFFF2D55),
                             modifier = Modifier.size(27.dp))
                     }
-                    Text("Save what
-matters.", style = MaterialTheme.typography.headlineLarge,
+                    Text("Save what\nmatters.", style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
                         lineHeight = MaterialTheme.typography.headlineLarge.lineHeight)
                     Text("Paste a link or share media to Mobster. Available formats depend on the source.",
