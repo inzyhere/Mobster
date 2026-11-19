@@ -371,6 +371,16 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None):
             error_text = access_message
         elif any(term in lower_error for term in ("po token", "potoken", "proof of origin")):
             error_text = "YouTube requires a Proof-of-Origin token for this request. Vidzap's automatic PO-token provider is not configured yet; try another public video or retry later."
+        elif platform_profile.get("extractor_support") == "share_only":
+            error_text = "WhatsApp chat media is not exposed as a public video URL. Use Android Share > Vidzap on the media file, or share its original public video link."
+        elif platform_profile.get("extractor_support") == "generic_fallback" and any(
+            term in lower_error for term in ("unsupported url", "no suitable extractor", "unable to download webpage")
+        ):
+            error_text = (
+                platform_profile.get("platform", "This platform") +
+                " has no dedicated extractor in the bundled yt-dlp build. "
+                "The generic web extractor was tried, but this link did not expose a downloadable public media source."
+            )
         return json.dumps({
             "ok": False,
             "error": error_text,
