@@ -427,9 +427,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     onOpenSettings = { activeTab = 2 },
                     onToggleTheme = { onThemeChange(!darkMode) },
                     onOpenSource = { target ->
-                        runCatching {
-                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(target)))
-                        }
+                        context.startActivity(android.content.Intent(context, BrowserActivity::class.java).apply {
+                            putExtra(BrowserActivity.EXTRA_START_URL, target)
+                        })
                     }
                 )
             }
