@@ -108,83 +108,67 @@ internal fun ensureVidzapPython(context: android.content.Context) {
 class MainActivity : ComponentActivity() {
     private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
 
-    private fun sharedMediaUri(incoming: android.content.Intent): Uri? {
-        val action = incoming.action
-        if (action !in setOf(
-                android.content.Intent.ACTION_SEND,
-                android.content.Intent.ACTION_SEND_MULTIPLE,
-                android.content.Intent.ACTION_VIEW
-            )
-        ) return null
-        val uri = incoming.getParcelableExtra<Uri>(android.content.Intent.EXTRA_STREAM)
-            ?: incoming.getParcelableArrayListExtra<Uri>(android.content.Intent.EXTRA_STREAM)?.firstOrNull()
-            ?: incoming.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-            ?: incoming.data?.takeIf { it.scheme == "content" }
-        val mime = incoming.type ?: uri?.let { contentResolver.getType(it) }.orEmpty()
-        return uri?.takeIf {
-            mime.startsWith("video/") || mime.startsWith("audio/") || mime.startsWith("image/")
+    private fun importSharedMedia(payload: SharePayload) {
+        payload.mediaUris.forEach { uri ->
+            val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
+                ?: payload.mimeType ?: "application/octet-stream"
+            lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val originalName = contentResolver.query(
+                            uri,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }.orEmpty()
+                        val extension = android.webkit.MimeTypeMap.getSingleton()
+                            .getExtensionFromMimeType(mime)?.takeIf { it.isNotBlank() }
+                            ?: originalName.substringAfterLast('.', "").takeIf { it.isNotBlank() }
+                            ?: "media"
+                        val safeBase = originalName.substringBeforeLast('.', originalName)
+                            .replace(Regex("[\\\\/:*?\\"<>|]+"), "_")
+                            .trim()
+                            .take(80)
+                            .ifBlank { "Shared_media" }
+                        val directory = File(cacheDir, "shared_media").apply { mkdirs() }
+                        val target = File(directory, "${java.util.UUID.randomUUID()}_${safeBase}.${extension}")
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            target.outputStream().use { output -> input.copyTo(output) }
+                        } ?: throw IllegalStateException("The shared media could not be opened.")
+                        Triple(target.absolutePath, mime, originalName.ifBlank { target.name })
+                    }
+                }
+                result.onSuccess { (sourcePath, mediaMime, displayName) ->
+                    val request = OneTimeWorkRequestBuilder<SharedMediaImportWorker>()
+                        .setInputData(
+                            Data.Builder()
+                                .putString(SharedMediaImportWorker.KEY_SOURCE_PATH, sourcePath)
+                                .putString(SharedMediaImportWorker.KEY_MIME_TYPE, mediaMime)
+                                .putString(SharedMediaImportWorker.KEY_DISPLAY_NAME, displayName)
+                                .build()
+                        )
+                        .build()
+                    WorkManager.getInstance(this@MainActivity).enqueue(request)
+                    Toast.makeText(this@MainActivity, "Importing shared media…", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(this@MainActivity, "Could not import shared media", Toast.LENGTH_SHORT).show()
+                    android.util.Log.e("MobsterShare", "Shared media import failed", it)
+                }
+            }
         }
     }
 
-    private fun importSharedMedia(incoming: android.content.Intent) {
-        val uri = sharedMediaUri(incoming) ?: return
-        val mime = incoming.type ?: contentResolver.getType(uri) ?: "application/octet-stream"
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val originalName = contentResolver.query(
-                        uri,
-                        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                        null,
-                        null,
-                        null
-                    )?.use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getString(0) else null
-                    }.orEmpty()
-                    val extension = android.webkit.MimeTypeMap.getSingleton()
-                        .getExtensionFromMimeType(mime)?.takeIf { it.isNotBlank() }
-                        ?: originalName.substringAfterLast('.', "").takeIf { it.isNotBlank() }
-                        ?: "media"
-                    val safeBase = originalName.substringBeforeLast('.', originalName)
-                        .replace(Regex("[\\\\/:*?\"<>|]+"), "_")
-                        .trim()
-                        .take(80)
-                        .ifBlank { "Shared_media" }
-                    val directory = File(cacheDir, "shared_media").apply { mkdirs() }
-                    val target = File(directory, "${java.util.UUID.randomUUID()}_${safeBase}.${extension}")
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        target.outputStream().use { output -> input.copyTo(output) }
-                    } ?: throw IllegalStateException("The shared media could not be opened.")
-                    Triple(target.absolutePath, mime, originalName.ifBlank { target.name })
-                }
-            }
-            result.onSuccess { (sourcePath, mediaMime, displayName) ->
-                val request = OneTimeWorkRequestBuilder<SharedMediaImportWorker>()
-                    .setInputData(
-                        Data.Builder()
-                            .putString(SharedMediaImportWorker.KEY_SOURCE_PATH, sourcePath)
-                            .putString(SharedMediaImportWorker.KEY_MIME_TYPE, mediaMime)
-                            .putString(SharedMediaImportWorker.KEY_DISPLAY_NAME, displayName)
-                            .build()
-                    )
-                    .build()
-                WorkManager.getInstance(this@MainActivity).enqueue(request)
-                Toast.makeText(this@MainActivity, "Importing shared media…", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(this@MainActivity, "Could not import shared media", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
     /**
      * Route external browser/social-app links through the same analyzer screen.
      * Chrome for Android and most Android apps hand links over via ACTION_SEND;
      * ACTION_VIEW also supports an explicit "Open with Mobster" handoff.
      */
-    private fun createSharedLinkIntent(incoming: android.content.Intent): android.content.Intent? {
-        val sharedUrl = incoming.getStringExtra(EXTRA_ANALYZE_URL)
-            ?: extractSharedUrl(incoming)
-            ?: return null
-        val sourceKind = when (incoming.action) {
+    private fun createSharedLinkIntent(payload: SharePayload): android.content.Intent? {
+        val sharedUrl = payload.url ?: return null
+        val sourceKind = when (intent.action) {
             android.content.Intent.ACTION_VIEW -> "open_with"
             android.content.Intent.ACTION_SEND,
             android.content.Intent.ACTION_SEND_MULTIPLE,
@@ -194,6 +178,8 @@ class MainActivity : ComponentActivity() {
         return android.content.Intent(this, SearchActivity::class.java).apply {
             putExtra(SearchActivity.EXTRA_ANALYZE_URL, sharedUrl)
             putExtra(SearchActivity.EXTRA_SOURCE_KIND, sourceKind)
+            putExtra(SearchActivity.EXTRA_SOURCE_PACKAGE, payload.sourcePackage.orEmpty())
+            putExtra(SearchActivity.EXTRA_SHARE_DIAGNOSTICS, payload.diagnostics)
         }
     }
 
@@ -234,16 +220,18 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        importSharedMedia(intent)
-        createSharedLinkIntent(intent)?.let(::startActivity)
+        val payload = SharePayloadInspector.inspect(this, intent, referrer)
+        importSharedMedia(payload)
+        createSharedLinkIntent(payload)?.let(::startActivity)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4102)
         }
-        val sharedLinkIntent = createSharedLinkIntent(intent)
-        importSharedMedia(intent)
+        val payload = SharePayloadInspector.inspect(this, intent, referrer)
+        val sharedLinkIntent = createSharedLinkIntent(payload)
+        importSharedMedia(payload)
         incomingAnalyzeUrl = null
         setContent { ExtractorApp(incomingAnalyzeUrl, clipboardLink) }
         sharedLinkIntent?.let(::startActivity)
