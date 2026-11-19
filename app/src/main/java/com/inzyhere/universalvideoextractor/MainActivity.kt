@@ -89,9 +89,14 @@ private fun extractSharedUrl(intent: android.content.Intent): String? {
             item.uri?.toString()?.let(sharedParts::add)
         }
     }
-    val match = Regex("https?://[^\\s\\\"<>]+", RegexOption.IGNORE_CASE)
+    val match = Regex("https?://[^\\s\\\"'<>]+", RegexOption.IGNORE_CASE)
         .find(sharedParts.joinToString(" "))?.value ?: return null
-    return match.trimEnd('.', ',', ';', ')', ']', '}', '>')
+    val cleaned = match.replace("&amp;", "&").trimEnd('.', ',', ';', ')', ']', '}', '>')
+    val parsed = runCatching { Uri.parse(cleaned) }.getOrNull() ?: return null
+    return cleaned.takeIf {
+        (parsed.scheme.equals("http", true) || parsed.scheme.equals("https", true)) &&
+            !parsed.host.isNullOrBlank()
+    }
 }
 
 internal fun ensureVidzapPython(context: android.content.Context) {
@@ -170,6 +175,28 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    /**
+     * Route external browser/social-app links through the same analyzer screen.
+     * Chrome for Android and most Android apps hand links over via ACTION_SEND;
+     * ACTION_VIEW also supports an explicit "Open with Mobster" handoff.
+     */
+    private fun createSharedLinkIntent(incoming: android.content.Intent): android.content.Intent? {
+        val sharedUrl = incoming.getStringExtra(EXTRA_ANALYZE_URL)
+            ?: extractSharedUrl(incoming)
+            ?: return null
+        val sourceKind = when (incoming.action) {
+            android.content.Intent.ACTION_VIEW -> "open_with"
+            android.content.Intent.ACTION_SEND,
+            android.content.Intent.ACTION_SEND_MULTIPLE,
+            android.content.Intent.ACTION_PROCESS_TEXT -> "android_share"
+            else -> "app_handoff"
+        }
+        return android.content.Intent(this, SearchActivity::class.java).apply {
+            putExtra(SearchActivity.EXTRA_ANALYZE_URL, sharedUrl)
+            putExtra(SearchActivity.EXTRA_SOURCE_KIND, sourceKind)
+        }
+    }
+
     private var clipboardLink by mutableStateOf<String?>(null)
     private var clipboardManager: ClipboardManager? = null
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener { refreshClipboardLink() }
@@ -207,17 +234,19 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL) ?: extractSharedUrl(intent)
         importSharedMedia(intent)
+        createSharedLinkIntent(intent)?.let(::startActivity)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4102)
         }
-        incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL) ?: extractSharedUrl(intent)
+        val sharedLinkIntent = createSharedLinkIntent(intent)
         importSharedMedia(intent)
+        incomingAnalyzeUrl = null
         setContent { ExtractorApp(incomingAnalyzeUrl, clipboardLink) }
+        sharedLinkIntent?.let(::startActivity)
     }
 }
 
