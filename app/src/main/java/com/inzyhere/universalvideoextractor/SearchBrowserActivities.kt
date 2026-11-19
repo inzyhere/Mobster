@@ -110,9 +110,11 @@ class SearchActivity : ComponentActivity() {
 
                 fun analyzeLink() {
                     val pageCandidate = link.trim()
+                    // Always retain the media URL supplied by a browser bridge as a
+                    // fallback, even if the user edits the page URL before retrying.
                     val candidates = buildList {
                         if (isHttpUrl(pageCandidate)) add(pageCandidate)
-                        if (pageCandidate == incoming && isHttpUrl(incomingMedia)) add(incomingMedia)
+                        if (isHttpUrl(incomingMedia)) add(incomingMedia)
                     }.distinct()
                     if (candidates.isEmpty()) {
                         status = "Enter a valid http or https link."
@@ -136,8 +138,8 @@ class SearchActivity : ComponentActivity() {
                                             "analyze",
                                             candidate,
                                             applicationInfo.nativeLibraryDir + "/libqjs.so",
-                                            packageName,
-                                            "browser_extension"
+                                            intent.getStringExtra(EXTRA_SOURCE_PACKAGE).orEmpty(),
+                                            intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty().ifBlank { "manual" }
                                         )
                                         .toString()
                                 }
@@ -263,6 +265,8 @@ class SearchActivity : ComponentActivity() {
         const val EXTRA_ANALYZE_URL = "com.inzyhere.vidzap.ANALYZE_URL"
         const val EXTRA_MEDIA_URL = "com.inzyhere.vidzap.MEDIA_URL"
         const val EXTRA_TITLE = "com.inzyhere.vidzap.MEDIA_TITLE"
+        const val EXTRA_SOURCE_PACKAGE = "com.inzyhere.vidzap.SOURCE_PACKAGE"
+        const val EXTRA_SOURCE_KIND = "com.inzyhere.vidzap.SOURCE_KIND"
     }
 }
 
