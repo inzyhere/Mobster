@@ -63,7 +63,18 @@ jobs:
         run: |
           set -euo pipefail
           java -jar tools/apktool.jar d -f work/vidmate_v6.0302_20260911110128_encrypt.apk -o work/apktool
-          tools/jadx/bin/jadx --show-bad-code -d work/jadx work/vidmate_v6.0302_20260911110128_encrypt.apk
+          set +e
+          tools/jadx/bin/jadx --show-bad-code -d work/jadx work/vidmate_v6.0302_20260911110128_encrypt.apk 2>&1 | tee work/jadx.log
+          JADX_STATUS=${PIPESTATUS[0]}
+          set -e
+          echo "$JADX_STATUS" > work/jadx.exitcode
+          if [ ! -d work/jadx/sources ]; then
+            echo "::error::JADX failed before producing source output."
+            exit "$JADX_STATUS"
+          fi
+          if [ "$JADX_STATUS" -ne 0 ]; then
+            echo "::warning::JADX reported incomplete classes (exit $JADX_STATUS); preserving generated Java and Apktool smali for manual review."
+          fi
 
       - name: Build analysis bundle
         shell: bash
@@ -71,6 +82,7 @@ jobs:
           set -euo pipefail
           mkdir -p vidmate-analysis/jadx-sources vidmate-analysis/jadx-resources vidmate-analysis/apktool-smali vidmate-analysis/apktool-res
           cp -a work/jadx/sources/. vidmate-analysis/jadx-sources/
+          cp work/jadx.log work/jadx.exitcode vidmate-analysis/
           if [ -d work/jadx/resources ]; then cp -a work/jadx/resources/. vidmate-analysis/jadx-resources/; fi
           cp -a work/apktool/AndroidManifest.xml work/apktool/apktool.yml vidmate-analysis/
           if compgen -G 'work/apktool/smali*' > /dev/null; then cp -a work/apktool/smali* vidmate-analysis/apktool-smali/; fi
@@ -82,6 +94,7 @@ jobs:
             echo '- Expected SHA-256: 4fe910de0ad764db6ef78a2dbba2ecebf2a60073c32a97228c4ebf9302d41ed2'
             echo '- JADX: 1.5.7'
             echo '- Apktool: 3.0.3'
+            echo "- JADX exit code: $(cat work/jadx.exitcode) (non-zero indicates some classes could not be fully decompiled; the Apktool smali output is retained)."
             echo
             echo '## APK contents'
             unzip -l work/vidmate_v6.0302_20260911110128_encrypt.apk | tail -n +4 | head -n -2
