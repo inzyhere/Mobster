@@ -49,8 +49,12 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -131,25 +135,30 @@ class SearchActivity : ComponentActivity() {
                             val prepared = withContext(Dispatchers.IO) {
                                 ensureVidzapPython(this@SearchActivity)
                                 val module = Python.getInstance().getModule("ytdlp_bridge")
-                                selectedEntries.mapNotNull { entry ->
-                                    try {
-                                        val raw = module.callAttr(
-                                            "analyze",
-                                            entry.url,
-                                            applicationInfo.nativeLibraryDir + "/libqjs.so",
-                                            intent.getStringExtra(EXTRA_SOURCE_PACKAGE).orEmpty(),
-                                            intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty().ifBlank { "playlist" },
-                                            requestHeaders
-                                        ).toString()
-                                        val result = JSONObject(raw)
-                                        val formatId = result.optString("default_format_id")
-                                        if (result.optBoolean("ok", true) && formatId.isNotBlank()) {
-                                            Triple(entry, formatId, result.optString("title", entry.title))
-                                        } else null
-                                    } catch (_: Exception) {
-                                        null
+                                val gate = Semaphore(3)
+                                selectedEntries.map { entry ->
+                                    async {
+                                        gate.withPermit {
+                                            try {
+                                                val raw = module.callAttr(
+                                                    "analyze",
+                                                    entry.url,
+                                                    applicationInfo.nativeLibraryDir + "/libqjs.so",
+                                                    intent.getStringExtra(EXTRA_SOURCE_PACKAGE).orEmpty(),
+                                                    intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty().ifBlank { "playlist" },
+                                                    requestHeaders
+                                                ).toString()
+                                                val result = JSONObject(raw)
+                                                val formatId = result.optString("default_format_id")
+                                                if (result.optBoolean("ok", true) && formatId.isNotBlank()) {
+                                                    Triple(entry, formatId, result.optString("title", entry.title))
+                                                } else null
+                                            } catch (_: Exception) {
+                                                null
+                                            }
+                                        }
                                     }
-                                }
+                                }.awaitAll().filterNotNull()
                             }
                             prepared.forEach { preparedItem ->
                                 val entry = preparedItem.first
@@ -174,6 +183,9 @@ class SearchActivity : ComponentActivity() {
                                 WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
                                     "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
                                 )
+                            }
+                            if (prepared.isNotEmpty()) {
+                                selectedPlaylistUrls = selectedPlaylistUrls - prepared.map { it.first.url }.toSet()
                             }
                             status = if (prepared.isEmpty()) {
                                 "None of the selected playlist items exposed downloadable formats."
