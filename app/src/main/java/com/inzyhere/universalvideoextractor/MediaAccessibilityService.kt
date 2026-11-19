@@ -475,6 +475,9 @@ class MediaAccessibilityService : AccessibilityService() {
             maxLines = 2
             setPadding(0, dp(8), 0, dp(8))
         }
+        root.addView(header)
+        root.addView(title)
+
         if (currentFormats.isEmpty()) {
             val message = TextView(this).apply {
                 text = if (analysisInProgress) "Analysing media…" else analysisMessage
@@ -523,12 +526,6 @@ class MediaAccessibilityService : AccessibilityService() {
             isFillViewport = true
             addView(root)
         }
-        root.addView(header)
-        root.addView(title)
-        root.addView(qualityLabel)
-        root.addView(spinner, LinearLayout.LayoutParams(-1, dp(52)))
-        root.addView(download, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(14) })
-
         val params = WindowManager.LayoutParams(
             minOf(resources.displayMetrics.widthPixels - dp(28), dp(380)),
             WindowManager.LayoutParams.WRAP_CONTENT,
