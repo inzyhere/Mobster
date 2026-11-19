@@ -35,8 +35,8 @@ The platform registry does not inspect another app's private player state, app d
 | Rumble | yt-dlp Rumble extractor | Native extractor |
 | Kick | yt-dlp Kick extractors | Native extractor |
 | Snapchat Spotlight | yt-dlp SnapchatSpotlight extractor | Native extractor for public Spotlight URLs; not all Stories/Discover content |
-| Snapchat app-local media | Android Share to Vidzap | Import only when the user explicitly shares a media file |
-| WhatsApp chat media | Android Share to Vidzap | Import only when the user explicitly shares a media file |
+| Snapchat app-local media | Android Share to Mobster | Import only when the user explicitly shares a media file |
+| WhatsApp chat media | Android Share to Mobster | Import only when the user explicitly shares a media file |
 | WhatsApp links | Resolve the original destination URL | Extract according to the destination platform |
 | Other websites | yt-dlp generic extractor | Best-effort fallback; not guaranteed |
 
@@ -44,7 +44,7 @@ A listed yt-dlp extractor is not a guarantee that every URL works. Sites change,
 
 ## Firefox for Android browser extension
 
-The companion add-on lives in `browser-extension/firefox`. It uses a Manifest V2 WebExtension because Mozilla's Android WebExtensions implementation has a different API/support profile from desktop Firefox. It observes actual HTML video playback and selected media URLs exposed through the page's Resource Timing API. On detection it stores the candidate locally in extension storage. It does not send cookies or credentials to Mobster and never starts a download automatically. The user taps the extension action and then **Analyze in Mobster** to hand off the page URL and optional media URL using the `mobster://capture` deep link.
+The companion add-on lives in `browser-extension/firefox`. It uses a Manifest V2 WebExtension because Mozilla's Android WebExtensions implementation has a different API/support profile from desktop Firefox. It observes actual HTML video playback and selected media URLs exposed through the page's Resource Timing API. When playback is active, it displays a small in-page Mobster action; tapping it opens the Android handoff. The toolbar popup remains available as a fallback. On detection it stores the candidate locally in extension storage. It does not send cookies or credentials to Mobster and never starts a download automatically. The user taps the extension action and then **Analyze in Mobster** to hand off the page URL and optional media URL using the `mobster://capture` deep link.
 
 The XPI produced by CI is an unsigned testing artifact, not an AMO-published release. A public Firefox distribution requires testing on Firefox for Android and Mozilla Add-ons signing/review. Chrome for Android does not support extensions; other Android browsers must be tested individually before being called supported.
 
@@ -62,7 +62,7 @@ Known Chromium-family Android package profiles include Chrome, Samsung Internet,
 
 Firefox packages are recognized separately as non-Chromium browsers.
 
-For external browsers, Vidzap can use the Accessibility Service to read URLs/text actually exposed in the visible accessibility tree. It cannot inject JavaScript into another browser's private tabs or inspect its internal DOM. The DOM/resource scan is not available inside other browsers. The Firefox extension is the separate supported browser integration described above.
+For external browsers, Mobster can use the Accessibility Service to read URLs/text actually exposed in the visible accessibility tree. It cannot inject JavaScript into another browser's private tabs or inspect its internal DOM. The DOM/resource scan is not available inside other browsers. The Firefox extension is the separate supported browser integration described above.
 
 The package list is an explicit allowlist for source attribution and per-UID traffic monitoring. Unknown browsers may still surface visible URLs through accessibility. Package-name heuristics can recognize additional browser builds, but this is best-effort rather than a guarantee for every browser fork.
 
@@ -70,16 +70,16 @@ The package list is an explicit allowlist for source attribution and per-UID tra
 
 For WhatsApp, Snapchat and other apps that share a local video/audio/image through Android's standard share sheet:
 
-- The user chooses **Share > Vidzap**.
-- Vidzap consumes the granted URI permission while its Activity is open.
-- Vidzap copies the file into its own cache on an IO dispatcher.
-- A WorkManager task publishes it under `Downloads/Vidzap`.
+- The user chooses **Share > Mobster**.
+- Mobster consumes the granted URI permission while its Activity is open.
+- Mobster copies the file into its own cache on an IO dispatcher.
+- A WorkManager task publishes it under `Downloads/Mobster`.
 
-This does not grant Vidzap access to the sender app's private folders or all of its messages/statuses. If an app does not expose a shareable URI or public URL, Vidzap cannot extract that private media.
+This does not grant Mobster access to the sender app's private folders or all of its messages/statuses. If an app does not expose a shareable URI or public URL, Mobster cannot extract that private media.
 
 ## Authentication and protected media
 
-- Cookies from Chrome, Instagram, YouTube or other apps are not copied into Vidzap.
+- Cookies from Chrome, Instagram, YouTube or other apps are not copied into Mobster.
 - Mobster does not import cookies, user-agent state, or authorization headers from Firefox, Chrome, Instagram, YouTube, or other external apps.
 - The current extractor screen analyzes URLs supplied by the user or handed off from Firefox. Session-gated sites may still reject extraction because the browser's authenticated session is not transferred.
 - DRM-protected media is not decrypted or downloaded.
