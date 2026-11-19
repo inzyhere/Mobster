@@ -1,0 +1,446 @@
+package com.inzyhere.universalvideoextractor
+
+import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.chaquo.python.Python
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.URI
+import java.util.UUID
+
+private data class DetectedDownloadFormat(
+    val id: String,
+    val label: String,
+    val ext: String,
+    val bytes: Long
+)
+
+/**
+ * Reads only accessibility nodes exposed by the foreground app. It does not
+ * capture screenshots, inspect packets, or access another app's private storage.
+ */
+class MediaAccessibilityService : AccessibilityService() {
+    private lateinit var windowManager: WindowManager
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var scanRunnable: Runnable? = null
+    private var receiverRegistered = false
+    private var downloadButton: TextView? = null
+    private var optionsCard: View? = null
+    private var currentUrl = ""
+    private var currentTitle = ""
+    private var currentFormats: List<DetectedDownloadFormat> = emptyList()
+    private var selectedIndex = 0
+    private var analysisInProgress = false
+    private var lastCandidate = ""
+    private var lastCandidateAt = 0L
+
+    private val candidateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != MediaDetectionCoordinator.ACTION_CANDIDATE) return
+            intent.getStringExtra(MediaDetectionCoordinator.EXTRA_URL)
+                ?.takeIf { it.isNotBlank() }
+                ?.let(::verifyCandidate)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        serviceInfo = serviceInfo.apply {
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                AccessibilityEvent.TYPE_VIEW_CLICKED or
+                AccessibilityEvent.TYPE_VIEW_FOCUSED
+            feedbackType = android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_GENERIC
+            notificationTimeout = 350
+            flags = flags or
+                android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        val filter = IntentFilter(MediaDetectionCoordinator.ACTION_CANDIDATE)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(candidateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(candidateReceiver, filter)
+        }
+        receiverRegistered = true
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || event.packageName?.toString() == packageName) return
+        if (!getSharedPreferences("vidzap_settings", MODE_PRIVATE)
+                .getBoolean("auto_detect", true)
+        ) return
+
+        scanRunnable?.let(mainHandler::removeCallbacks)
+        val task = Runnable { scanVisibleWindow() }
+        scanRunnable = task
+        mainHandler.postDelayed(task, 450)
+    }
+
+    private fun scanVisibleWindow() {
+        val root = rootInActiveWindow ?: return
+        val candidates = LinkedHashSet<String>()
+        try {
+            collectCandidates(root, candidates, 0)
+        } finally {
+            root.recycle()
+        }
+        candidates.firstOrNull(::isLikelyMediaPage)?.let(::verifyCandidate)
+    }
+
+    private fun collectCandidates(
+        node: AccessibilityNodeInfo,
+        output: MutableSet<String>,
+        depth: Int
+    ) {
+        if (depth > 24 || output.size >= 30) return
+        val values = listOfNotNull(
+            node.text?.toString(),
+            node.contentDescription?.toString(),
+            if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() else null
+        )
+        for (value in values) {
+            URL_PATTERN.findAll(value).forEach { match ->
+                var candidate = match.value.trim().trimEnd('.', ',', ';', ')', ']', '}', '>')
+                if (candidate.startsWith("www.", true)) candidate = "https://$candidate"
+                if (candidate.startsWith("http://", true) || candidate.startsWith("https://", true)) {
+                    output.add(candidate)
+                }
+            }
+        }
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            try {
+                collectCandidates(child, output, depth + 1)
+            } finally {
+                child.recycle()
+            }
+            if (output.size >= 30) break
+        }
+    }
+
+    private fun isLikelyMediaPage(candidate: String): Boolean {
+        val uri = runCatching { URI(candidate) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase()?.removePrefix("www.") ?: return false
+        val path = uri.path.orEmpty().lowercase()
+        val query = uri.query.orEmpty()
+        val directMedia = path.endsWithAny(
+            ".mp4", ".m4v", ".webm", ".m3u8", ".mpd", ".mp3", ".m4a", ".aac"
+        ) || query.contains("mime=video", true) || query.contains("mime=audio", true)
+        if (directMedia) return true
+
+        return when {
+            host == "youtube.com" || host.endsWith(".youtube.com") ->
+                path == "/watch" || path.startsWith("/shorts/") || path.startsWith("/live/")
+            host == "youtu.be" -> path.length > 1
+            host == "vimeo.com" || host.endsWith(".vimeo.com") -> path.count { it == '/' } >= 1
+            host == "tiktok.com" || host.endsWith(".tiktok.com") -> path.contains("/video/")
+            host == "instagram.com" || host.endsWith(".instagram.com") ->
+                path.startsWith("/reel/") || path.startsWith("/p/") || path.startsWith("/tv/")
+            host == "facebook.com" || host.endsWith(".facebook.com") ->
+                path.contains("/watch") || path.contains("/videos/") || path.contains("/reel/")
+            host == "x.com" || host == "twitter.com" || host.endsWith(".x.com") ->
+                path.contains("/status/")
+            host == "dailymotion.com" || host.endsWith(".dailymotion.com") ->
+                path.startsWith("/video/")
+            else -> false
+        }
+    }
+
+    private fun verifyCandidate(url: String) {
+        if (analysisInProgress) return
+        val now = System.currentTimeMillis()
+        if (url == lastCandidate && now - lastCandidateAt < 45_000L) return
+        if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return
+
+        lastCandidate = url
+        lastCandidateAt = now
+        currentUrl = url
+        currentFormats = emptyList()
+        currentTitle = ""
+        removeDownloadButton()
+        removeOptionsCard()
+        analysisInProgress = true
+
+        serviceScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    ensureVidzapPython(applicationContext)
+                    Python.getInstance().getModule("ytdlp_bridge")
+                        .callAttr("analyze", url, applicationInfo.nativeLibraryDir + "/libqjs.so")
+                        .toString()
+                }
+                val json = JSONObject(result)
+                if (!json.optBoolean("ok", true)) return@launch
+                val array = json.optJSONArray("formats") ?: return@launch
+                val found = buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val id = item.optString("format_id")
+                        if (id.isBlank()) continue
+                        val ext = item.optString("ext", "media")
+                        val bytes = item.optLong("filesize", 0L)
+                        val size = if (bytes > 0L) " · ${formatBytes(bytes)}" else ""
+                        val resolution = item.optString("resolution", "Unknown")
+                        val type = when {
+                            resolution.startsWith("Audio only", true) -> "Audio"
+                            item.optBoolean("separate", false) -> "Video + audio (merge)"
+                            else -> "Video + audio"
+                        }
+                        add(DetectedDownloadFormat(id, "$resolution · $ext · $type$size", ext, bytes))
+                    }
+                }
+                if (found.isEmpty() || currentUrl != url) return@launch
+                currentTitle = json.optString("title", "Media download").ifBlank { "Media download" }
+                currentFormats = found
+                val defaultId = json.optString("default_format_id")
+                selectedIndex = found.indexOfFirst { it.id == defaultId }.takeIf { it >= 0 } ?: 0
+                showDownloadButton()
+            } catch (_: Exception) {
+                // No floating control for pages the extractor cannot resolve.
+            } finally {
+                analysisInProgress = false
+            }
+        }
+    }
+
+    private fun showDownloadButton() {
+        if (downloadButton != null || currentFormats.isEmpty()) return
+        val button = TextView(this).apply {
+            text = "↓"
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(35, 35, 35))
+                setStroke(dp(2), Color.rgb(210, 170, 95))
+            }
+            elevation = dp(10).toFloat()
+            contentDescription = "Download media with Vidzap"
+            setOnClickListener { showOptionsCard() }
+        }
+        val params = WindowManager.LayoutParams(
+            dp(58), dp(58),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            x = dp(18)
+            y = dp(150)
+        }
+        runCatching {
+            windowManager.addView(button, params)
+            downloadButton = button
+        }
+    }
+
+    private fun showOptionsCard() {
+        if (optionsCard != null || currentFormats.isEmpty()) return
+        removeDownloadButton()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(27, 27, 27))
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.rgb(92, 82, 65))
+            }
+            elevation = dp(18).toFloat()
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val heading = TextView(this).apply {
+            text = "Vidzap · Download"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        val close = TextView(this).apply {
+            text = "×"
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(Color.LTGRAY)
+            setOnClickListener {
+                removeOptionsCard()
+                showDownloadButton()
+            }
+        }
+        header.addView(heading, LinearLayout.LayoutParams(0, dp(42), 1f))
+        header.addView(close, LinearLayout.LayoutParams(dp(40), dp(42)))
+
+        val title = TextView(this).apply {
+            text = currentTitle
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            maxLines = 2
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val qualityLabel = TextView(this).apply {
+            text = "Quality and format"
+            textSize = 13f
+            setTextColor(Color.rgb(215, 190, 145))
+            setPadding(0, dp(8), 0, dp(6))
+        }
+        val spinner = Spinner(this)
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            currentFormats.map { it.label }
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        spinner.adapter = adapter
+        spinner.setSelection(selectedIndex.coerceIn(currentFormats.indices))
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                selectedIndex = position
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        val download = Button(this).apply {
+            text = "Download"
+            isAllCaps = false
+            setOnClickListener { enqueueSelectedDownload() }
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(root)
+        }
+        root.addView(header)
+        root.addView(title)
+        root.addView(qualityLabel)
+        root.addView(spinner, LinearLayout.LayoutParams(-1, dp(52)))
+        root.addView(download, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(14) })
+
+        val params = WindowManager.LayoutParams(
+            minOf(resources.displayMetrics.widthPixels - dp(28), dp(380)),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        runCatching {
+            windowManager.addView(scroll, params)
+            optionsCard = scroll
+        }
+    }
+
+    private fun enqueueSelectedDownload() {
+        val format = currentFormats.getOrNull(selectedIndex) ?: return
+        val jobDir = File(
+            getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS),
+            "vidzap_jobs/${UUID.randomUUID()}"
+        )
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(DownloadWorker.networkConstraints())
+            .setInputData(Data.Builder()
+                .putString(DownloadWorker.KEY_URL, currentUrl)
+                .putString(DownloadWorker.KEY_FORMAT, format.id)
+                .putString(DownloadWorker.KEY_TITLE, currentTitle)
+                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                .build())
+            .addTag(DownloadWorker.TAG)
+            .build()
+        WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+            "vidzap-download-${jobDir.name}",
+            ExistingWorkPolicy.REPLACE,
+            request
+        )
+        Toast.makeText(this, "Downloading started…", Toast.LENGTH_SHORT).show()
+        currentFormats = emptyList()
+        currentUrl = ""
+        currentTitle = ""
+        removeOptionsCard()
+        removeDownloadButton()
+    }
+
+    private fun removeDownloadButton() {
+        downloadButton?.let { view -> runCatching { windowManager.removeView(view) } }
+        downloadButton = null
+    }
+
+    private fun removeOptionsCard() {
+        optionsCard?.let { view -> runCatching { windowManager.removeView(view) } }
+        optionsCard = null
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val mb = bytes / (1024.0 * 1024.0)
+        return String.format(java.util.Locale.US, "%.1f MB", mb)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onInterrupt() = Unit
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        removeOptionsCard()
+        removeDownloadButton()
+        if (receiverRegistered) {
+            runCatching { unregisterReceiver(candidateReceiver) }
+            receiverRegistered = false
+        }
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        scanRunnable?.let(mainHandler::removeCallbacks)
+        serviceScope.cancel()
+        removeOptionsCard()
+        removeDownloadButton()
+        super.onDestroy()
+    }
+
+    companion object {
+        private val URL_PATTERN = Regex(
+            "(?i)(?:https?://)?(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)+\\.[a-z]{2,}(?:/[^\\s<>\\\"']*)?"
+        )
+    }
+}
+
+private fun String.endsWithAny(vararg suffixes: String): Boolean =
+    suffixes.any { endsWith(it, ignoreCase = true) }
