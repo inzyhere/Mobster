@@ -98,6 +98,11 @@ class MainActivity : ComponentActivity() {
         clipboardManager = null
         super.onPause()
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) refreshClipboardLink()
+    }
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
