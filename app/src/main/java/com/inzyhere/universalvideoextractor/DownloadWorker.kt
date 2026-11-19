@@ -43,9 +43,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         controlFile.delete()
 
         createChannel()
-        setForeground(foregroundInfo(title, 0, "Preparing download"))
-        setProgress(jobProgress(0, "Preparing download"))
+        setForeground(foregroundInfo(title, 0, "Waiting for a download slot"))
+        setProgress(jobProgress(0, "Waiting for a download slot"))
+        DownloadConcurrency.permits.acquire()
         try {
+            setForeground(foregroundInfo(title, 0, "Preparing download"))
+            setProgress(jobProgress(0, "Preparing download"))
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
                 Python.getInstance().getModule("ytdlp_bridge")
@@ -100,6 +103,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             updateNotification(title, 0, "Download failed")
             return if (runAttemptCount < 3) Result.retry()
                 else Result.failure(jobResult("failed", 0).putString("error", e.message ?: "Download failed").build())
+        } finally {
+            DownloadConcurrency.permits.release()
         }
     }
 
