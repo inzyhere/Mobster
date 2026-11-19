@@ -414,8 +414,10 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                 NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
                     icon = { Icon(Icons.Outlined.History, null, modifier = Modifier.size(21.dp)) }, label = { Text("History") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
-                    icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp)) }, label = { Text("Downloads") }, colors = navColors)
+                    icon = { Icon(Icons.Outlined.SmartDisplay, null, modifier = Modifier.size(21.dp)) }, label = { Text("Shorts") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 },
+                    icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp)) }, label = { Text("Downloads") }, colors = navColors)
+                NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 },
                     icon = { Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(21.dp)) }, label = { Text("Settings") }, colors = navColors)
             }
         }
@@ -425,8 +427,8 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                 HomeDashboard(
                     darkMode = darkMode,
                     onSearch = { context.startActivity(android.content.Intent(context, SearchActivity::class.java)) },
-                    onOpenDownloads = { activeTab = 2 },
-                    onOpenSettings = { activeTab = 3 },
+                    onOpenDownloads = { activeTab = 3 },
+                    onOpenSettings = { activeTab = 4 },
                     onToggleTheme = { onThemeChange(!darkMode) },
                     onOpenSource = { target ->
                         context.startActivity(android.content.Intent(context, BrowserActivity::class.java).apply {
@@ -436,8 +438,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
-            2 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
-            3 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
+            2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
+            3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
+            4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
         }
     }
 }
