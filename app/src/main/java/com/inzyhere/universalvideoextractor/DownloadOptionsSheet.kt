@@ -1,0 +1,165 @@
+package com.inzyhere.universalvideoextractor
+
+import android.content.Context
+import android.os.Environment
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.chaquo.python.Python
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+private data class SheetDownloadFormat(val id: String, val label: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DownloadOptionsSheet(url: String, mediaTitle: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var formats by remember(url) { mutableStateOf(emptyList<SheetDownloadFormat>()) }
+    var selected by remember(url) { mutableStateOf("") }
+    var status by remember(url) { mutableStateOf("Checking available qualities…") }
+    var analyzing by remember(url) { mutableStateOf(true) }
+    var queueing by remember(url) { mutableStateOf(false) }
+
+    LaunchedEffect(url) {
+        analyzing = true
+        try {
+            val raw = withContext(Dispatchers.IO) {
+                ensureVidzapPython(context)
+                Python.getInstance().getModule("ytdlp_bridge").callAttr(
+                    "analyze", url,
+                    context.applicationInfo.nativeLibraryDir + "/libqjs.so",
+                    "", "player"
+                ).toString()
+            }
+            val json = JSONObject(raw)
+            val array = json.optJSONArray("formats")
+            val found = buildList {
+                if (array != null) for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val id = item.optString("format_id")
+                    if (id.isBlank()) continue
+                    val resolution = item.optString("resolution", "Original quality")
+                    val ext = item.optString("ext", "media")
+                    val size = item.optLong("filesize", 0L).takeIf { it > 0L }
+                        ?.let { " · " + String.format("%.1f MB", it / 1048576.0) }.orEmpty()
+                    val kind = if (item.optBoolean("separate", false)) " · merged audio" else ""
+                    add(SheetDownloadFormat(id, "$resolution · $ext$kind$size"))
+                }
+            }
+            formats = found
+            val preferred = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
+                .getString("default_quality", "Best available") ?: "Best available"
+            selected = json.optString("default_format_id").takeIf { id -> id.isNotBlank() && found.any { it.id == id } }
+                ?: found.firstOrNull { it.label.startsWith(preferred, true) }?.id
+                ?: found.firstOrNull()?.id.orEmpty()
+            status = if (found.isEmpty()) json.optString("error",
+                "No downloadable formats were exposed by this source.")
+                else "Choose a quality, then tap Download."
+        } catch (error: Exception) {
+            status = "Couldn't inspect this video: ${error.message ?: "unknown error"}"
+        } finally {
+            analyzing = false
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("Download options", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(mediaTitle, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            if (analyzing) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator()
+                    Text(status, style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
+                Text(status, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                formats.take(16).forEach { format ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clickable { selected = format.id },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected == format.id) MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected == format.id, onClick = { selected = format.id })
+                            Text(format.label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                Button(
+                    onClick = {
+                        if (selected.isBlank() || queueing) return@Button
+                        queueing = true
+                        val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                            "mobster_jobs/${UUID.randomUUID()}")
+                        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                            .setConstraints(DownloadWorker.networkConstraints())
+                            .setInputData(Data.Builder()
+                                .putString(DownloadWorker.KEY_URL, url)
+                                .putString(DownloadWorker.KEY_FORMAT, selected)
+                                .putString(DownloadWorker.KEY_TITLE, mediaTitle.ifBlank { "Mobster download" })
+                                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                .build())
+                            .addTag(DownloadWorker.TAG)
+                            .build()
+                        WorkManager.getInstance(context).enqueueUniqueWork(
+                            "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+                        )
+                        onDismiss()
+                    },
+                    enabled = selected.isNotBlank() && !queueing,
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    shape = RoundedCornerShape(17.dp)
+                ) {
+                    Text(if (queueing) "Starting…" else "Download")
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
