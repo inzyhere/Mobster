@@ -16,7 +16,7 @@ The platform registry does not inspect another app's private player state, app d
 ## Platform capability tiers
 
 | Platform | URL route | Current capability |
-|---|---| 
+|---|---|---|---|
 | Firefox for Android | Mobster Media Bridge WebExtension | Observes active HTML video/resource timing; requires add-on installation and a user tap to hand off a candidate |
 | Cross-app media session | Notification Access + `METADATA_KEY_MEDIA_URI` | Optional; only when the source app publishes an HTTP(S) URI |
 | YouTube / Shorts | yt-dlp YouTube extractor | Native extractor |
