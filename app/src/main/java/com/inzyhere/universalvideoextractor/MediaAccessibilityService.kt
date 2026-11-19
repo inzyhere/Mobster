@@ -396,8 +396,8 @@ class MediaAccessibilityService : AccessibilityService() {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.rgb(35, 35, 35))
-                setStroke(dp(2), Color.rgb(210, 170, 95))
+                setColor(Color.rgb(250, 35, 59))
+                setStroke(dp(1), Color.WHITE)
             }
             elevation = dp(10).toFloat()
             contentDescription = "Download media with Mobster"
@@ -492,7 +492,7 @@ class MediaAccessibilityService : AccessibilityService() {
             val closeOnly = Button(this).apply {
                 text = if (analysisInProgress) "Close" else "Got it"
                 isAllCaps = false
-                setOnClickListener { removeOptionsCard(); if (currentFormats.isNotEmpty()) showDownloadButton() }
+                setOnClickListener { removeOptionsCard(); showDownloadButton() }
             }
             root.addView(closeOnly, LinearLayout.LayoutParams(-1, dp(48)))
         } else {
