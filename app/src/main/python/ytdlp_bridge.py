@@ -301,8 +301,11 @@ def _progress_hook(progress_path, control_path):
         if os.path.isfile(control_path):
             try:
                 with open(control_path, 'r', encoding='utf-8') as control:
-                    if control.read().strip() == 'pause':
+                    command = control.read().strip().lower()
+                    if command == 'pause':
                         raise yt_dlp.utils.DownloadError('VIDZAP_PAUSE_REQUESTED')
+                    if command == 'cancel':
+                        raise yt_dlp.utils.DownloadError('VIDZAP_CANCEL_REQUESTED')
             except OSError:
                 pass
         if data.get('status') == 'downloading':
@@ -310,7 +313,7 @@ def _progress_hook(progress_path, control_path):
             downloaded = data.get('downloaded_bytes') or 0
             percent = int(downloaded * 100 / total) if total else 0
             speed = data.get('speed') or 0
-            payload = {'percent': max(0, min(percent, 99)), 'speed': ('%.1f MB/s' % (speed / 1048576)) if speed else ''}
+            payload = {'percent': max(0, min(percent, 99)), 'speed': ('%.1f MB/s' % (speed / 1048576)) if speed else '', 'status': 'Downloading', 'filename': data.get('filename') or ''}
             try:
                 with open(progress_path + '.tmp', 'w', encoding='utf-8') as stream:
                     json.dump(payload, stream)
@@ -331,6 +334,11 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
         "restrictfilenames": True,
         "overwrites": True,
         "continuedl": True,
+        "nopart": False,
+        "retries": 5,
+        "fragment_retries": 5,
+        "file_access_retries": 3,
+        "concurrent_fragment_downloads": 3,
         "progress_hooks": [_progress_hook(progress_path, control_path)] if progress_path and control_path else [],
     }
     options.update(_js_runtime_options(qjs_path))
@@ -396,6 +404,8 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
     except yt_dlp.utils.DownloadError as exc:
         if "VIDZAP_PAUSE_REQUESTED" in str(exc):
             return json.dumps({"ok": True, "paused": True})
+        if "VIDZAP_CANCEL_REQUESTED" in str(exc):
+            return json.dumps({"ok": True, "cancelled": True})
         state, message = _classify_access_error(str(exc), "")
         if state == "rate_limited":
             raise RuntimeError(message) from exc
