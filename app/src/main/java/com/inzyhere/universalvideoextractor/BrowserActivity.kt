@@ -1,0 +1,178 @@
+package com.inzyhere.universalvideoextractor
+
+import android.annotation.SuppressLint
+import android.net.Uri
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+
+class BrowserActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val startUrl = intent.getStringExtra(EXTRA_START_URL).orEmpty().ifBlank { "https://www.google.com" }
+        setContent {
+            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
+            VidzapTheme(dark) {
+                MobsterBrowser(startUrl = startUrl, onDownload = { mediaUrl ->
+                    startActivity(android.content.Intent(this, SearchActivity::class.java).apply {
+                        putExtra(SearchActivity.EXTRA_ANALYZE_URL, mediaUrl)
+                    })
+                })
+            }
+        }
+    }
+
+    companion object { const val EXTRA_START_URL = "com.inzyhere.mobster.BROWSER_START_URL" }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun MobsterBrowser(startUrl: String, onDownload: (String) -> Unit) {
+    val context = LocalContext.current
+    val currentUrl = remember { mutableStateOf(startUrl) }
+    val address = remember { mutableStateOf(startUrl) }
+    val detectedMedia = remember { mutableStateOf("") }
+    val progress = remember { mutableStateOf(0) }
+    val webViewState = remember { mutableStateOf<WebView?>(null) }
+
+    fun navigate(raw: String) {
+        val value = raw.trim()
+        if (value.isBlank()) return
+        val target = when {
+            value.startsWith("https://") || value.startsWith("http://") -> value
+            value.contains(".") && !value.contains(" ") -> "https://$value"
+            else -> "https://www.google.com/search?q=" + Uri.encode(value)
+        }
+        address.value = target
+        webViewState.value?.loadUrl(target)
+    }
+
+    BackHandler(enabled = webViewState.value?.canGoBack() == true) {
+        webViewState.value?.goBack()
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { if (webViewState.value?.canGoBack() == true) webViewState.value?.goBack() }) {
+                Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
+            }
+            IconButton(onClick = { if (webViewState.value?.canGoForward() == true) webViewState.value?.goForward() }) {
+                Icon(Icons.Outlined.ArrowForward, contentDescription = "Forward")
+            }
+            OutlinedTextField(
+                value = address.value, onValueChange = { address.value = it },
+                modifier = Modifier.weight(1f), singleLine = true,
+                shape = RoundedCornerShape(15.dp), placeholder = { Text("Search or enter address") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { navigate(address.value) })
+            )
+            IconButton(onClick = { navigate(address.value) }) {
+                Icon(Icons.Outlined.Search, contentDescription = "Go")
+            }
+        }
+        if (progress.value in 1..99) {
+            androidx.compose.material3.LinearProgressIndicator(progress = { progress.value / 100f },
+                modifier = Modifier.fillMaxWidth())
+        }
+        AndroidView(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    webViewState.value = this
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = true
+                    settings.loadsImagesAutomatically = true
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                            progress.value = newProgress
+                            view?.url?.let { currentUrl.value = it; address.value = it }
+                        }
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            url?.let { currentUrl.value = it; address.value = it }
+                        }
+                        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
+                            val raw = request?.url?.toString().orEmpty()
+                            val lower = raw.lowercase()
+                            val candidate = lower.contains(".m3u8") || lower.contains(".mp4") ||
+                                lower.contains(".webm") || lower.contains(".mpd") ||
+                                lower.contains(".mp3") || lower.contains(".m4a") ||
+                                lower.contains(".aac") || lower.contains(".ogg")
+                            if (candidate && raw.startsWith("https://")) {
+                                post { detectedMedia.value = raw }
+                            }
+                            return null
+                        }
+                    }
+                    loadUrl(startUrl)
+                }
+            },
+            update = { if (it.url.isNullOrBlank()) it.loadUrl(startUrl) }
+        )
+        Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (detectedMedia.value.isBlank()) "Browse the web" else "Media candidate detected",
+                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(onClick = { webViewState.value?.reload() }) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "Refresh")
+                }
+                Button(enabled = detectedMedia.value.isNotBlank(), onClick = { onDownload(detectedMedia.value) }) {
+                    Icon(Icons.Outlined.Download, contentDescription = null)
+                    Text(" Download")
+                }
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewState.value?.apply { stopLoading(); loadUrl("about:blank"); destroy() }
+            webViewState.value = null
+        }
+    }
+}
