@@ -365,6 +365,7 @@ class MediaAccessibilityService : AccessibilityService() {
                 if (currentUrl != url) return@launch
                 if (found.isEmpty()) {
                     analysisMessage = "Mobster found a page URL, but the source exposed no downloadable format."
+                    if (optionsCard != null) { removeOptionsCard(); showOptionsCard() }
                     return@launch
                 }
                 currentTitle = json.optString("title", "Media download").ifBlank { "Media download" }
@@ -373,9 +374,11 @@ class MediaAccessibilityService : AccessibilityService() {
                 val defaultId = json.optString("default_format_id")
                 selectedIndex = found.indexOfFirst { it.id == defaultId }.takeIf { it >= 0 } ?: 0
                 showDownloadButton()
+                if (optionsCard != null) { removeOptionsCard(); showOptionsCard() }
             } catch (error: Exception) {
                 if (generation == analysisGeneration) {
                     analysisMessage = "The page was detected, but extraction failed: ${error.message ?: "unsupported or protected source"}"
+                    if (optionsCard != null) { removeOptionsCard(); showOptionsCard() }
                 }
             } finally {
                 if (generation == analysisGeneration) analysisInProgress = false
