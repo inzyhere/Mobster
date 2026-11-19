@@ -107,7 +107,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val uri = withContext(Dispatchers.IO) { publish(source) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
-            updateNotification(title, 100, "Download complete")
+            postCompletionNotification(title)
             removeHeadersAfterFinish = true
             return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -161,8 +161,29 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = applicationContext.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(channelId, "Vidzap downloads", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(channelId, "Mobster downloads", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(
+                NotificationChannel(completedChannelId, "Mobster download complete", NotificationManager.IMPORTANCE_DEFAULT)
+            )
         }
+    }
+
+    private fun postCompletionNotification(title: String) {
+        // Never reuse the foreground notification ID: WorkManager removes its
+        // foreground notification when this worker returns Result.success().
+        val completedId = notificationId xor Int.MIN_VALUE
+        val completed = NotificationCompat.Builder(applicationContext, completedChannelId)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title)
+            .setContentText("Download completed and saved")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("Your download is ready in the Mobster download folder."))
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setOnlyAlertOnce(false)
+            .setProgress(0, 0, false)
+            .build()
+        applicationContext.getSystemService(NotificationManager::class.java)
+            .notify(completedId, completed)
     }
 
     private fun notification(title: String, percent: Int, message: String) =
@@ -273,6 +294,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     companion object {
         const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"
         const val TAG = "vidzap-download"
+        private const val completedChannelId = "mobster_downloads_completed"
         fun networkConstraints() = androidx.work.Constraints.Builder()
             .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
             .build()
