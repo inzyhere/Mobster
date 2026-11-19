@@ -149,7 +149,7 @@ fun BrowserScreen(onAnalyzePage: (String) -> Unit) {
         AlertDialog(
             onDismissRequest = { showDetection = false },
             title = { Text("Media detected") },
-            text = { Text("Vidzap found a media URL. Analyze it with yt-dlp to check whether a supported download is available?") },
+            text = { Text("Mobster found a media URL. Analyze it with yt-dlp to check whether a supported download is available?") },
             confirmButton = {
                 TextButton(onClick = {
                     showDetection = false
@@ -276,7 +276,7 @@ fun DownloadsScreen() {
         }
         Text("Saved files", style = MaterialTheme.typography.titleLarge)
         TextButton(onClick = { refresh++ }) { Text("Refresh", color = MaterialTheme.colorScheme.primary) }
-        if (items.isEmpty()) Text("No Vidzap downloads found yet.")
+        if (items.isEmpty()) Text("No Mobster downloads found yet.")
         items.forEach { (uri, name) ->
             Surface(
                 onClick = {
@@ -368,7 +368,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                         prefs.edit().putString("download_location", location).apply()
                     }) { Text("Use default Downloads folder") }
                 } else {
-                    Text("Choose any folder available to Android. Vidzap will save completed downloads there.",
+                    Text("Choose any folder available to Android. Mobster will save completed downloads there.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -450,7 +450,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 autoDetect = it; prefs.edit().putBoolean("auto_detect", it).apply()
             })
         }
-        Text("Vidzap downloads only media you own or are authorized to save. Website support depends on yt-dlp and the source site.", style = MaterialTheme.typography.bodySmall,
+        Text("Mobster downloads only media you own or are authorized to save. Website support depends on yt-dlp and the source site.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -463,17 +463,17 @@ fun AboutScreen() {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("About", style = MaterialTheme.typography.headlineMedium)
-        Text("Vidzap", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+        Text("Mobster", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
         Text("A lightweight video downloader built with Android, Kotlin, Jetpack Compose and yt-dlp.")
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text("inzyhere", style = MaterialTheme.typography.titleLarge)
-                Text("Independent developer · Creator of Vidzap")
+                Text("Independent developer · Creator of Mobster")
             }
         }
         TextButton(onClick = { open("https://github.com/inzyhere") }, modifier = Modifier.fillMaxWidth()) { Text("GitHub profile · @inzyhere") }
-        Button(onClick = { open("https://github.com/inzyhere/UniversalVideoExtractor") }, modifier = Modifier.fillMaxWidth()) { Text("Vidzap source repository") }
+        Button(onClick = { open("https://github.com/inzyhere/UniversalVideoExtractor") }, modifier = Modifier.fillMaxWidth()) { Text("Mobster source repository") }
         Text("Version 0.5.1 · FFmpeg stream merging", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
