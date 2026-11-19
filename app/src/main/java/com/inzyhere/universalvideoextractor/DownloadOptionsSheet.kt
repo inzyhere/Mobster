@@ -49,7 +49,12 @@ private data class SheetDownloadFormat(val id: String, val label: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DownloadOptionsSheet(url: String, mediaTitle: String, onDismiss: () -> Unit) {
+fun DownloadOptionsSheet(
+    url: String,
+    mediaTitle: String,
+    onDismiss: () -> Unit,
+    headersJson: String = ""
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var formats by remember(url) { mutableStateOf(emptyList<SheetDownloadFormat>()) }
@@ -58,7 +63,7 @@ fun DownloadOptionsSheet(url: String, mediaTitle: String, onDismiss: () -> Unit)
     var analyzing by remember(url) { mutableStateOf(true) }
     var queueing by remember(url) { mutableStateOf(false) }
 
-    LaunchedEffect(url) {
+    LaunchedEffect(url, headersJson) {
         analyzing = true
         try {
             val raw = withContext(Dispatchers.IO) {
@@ -66,7 +71,7 @@ fun DownloadOptionsSheet(url: String, mediaTitle: String, onDismiss: () -> Unit)
                 Python.getInstance().getModule("ytdlp_bridge").callAttr(
                     "analyze", url,
                     context.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                    "", "player"
+                    "", "player", headersJson
                 ).toString()
             }
             val json = JSONObject(raw)
@@ -139,14 +144,16 @@ fun DownloadOptionsSheet(url: String, mediaTitle: String, onDismiss: () -> Unit)
                         queueing = true
                         val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
                             "mobster_jobs/${UUID.randomUUID()}")
+                        val headerFile = MediaRequestHeaders.persist(jobDir, headersJson)
+                        val input = Data.Builder()
+                            .putString(DownloadWorker.KEY_URL, url)
+                            .putString(DownloadWorker.KEY_FORMAT, selected)
+                            .putString(DownloadWorker.KEY_TITLE, mediaTitle.ifBlank { "Mobster download" })
+                            .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                        headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
                         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                             .setConstraints(DownloadWorker.networkConstraints())
-                            .setInputData(Data.Builder()
-                                .putString(DownloadWorker.KEY_URL, url)
-                                .putString(DownloadWorker.KEY_FORMAT, selected)
-                                .putString(DownloadWorker.KEY_TITLE, mediaTitle.ifBlank { "Mobster download" })
-                                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
-                                .build())
+                            .setInputData(input.build())
                             .addTag(DownloadWorker.TAG)
                             .build()
                         WorkManager.getInstance(context).enqueueUniqueWork(
