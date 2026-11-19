@@ -76,12 +76,62 @@ jobs:
             echo "::warning::JADX reported incomplete classes (exit $JADX_STATUS); preserving generated Java and Apktool smali for manual review."
           fi
 
+      - name: Extract and decompile embedded Shadow plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, pathlib, zipfile
+          assets = pathlib.Path("work/apktool/assets")
+          config = json.loads((assets / "config.json").read_text())
+          plugin = next(p for p in config["plugins"] if "vidmate" in p["partKey"])
+          encrypted = assets / plugin["apkName"]
+          key = int(plugin["encryptParams"]) & 0xff
+          decoded = pathlib.Path("work/vidmate-plugin.apk")
+          source = encrypted.read_bytes()
+          decoded.write_bytes(bytes(byte ^ key for byte in source))
+          with zipfile.ZipFile(decoded) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f"Decoded plugin ZIP contains corrupt entry: {bad}")
+              names = z.namelist()
+              dexes = [n for n in names if n.endswith(".dex")]
+              manifest = "AndroidManifest.xml" in names
+              print(f"Plugin part keys: {plugin['partKey']}")
+              print(f"Plugin version: {plugin['pluginVersion']}")
+              print(f"Encryption: {plugin['encryptType']} (low-byte key {key})")
+              print(f"Decoded APK bytes: {decoded.stat().st_size}")
+              print(f"Decoded APK SHA-256: {hashlib.sha256(decoded.read_bytes()).hexdigest()}")
+              print(f"ZIP entries: {len(names)}; DEX files: {dexes}; AndroidManifest present: {manifest}")
+              if not dexes or not manifest:
+                  raise SystemExit("Decoded payload is not a complete Android plugin APK")
+          PY
+          java -jar tools/apktool.jar d -f work/vidmate-plugin.apk -o work/plugin-apktool
+          set +e
+          tools/jadx/bin/jadx --show-bad-code -d work/plugin-jadx work/vidmate-plugin.apk 2>&1 | tee work/plugin-jadx.log
+          JADX_STATUS=${PIPESTATUS[0]}
+          set -e
+          echo "$JADX_STATUS" > work/plugin-jadx.exitcode
+          if [ ! -d work/plugin-jadx/sources ]; then
+            echo "::error::JADX produced no plugin source output."
+            exit "$JADX_STATUS"
+          fi
+          if [ "$JADX_STATUS" -ne 0 ]; then
+            echo "::warning::JADX reported incomplete plugin classes (exit $JADX_STATUS); preserving Java and Apktool smali."
+          fi
+
       - name: Build analysis bundle
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p vidmate-analysis/jadx-sources vidmate-analysis/jadx-resources vidmate-analysis/apktool-smali vidmate-analysis/apktool-res vidmate-analysis/apktool-assets vidmate-analysis/apktool-libs
+          mkdir -p vidmate-analysis/jadx-sources vidmate-analysis/jadx-resources vidmate-analysis/apktool-smali vidmate-analysis/apktool-res vidmate-analysis/apktool-assets vidmate-analysis/apktool-libs vidmate-analysis/plugin-jadx-sources vidmate-analysis/plugin-smali vidmate-analysis/plugin-res
           cp -a work/jadx/sources/. vidmate-analysis/jadx-sources/
+          cp -a work/plugin-jadx/sources/. vidmate-analysis/plugin-jadx-sources/
+          cp work/plugin-jadx.log work/plugin-jadx.exitcode vidmate-analysis/
+          cp work/plugin-apktool/AndroidManifest.xml work/plugin-apktool/apktool.yml vidmate-analysis/
+          if compgen -G 'work/plugin-apktool/smali*' > /dev/null; then cp -a work/plugin-apktool/smali* vidmate-analysis/plugin-smali/; fi
+          if [ -d work/plugin-apktool/res ]; then cp -a work/plugin-apktool/res/. vidmate-analysis/plugin-res/; fi
+          sha256sum work/vidmate-plugin.apk | sed 's#work/vidmate-plugin.apk#vidmate-plugin.apk#' > vidmate-analysis/vidmate-plugin.apk.sha256
           cp work/jadx.log work/jadx.exitcode vidmate-analysis/
           if [ -d work/jadx/resources ]; then cp -a work/jadx/resources/. vidmate-analysis/jadx-resources/; fi
           cp -a work/apktool/AndroidManifest.xml work/apktool/apktool.yml vidmate-analysis/
@@ -108,6 +158,10 @@ jobs:
             echo '- Expected SHA-256: 4fe910de0ad764db6ef78a2dbba2ecebf2a60073c32a97228c4ebf9302d41ed2'
             echo '- JADX: 1.5.7'
             echo '- Apktool: 3.0.3'
+            echo '- Embedded plugin: decrypted from APK assets using the APK-bundled XOR config (1207), then separately decoded by JADX and Apktool.'
+            echo "- Plugin JADX exit code: $(cat work/plugin-jadx.exitcode)"
+            echo "- Plugin Java source files: $(find vidmate-analysis/plugin-jadx-sources -type f -name '*.java' | wc -l)"
+            echo "- Plugin Smali files: $(find vidmate-analysis/plugin-smali -type f -name '*.smali' | wc -l)"
             echo "- JADX exit code: $(cat work/jadx.exitcode) (non-zero indicates some classes could not be fully decompiled; the Apktool smali output is retained)."
             echo
             echo '## APK contents'
