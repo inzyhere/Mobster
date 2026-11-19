@@ -156,7 +156,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                         if is_short(item) and url not in seen:
                             videos.append(item)
                             seen.add(url)
-                    if videos:
+                    if len(videos) >= min(8, limit):
                         source_has_more = len(fallback_entries) >= end
                         break
                 except Exception as exc:
