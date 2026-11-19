@@ -56,11 +56,14 @@ class SearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val incoming = intent.getStringExtra(EXTRA_ANALYZE_URL).orEmpty()
+        val incomingMedia = intent.getStringExtra(EXTRA_MEDIA_URL).orEmpty()
+        val incomingTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         setContent {
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             VidzapTheme(dark) {
-                var link by remember { mutableStateOf(incoming) }
-                var title by remember { mutableStateOf("") }
+                var link by remember { mutableStateOf(incoming.ifBlank { incomingMedia }) }
+                var resolvedUrl by remember { mutableStateOf(incoming.ifBlank { incomingMedia }) }
+                var title by remember { mutableStateOf(incomingTitle) }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
                 var status by remember { mutableStateOf("Paste a video or media link to inspect available downloads.") }
@@ -83,7 +86,7 @@ class SearchActivity : ComponentActivity() {
                     val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                         .setConstraints(DownloadWorker.networkConstraints())
                         .setInputData(Data.Builder()
-                            .putString(DownloadWorker.KEY_URL, link.trim())
+                            .putString(DownloadWorker.KEY_URL, resolvedUrl.ifBlank { link.trim() })
                             .putString(DownloadWorker.KEY_FORMAT, selected)
                             .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Mobster download" })
                             .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
@@ -102,8 +105,12 @@ class SearchActivity : ComponentActivity() {
                 }
 
                 fun analyzeLink() {
-                    val candidate = link.trim()
-                    if (!candidate.startsWith("https://", true) && !candidate.startsWith("http://", true)) {
+                    val pageCandidate = link.trim()
+                    val candidates = buildList {
+                        if (isHttpUrl(pageCandidate)) add(pageCandidate)
+                        if (pageCandidate == incoming && isHttpUrl(incomingMedia)) add(incomingMedia)
+                    }.distinct()
+                    if (candidates.isEmpty()) {
                         status = "Enter a valid http or https link."
                         attempted = true
                         return
@@ -113,20 +120,28 @@ class SearchActivity : ComponentActivity() {
                         attempted = true
                         formats = emptyList()
                         selected = ""
-                        title = ""
-                        status = "Analyzing link…"
+                        resolvedUrl = ""
+                        status = if (candidates.size > 1) "Checking page and detected player source…" else "Analyzing link…"
+                        var lastError = "The source did not expose downloadable formats."
                         try {
-                            val raw = withContext(Dispatchers.IO) {
-                                ensureVidzapPython(this@SearchActivity)
-                                Python.getInstance().getModule("ytdlp_bridge")
-                                    .callAttr("analyze", candidate, applicationInfo.nativeLibraryDir + "/libqjs.so")
-                                    .toString()
-                            }
-                            val json = JSONObject(raw)
-                            if (!json.optBoolean("ok", true)) {
-                                status = json.optString("error", "This source did not expose downloadable media.")
-                            } else {
-                                title = json.optString("title", "Media")
+                            for (candidate in candidates) {
+                                val raw = withContext(Dispatchers.IO) {
+                                    ensureVidzapPython(this@SearchActivity)
+                                    Python.getInstance().getModule("ytdlp_bridge")
+                                        .callAttr(
+                                            "analyze",
+                                            candidate,
+                                            applicationInfo.nativeLibraryDir + "/libqjs.so",
+                                            packageName,
+                                            "browser_extension"
+                                        )
+                                        .toString()
+                                }
+                                val json = JSONObject(raw)
+                                if (!json.optBoolean("ok", true)) {
+                                    lastError = json.optString("error", lastError)
+                                    continue
+                                }
                                 val array = json.optJSONArray("formats")
                                 val found = buildList {
                                     if (array != null) for (i in 0 until array.length()) {
@@ -145,6 +160,13 @@ class SearchActivity : ComponentActivity() {
                                         add(VideoFormat(id, "${resolution} · ${ext} · ${type}${size}", ext, bytes))
                                     }
                                 }
+                                if (found.isEmpty()) {
+                                    lastError = "The source was recognized, but no downloadable formats were returned."
+                                    continue
+                                }
+
+                                resolvedUrl = candidate
+                                title = json.optString("title", incomingTitle.ifBlank { "Media" })
                                 formats = found
                                 val preferred = getSharedPreferences("vidzap_settings", 0)
                                     .getString("default_quality", "Best available") ?: "Best available"
@@ -153,15 +175,20 @@ class SearchActivity : ComponentActivity() {
                                     "Best available" -> json.optString("default_format_id").takeIf { id -> id.isNotBlank() && found.any { it.id == id } }
                                     else -> found.firstOrNull { it.label.startsWith(preferred) }?.id
                                 } ?: found.firstOrNull()?.id.orEmpty()
-                                status = if (found.isEmpty()) "The source was recognized, but no downloadable formats were returned."
-                                    else "Found ${found.size} downloadable format(s). Choose quality and download."
+                                status = "Found ${found.size} downloadable format(s). Choose quality and download."
+                                break
                             }
+                            if (formats.isEmpty()) status = lastError
                         } catch (error: Exception) {
                             status = "Analysis failed: ${error.message ?: "Unknown error"}"
                         } finally {
                             analyzing = false
                         }
                     }
+                }
+
+                LaunchedEffect(incoming, incomingMedia) {
+                    if (incoming.isNotBlank() || incomingMedia.isNotBlank()) analyzeLink()
                 }
 
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -177,7 +204,12 @@ class SearchActivity : ComponentActivity() {
                         }
                         TextField(
                             value = link,
-                            onValueChange = { link = it },
+                            onValueChange = {
+                                link = it
+                                formats = emptyList()
+                                selected = ""
+                                resolvedUrl = ""
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text("Paste video or media URL") },
                             singleLine = true,
@@ -223,10 +255,21 @@ class SearchActivity : ComponentActivity() {
         }
     }
 
-    companion object { const val EXTRA_ANALYZE_URL = "com.inzyhere.vidzap.ANALYZE_URL" }
+    companion object {
+        const val EXTRA_ANALYZE_URL = "com.inzyhere.vidzap.ANALYZE_URL"
+        const val EXTRA_MEDIA_URL = "com.inzyhere.vidzap.MEDIA_URL"
+        const val EXTRA_TITLE = "com.inzyhere.vidzap.MEDIA_TITLE"
+    }
 }
 
 private fun formatSize(bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
     return java.text.DecimalFormat("0.0").format(mb) + " MB"
+}
+
+
+private fun isHttpUrl(value: String): Boolean {
+    val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+    return (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
+        !uri.host.isNullOrBlank()
 }
