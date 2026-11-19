@@ -57,11 +57,11 @@ fun DownloadOptionsSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var formats by remember(url) { mutableStateOf(emptyList<SheetDownloadFormat>()) }
-    var selected by remember(url) { mutableStateOf("") }
-    var status by remember(url) { mutableStateOf("Checking available qualities…") }
-    var analyzing by remember(url) { mutableStateOf(true) }
-    var queueing by remember(url) { mutableStateOf(false) }
+    var formats by remember(url, headersJson) { mutableStateOf(emptyList<SheetDownloadFormat>()) }
+    var selected by remember(url, headersJson) { mutableStateOf("") }
+    var status by remember(url, headersJson) { mutableStateOf("Checking available qualities…") }
+    var analyzing by remember(url, headersJson) { mutableStateOf(true) }
+    var queueing by remember(url, headersJson) { mutableStateOf(false) }
 
     LaunchedEffect(url, headersJson) {
         analyzing = true
