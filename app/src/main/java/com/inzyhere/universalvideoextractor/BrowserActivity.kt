@@ -90,14 +90,7 @@ private fun BrowserScreen(initialUrl: String) {
         showSuggestions = false
         suggestions = emptyList()
         address = value
-        val target = if (value.startsWith("http://", true) || value.startsWith("https://", true)) {
-            value
-        } else if (value.contains('.') && !value.contains(' ')) {
-            "https://$value"
-        } else {
-            "https://www.google.com/search?q=" + URLEncoder.encode(value, "UTF-8")
-        }
-        webView?.loadUrl(target)
+        webView?.loadUrl(resolveBrowserTarget(value))
     }
 
     LaunchedEffect(address, showSuggestions) {
@@ -207,7 +200,7 @@ private fun BrowserScreen(initialUrl: String) {
                         }
                     }
                     webView = this
-                    loadUrl(initialUrl.takeIf { it.isNotBlank() } ?: "https://www.google.com")
+                    loadUrl(if (initialUrl.isBlank()) "https://www.google.com" else resolveBrowserTarget(initialUrl))
                 }
             },
             update = { webView = it }
@@ -294,3 +287,12 @@ private const val MEDIA_SCAN_SCRIPT = """
   setInterval(scan, 1800);
 })();
 """
+
+private fun resolveBrowserTarget(value: String): String {
+    val trimmed = value.trim()
+    if (trimmed.startsWith("https://", true) || trimmed.startsWith("http://", true)) return trimmed
+    val looksLikeHost = trimmed.contains('.') && !trimmed.contains(' ') &&
+        !trimmed.startsWith("?", true)
+    return if (looksLikeHost) "https://$trimmed"
+    else "https://www.google.com/search?q=" + URLEncoder.encode(trimmed, "UTF-8")
+}
