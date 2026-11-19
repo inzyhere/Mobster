@@ -48,6 +48,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         setProgress(jobProgress(0, "Waiting for a download slot"))
         DownloadConcurrency.permits.acquire()
         try {
+            // Honour a command sent while this job was waiting for a free slot.
+            val queuedCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
+            if (queuedCommand == "cancel") {
+                return Result.success(jobResult("cancelled", 0).build())
+            }
+            if (queuedCommand == "pause") {
+                updateNotification(title, 0, "Paused")
+                return Result.success(jobResult("paused", 0).build())
+            }
             setForeground(foregroundInfo(title, 0, "Preparing download"))
             setProgress(jobProgress(0, "Preparing download"))
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
@@ -207,9 +216,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val extension = requestedExtension.lowercase().takeIf { it in setOf("mp4", "webm", "mkv") } ?: "mkv"
         val output = File(video.parentFile, video.nameWithoutExtension + "_Vidzap." + extension)
         output.delete()
-        val fastStart = if (extension == "mp4") " -movflags +faststart" else ""
+        // Stream-copy only: no re-encoding and no +faststart second pass.
         val command = "-y -i '${video.absolutePath}' -i '${audio.absolutePath}' " +
-            "-map 0:v:0 -map 1:a:0 -c copy$fastStart '${output.absolutePath}'"
+            "-map 0:v:0 -map 1:a:0 -c copy '${output.absolutePath}'"
         val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
         val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
         while (completed.get() == null) {
