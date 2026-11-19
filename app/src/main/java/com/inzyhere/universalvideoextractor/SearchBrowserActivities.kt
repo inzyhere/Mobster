@@ -67,6 +67,7 @@ class SearchActivity : ComponentActivity() {
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
                 var status by remember { mutableStateOf("Share a public video link from Chrome or another app, or paste a link here.") }
+                val shareDiagnostics = remember { intent.getStringExtra(EXTRA_SHARE_DIAGNOSTICS).orEmpty() }
                 var analyzing by remember { mutableStateOf(false) }
                 var attempted by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
@@ -235,6 +236,13 @@ class SearchActivity : ComponentActivity() {
                             Text(if (analyzing) "Analyzing…" else "Find media")
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (shareDiagnostics.isNotBlank()) {
+                            Text(
+                                "Share received · $shareDiagnostics",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (formats.isNotEmpty()) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text("Quality", style = MaterialTheme.typography.titleSmall)
@@ -265,6 +273,7 @@ class SearchActivity : ComponentActivity() {
         const val EXTRA_TITLE = "com.inzyhere.vidzap.MEDIA_TITLE"
         const val EXTRA_SOURCE_PACKAGE = "com.inzyhere.vidzap.SOURCE_PACKAGE"
         const val EXTRA_SOURCE_KIND = "com.inzyhere.vidzap.SOURCE_KIND"
+        const val EXTRA_SHARE_DIAGNOSTICS = "com.inzyhere.vidzap.SHARE_DIAGNOSTICS"
     }
 }
 
