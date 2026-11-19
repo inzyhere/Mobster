@@ -175,6 +175,17 @@ private fun isMediaAccessibilityEnabled(context: android.content.Context): Boole
     return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
 }
 
+private fun isMediaSessionAccessEnabled(context: android.content.Context): Boolean {
+    val expected = ComponentName(context, MediaSessionCaptureService::class.java).flattenToString()
+    val enabled = Settings.Secure.getString(
+        context.contentResolver,
+        "enabled_notification_listeners"
+    ).orEmpty()
+    return enabled.split(':').any {
+        ComponentName.unflattenFromString(it)?.flattenToString()?.equals(expected, ignoreCase = true) == true
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
@@ -189,6 +200,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         DocumentFile.fromTreeUri(context, Uri.parse(it))?.name
     } ?: "") }
     var accessibilityEnabled by remember { mutableStateOf(isMediaAccessibilityEnabled(context)) }
+    var mediaSessionAccessEnabled by remember { mutableStateOf(isMediaSessionAccessEnabled(context)) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
@@ -203,6 +215,9 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { accessibilityEnabled = isMediaAccessibilityEnabled(context) }
+    val mediaSessionSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { mediaSessionAccessEnabled = isMediaSessionAccessEnabled(context) }
     val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
     val powerManager = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager }
     val batteryUnrestricted = remember {
@@ -299,6 +314,25 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 onClick = { accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection") }
+        }
+
+        SettingsGroup("MEDIA SESSION DETECTION") {
+            Text(
+                if (mediaSessionAccessEnabled) "Media session access is enabled." else "Media session access is not enabled.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "Some apps publish the current media item's URI through Android's playback session. Mobster can use that URI when available. This does not reveal private player URLs from apps that do not publish them.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = {
+                    mediaSessionSettingsLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (mediaSessionAccessEnabled) "Review media session access" else "Enable media session access") }
         }
 
         SettingsGroup("BACKGROUND ACTIVITY") {
