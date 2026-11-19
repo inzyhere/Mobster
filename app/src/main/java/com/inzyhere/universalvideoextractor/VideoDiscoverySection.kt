@@ -434,7 +434,7 @@ private fun FeedActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     selected: Boolean = false,
-    selectedColor: Color = MaterialTheme.colorScheme.primary,
+    selectedColor: Color = Color.White,
     onClick: () -> Unit
 ) {
     val tint by animateColorAsState(
