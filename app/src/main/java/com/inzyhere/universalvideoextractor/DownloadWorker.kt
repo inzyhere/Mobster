@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val notificationId = id.hashCode()
@@ -81,7 +82,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 setProgress(jobProgress(99, "Merging audio and video with FFmpeg"))
                 setForeground(foregroundInfo(title, 99, "Merging audio and video"))
                 val outputExt = json.optString("output_ext", "mp4")
-                val merged = withContext(Dispatchers.IO) { mergeWithFfmpeg(video, audio, outputExt) }
+                val merged = withContext(Dispatchers.IO) { mergeWithFfmpeg(video, audio, outputExt, controlFile) }
                 video.delete(); audio.delete()
                 merged
             } else File(json.getString("path"))
@@ -202,17 +203,29 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private fun mergeWithFfmpeg(video: File, audio: File, requestedExtension: String): File {
+    private suspend fun mergeWithFfmpeg(video: File, audio: File, requestedExtension: String, controlFile: File): File {
         val extension = requestedExtension.lowercase().takeIf { it in setOf("mp4", "webm", "mkv") } ?: "mkv"
         val output = File(video.parentFile, video.nameWithoutExtension + "_Vidzap." + extension)
         output.delete()
         val fastStart = if (extension == "mp4") " -movflags +faststart" else ""
         val command = "-y -i '${video.absolutePath}' -i '${audio.absolutePath}' " +
             "-map 0:v:0 -map 1:a:0 -c copy$fastStart '${output.absolutePath}'"
-        val session = FFmpegKit.execute(command)
-        if (!ReturnCode.isSuccess(session.returnCode)) {
+        val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
+        val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
+        while (completed.get() == null) {
+            val control = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
+            if (control == "pause" || control == "cancel") {
+                FFmpegKit.cancel(session.sessionId)
+                while (completed.get() == null) kotlinx.coroutines.delay(100)
+                output.delete()
+                throw IllegalStateException(if (control == "pause") "VIDZAP_PAUSE_REQUESTED" else "VIDZAP_CANCEL_REQUESTED")
+            }
+            kotlinx.coroutines.delay(250)
+        }
+        val finished = completed.get() ?: session
+        if (!ReturnCode.isSuccess(finished.returnCode)) {
             output.delete()
-            val details = session.failStackTrace ?: "FFmpeg exit code: ${session.returnCode}"
+            val details = finished.failStackTrace ?: "FFmpeg exit code: ${finished.returnCode}"
             throw IllegalStateException("FFmpeg could not merge the selected streams into ${extension.uppercase()}: $details")
         }
         if (!output.exists() || output.length() == 0L) {
