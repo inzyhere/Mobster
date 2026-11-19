@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun HomeDashboard(
@@ -86,7 +87,7 @@ fun HomeDashboard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text("Mobster", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("YOUR MEDIA, ONE PLACE", style = MaterialTheme.typography.labelSmall,
-                    color = muted, letterSpacing = androidx.compose.ui.unit.sp(1.1f))
+                    color = muted, letterSpacing = 1.1.sp)
             }
             IconButton(onClick = onToggleTheme) {
                 Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
