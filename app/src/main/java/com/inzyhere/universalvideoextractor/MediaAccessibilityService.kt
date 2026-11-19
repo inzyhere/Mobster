@@ -72,6 +72,7 @@ class MediaAccessibilityService : AccessibilityService() {
     private var currentFormats: List<DetectedDownloadFormat> = emptyList()
     private var selectedIndex = 0
     private var analysisInProgress = false
+    private var analysisMessage = "Checking whether this page exposes downloadable media…"
     private var enqueueInProgress = false
     private var lastCandidate = ""
     private var lastCandidateAt = 0L
@@ -219,6 +220,7 @@ class MediaAccessibilityService : AccessibilityService() {
         candidateClearRunnable = null
         analysisGeneration++
         analysisInProgress = false
+        analysisMessage = "No active media candidate."
         currentUrl = ""
         currentTitle = ""
         currentFormats = emptyList()
@@ -321,6 +323,9 @@ class MediaAccessibilityService : AccessibilityService() {
         removeDownloadButton()
         removeOptionsCard()
         analysisInProgress = true
+        analysisMessage = "Checking whether this page exposes downloadable media…"
+        // Present the action as soon as a plausible URL is found; extraction is asynchronous.
+        showDownloadButton()
 
         serviceScope.launch {
             try {
@@ -357,14 +362,21 @@ class MediaAccessibilityService : AccessibilityService() {
                         add(DetectedDownloadFormat(id, "$resolution · $ext · $type$size", ext, bytes))
                     }
                 }
-                if (found.isEmpty() || currentUrl != url) return@launch
+                if (currentUrl != url) return@launch
+                if (found.isEmpty()) {
+                    analysisMessage = "Mobster found a page URL, but the source exposed no downloadable format."
+                    return@launch
+                }
                 currentTitle = json.optString("title", "Media download").ifBlank { "Media download" }
+                analysisMessage = "Download formats are ready."
                 currentFormats = found
                 val defaultId = json.optString("default_format_id")
                 selectedIndex = found.indexOfFirst { it.id == defaultId }.takeIf { it >= 0 } ?: 0
                 showDownloadButton()
-            } catch (_: Exception) {
-                // No floating control for pages the extractor cannot resolve.
+            } catch (error: Exception) {
+                if (generation == analysisGeneration) {
+                    analysisMessage = "The page was detected, but extraction failed: ${error.message ?: "unsupported or protected source"}"
+                }
             } finally {
                 if (generation == analysisGeneration) analysisInProgress = false
             }
@@ -372,7 +384,7 @@ class MediaAccessibilityService : AccessibilityService() {
     }
 
     private fun showDownloadButton() {
-        if (downloadButton != null || currentFormats.isEmpty()) return
+        if (downloadButton != null || currentUrl.isBlank()) return
         val button = TextView(this).apply {
             text = "↓"
             textSize = 28f
@@ -385,7 +397,7 @@ class MediaAccessibilityService : AccessibilityService() {
                 setStroke(dp(2), Color.rgb(210, 170, 95))
             }
             elevation = dp(10).toFloat()
-            contentDescription = "Download media with Vidzap"
+            contentDescription = "Download media with Mobster"
             setOnClickListener { showOptionsCard() }
         }
         val params = WindowManager.LayoutParams(
@@ -420,7 +432,7 @@ class MediaAccessibilityService : AccessibilityService() {
     }
 
     private fun showOptionsCard() {
-        if (optionsCard != null || currentFormats.isEmpty()) return
+        if (optionsCard != null || currentUrl.isBlank()) return
         removeDownloadButton()
 
         val root = LinearLayout(this).apply {
@@ -438,7 +450,7 @@ class MediaAccessibilityService : AccessibilityService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val heading = TextView(this).apply {
-            text = "Vidzap · Download"
+            text = "Mobster · Download"
             textSize = 18f
             setTextColor(Color.WHITE)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -463,31 +475,49 @@ class MediaAccessibilityService : AccessibilityService() {
             maxLines = 2
             setPadding(0, dp(8), 0, dp(8))
         }
-        val qualityLabel = TextView(this).apply {
-            text = "Quality and format"
-            textSize = 13f
-            setTextColor(Color.rgb(215, 190, 145))
-            setPadding(0, dp(8), 0, dp(6))
-        }
-        val spinner = Spinner(this)
-        val adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_item,
-            currentFormats.map { it.label }
-        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        spinner.adapter = adapter
-        spinner.setSelection(selectedIndex.coerceIn(currentFormats.indices))
-        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                selectedIndex = position
+        if (currentFormats.isEmpty()) {
+            val message = TextView(this).apply {
+                text = if (analysisInProgress) "Analysing media…" else analysisMessage
+                textSize = 14f
+                setTextColor(Color.LTGRAY)
+                setPadding(0, dp(12), 0, dp(12))
             }
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-
-        val download = Button(this).apply {
-            text = "Download"
-            isAllCaps = false
-            setOnClickListener { enqueueSelectedDownload() }
+            root.addView(message)
+            val closeOnly = Button(this).apply {
+                text = if (analysisInProgress) "Close" else "Got it"
+                isAllCaps = false
+                setOnClickListener { removeOptionsCard(); if (currentFormats.isNotEmpty()) showDownloadButton() }
+            }
+            root.addView(closeOnly, LinearLayout.LayoutParams(-1, dp(48)))
+        } else {
+            val qualityLabel = TextView(this).apply {
+                text = "Quality and format"
+                textSize = 13f
+                setTextColor(Color.rgb(215, 190, 145))
+                setPadding(0, dp(8), 0, dp(6))
+            }
+            val spinner = Spinner(this)
+            val adapter = ArrayAdapter(
+                this,
+                android.R.layout.simple_spinner_item,
+                currentFormats.map { it.label }
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            spinner.adapter = adapter
+            spinner.setSelection(selectedIndex.coerceIn(currentFormats.indices))
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    selectedIndex = position
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            }
+            val download = Button(this).apply {
+                text = "Download"
+                isAllCaps = false
+                setOnClickListener { enqueueSelectedDownload() }
+            }
+            root.addView(qualityLabel)
+            root.addView(spinner, LinearLayout.LayoutParams(-1, dp(52)))
+            root.addView(download, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(14) })
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
