@@ -174,7 +174,8 @@ class BrowserActivity : ComponentActivity() {
                     ?.takeIf { it.isNotBlank() }?.let { headers.put("Cookie", it) }
                 val referer = pageView?.url?.takeIf { it.startsWith("http", true) } ?: target
                 if (referer.isNotBlank()) headers.put("Referer", referer)
-                requestHeadersJson = headers.toString()
+                val headersForRequest = headers.toString()
+                requestHeadersJson = headersForRequest
                 analyzing = true
                 analysisMessage = "Analyzing this page…"
                 scope.launch {
@@ -183,7 +184,7 @@ class BrowserActivity : ComponentActivity() {
                             ensureVidzapPython(applicationContext)
                             Python.getInstance().getModule("ytdlp_bridge").callAttr(
                                 "analyze", target, applicationInfo.nativeLibraryDir + "/libqjs.so",
-                                this@BrowserActivity.packageName, "built_in_browser", requestHeadersJson
+                                this@BrowserActivity.packageName, "built_in_browser", headersForRequest
                             ).toString()
                         }
                         val json = JSONObject(jsonText)
@@ -254,7 +255,7 @@ class BrowserActivity : ComponentActivity() {
                 if (selected.isBlank()) return
                 val target = info.sourceUrl.ifBlank { pageView?.url?.takeIf { it.startsWith("http") } ?: address }
                 val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/${java.util.UUID.randomUUID()}")
-                val headersFile = File(context.cacheDir, "vidzap_request_headers/${jobDir.name}.json")
+                val headersFile = File(context.filesDir, "vidzap_request_headers/${jobDir.name}.json")
                 try {
                     headersFile.parentFile?.mkdirs()
                     headersFile.writeText(requestHeadersJson)
@@ -318,6 +319,7 @@ class BrowserActivity : ComponentActivity() {
                             Icon(Icons.Outlined.Search, "Go", modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f))
                         }
                         IconButton(onClick = {
+                            Toast.makeText(this@BrowserActivity, "Checking this page…", Toast.LENGTH_SHORT).show()
                             showDownloadCard = true
                             if (!analyzing && (mediaInfo == null || mediaInfo?.formats?.isEmpty() == true)) analyzePage()
                         }) {
