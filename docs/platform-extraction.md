@@ -17,7 +17,7 @@ The platform registry does not inspect another app's private player state, app d
 | Platform | URL route | Current capability |
 |---|---|---|
 | YouTube / Shorts | yt-dlp YouTube extractor | Native extractor |
-| Instagram / Reels / posts | yt-dlp Instagram extractor | Native extractor; per-link access may vary |
+| Instagram / Reels / Stories / posts | yt-dlp Instagram extractors | Native extractor; per-link access may vary |
 | Facebook videos / Reels | yt-dlp Facebook extractors | Native extractor; per-link access may vary |
 | TikTok | yt-dlp TikTok extractor | Native extractor |
 | X / Twitter | yt-dlp Twitter extractor | Native extractor |
@@ -47,7 +47,7 @@ Firefox packages are recognized separately as non-Chromium browsers.
 
 For external browsers, Vidzap can use the Accessibility Service to read URLs/text actually exposed in the visible accessibility tree. It cannot inject JavaScript into another browser's private tabs or inspect its internal DOM. The DOM/resource scan applies only to Vidzap's own built-in WebView.
 
-The package list is an explicit allowlist for source attribution and per-UID traffic monitoring. Unknown browsers may still surface visible URLs through accessibility, but will be classified as unknown rather than falsely labeled Chromium.
+The package list is an explicit allowlist for source attribution and per-UID traffic monitoring. Unknown browsers may still surface visible URLs through accessibility. Package-name heuristics can recognize additional browser builds, but this is best-effort rather than a guarantee for every browser fork.
 
 ## Android sharing path
 
