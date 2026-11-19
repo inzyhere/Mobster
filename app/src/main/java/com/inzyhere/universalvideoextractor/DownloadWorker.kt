@@ -81,7 +81,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val percent = progress.optInt("percent", 0).coerceIn(0, 100)
                 val speed = progress.optString("speed", "")
                 val status = progress.optString("status", "")
-                if (!startToastShown && (percent > 0 || status.contains("download", true))) {
+                if (!startToastShown && (percent > 0 || speed.isNotBlank())) {
                     Toast.makeText(applicationContext,
                         if (resumingExistingJob) "Download resumed" else "Downloading started",
                         Toast.LENGTH_SHORT).show()
