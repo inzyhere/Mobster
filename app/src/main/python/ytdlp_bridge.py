@@ -48,7 +48,7 @@ def _js_runtime_options(qjs_path):
 
 
 def _parse_http_headers(headers_json):
-    """Accept only a small set of headers explicitly supplied by Vidzap own WebView."""
+    """Accept only ordinary browser request context; never pass cookies or credentials."""
     if not headers_json:
         return {}
     try:
@@ -57,15 +57,20 @@ def _parse_http_headers(headers_json):
         return {}
     if not isinstance(raw, dict):
         return {}
-    allowed = {"cookie", "referer", "user-agent", "accept-language", "origin"}
+    allowed = {
+        "user-agent": "User-Agent",
+        "referer": "Referer",
+        "origin": "Origin",
+        "accept": "Accept",
+        "accept-language": "Accept-Language",
+    }
     headers = {}
     for key, value in raw.items():
-        name = str(key).strip()
+        name = allowed.get(str(key).strip().lower())
         text = str(value).strip()
-        if name.lower() in allowed and text and "\r" not in text and "\n" not in text:
+        if name and text and len(text) <= 4096 and "\r" not in text and "\n" not in text:
             headers[name] = text
     return headers
-
 
 def _classify_access_error(error_text, diagnostic_text):
     """Classify access failures without claiming that every 403 is a paywall."""
