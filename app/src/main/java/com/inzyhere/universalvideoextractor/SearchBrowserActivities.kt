@@ -203,12 +203,54 @@ class SearchActivity : ComponentActivity() {
                         analyzing = true
                         attempted = true
                         formats = emptyList()
+                        playlistEntries = emptyList()
+                        selectedPlaylistUrls = emptySet()
                         selected = ""
                         resolvedUrl = ""
                         status = if (candidates.size > 1) "Checking page and detected player source…" else "Analyzing link…"
                         var lastError = "The source did not expose downloadable formats."
                         try {
                             for (candidate in candidates) {
+                                if (isProbablePlaylistUrl(candidate)) {
+                                    val playlistRaw = withContext(Dispatchers.IO) {
+                                        ensureVidzapPython(this@SearchActivity)
+                                        Python.getInstance().getModule("ytdlp_bridge")
+                                            .callAttr(
+                                                "analyze_playlist",
+                                                candidate,
+                                                applicationInfo.nativeLibraryDir + "/libqjs.so",
+                                                requestHeaders
+                                            ).toString()
+                                    }
+                                    val playlistJson = JSONObject(playlistRaw)
+                                    if (playlistJson.optBoolean("is_playlist", false)) {
+                                        val entriesJson = playlistJson.optJSONArray("entries")
+                                        val foundEntries = buildList {
+                                            if (entriesJson != null) for (index in 0 until entriesJson.length()) {
+                                                val item = entriesJson.optJSONObject(index) ?: continue
+                                                val itemUrl = item.optString("url")
+                                                if (!isHttpUrl(itemUrl)) continue
+                                                add(PlaylistMediaEntry(
+                                                    id = item.optString("id", itemUrl),
+                                                    url = itemUrl,
+                                                    title = item.optString("title", "Untitled video"),
+                                                    durationSeconds = item.optInt("duration", 0),
+                                                    thumbnail = item.optString("thumbnail")
+                                                ))
+                                            }
+                                        }
+                                        if (foundEntries.isNotEmpty()) {
+                                            playlistEntries = foundEntries
+                                            selectedPlaylistUrls = foundEntries.map { it.url }.toSet()
+                                            resolvedUrl = candidate
+                                            title = playlistJson.optString("title", "Playlist")
+                                            status = "Found ${foundEntries.size} playlist items. Select the videos to queue for download."
+                                            break
+                                        }
+                                    } else if (playlistJson.optString("error").isNotBlank()) {
+                                        lastError = playlistJson.optString("error")
+                                    }
+                                }
                                 val raw = withContext(Dispatchers.IO) {
                                     ensureVidzapPython(this@SearchActivity)
                                     Python.getInstance().getModule("ytdlp_bridge")
@@ -263,7 +305,7 @@ class SearchActivity : ComponentActivity() {
                                 status = "Found ${found.size} downloadable format(s). Choose quality and download."
                                 break
                             }
-                            if (formats.isEmpty()) status = lastError
+                            if (formats.isEmpty() && playlistEntries.isEmpty()) status = lastError
                         } catch (error: Exception) {
                             status = "Analysis failed: ${error.message ?: "Unknown error"}"
                         } finally {
