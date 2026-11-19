@@ -8,7 +8,8 @@ object MediaDetectionCoordinator {
     const val ACTION_CANDIDATE = "com.inzyhere.vidzap.MEDIA_CANDIDATE"
     const val EXTRA_URL = "com.inzyhere.vidzap.MEDIA_URL"
     const val EXTRA_SOURCE = "com.inzyhere.vidzap.MEDIA_SOURCE"
-    const val EXTRA_SOURCE_PACKAGE = "com.inzyhere.vidzap.MEDIA_SOURCE_PACKAGE"\n    const val EXTRA_FINGERPRINT = "com.inzyhere.vidzap.MEDIA_FINGERPRINT"
+    const val EXTRA_SOURCE_PACKAGE = "com.inzyhere.vidzap.MEDIA_SOURCE_PACKAGE"
+    const val EXTRA_FINGERPRINT = "com.inzyhere.vidzap.MEDIA_FINGERPRINT"
 
     fun submit(
         context: Context,
