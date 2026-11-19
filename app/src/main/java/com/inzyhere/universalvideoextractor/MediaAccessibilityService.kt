@@ -343,8 +343,16 @@ class MediaAccessibilityService : AccessibilityService() {
                 }
                 if (generation != analysisGeneration || activePackage != sourcePackage || currentUrl != url) return@launch
                 val json = JSONObject(result)
-                if (!json.optBoolean("ok", true)) return@launch
-                val array = json.optJSONArray("formats") ?: return@launch
+                if (!json.optBoolean("ok", true)) {
+                    val reason = json.optString("error", "The extractor did not return downloadable media.")
+                    analysisMessage = "Media was detected, but extraction failed: $reason"
+                    return@launch
+                }
+                val array = json.optJSONArray("formats")
+                if (array == null) {
+                    analysisMessage = "The extractor returned no format list. The source may be unsupported or require access that Mobster does not have."
+                    return@launch
+                }
                 val found = buildList {
                     for (index in 0 until array.length()) {
                         val item = array.optJSONObject(index) ?: continue
@@ -381,7 +389,15 @@ class MediaAccessibilityService : AccessibilityService() {
                     if (optionsCard != null) { removeOptionsCard(); showOptionsCard() }
                 }
             } finally {
-                if (generation == analysisGeneration) analysisInProgress = false
+                if (generation == analysisGeneration) {
+                    analysisInProgress = false
+                    // The native overlay is a snapshot of its views. Rebuild it after
+                    // analysis so the user sees formats or the final failure reason.
+                    if (optionsCard != null) {
+                        removeOptionsCard()
+                        showOptionsCard()
+                    }
+                }
             }
         }
     }
