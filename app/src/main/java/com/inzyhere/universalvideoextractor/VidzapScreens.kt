@@ -458,8 +458,8 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             SettingsPreferenceRow("Download notifications", "Progress and completion alerts") { }
         }
         SettingsGroup("HELP & SUPPORT") {
-            SettingsPreferenceRow("About Mobster", "Version 0.5.1") {
-                context.startActivity(Intent(context, MainActivity::class.java).putExtra("open_about", true))
+            SettingsPreferenceRow("Source repository", "View Mobster on GitHub") {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/inzyhere/UniversalVideoExtractor")))
             }
         }
     }
@@ -484,7 +484,7 @@ private fun SettingsPreferenceRow(
     title: String,
     summary: String,
     trailing: @Composable () -> Unit = { Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-    onClick: () -> Unit
+    onClick: () -> Unit = {}
 ) {
     Surface(onClick = onClick, color = androidx.compose.ui.graphics.Color.Transparent) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
