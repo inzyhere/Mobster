@@ -216,6 +216,7 @@ class SearchActivity : ComponentActivity() {
                             value = link,
                             onValueChange = {
                                 link = it
+                                requestHeaders = ""
                                 formats = emptyList()
                                 selected = ""
                                 resolvedUrl = ""
