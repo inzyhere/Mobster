@@ -404,7 +404,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
 
             }
         }
-        Text("Background activity", style = MaterialTheme.typography.titleMedium)
+        Text("Background detection", style = MaterialTheme.typography.titleMedium)
         val powerManager = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager }
         val batteryUnrestricted = remember {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
@@ -415,7 +415,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (batteryUnrestricted) "Battery optimisation is not restricting Vidzap" else "Battery optimisation may limit background work",
                     style = MaterialTheme.typography.bodyLarge)
-                Text("Open Android's battery settings to allow unrestricted background activity. This can improve long downloads, but may use more battery. Android and your device manufacturer still control background limits.",
+                Text("The accessibility detector can remain active after Mobster is removed from Recents while Android keeps the service enabled. WorkManager handles queued downloads separately. Battery restrictions may delay work; force-stop, reboot before service recovery, or manufacturer task killers can still interrupt detection.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(onClick = {
                     try {
