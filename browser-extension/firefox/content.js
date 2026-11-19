@@ -37,19 +37,42 @@
     }
   }
 
-  function collectVideos(root, output, depth) {
-    if (!root || depth > 8 || output.length > 80) return;
+  // Discover videos when DOM nodes are inserted; do not rescan the entire page
+  // every polling cycle. This keeps the bridge lightweight on long social feeds.
+  const trackedVideos = new Set();
+  const scannedRoots = new WeakSet();
+
+  function scanRoot(root, depth) {
+    if (!root || depth > 8 || typeof root.querySelectorAll !== "function" || scannedRoots.has(root)) return;
+    scannedRoots.add(root);
     try {
-      if (root.querySelectorAll) {
-        for (const video of root.querySelectorAll("video")) output.push(video);
-        for (const element of root.querySelectorAll("*")) {
-          if (element.shadowRoot) collectVideos(element.shadowRoot, output, depth + 1);
-        }
+      if (typeof HTMLVideoElement !== "undefined" && root instanceof HTMLVideoElement) {
+        trackedVideos.add(root);
+      }
+      for (const video of root.querySelectorAll("video")) trackedVideos.add(video);
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) scanRoot(element.shadowRoot, depth + 1);
       }
     } catch (_error) {
       // A detached or restricted subtree must not interrupt the scan.
     }
   }
+
+  function onDomMutations(records) {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (typeof HTMLVideoElement !== "undefined" && node instanceof HTMLVideoElement) {
+          trackedVideos.add(node);
+        }
+        scanRoot(node, 0);
+        if (node && node.shadowRoot) scanRoot(node.shadowRoot, 1);
+      }
+    }
+  }
+
+  const domObserver = new MutationObserver(onDomMutations);
+  domObserver.observe(document, { childList: true, subtree: true });
+  scanRoot(document, 0);
 
   function rememberResource(value) {
     if (!isMediaResource(value)) return;
@@ -123,11 +146,16 @@
 
   function reportPlayback() {
     if (document.visibilityState === "hidden") return;
-    const videos = [];
-    collectVideos(document, videos, 0);
+    const activeVideos = [];
+    for (const video of trackedVideos) {
+      if (!video.isConnected) {
+        trackedVideos.delete(video);
+      } else if (!video.paused && !video.ended && video.readyState >= 2) {
+        activeVideos.push(video);
+      }
+    }
 
-    const activeVideo = videos
-      .filter((video) => !video.paused && !video.ended && video.readyState >= 2)
+    const activeVideo = activeVideos
       .sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight))[0];
 
     if (!activeVideo) {
@@ -169,6 +197,7 @@
 
   document.addEventListener("play", () => window.setTimeout(reportPlayback, 700), true);
   document.addEventListener("loadedmetadata", () => window.setTimeout(reportPlayback, 900), true);
+  document.addEventListener("pause", () => window.setTimeout(reportPlayback, 250), true);
 
   try {
     const observer = new PerformanceObserver((list) => {
