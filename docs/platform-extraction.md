@@ -1,15 +1,15 @@
-# Vidzap platform extraction strategy
+# Mobster platform extraction strategy
 
 Last reviewed: 2026-11-19
 
 ## Design
 
-Vidzap separates three things:
+Mobster separates these input paths:
 
 1. **Source detection** — identify the foreground app and a visible/shared media-page URL.
-2. **Platform extraction** — pass the URL to the bundled yt-dlp engine. yt-dlp selects the matching site extractor; Vidzap records a platform profile for diagnostics.
+2. **Platform extraction** — pass the URL to the bundled yt-dlp engine. yt-dlp selects the matching site extractor; Mobster records a platform profile for diagnostics.
 3. **Media-session URI capture** — read the current media URI only when another app voluntarily publishes it through Android's playback-session metadata and the user enables notification access.
-4. **User-shared file import** — when another app explicitly shares a local media `content://` URI, copy it into Vidzap's private cache and publish it to Downloads using WorkManager.
+4. **User-shared file import** — when another app explicitly shares a local media `content://` URI, copy it into Mobster's private cache and publish it to Downloads using WorkManager.
 
 The platform registry does not inspect another app's private player state, app database, cookies, or decrypted network traffic. Media-session capture reads only the `METADATA_KEY_MEDIA_URI` field that the source app chooses to publish; it is not a private-player inspection API.
 
@@ -17,7 +17,8 @@ The platform registry does not inspect another app's private player state, app d
 
 | Platform | URL route | Current capability |
 |---|---| 
-| Cross-app media session | Notification Access + `METADATA_KEY_MEDIA_URI` | Optional; only when the source app publishes an HTTP(S) URI |---|
+| Firefox for Android | Mobster Media Bridge WebExtension | Observes active HTML video/resource timing; requires add-on installation and a user tap to hand off a candidate |
+| Cross-app media session | Notification Access + `METADATA_KEY_MEDIA_URI` | Optional; only when the source app publishes an HTTP(S) URI |
 | YouTube / Shorts | yt-dlp YouTube extractor | Native extractor |
 | Instagram / Reels / Stories / posts | yt-dlp Instagram extractors | Native extractor; per-link access may vary |
 | Facebook videos / Reels | yt-dlp Facebook extractors | Native extractor; per-link access may vary |
@@ -41,6 +42,14 @@ The platform registry does not inspect another app's private player state, app d
 
 A listed yt-dlp extractor is not a guarantee that every URL works. Sites change, and access can depend on region, login, rate limits, or the particular media item. The supported-sites list itself recommends testing the exact URL.
 
+## Firefox for Android browser extension
+
+The companion add-on lives in `browser-extension/firefox`. It uses a Manifest V2 WebExtension because Mozilla's Android WebExtensions implementation has a different API/support profile from desktop Firefox. It observes actual HTML video playback and selected media URLs exposed through the page's Resource Timing API. On detection it stores the candidate locally in extension storage. It does not send cookies or credentials to Mobster and never starts a download automatically. The user taps the extension action and then **Analyze in Mobster** to hand off the page URL and optional media URL using the `mobster://capture` deep link.
+
+The XPI produced by CI is an unsigned testing artifact, not an AMO-published release. A public Firefox distribution requires testing on Firefox for Android and Mozilla Add-ons signing/review. Chrome for Android does not support extensions; other Android browsers must be tested individually before being called supported.
+
+A media URL exposed by page resource timing may be a short-lived request URL, an incomplete segment, or a manifest that requires browser-specific headers. yt-dlp still has to validate the handoff. DRM-protected media remains unsupported.
+
 ## Android media-session source
 
 Mobster can optionally be granted Android Notification Access and observe media-style notifications. When a notification carries a MediaSession token, Mobster reads the session's playback state and `MediaMetadata.METADATA_KEY_MEDIA_URI`. A URI is submitted to the existing candidate pipeline only while the session reports PLAYING, BUFFERING or CONNECTING. The extractor must still validate that URI and return downloadable formats before the floating action is shown.
@@ -53,7 +62,7 @@ Known Chromium-family Android package profiles include Chrome, Samsung Internet,
 
 Firefox packages are recognized separately as non-Chromium browsers.
 
-For external browsers, Vidzap can use the Accessibility Service to read URLs/text actually exposed in the visible accessibility tree. It cannot inject JavaScript into another browser's private tabs or inspect its internal DOM. The DOM/resource scan applies only to Vidzap's own built-in WebView.
+For external browsers, Vidzap can use the Accessibility Service to read URLs/text actually exposed in the visible accessibility tree. It cannot inject JavaScript into another browser's private tabs or inspect its internal DOM. The DOM/resource scan is not available inside other browsers. The Firefox extension is the separate supported browser integration described above.
 
 The package list is an explicit allowlist for source attribution and per-UID traffic monitoring. Unknown browsers may still surface visible URLs through accessibility. Package-name heuristics can recognize additional browser builds, but this is best-effort rather than a guarantee for every browser fork.
 
@@ -71,8 +80,8 @@ This does not grant Vidzap access to the sender app's private folders or all of 
 ## Authentication and protected media
 
 - Cookies from Chrome, Instagram, YouTube or other apps are not copied into Vidzap.
-- For a URL opened inside Vidzap's own browser, the app can pass that WebView page's cookies, user-agent, and referer to yt-dlp during analysis and the queued download. The cookie header is kept in an app-private temporary file until the WorkManager job finishes.
-- Users may sign in normally inside Vidzap's own browser where the site allows it; WebView cookies are app-scoped. Passing them to yt-dlp may help with ordinary session-gated extraction, but it does not guarantee success.
+- Mobster does not import cookies, user-agent state, or authorization headers from Firefox, Chrome, Instagram, YouTube, or other external apps.
+- The current extractor screen analyzes URLs supplied by the user or handed off from Firefox. Session-gated sites may still reject extraction because the browser's authenticated session is not transferred.
 - DRM-protected media is not decrypted or downloaded.
 - HTTPS traffic counters are correlation signals, not URL extractors.
 - Android's `VpnService` can capture routed packets only after the user approves a VPN connection. It does not automatically decrypt HTTPS.
@@ -91,9 +100,19 @@ This does not grant Vidzap access to the sender app's private folders or all of 
 
 - yt-dlp supported sites: https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md
 - yt-dlp release channel guidance: https://github.com/yt-dlp/yt-dlp#update
-- Android WebView cookie scope: https://developer.android.com/reference/android/webkit/CookieManager
-- Android WebView scripting and security: https://developer.android.com/develop/ui/views/layout/webapps/webview
+- Firefox for Android WebExtensions: https://extensionworkshop.allizom.org/documentation/develop/developing-extensions-for-firefox-for-android/
+- Mozilla WebExtension manifest reference: https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json
+- Chrome Android extension availability: https://support.google.com/chrome_webstore/answer/1698338
 - Android MediaSessionManager: https://developer.android.com/reference/android/media/session/MediaSessionManager
 - Android MediaMetadata media URI: https://developer.android.com/reference/android/media/MediaMetadata#METADATA_KEY_MEDIA_URI
 - PCAPdroid app integration API: https://github.com/emanuele-f/PCAPdroid/blob/master/docs/app_api.md
 - PCAPdroid TLS decryption limitations: https://emanuele-f.github.io/PCAPdroid/tls_decryption.html
+
+
+## Android 16 / Google Play release checks
+
+The app target SDK is set to API 36 for new-app and update submission requirements effective 31 August 2026. This is a target-level migration, not proof of Play compliance. Long-running downloads still need device tests under Android 16 job quotas; the current queue uses WorkManager long-running workers and should be evaluated against user-initiated data transfer jobs for user-started downloads.
+
+Sources:
+- Google Play target API requirements: https://support.google.com/googleplay/android-developer/answer/11926878
+- WorkManager long-running workers and Android 16 quotas: https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running
