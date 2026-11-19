@@ -49,6 +49,7 @@ The implementation notes and current platform capability table are in [docs/plat
 - **No cross-app cookie theft:** Cookies and login sessions from Chrome, YouTube, Instagram, or other apps are not copied into Vidzap. Signing in within Vidzap's own browser is separate and site-dependent.
 - **No private-folder scraping:** Vidzap cannot read another app's private WhatsApp, Snapchat, Instagram, or other app storage. Use Android's Share action when the source app exposes a file.
 - **Blob and segmented streams:** Some web players use `blob:` URLs, Media Source Extensions, HLS/DASH manifests, or short-lived segment requests. These may not be usable as a standalone yt-dlp input.
+- **Browser session forwarding:** When analysing or downloading from Vidzap's own browser, Vidzap can pass that page's own cookies, user-agent, and referer to yt-dlp. This may help with sites that permit extraction using the browser session, but it does not bypass anti-bot checks or DRM. Cookies from Chrome or other apps are never imported.
 - **Format and merge support varies:** Some sources provide separate audio/video streams. Successful selection, download, and merging depend on the available formats and the current implementation.
 - **Background work is OS-managed:** Android may defer or stop background work under battery and system restrictions. A queued task is not the same as a completed download.
 - **Architecture:** Current APK builds target ARM64-v8a only.
