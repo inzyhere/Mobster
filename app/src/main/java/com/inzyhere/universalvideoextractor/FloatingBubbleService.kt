@@ -66,7 +66,7 @@ class FloatingBubbleService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(android.R.drawable.ic_menu_download)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Vidzap floating controls are active")
             .setContentText("Tap the Vidzap bubble to enter a link")
             .setContentIntent(openApp)
@@ -199,7 +199,7 @@ class FloatingBubbleService : Service() {
         val input = EditText(this).apply {
             hint = "Paste a video or media link"
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
