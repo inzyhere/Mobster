@@ -127,7 +127,7 @@ def _platform_profile(url, source_package=None, source_kind=None):
     profiles = [
         (("youtube.com", "youtu.be"), "YouTube Shorts" if path.startswith("/shorts/") else "YouTube",
          "youtube_shorts" if path.startswith("/shorts/") else "youtube", "native_extractor"),
-        (("instagram.com",), "Instagram Reels" if path.startswith("/reel/") else "Instagram",
+        (("instagram.com",), "Instagram Reels" if "/reel/" in path else "Instagram",
          "instagram_reels" if path.startswith("/reel/") else "instagram", "native_extractor"),
         (("facebook.com", "fb.watch"), "Facebook Reels" if "/reel" in path or path.startswith("/share/r/") else "Facebook Video",
          "facebook_reels" if "/reel" in path or path.startswith("/share/r/") else "facebook_video", "native_extractor"),
@@ -138,7 +138,6 @@ def _platform_profile(url, source_package=None, source_kind=None):
         (("vimeo.com",), "Vimeo", "vimeo", "native_extractor"),
         (("dailymotion.com",), "Dailymotion", "dailymotion", "native_extractor"),
         (("pinterest.com",), "Pinterest", "pinterest", "native_extractor"),
-        (("snapchat.com",), "Snapchat Spotlight", "snapchat_spotlight", "native_extractor"),
         (("whatsapp.com",), "WhatsApp link", "whatsapp_link", "share_only"),
         (("bilibili.com",), "Bilibili", "bilibili", "native_extractor"),
         (("vk.com",), "VK Video", "vk", "native_extractor"),
@@ -146,6 +145,18 @@ def _platform_profile(url, source_package=None, source_kind=None):
         (("bluesky.app",), "Bluesky", "bluesky", "native_extractor"),
         (("kick.com",), "Kick", "kick", "native_extractor"),
     ]
+    if (host == "snapchat.com" or host.endswith(".snapchat.com")) and (
+        "/spotlight/" in path or path.startswith("/t/")
+    ):
+        return {
+            "platform": "Snapchat Spotlight",
+            "platform_key": "snapchat_spotlight",
+            "content_type": "short_video",
+            "extractor_support": "native_extractor",
+            "source_app": source_app,
+            "source_kind": source_kind or "unknown",
+        }
+
     for domains, label, key, support in profiles:
         if any(host == domain or host.endswith("." + domain) for domain in domains):
             return {
