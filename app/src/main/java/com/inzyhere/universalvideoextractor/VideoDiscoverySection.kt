@@ -175,7 +175,13 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     }
 
     fun openWebSearch(term: String) {
-        val target = "https://www.google.com/search?q=" + Uri.encode(term.trim())
+        val value = term.trim()
+        val target = when {
+            value.startsWith("https://", true) || value.startsWith("http://", true) -> value
+            value.contains(".") && !value.contains(" ") &&
+                android.util.Patterns.WEB_URL.matcher(value).matches() -> "https://$value"
+            else -> "https://www.google.com/search?q=" + Uri.encode(value)
+        }
         context.startActivity(Intent(context, BrowserActivity::class.java).apply {
             putExtra(BrowserActivity.EXTRA_START_URL, target)
         })
@@ -252,7 +258,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 shape = RoundedCornerShape(17.dp),
-                placeholder = { Text("Search videos") },
+                placeholder = { Text("Search the web or enter an address") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     IconButton(enabled = !loading && query.isNotBlank(),
