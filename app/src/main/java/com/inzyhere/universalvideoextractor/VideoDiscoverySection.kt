@@ -242,6 +242,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
                     })
                 },
                 onDownload = {
