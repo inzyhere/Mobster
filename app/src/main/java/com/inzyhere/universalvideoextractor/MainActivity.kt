@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
             )
         ) return null
         val uri = incoming.getParcelableExtra<Uri>(android.content.Intent.EXTRA_STREAM)
+            ?: incoming.getParcelableArrayListExtra<Uri>(android.content.Intent.EXTRA_STREAM)?.firstOrNull()
             ?: incoming.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             ?: incoming.data?.takeIf { it.scheme == "content" }
         val mime = incoming.type ?: uri?.let { contentResolver.getType(it) }.orEmpty()
