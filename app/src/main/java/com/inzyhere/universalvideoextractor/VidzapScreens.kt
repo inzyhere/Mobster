@@ -336,6 +336,46 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 }
             }
         }
+        Text("Floating download bubble", style = MaterialTheme.typography.titleMedium)
+        var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+        var bubbleEnabled by remember { mutableStateOf(prefs.getBoolean("floating_bubble_enabled", false)) }
+        val overlayPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            overlayAllowed = Settings.canDrawOverlays(context)
+        }
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text(
+                    if (bubbleEnabled) "Floating bubble is enabled" else if (overlayAllowed) "Ready to enable the floating bubble" else "Display over other apps permission required",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text("Keep a small draggable Vidzap bubble above other apps. Tap it to enter a link and send it to Vidzap for analysis. The bubble does not read other apps' screens.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = {
+                    if (!overlayAllowed) {
+                        val permissionIntent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}"))
+                        overlayPermissionLauncher.launch(permissionIntent)
+                    } else if (bubbleEnabled) {
+                        context.stopService(Intent(context, FloatingBubbleService::class.java))
+                        bubbleEnabled = false
+                        prefs.edit().putBoolean("floating_bubble_enabled", false).apply()
+                    } else {
+                        try {
+                            context.startForegroundService(Intent(context, FloatingBubbleService::class.java))
+                            bubbleEnabled = true
+                            prefs.edit().putBoolean("floating_bubble_enabled", true).apply()
+                        } catch (e: Exception) {
+                            bubbleEnabled = false
+                            prefs.edit().putBoolean("floating_bubble_enabled", false).apply()
+                        }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (!overlayAllowed) "Allow display over other apps" else if (bubbleEnabled) "Turn off floating bubble" else "Enable floating bubble")
+                }
+                Text("Android will show a persistent notification while the floating controls are active. You can also turn them off from that notification.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Text("Background activity", style = MaterialTheme.typography.titleMedium)
         val powerManager = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager }
         val batteryUnrestricted = remember {
