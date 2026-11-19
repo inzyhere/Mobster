@@ -34,7 +34,17 @@ internal object PlatformSourceRegistry {
         "com.transsion.phoenix" to "Phoenix Browser",
         "mark.via.gp" to "Via Browser",
         "org.adblockplus.browser" to "ABP Browser",
-        "com.aloha.browser" to "Aloha Browser"
+        "com.aloha.browser" to "Aloha Browser",
+        "org.chromium.chrome" to "Chromium",
+        "org.bromite.chromium" to "Bromite",
+        "com.opera.gx" to "Opera GX",
+        "com.coccoc.trinhduyet" to "Coc Coc",
+        "com.lemurbrowser.exts" to "Lemur Browser",
+        "site.mises.browser" to "Mises Browser",
+        "com.mycompany.app.soulbrowser" to "Soul Browser",
+        "idm.internet.download.manager" to "1DM Browser",
+        "net.slions.fulguris.full.playstore" to "Fulguris",
+        "org.iron.srware" to "Iron Browser"
     )
 
     private val otherBrowsers = mapOf(
