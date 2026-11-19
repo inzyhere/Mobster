@@ -30,6 +30,13 @@ import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.runtime.*
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -53,12 +60,13 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun HomeDashboard(
     darkMode: Boolean,
-    onSearch: () -> Unit,
+    onSearch: (String) -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleTheme: () -> Unit,
     onOpenSource: (String) -> Unit
 ) {
+    var searchQuery by remember { mutableStateOf("") }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
     val platforms = listOf(
@@ -103,6 +111,23 @@ fun HomeDashboard(
                 fontWeight = FontWeight.SemiBold)
             Text("Find a supported video, choose its quality, and keep the download in one queue.",
                 style = MaterialTheme.typography.bodyMedium, color = muted)
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                placeholder = { Text("Search the web or enter a website") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch(searchQuery) }),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent
+                )
+            )
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(27.dp),
@@ -131,10 +156,10 @@ fun HomeDashboard(
                     Text("Save what\nmatters.", style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
                         lineHeight = MaterialTheme.typography.headlineLarge.lineHeight)
-                    Text("Paste a link or share media to Mobster. Available formats depend on the source.",
+                    Text("Search the web, open a media page, and analyze supported downloads. Available formats depend on the source.",
                         style = MaterialTheme.typography.bodyMedium, color = muted)
                     Button(
-                        onClick = onSearch,
+                        onClick = { onSearch(searchQuery) },
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -144,7 +169,7 @@ fun HomeDashboard(
                     ) {
                         Icon(Icons.Outlined.Search, null, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(9.dp))
-                        Text("Analyze a link", fontWeight = FontWeight.SemiBold)
+                        Text("Search or browse", fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
                         Icon(Icons.Outlined.ArrowForward, null, modifier = Modifier.size(18.dp))
                     }
