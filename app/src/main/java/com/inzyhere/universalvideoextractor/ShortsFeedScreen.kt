@@ -203,9 +203,9 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                             scope.launch { pager.animateScrollToPage(index + 1) }
                         }
                     },
-                    onLike = { FeedEngagement.record(context, "like", video.url, video.title, video.uploader, video.platform) },
-                    onDislike = { FeedEngagement.record(context, "dislike", video.url, video.title, video.uploader, video.platform) },
-                    onSave = { FeedEngagement.record(context, "save", video.url, video.title, video.uploader, video.platform) },
+                    onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform) },
+                    onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform) },
+                    onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform) },
                     onDownload = { downloadShort(video) },
                     onOpen = {
@@ -254,11 +254,12 @@ private fun ShortVideoPage(
     video: ShortFeedVideo, isActive: Boolean, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
-    var liked by remember(video.url) { mutableStateOf(false) }
-    var disliked by remember(video.url) { mutableStateOf(false) }
-    var saved by remember(video.url) { mutableStateOf(false) }
+    val context = LocalContext.current
+    var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
+    var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
+    var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        ShortInlinePlayer(video.url, video.thumbnail, Modifier.fillMaxSize(), isActive, onEnded)
+        ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, onEnded)
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 82.dp, bottom = 34.dp)) {
             Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
@@ -321,8 +322,10 @@ private fun ShortActionButton(
 }
 
 @Composable
-private fun ShortInlinePlayer(pageUrl: String, thumbnail: String, modifier: Modifier, isActive: Boolean, onEnded: () -> Unit) {
+private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActive: Boolean, onEnded: () -> Unit) {
     val context = LocalContext.current
+    val pageUrl = video.url
+    val thumbnail = video.thumbnail
     var stream by remember(pageUrl) { mutableStateOf("") }
     var videoTrack by remember(pageUrl) { mutableStateOf("") }
     var audioTrack by remember(pageUrl) { mutableStateOf("") }
@@ -372,14 +375,17 @@ private fun ShortInlinePlayer(pageUrl: String, thumbnail: String, modifier: Modi
             }
             return
         }
+        var buffering by remember(pageUrl) { mutableStateOf(true) }
+        var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
+        var historyRecorded by remember(pageUrl) { mutableStateOf(false) }
         LaunchedEffect(player) {
             var lastRecordedSecond = 0L
             while (true) {
                 if (player.isPlaying) {
                     val second = player.currentPosition / 1000L
                     if (second >= lastRecordedSecond + 5L) {
-                        FeedEngagement.record(context, "watch_duration", pageUrl, pageUrl,
-                            value = second)
+                        FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
+                            video.uploader, video.platform, value = second)
                         lastRecordedSecond = second
                     }
                 }
@@ -389,10 +395,24 @@ private fun ShortInlinePlayer(pageUrl: String, thumbnail: String, modifier: Modi
         DisposableEffect(player, stream, videoTrack, audioTrack) {
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    buffering = playbackState == Player.STATE_BUFFERING
+                    if (playbackState == Player.STATE_READY && !historyRecorded) {
+                        historyRecorded = true
+                        WatchHistoryStore.record(context, WatchHistoryEntry(
+                            pageUrl, video.title, thumbnail, video.uploader, video.platform
+                        ))
+                        FeedEngagement.record(context, "watch_start", pageUrl, video.title,
+                            video.uploader, video.platform)
+                    }
                     if (playbackState == Player.STATE_ENDED) onEnded()
+                }
+                override fun onRenderedFirstFrame() {
+                    firstFrameRendered = true
+                    buffering = false
                 }
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
+                    buffering = false
                     playerFailure = error.message ?: "This video format is not supported."
                 }
             }
@@ -405,26 +425,62 @@ private fun ShortInlinePlayer(pageUrl: String, thumbnail: String, modifier: Modi
                         factory.createMediaSource(MediaItem.fromUri(audioTrack))
                     ))
                 } else player.setMediaItem(MediaItem.fromUri(stream))
+                player.playWhenReady = false
                 player.prepare()
-                player.playWhenReady = isActive
-                if (!isActive) player.pause()
             } catch (error: Exception) {
                 android.util.Log.e("MobsterShorts", "Could not prepare Shorts media source: $pageUrl", error)
+                buffering = false
                 playerFailure = error.message ?: "This video could not be prepared."
             }
-            onDispose { player.removeListener(listener); player.release() }
+            onDispose {
+                player.playWhenReady = false
+                player.pause()
+                player.removeListener(listener)
+                player.release()
+            }
+        }
+        LaunchedEffect(player, isActive) {
+            if (isActive) {
+                player.playWhenReady = true
+                player.play()
+            } else {
+                player.playWhenReady = false
+                player.pause()
+            }
         }
         if (playerFailure.isNotBlank()) {
             Box(modifier, contentAlignment = Alignment.Center) {
                 Text(playerFailure, Modifier.padding(24.dp), color = Color.White)
             }
-        } else AndroidView(modifier = modifier, factory = { ctx ->
-            PlayerView(ctx).apply {
-                this.player = player
-                useController = false
-                resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                setShutterBackgroundColor(android.graphics.Color.BLACK)
+        } else {
+            Box(modifier) {
+                AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        this.player = player
+                        useController = false
+                        useTextureView = true
+                        keepContentOnPlayerReset = true
+                        resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    }
+                }, update = { it.player = player })
+                if (isActive && (!firstFrameRendered || buffering)) {
+                    Box(Modifier.align(Alignment.Center)) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.Black.copy(alpha = .62f)
+                        ) {
+                            Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(27.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp
+                                )
+                            }
+                        }
+                    }
+                }
             }
-        }, update = { it.player = player })
+        }
     }
 }
