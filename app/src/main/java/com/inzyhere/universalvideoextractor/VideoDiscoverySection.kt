@@ -125,7 +125,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                     }
                 }
                 val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
-                hasMore = json.optBoolean("has_more", false) && merged.size > videos.size
+                hasMore = json.optBoolean("has_more", false) && (!append || merged.size > videos.size)
                 videos = merged
                 page = requestedPage
                 context.getSharedPreferences("mobster_discovery", 0).edit()
