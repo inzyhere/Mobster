@@ -62,6 +62,12 @@ data class VideoFormat(
     val bytes: Long
 )
 
+internal fun ensureVidzapPython(context: android.content.Context) {
+    synchronized(Python::class.java) {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+    }
+}
+
 class MainActivity : ComponentActivity() {
     private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
     override fun onNewIntent(intent: android.content.Intent) {
@@ -74,7 +80,6 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4102)
         }
-        if (!Python.isStarted()) Python.start(AndroidPlatform(this))
         incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL)
         setContent { ExtractorApp(incomingAnalyzeUrl) }
     }
@@ -113,6 +118,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
         status = "Analyzing link…"
         try {
             val result = withContext(Dispatchers.IO) {
+                ensureVidzapPython(context)
                 Python.getInstance().getModule("ytdlp_bridge")
                     .callAttr("analyze", url.trim(), context.applicationInfo.nativeLibraryDir + "/libqjs.so").toString()
             }
