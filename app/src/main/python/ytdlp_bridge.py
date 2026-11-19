@@ -62,7 +62,7 @@ def _parse_http_headers(headers_json):
     for key, value in raw.items():
         name = str(key).strip()
         text = str(value).strip()
-        if name.lower() in allowed and text and "\\r" not in text and "\\n" not in text:
+        if name.lower() in allowed and text and "\r" not in text and "\n" not in text:
             headers[name] = text
     return headers
 
