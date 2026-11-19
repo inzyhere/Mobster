@@ -142,47 +142,48 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # A generic search phrase can return long-form videos. Retry with
         # explicit Shorts-oriented terms before reporting an empty feed.
         if len(videos) < min(8, limit):
-            for fallback_query in ("viral #shorts", "YouTube Shorts trending",
-                                    "short videos under 60 seconds"):
-                try:
-                    with yt_dlp.YoutubeDL({
-                        "quiet": True, "no_warnings": True, "skip_download": True,
-                        "extract_flat": "in_playlist", "noplaylist": False,
-                        "playliststart": offset + 1, "playlistend": end,
-                        "socket_timeout": 9, "retries": 1, "extractor_retries": 1,
-                    }) as ydl:
-                        fallback_result = ydl.extract_info(
-                            "ytsearch%d:%s" % (per_source, fallback_query), download=False)
-                    fallback_entries = (fallback_result or {}).get("entries") or []
-                    for entry in fallback_entries:
-                        if not entry:
-                            continue
-                        video_id = str(entry.get("id") or "")
-                        url = (entry.get("webpage_url") or entry.get("original_url")
-                               or entry.get("url") or "")
-                        if not url.startswith(("https://", "http://")) and video_id:
-                            url = "https://www.youtube.com/watch?v=" + video_id
-                        if not url.startswith(("https://", "http://")):
-                            continue
-                        item = {
-                            "id": video_id or url,
-                            "title": entry.get("title") or "Short video",
-                            "url": url,
-                            "thumbnail": _entry_thumbnail(entry, video_id,
-                                entry.get("extractor_key") or entry.get("extractor")),
-                            "uploader": entry.get("uploader") or entry.get("channel") or "",
-                            "duration": int(entry.get("duration") or 0),
-                            "platform": _platform_name(url,
-                                entry.get("extractor_key") or entry.get("extractor"), "YouTube"),
-                        }
-                        if is_short(item) and url not in seen:
-                            videos.append(item)
-                            seen.add(url)
-                    if len(videos) >= min(8, limit):
-                        source_has_more = len(fallback_entries) >= per_source
-                        break
-                except Exception as exc:
-                    errors.append("YouTube Shorts fallback: %s" % str(exc)[:120])
+            fallback_queries = ("viral #shorts", "YouTube Shorts trending",
+                                "short videos under 60 seconds")
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                fallback_futures = {
+                    pool.submit(_fetch_platform_page, "ytsearch", "YouTube", None,
+                                fallback_query, "shorts", offset, per_source): fallback_query
+                    for fallback_query in fallback_queries
+                }
+                for future in as_completed(fallback_futures):
+                    fallback_query = fallback_futures[future]
+                    try:
+                        fallback_entries = future.result()
+                        if len(fallback_entries) >= per_source:
+                            source_has_more = True
+                        for entry in fallback_entries:
+                            if not entry:
+                                continue
+                            video_id = str(entry.get("id") or "")
+                            url = (entry.get("webpage_url") or entry.get("original_url")
+                                   or entry.get("url") or "")
+                            if not url.startswith(("https://", "http://")) and video_id:
+                                url = "https://www.youtube.com/watch?v=" + video_id
+                            if not url.startswith(("https://", "http://")):
+                                continue
+                            item = {
+                                "id": video_id or url,
+                                "title": entry.get("title") or "Short video",
+                                "url": url,
+                                "thumbnail": _entry_thumbnail(entry, video_id,
+                                    entry.get("extractor_key") or entry.get("extractor")),
+                                "uploader": entry.get("uploader") or entry.get("channel") or "",
+                                "duration": int(entry.get("duration") or 0),
+                                "platform": _platform_name(url,
+                                    entry.get("extractor_key") or entry.get("extractor"), "YouTube"),
+                            }
+                            if is_short(item) and url not in seen:
+                                videos.append(item)
+                                seen.add(url)
+                        if len(videos) >= min(8, limit):
+                            break
+                    except Exception as exc:
+                        errors.append("YouTube Shorts fallback: %s" % str(exc)[:120])
 
     # Round-robin by actual platform, not by search engine, to keep the feed mixed.
     grouped = {}
