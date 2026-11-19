@@ -23,17 +23,23 @@ Mobster has several separate input paths. They should not be confused with unres
 | Source | Current approach | Important limitation |
 |---|---|---|
 | Firefox for Android with Mobster Media Bridge | WebExtension observes an active HTML video and eligible Resource Timing URLs; the user taps the add-on to hand off the URL | Requires installing the companion add-on; browser cookies are not exported; DRM streams are not downloaded |
-| Chrome for Android | Share/copy a URL to Mobster; Accessibility can read only what Chrome visibly exposes | Chrome mobile does not support extensions; Mobster cannot inject an IDM-style extension into Chrome's private tabs |
-| Other external browsers | Android Accessibility Service reads URL/text exposed in the visible accessibility tree | It cannot inspect a browser's private DOM, hidden requests, or internal tab data |
-| Instagram, Facebook, YouTube and other apps | Accessibility-visible URLs plus optional Android media-session metadata URI | Most apps do not publish their private stream URL in session metadata; a visible player is not enough |
+| Chrome for Android | Chrome **Share → Mobster**, or Android **Open with Mobster** for a web link | Explicit user handoff; Chrome mobile does not support extensions or expose its hidden request list |
+| YouTube, Instagram, Facebook, TikTok, X, Reddit and other supported platforms | **Share → Mobster** sends the public page URL to the bundled yt-dlp extractor | Public/reachable links only; each media item can still fail because of privacy, login, rate limits, DRM or site changes |
+| WhatsApp, Snapchat, Telegram and other apps sharing local media | **Share → Mobster** imports the shared video/audio/image URI | Only the file the source app explicitly shares; no private chats, statuses or storage access |
+| Other external browsers | Android Share/Open with handoff; Firefox can additionally use the Mobster extension | Accessibility can read only URLs/text exposed in the visible accessibility tree; it cannot inspect private DOM or hidden requests |
 | Clipboard | Analyze a copied URL | Requires a usable URL; copying does not grant access to app-private media |
-| Android Share sheet | Resolve a shared URL or import a shared local media URI | Only content the source app explicitly shares is available |
 
 ### Firefox Android extension
 
 The companion add-on is in `browser-extension/firefox`. It uses Firefox WebExtension APIs to observe active HTML video playback and eligible media URLs exposed by the page's Resource Timing API. It does not inspect Firefox's private network stack, export cookies, or start a download automatically. The user explicitly taps **Analyze in Mobster** to send the page and optional media URL through the `mobster://capture` handoff.
 
 The CI workflow packages an XPI for validation and distribution testing. It is not yet Mozilla-AMO signed or published. Before a public release, the extension must pass Firefox for Android device testing and Mozilla Add-ons review/signing. Chrome for Android does not support browser extensions, so this add-on does not work in Chrome mobile.
+
+### Chrome and social-app sharing
+
+On Chrome for Android, open the page and use **⋮ → Share → Mobster**. The same Share target is available to other Android apps that publish their public post/video link through the system Sharesheet. Mobster opens its dedicated analyzer; it does not read Chrome's hidden network traffic or silently watch tabs.
+
+For local media, use the source app's **Share → Mobster** action on the actual file. The receiving app imports only the URI granted by Android. App-private content that is not shared as a URL or file remains inaccessible.
 
 ### Accessibility service
 
