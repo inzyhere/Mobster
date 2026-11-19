@@ -64,6 +64,14 @@ data class VideoFormat(
     val bytes: Long
 )
 
+private fun extractSharedUrl(intent: android.content.Intent): String? {
+    if (intent.action != android.content.Intent.ACTION_SEND) return null
+    val shared = intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+    if (shared.isBlank()) return null
+    val match = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(shared)?.value ?: return null
+    return match.trimEnd('.', ',', ')', ']', '}', '>')
+}
+
 internal fun ensureVidzapPython(context: android.content.Context) {
     synchronized(Python::class.java) {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
@@ -107,14 +115,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL)
+        incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL) ?: extractSharedUrl(intent)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4102)
         }
-        incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL)
+        incomingAnalyzeUrl = intent.getStringExtra(EXTRA_ANALYZE_URL) ?: extractSharedUrl(intent)
         setContent { ExtractorApp(incomingAnalyzeUrl, clipboardLink) }
     }
 }
