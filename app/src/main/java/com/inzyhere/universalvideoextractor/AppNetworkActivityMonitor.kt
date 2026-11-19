@@ -17,7 +17,7 @@ import android.util.Log
  */
 internal class AppNetworkActivityMonitor(
     context: Context,
-    private val onTraffic: (packageName: String, rxDelta: Long, txDelta: Long, elapsedMs: Long) -> Unit
+    private val onTraffic: (packageName: String, rxDelta: Long, txDelta: Long, elapsedMs: Long) -> Unit = { _, _, _, _ -> }
 ) {
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
