@@ -220,6 +220,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     companion object {
         const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"
         const val TAG = "vidzap-download"
+        fun networkConstraints() = androidx.work.Constraints.Builder()
+            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+            .build()
         fun uniqueName(id: UUID) = "vidzap-download-$id"
     }
 }
