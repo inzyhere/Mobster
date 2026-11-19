@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="media_accessibility_service_label">Vidzap media detection</string>
+    <string name="media_accessibility_service_label">Mobster media detection</string>
     <string name="media_accessibility_service_description">Checks links exposed in the visible interface for supported media downloads. Screen content is inspected on this device and is not recorded.</string>
 </resources>
