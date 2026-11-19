@@ -107,7 +107,7 @@ internal object PlatformSourceRegistry {
                 }
             host == "instagram.com" || host.endsWith(".instagram.com") ->
                 when {
-                    path.startsWith("/reel/") -> Profile("instagram_reels", "Instagram Reels", Kind.SOCIAL_APP)
+                    path.contains("/reel/") -> Profile("instagram_reels", "Instagram Reels", Kind.SOCIAL_APP)
                     path.startsWith("/p/") || path.startsWith("/tv/") -> Profile("instagram", "Instagram", Kind.SOCIAL_APP)
                     else -> Profile("generic", "Web page", Kind.UNKNOWN)
                 }
@@ -139,7 +139,7 @@ internal object PlatformSourceRegistry {
                 if (path.startsWith("/video/")) Profile("dailymotion", "Dailymotion", Kind.UNKNOWN)
                 else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "snapchat.com" || host.endsWith(".snapchat.com") ->
-                if (path.startsWith("/spotlight/") || path.startsWith("/t/")) Profile("snapchat_spotlight", "Snapchat Spotlight", Kind.SOCIAL_APP)
+                if (path.contains("/spotlight/") || path.startsWith("/t/")) Profile("snapchat_spotlight", "Snapchat Spotlight", Kind.SOCIAL_APP)
                 else Profile("generic", "Web page", Kind.UNKNOWN)
             host == "pinterest.com" || host.endsWith(".pinterest.com") ->
                 if (path.startsWith("/pin/")) Profile("pinterest", "Pinterest", Kind.SOCIAL_APP)
