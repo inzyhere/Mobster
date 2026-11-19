@@ -2,6 +2,8 @@ package com.inzyhere.universalvideoextractor
 
 import android.content.Context
 import android.content.Intent
+import android.os.Environment
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
@@ -10,7 +12,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,6 +41,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import java.io.File
+import java.util.UUID
 
 private data class ShortFeedVideo(
     val url: String, val title: String, val thumbnail: String,
@@ -56,6 +67,48 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     }
     val pager = rememberPagerState(pageCount = { videos.size })
     var error by remember { mutableStateOf("") }
+
+    fun downloadShort(video: ShortFeedVideo) {
+        scope.launch {
+            Toast.makeText(context, "Preparing download…", Toast.LENGTH_SHORT).show()
+            try {
+                val formatId = withContext(Dispatchers.IO) {
+                    ensureVidzapPython(context)
+                    val raw = Python.getInstance().getModule("ytdlp_bridge").callAttr(
+                        "analyze", video.url,
+                        context.applicationInfo.nativeLibraryDir + "/libqjs.so",
+                        "", "shorts"
+                    ).toString()
+                    val result = JSONObject(raw)
+                    val formats = result.optJSONArray("formats")
+                    val preferred = result.optString("default_format_id")
+                    if (formats == null || formats.length() == 0) {
+                        throw IllegalStateException(result.optString("error", "No downloadable format is available."))
+                    }
+                    if (preferred.isNotBlank()) preferred else formats.optJSONObject(0)?.optString("format_id").orEmpty()
+                }
+                if (formatId.isBlank()) throw IllegalStateException("No downloadable quality was returned.")
+                val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                    "mobster_jobs/${UUID.randomUUID()}")
+                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                    .setConstraints(DownloadWorker.networkConstraints())
+                    .setInputData(Data.Builder()
+                        .putString(DownloadWorker.KEY_URL, video.url)
+                        .putString(DownloadWorker.KEY_FORMAT, formatId)
+                        .putString(DownloadWorker.KEY_TITLE, video.title.ifBlank { "Mobster Short" })
+                        .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                        .build())
+                    .addTag(DownloadWorker.TAG)
+                    .build()
+                WorkManager.getInstance(context).enqueueUniqueWork(
+                    "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+                )
+                Toast.makeText(context, "Download queued · progress will appear in notifications", Toast.LENGTH_LONG).show()
+            } catch (t: Throwable) {
+                Toast.makeText(context, "Couldn't start download: ${t.message ?: "unavailable"}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
@@ -135,10 +188,11 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 }
             }
         } else if (videos.isNotEmpty()) {
-            VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { index ->
+            VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 0) { index ->
                 val video = videos[index]
                 ShortVideoPage(
                     video = video,
+                    isActive = index == pager.settledPage,
                     onEnded = {
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
                             video.uploader, video.platform, value = video.duration.toLong())
@@ -150,10 +204,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     onDislike = { FeedEngagement.record(context, "dislike", video.url, video.title, video.uploader, video.platform) },
                     onSave = { FeedEngagement.record(context, "save", video.url, video.title, video.uploader, video.platform) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform) },
-                    onDownload = {
-                        context.startActivity(Intent(context, SearchActivity::class.java).putExtra(
-                            SearchActivity.EXTRA_ANALYZE_URL, video.url))
-                    },
+                    onDownload = { downloadShort(video) },
                     onOpen = {
                         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
@@ -197,40 +248,60 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ShortVideoPage(
-    video: ShortFeedVideo, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
+    video: ShortFeedVideo, isActive: Boolean, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        ShortInlinePlayer(video.url, Modifier.fillMaxSize(), onEnded)
+        ShortInlinePlayer(video.url, Modifier.fillMaxSize(), isActive, onEnded)
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 82.dp, bottom = 34.dp)) {
             Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(video.uploader, color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.bodySmall)
         }
-        Column(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            IconButton(onClick = onLike) { Text("♥", color = Color.White) }
-            IconButton(onClick = onDislike) { Text("↓", color = Color.White) }
-            IconButton(onClick = onSave) { Text("☆", color = Color.White) }
-            IconButton(onClick = onNotInterested) { Text("×", color = Color.White) }
-            IconButton(onClick = onDownload) {
-                Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
-            }
-            IconButton(onClick = onOpen) {
-                Icon(Icons.Outlined.OpenInNew, contentDescription = "Open player", tint = Color.White)
-            }
+        Column(
+            Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            ShortActionButton(Icons.Outlined.FavoriteBorder, "Like", onLike)
+            ShortActionButton(Icons.Outlined.ThumbDown, "Dislike", onDislike)
+            ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", onSave)
+            ShortActionButton(Icons.Outlined.Block, "Not interested", onNotInterested)
+            ShortActionButton(Icons.Outlined.Download, "Download this short", onDownload)
+            ShortActionButton(Icons.Outlined.OpenInNew, "Open player", onOpen)
         }
     }
 }
 
 @Composable
-private fun ShortInlinePlayer(pageUrl: String, modifier: Modifier, onEnded: () -> Unit) {
+@Composable
+private fun ShortActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.size(58.dp),
+        shape = RoundedCornerShape(50),
+        color = Color.Black.copy(alpha = .38f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .55f))
+    ) {
+        IconButton(onClick = onClick, modifier = Modifier.fillMaxSize()) {
+            Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size(31.dp))
+        }
+    }
+}
+
+@Composable
+private fun ShortInlinePlayer(pageUrl: String, modifier: Modifier, isActive: Boolean, onEnded: () -> Unit) {
     val context = LocalContext.current
     var stream by remember(pageUrl) { mutableStateOf("") }
     var videoTrack by remember(pageUrl) { mutableStateOf("") }
     var audioTrack by remember(pageUrl) { mutableStateOf("") }
     var failure by remember(pageUrl) { mutableStateOf("") }
-    LaunchedEffect(pageUrl) {
+    LaunchedEffect(pageUrl, isActive) {
+        if (!isActive || stream.isNotBlank() || videoTrack.isNotBlank()) return@LaunchedEffect
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
@@ -246,9 +317,11 @@ private fun ShortInlinePlayer(pageUrl: String, modifier: Modifier, onEnded: () -
             failure = t.message ?: "Playback unavailable"
         }
     }
-    if (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank())) {
+    if (!isActive || (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank()))) {
         Box(modifier, contentAlignment = Alignment.Center) {
-            if (failure.isBlank()) CircularProgressIndicator(color = Color.White)
+            if (!isActive) {
+                Text("", color = Color.Transparent)
+            } else if (failure.isBlank()) CircularProgressIndicator(color = Color.White)
             else Text(failure, Modifier.padding(24.dp), color = Color.White)
         }
     } else {
@@ -282,11 +355,17 @@ private fun ShortInlinePlayer(pageUrl: String, modifier: Modifier, onEnded: () -
                 ))
             } else player.setMediaItem(MediaItem.fromUri(stream))
             player.prepare()
-            player.playWhenReady = true
+            player.playWhenReady = isActive
+            if (!isActive) player.pause()
             onDispose { player.removeListener(listener); player.release() }
         }
         AndroidView(modifier = modifier, factory = { ctx ->
-            PlayerView(ctx).apply { this.player = player; useController = true }
+            PlayerView(ctx).apply {
+                this.player = player
+                useController = false
+                resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                setShutterBackgroundColor(android.graphics.Color.BLACK)
+            }
         }, update = { it.player = player })
     }
 }
