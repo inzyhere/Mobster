@@ -1,0 +1,110 @@
+name: VidMate APK static analysis
+
+on:
+  push:
+    branches:
+      - research/vidmate-apk-analysis
+
+permissions:
+  contents: read
+
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Prepare toolchain
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download and verify VidMate 6.0302
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work tools vidmate-analysis
+          APK=work/vidmate_v6.0302_20260911110128_encrypt.apk
+          OFFICIAL_URL='https://apk-dym.vdmapk.com/data/apkv2/vidmate_v6.0302_20260911110128_encrypt.apk'
+          MIRROR_URL='https://apk2apps.org/downloads/vidmate_v6.0302_20260911110128_encrypt.apk'
+          if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 25 --max-time 600 "$OFFICIAL_URL" -o "$APK"; then
+            rm -f "$APK"
+            curl --fail --location --retry 3 --retry-all-errors --connect-timeout 25 --max-time 600 "$MIRROR_URL" -o "$APK"
+          fi
+          EXPECTED='4fe910de0ad764db6ef78a2dbba2ecebf2a60073c32a97228c4ebf9302d41ed2'
+          ACTUAL="$(sha256sum "$APK" | awk '{print $1}')"
+          echo "Downloaded bytes: $(stat -c %s "$APK")"
+          echo "SHA-256: $ACTUAL"
+          test "$ACTUAL" = "$EXPECTED" || {
+            echo "::error::APK SHA-256 does not match the published VidMate 6.0302 fingerprint."
+            exit 1
+          }
+          unzip -t "$APK" >/dev/null
+          echo "APK verified against the published 6.0302 SHA-256."
+
+      - name: Download pinned JADX 1.5.7
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 'https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip' -o tools/jadx.zip
+          echo '1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3  tools/jadx.zip' | sha256sum -c -
+          unzip -q tools/jadx.zip -d tools/jadx
+          chmod +x tools/jadx/bin/jadx
+
+      - name: Download pinned Apktool 3.0.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 'https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar' -o tools/apktool.jar
+          echo 'dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423  tools/apktool.jar' | sha256sum -c -
+
+      - name: Decompile with JADX and Apktool
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -jar tools/apktool.jar d -f work/vidmate_v6.0302_20260911110128_encrypt.apk -o work/apktool
+          tools/jadx/bin/jadx --show-bad-code -d work/jadx work/vidmate_v6.0302_20260911110128_encrypt.apk
+
+      - name: Build analysis bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vidmate-analysis/jadx-sources vidmate-analysis/jadx-resources vidmate-analysis/apktool-smali vidmate-analysis/apktool-res
+          cp -a work/jadx/sources/. vidmate-analysis/jadx-sources/
+          if [ -d work/jadx/resources ]; then cp -a work/jadx/resources/. vidmate-analysis/jadx-resources/; fi
+          cp -a work/apktool/AndroidManifest.xml work/apktool/apktool.yml vidmate-analysis/
+          if compgen -G 'work/apktool/smali*' > /dev/null; then cp -a work/apktool/smali* vidmate-analysis/apktool-smali/; fi
+          if [ -d work/apktool/res ]; then cp -a work/apktool/res/. vidmate-analysis/apktool-res/; fi
+          {
+            echo '# VidMate 6.0302 — static analysis bundle'
+            echo
+            echo '- APK file: vidmate_v6.0302_20260911110128_encrypt.apk'
+            echo '- Expected SHA-256: 4fe910de0ad764db6ef78a2dbba2ecebf2a60073c32a97228c4ebf9302d41ed2'
+            echo '- JADX: 1.5.7'
+            echo '- Apktool: 3.0.3'
+            echo
+            echo '## APK contents'
+            unzip -l work/vidmate_v6.0302_20260911110128_encrypt.apk | tail -n +4 | head -n -2
+            echo
+            echo '## Decoded manifest'
+            echo 'See AndroidManifest.xml in this bundle.'
+            echo
+            echo '## Decompiled source inventory'
+            find vidmate-analysis/jadx-sources -type f -name '*.java' | sort > /tmp/java-files.txt
+            echo "Java source files: $(wc -l < /tmp/java-files.txt)"
+            echo
+            echo '### Classes containing downloader/browser/player/extractor signals'
+            grep -RilE 'download|browser|webview|extract|player|quality|resolution|video|audio|recommend|feed|youtube|instagram|facebook|tiktok|m3u8|dash|hls|mp4|mp3|notification|parallel|cookie|okhttp|retrofit|cronet|exoplayer|ijk|sqlite|playlist|music|search|site' vidmate-analysis/jadx-sources --include='*.java' | sed 's#^#- #' | head -n 500 || true
+          } > vidmate-analysis/README-analysis.md
+          zip -q -r -1 vidmate-6.0302-decompiled.zip vidmate-analysis
+          sha256sum vidmate-6.0302-decompiled.zip > vidmate-6.0302-decompiled.zip.sha256
+
+      - name: Upload verified decompilation
+        uses: actions/upload-artifact@v4
+        with:
+          name: VidMate-6.0302-JADX-Apktool
+          path: |
+            vidmate-6.0302-decompiled.zip
+            vidmate-6.0302-decompiled.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
