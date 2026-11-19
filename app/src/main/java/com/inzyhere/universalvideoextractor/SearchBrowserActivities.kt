@@ -361,6 +361,64 @@ class SearchActivity : ComponentActivity() {
                             Text(if (analyzing) "Analyzing…" else "Find media")
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (playlistEntries.isNotEmpty()) {
+                            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${playlistEntries.size} videos detected · ${selectedPlaylistUrls.size} selected",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    onClick = { selectedPlaylistUrls = playlistEntries.map { it.url }.toSet() },
+                                    enabled = selectedPlaylistUrls.size != playlistEntries.size
+                                ) { Text("Select all") }
+                                OutlinedButton(
+                                    onClick = { selectedPlaylistUrls = emptySet() },
+                                    enabled = selectedPlaylistUrls.isNotEmpty()
+                                ) { Text("Clear") }
+                            }
+                            playlistEntries.forEach { item ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = item.url in selectedPlaylistUrls,
+                                        onCheckedChange = { checked ->
+                                            selectedPlaylistUrls = if (checked) {
+                                                selectedPlaylistUrls + item.url
+                                            } else {
+                                                selectedPlaylistUrls - item.url
+                                            }
+                                        }
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(item.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                                        if (item.durationSeconds > 0) {
+                                            Text(
+                                                "${item.durationSeconds / 60}:${(item.durationSeconds % 60).toString().padStart(2, '0')}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Button(
+                                onClick = { queueSelectedPlaylist() },
+                                enabled = selectedPlaylistUrls.isNotEmpty() && !playlistQueueing && !analyzing,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                                else Icon(Icons.Outlined.Download, null)
+                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Text(
+                                    if (playlistQueueing) "Preparing downloads…"
+                                    else "Download selected (${selectedPlaylistUrls.size})"
+                                )
+                            }
+                        }
                         if (shareDiagnostics.isNotBlank()) {
                             Text(
                                 "Share received · $shareDiagnostics",
@@ -383,7 +441,7 @@ class SearchActivity : ComponentActivity() {
                                 Text("Download")
                             }
                         }
-                        if (attempted && formats.isEmpty() && !analyzing) {
+                        if (attempted && formats.isEmpty() && playlistEntries.isEmpty() && !analyzing) {
                             Text("If the source requires sign-in, uses DRM, or hides its media URL, Mobster may not be able to extract it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
