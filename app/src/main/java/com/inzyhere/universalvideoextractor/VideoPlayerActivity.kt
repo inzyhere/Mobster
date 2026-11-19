@@ -2,6 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.view.View
 import android.net.Uri
 import android.os.Bundle
@@ -142,6 +143,7 @@ private fun PlayerScreen(
         val window = (context as? Activity)?.window
         val decor = window?.decorView
         if (fullscreen) {
+            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             decor?.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -149,9 +151,13 @@ private fun PlayerScreen(
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         } else {
+            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
-        onDispose { decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE }
+        onDispose {
+            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
     }
 
     if (fullscreen) {
