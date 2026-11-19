@@ -63,7 +63,8 @@ This does not grant Vidzap access to the sender app's private folders or all of 
 ## Authentication and protected media
 
 - Cookies from Chrome, Instagram, YouTube or other apps are not copied into Vidzap.
-- Users may sign in normally inside Vidzap's own browser where the site allows it; WebView cookies are app-scoped.
+- For a URL opened inside Vidzap's own browser, the app can pass that WebView page's cookies, user-agent, and referer to yt-dlp during analysis and the queued download. The cookie header is kept in an app-private temporary file until the WorkManager job finishes.
+- Users may sign in normally inside Vidzap's own browser where the site allows it; WebView cookies are app-scoped. Passing them to yt-dlp may help with ordinary session-gated extraction, but it does not guarantee success.
 - DRM-protected media is not decrypted or downloaded.
 - HTTPS traffic counters are correlation signals, not URL extractors.
 - No certificate interception or app-private data scraping is used.
