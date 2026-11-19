@@ -62,6 +62,13 @@ class VideoPlayerActivity : ComponentActivity() {
             finish()
             return
         }
+        WatchHistoryStore.record(this, WatchHistoryEntry(
+            url = url,
+            title = title,
+            thumbnail = intent.getStringExtra(EXTRA_PLAYER_THUMBNAIL).orEmpty(),
+            uploader = intent.getStringExtra(EXTRA_PLAYER_UPLOADER).orEmpty(),
+            platform = intent.getStringExtra(EXTRA_PLAYER_PLATFORM).orEmpty().ifBlank { "Video" }
+        ))
         setContent {
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             VidzapTheme(dark) {
@@ -83,6 +90,9 @@ class VideoPlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PLAYER_URL = "com.inzyhere.mobster.PLAYER_URL"
         const val EXTRA_PLAYER_TITLE = "com.inzyhere.mobster.PLAYER_TITLE"
+        const val EXTRA_PLAYER_THUMBNAIL = "com.inzyhere.mobster.PLAYER_THUMBNAIL"
+        const val EXTRA_PLAYER_UPLOADER = "com.inzyhere.mobster.PLAYER_UPLOADER"
+        const val EXTRA_PLAYER_PLATFORM = "com.inzyhere.mobster.PLAYER_PLATFORM"
     }
 }
 
@@ -114,18 +124,16 @@ private fun PlayerScreen(
             IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2)
         }
-        if (youtubeId != null) {
-            YouTubeCustomPlayer(youtubeId, Modifier.fillMaxWidth().height(230.dp))
-        } else {
-            ResolvedMediaPlayer(url, Modifier.fillMaxWidth().height(270.dp))
-        }
+        ResolvedMediaPlayer(
+            url,
+            Modifier.fillMaxWidth().height(if (youtubeId != null) 230.dp else 270.dp)
+        )
         Column(
             Modifier.weight(1f).fillMaxWidth().padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                if (youtubeId != null) "Mobster controls · YouTube embedded playback"
-                else "Mobster native player",
+                "Mobster native player",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
