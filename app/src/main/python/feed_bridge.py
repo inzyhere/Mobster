@@ -1,6 +1,6 @@
 import json
 import os
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED, as_completed
 import time
 from urllib.parse import urlparse
 import yt_dlp
@@ -142,8 +142,6 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         pool.shutdown(wait=False, cancel_futures=True)
     if pending:
         source_has_more = True
-            except Exception as exc:
-                errors.append("%s: %s" % (label, str(exc)[:140]))
 
     if surface == "shorts":
         def is_short(item):
