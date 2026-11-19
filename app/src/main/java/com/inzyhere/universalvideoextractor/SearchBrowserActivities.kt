@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +55,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+private data class PlaylistMediaEntry(val id: String, val url: String, val title: String, val durationSeconds: Int, val thumbnail: String)
+
 class SearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +71,9 @@ class SearchActivity : ComponentActivity() {
                 var resolvedUrl by remember { mutableStateOf(incoming.ifBlank { incomingMedia }) }
                 var title by remember { mutableStateOf(incomingTitle) }
                 var requestHeaders by remember { mutableStateOf(incomingRequestHeaders) }
+                var playlistEntries by remember { mutableStateOf(emptyList<PlaylistMediaEntry>()) }
+                var selectedPlaylistUrls by remember { mutableStateOf(emptySet<String>()) }
+                var playlistQueueing by remember { mutableStateOf(false) }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
                 var status by remember { mutableStateOf("Share a public video link from Chrome or another app, or paste a link here.") }
@@ -84,6 +90,8 @@ class SearchActivity : ComponentActivity() {
                     if (text.isNotBlank()) {
                         link = text
                         requestHeaders = ""
+                        playlistEntries = emptyList()
+                        selectedPlaylistUrls = emptySet()
                         formats = emptyList()
                         selected = ""
                         resolvedUrl = ""
@@ -217,6 +225,8 @@ class SearchActivity : ComponentActivity() {
                             onValueChange = {
                                 link = it
                                 requestHeaders = ""
+                                playlistEntries = emptyList()
+                                selectedPlaylistUrls = emptySet()
                                 formats = emptyList()
                                 selected = ""
                                 resolvedUrl = ""
