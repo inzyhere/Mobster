@@ -22,6 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -92,6 +95,15 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     var entries by remember { mutableStateOf(WatchHistoryStore.all(context)) }
     var query by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) entries = WatchHistoryStore.all(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val filtered = entries.filter {
         query.isBlank() || it.title.contains(query, true) || it.uploader.contains(query, true) || it.platform.contains(query, true)
     }
@@ -108,7 +120,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Clear all watch history") },
                         leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
-                        onClick = { WatchHistoryStore.clear(context); entries = emptyList(); menu = false })
+                        onClick = { confirmClear = true; menu = false })
                 }
             }
         }
@@ -149,6 +161,21 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear watch history?") },
+            text = { Text("This removes all videos from Mobster's local watch history. This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    WatchHistoryStore.clear(context)
+                    entries = emptyList()
+                    confirmClear = false
+                }) { Text("Clear history") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+        )
     }
 }
 
