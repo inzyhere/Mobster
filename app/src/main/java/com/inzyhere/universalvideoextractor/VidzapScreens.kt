@@ -212,8 +212,14 @@ fun DownloadsScreen() {
             found
         }
     }
-    val activeCount = jobs.count { it.state == WorkInfo.State.RUNNING }
-    val queuedCount = jobs.count { it.state == WorkInfo.State.ENQUEUED }
+    val activeCount = jobs.count {
+        it.state == WorkInfo.State.RUNNING &&
+            it.progress.getString("status") != "Waiting for a download slot"
+    }
+    val queuedCount = jobs.count {
+        it.state == WorkInfo.State.ENQUEUED ||
+            (it.state == WorkInfo.State.RUNNING && it.progress.getString("status") == "Waiting for a download slot")
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
         Text("$activeCount active · $queuedCount queued · up to 3 simultaneous downloads",
