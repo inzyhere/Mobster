@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -34,11 +37,12 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.PullToRefreshBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -73,6 +77,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -87,7 +92,8 @@ private data class FeedVideo(
 )
 
 @Composable
-fun VideoDiscoverySection(modifier: Modifier = Modifier) {
+@OptIn(ExperimentalMaterial3Api::class)
+fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 0) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember {
@@ -100,6 +106,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
     var hasMore by remember { mutableStateOf(true) }
     val listState = rememberLazyListState()
     var message by remember { mutableStateOf("Loading your feed…") }
+    var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    var refreshing by remember { mutableStateOf(false) }
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
@@ -153,6 +161,26 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) { load(query, 0, false) }
 
+    LaunchedEffect(query) {
+        val term = query.trim()
+        if (term.length < 2) suggestions = emptyList()
+        else {
+            delay(260)
+            suggestions = withContext(Dispatchers.IO) { fetchWebSuggestions(term) }
+        }
+    }
+
+    LaunchedEffect(homeReselectKey) {
+        if (homeReselectKey > 0) listState.animateScrollToItem(0)
+    }
+
+    fun openWebSearch(term: String) {
+        val target = "https://www.google.com/search?q=" + Uri.encode(term.trim())
+        context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+            putExtra(BrowserActivity.EXTRA_START_URL, target)
+        })
+    }
+
     LaunchedEffect(listState, videos, query) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
@@ -186,8 +214,21 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
             }
     }
 
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            if (!loading) scope.launch {
+                refreshing = true
+                page = 0
+                hasMore = true
+                load(query.ifBlank { "popular videos" }, 0, false)
+                refreshing = false
+            }
+        },
+        modifier = modifier
+    ) {
     LazyColumn(
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
         state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp
@@ -202,10 +243,6 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                     Text("Videos from around the web", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(enabled = !loading, onClick = { page = 0; hasMore = true; scope.launch { load(query.ifBlank { "popular videos" }, 0, false) } }) {
-                    if (loading) CircularProgressIndicator(Modifier.size(21.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Outlined.Refresh, contentDescription = "Refresh feed")
-                }
             }
         }
         item {
@@ -219,15 +256,36 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     IconButton(enabled = !loading && query.isNotBlank(),
-                        onClick = { page = 0; hasMore = true; FeedEngagement.record(context, "search", "", query.trim()); scope.launch { load(query.trim(), 0, false) } }) {
+                        onClick = { suggestions = emptyList(); FeedEngagement.record(context, "search", "", query.trim()); openWebSearch(query) }) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
-                    if (!loading && query.isNotBlank()) { page = 0; hasMore = true; FeedEngagement.record(context, "search", "", query.trim()); scope.launch { load(query.trim(), 0, false) } }
+                    if (query.isNotBlank()) { suggestions = emptyList(); FeedEngagement.record(context, "search", "", query.trim()); openWebSearch(query) }
                 })
             )
+            if (suggestions.isNotEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Column {
+                        suggestions.take(6).forEach { suggestion ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { openWebSearch(suggestion) }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(suggestion, Modifier.padding(start = 12.dp), maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -324,6 +382,32 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+    }
+}
+
+private fun fetchWebSuggestions(query: String): List<String> {
+    val connection = (URL("https://suggestqueries.google.com/complete/search?client=firefox&q=" +
+        Uri.encode(query)).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 2500
+        readTimeout = 2500
+        requestMethod = "GET"
+        setRequestProperty("User-Agent", "Mobster/1.0")
+    }
+    return try {
+        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        val root = org.json.JSONArray(body)
+        val values = root.optJSONArray(1) ?: return emptyList()
+        buildList {
+            for (i in 0 until values.length()) {
+                val value = values.optString(i).trim()
+                if (value.isNotBlank()) add(value)
+            }
+        }.distinct().take(6)
+    } catch (_: Exception) {
+        emptyList()
+    } finally {
+        connection.disconnect()
     }
 }
 
