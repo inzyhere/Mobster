@@ -66,7 +66,7 @@ class SearchActivity : ComponentActivity() {
                 var title by remember { mutableStateOf(incomingTitle) }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
-                var status by remember { mutableStateOf("Paste a video or media link to inspect available downloads.") }
+                var status by remember { mutableStateOf("Share a public video link from Chrome or another app, or paste a link here.") }
                 var analyzing by remember { mutableStateOf(false) }
                 var attempted by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
@@ -217,7 +217,7 @@ class SearchActivity : ComponentActivity() {
                                 resolvedUrl = ""
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("Paste video or media URL") },
+                            placeholder = { Text("Paste a video or shared page URL") },
                             singleLine = true,
                             shape = RoundedCornerShape(18.dp),
                             colors = TextFieldDefaults.colors(
