@@ -92,9 +92,22 @@ object FeedEngagement {
                 topics.put(topic, topics.optInt(topic, 0) + weight)
             }
         }
+        val currentLiked = JSONArray()
+        val currentDisliked = JSONArray()
+        val currentSaved = JSONArray()
+        val states = stateStore(context)
+        val keys = states.keys()
+        while (keys.hasNext()) {
+            val state = states.optJSONObject(keys.next()) ?: continue
+            val title = state.optString("title")
+            if (title.isBlank()) continue
+            if (state.optBoolean("liked")) currentLiked.put(title)
+            if (state.optBoolean("disliked")) currentDisliked.put(title)
+            if (state.optBoolean("saved")) currentSaved.put(title)
+        }
         return JSONObject().put("watched_titles", watched).put("searched_queries", searched)
-            .put("liked_titles", liked).put("disliked_titles", disliked)
-            .put("skipped_titles", skipped).put("saved_titles", saved)
+            .put("liked_titles", currentLiked).put("disliked_titles", currentDisliked)
+            .put("skipped_titles", skipped).put("saved_titles", currentSaved)
             .put("seen_urls", seen).put("creator_affinity", creators).put("topic_affinity", topics)
     }
 
