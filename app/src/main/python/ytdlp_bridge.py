@@ -562,12 +562,20 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30):
 
         if not entries:
             return json.dumps({"ok": True, "is_playlist": False, "entries": []})
+        try:
+            playlist_count = int((info or {}).get("playlist_count") or 0)
+        except (TypeError, ValueError):
+            playlist_count = 0
+        if playlist_count < 0:
+            playlist_count = 0
+        if playlist_count == 0:
+            playlist_count = len(entries)
         return json.dumps({
             "ok": True,
             "is_playlist": True,
             "title": (info or {}).get("title") or "Playlist",
             "playlist_id": str((info or {}).get("id") or ""),
-            "playlist_count": int((info or {}).get("playlist_count") or len(entries)),
+            "playlist_count": playlist_count,
             "entries": entries,
         })
     except Exception as exc:
