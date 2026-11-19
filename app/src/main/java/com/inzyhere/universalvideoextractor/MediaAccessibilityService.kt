@@ -437,7 +437,7 @@ class MediaAccessibilityService : AccessibilityService() {
 
     companion object {
         private val URL_PATTERN = Regex(
-            "(?i)(?:https?://)?(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)+\\.[a-z]{2,}(?:/[^\\s<>\\\"']*)?"
+            "(?i)(?:https?://)?(?:www\\.)?(?:[a-z0-9-]+\\.)+[a-z]{2,}(?:/[^\\s<>\\\"']*)?"
         )
     }
 }
