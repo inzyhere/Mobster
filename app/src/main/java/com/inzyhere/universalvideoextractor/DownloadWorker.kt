@@ -40,6 +40,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val root = File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs")
         if (!root.exists()) root.mkdirs()
         val jobDir = File(inputData.getString(KEY_JOB_DIR) ?: File(root, id.toString()).absolutePath).apply { mkdirs() }
+        val headersFile = inputData.getString(KEY_HEADERS_FILE)?.let(::File)
+        val headersJson = runCatching { headersFile?.takeIf { it.isFile }?.readText() ?: "{}" }.getOrDefault("{}")
+        var removeHeadersAfterFinish = false
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
         controlFile.delete()
@@ -52,9 +55,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // Honour a command sent while this job was waiting for a free slot.
             val queuedCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (queuedCommand == "cancel") {
+                removeHeadersAfterFinish = true
                 return Result.success(jobResult("cancelled", 0).build())
             }
             if (queuedCommand == "pause") {
+                removeHeadersAfterFinish = true
                 updateNotification(title, 0, "Paused")
                 return Result.success(jobResult("paused", 0).build())
             }
@@ -64,7 +69,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
                 Python.getInstance().getModule("ytdlp_bridge")
                     .callAttr("download", url, format, jobDir.absolutePath,
-                        progressFile.absolutePath, controlFile.absolutePath, applicationContext.applicationInfo.nativeLibraryDir + "/libqjs.so").toString()
+                        progressFile.absolutePath, controlFile.absolutePath,
+                        applicationContext.applicationInfo.nativeLibraryDir + "/libqjs.so", headersJson).toString()
             }
             while (!downloader.isCompleted) {
                 val progress = readProgress(progressFile)
@@ -77,12 +83,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             val json = JSONObject(downloader.await())
             if (json.optBoolean("paused", false)) {
+                removeHeadersAfterFinish = true
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
                 setProgress(jobProgress(savedPercent, "Paused"))
                 updateNotification(title, savedPercent, "Paused")
                 return Result.success(jobResult("paused", savedPercent).build())
             }
             if (json.optBoolean("cancelled", false)) {
+                removeHeadersAfterFinish = true
                 return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
             }
             if (!json.optBoolean("ok", true)) throw IllegalStateException(json.optString("error", "Download failed"))
@@ -100,25 +108,34 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
             updateNotification(title, 100, "Download complete")
+            removeHeadersAfterFinish = true
             return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
         } catch (e: kotlinx.coroutines.CancellationException) {
+            removeHeadersAfterFinish = true
             runCatching { controlFile.writeText("cancel") }
             throw e
         } catch (e: Exception) {
             val controlCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
             if (controlCommand == "cancel") {
+                removeHeadersAfterFinish = true
                 return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
             }
             if (controlCommand == "pause") {
+                removeHeadersAfterFinish = true
                 val savedPercent = readProgress(progressFile).optInt("percent", 0)
                 updateNotification(title, savedPercent, "Paused")
                 return Result.success(jobResult("paused", savedPercent).build())
             }
             updateNotification(title, 0, "Download failed")
-            return if (runAttemptCount < 3) Result.retry()
-                else Result.failure(jobResult("failed", 0).putString("error", e.message ?: "Download failed").build())
+            if (runAttemptCount < 3) {
+                Result.retry()
+            } else {
+                removeHeadersAfterFinish = true
+                Result.failure(jobResult("failed", 0).putString("error", e.message ?: "Download failed").build())
+            }
         } finally {
             DownloadConcurrency.permits.release()
+            if (removeHeadersAfterFinish) headersFile?.delete()
         }
     }
 
@@ -254,7 +271,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     companion object {
-        const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"
+        const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"
         const val TAG = "vidzap-download"
         fun networkConstraints() = androidx.work.Constraints.Builder()
             .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
