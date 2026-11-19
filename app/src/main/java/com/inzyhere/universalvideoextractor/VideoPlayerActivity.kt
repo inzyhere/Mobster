@@ -1,6 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.view.View
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
@@ -10,6 +12,7 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,12 +48,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.TrackSelectionDialogBuilder
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -91,11 +96,6 @@ class VideoPlayerActivity : ComponentActivity() {
                             historyRecorded = true
                         }
                     },
-                    onDownload = {
-                        startActivity(android.content.Intent(this, SearchActivity::class.java).apply {
-                            putExtra(SearchActivity.EXTRA_ANALYZE_URL, url)
-                        })
-                    }
                 )
             }
         }
@@ -128,45 +128,96 @@ private fun PlayerScreen(
     title: String,
     youtubeId: String?,
     onBack: () -> Unit,
-    onPlaybackStarted: () -> Unit,
-    onDownload: () -> Unit
+    onPlaybackStarted: () -> Unit
 ) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2)
+    var showDownloadOptions by remember(url) { mutableStateOf(false) }
+    var fullscreen by remember(url) { mutableStateOf(false) }
+    var description by remember(url) { mutableStateOf("") }
+    var descriptionExpanded by remember(url) { mutableStateOf(false) }
+
+    DisposableEffect(fullscreen) {
+        val window = (context as? Activity)?.window
+        val decor = window?.decorView
+        if (fullscreen) {
+            decor?.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+        } else {
+            decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
-        ResolvedMediaPlayer(
-            url,
-            Modifier.fillMaxWidth().height(if (youtubeId != null) 230.dp else 270.dp),
-            onPlaybackStarted
-        )
-        Column(
-            Modifier.weight(1f).fillMaxWidth().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                "Mobster native player",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                "Playback and download availability depends on what the source makes accessible.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.weight(1f))
-            Button(onClick = onDownload, modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp)) {
-                Icon(Icons.Outlined.Download, contentDescription = null)
-                Text("  Check download options")
+        onDispose { decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE }
+    }
+
+    if (fullscreen) {
+        Box(Modifier.fillMaxSize()) {
+            ResolvedMediaPlayer(url, Modifier.fillMaxSize(), onPlaybackStarted) { description = it }
+            Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = .82f)
+            ) {
+                IconButton(onClick = { fullscreen = false }) { Text("×", style = MaterialTheme.typography.titleLarge) }
             }
-            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Close player") }
         }
+    } else {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                IconButton(onClick = { fullscreen = true }) { Text("⛶", style = MaterialTheme.typography.titleLarge) }
+            }
+            ResolvedMediaPlayer(
+                url,
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                onPlaybackStarted
+            ) { description = it }
+            Column(
+                Modifier.weight(1f).fillMaxWidth().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                if (description.isNotBlank()) {
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (descriptionExpanded) Int.MAX_VALUE else 4
+                    )
+                    if (description.length > 180) {
+                        Text(
+                            if (descriptionExpanded) "Show less" else "Show more",
+                            modifier = Modifier.clickable { descriptionExpanded = !descriptionExpanded },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else {
+                    Text(
+                        "Description isn't available from this source.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = { showDownloadOptions = true },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(16.dp)) {
+                    Icon(Icons.Outlined.Download, contentDescription = null)
+                    Text("  Check download options")
+                }
+                OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Close player") }
+            }
+        }
+    }
+    if (showDownloadOptions) {
+        DownloadOptionsSheet(url = url, mediaTitle = title, onDismiss = { showDownloadOptions = false })
     }
 }
 
@@ -248,7 +299,12 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
 }
 
 @Composable
-private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier, onPlaybackStarted: () -> Unit) {
+private fun ResolvedMediaPlayer(
+    pageUrl: String,
+    modifier: Modifier = Modifier,
+    onPlaybackStarted: () -> Unit,
+    onMetadata: (String) -> Unit = {}
+) {
     val context = LocalContext.current
     var streamUrl by remember(pageUrl) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl) { mutableStateOf("") }
@@ -270,6 +326,7 @@ private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier, 
                 streamUrl = json.optString("url")
                 videoTrackUrl = json.optString("video_url")
                 audioTrackUrl = json.optString("audio_url")
+                onMetadata(json.optString("description"))
             } else error = json.optString("error", "This source did not expose a playable stream.")
         } catch (e: Exception) {
             error = e.message ?: "Could not resolve this video."
@@ -327,11 +384,29 @@ private fun ResolvedMediaPlayer(pageUrl: String, modifier: Modifier = Modifier, 
                 player.release()
             }
         }
-        AndroidView(
-            modifier = modifier,
-            factory = { ctx -> PlayerView(ctx).apply { this.player = player } },
-            update = { it.player = player }
-        )
+        Box(modifier) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx -> PlayerView(ctx).apply {
+                    this.player = player
+                    useController = true
+                    controllerAutoShow = true
+                    resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                } },
+                update = { it.player = player }
+            )
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = .82f)
+            ) {
+                IconButton(onClick = {
+                    TrackSelectionDialogBuilder(context, "Subtitles", player, C.TRACK_TYPE_TEXT).build().show()
+                }) {
+                    Text("CC", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
     }
 }
 
