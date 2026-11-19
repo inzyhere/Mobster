@@ -10,6 +10,7 @@ import androidx.work.Configuration
 class VidzapApplication : Application(), Configuration.Provider {
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
-            .setMaxSchedulerLimit(3)
+            .setMaxSchedulerLimit(20)
+            .setExecutor(java.util.concurrent.Executors.newFixedThreadPool(3))
             .build()
 }
