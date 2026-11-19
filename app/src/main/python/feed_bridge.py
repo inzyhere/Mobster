@@ -1,4 +1,5 @@
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 import yt_dlp
@@ -235,12 +236,13 @@ def _subtitle_tracks(info):
                 return tracks
     return tracks
 
-def resolve_playback_url(page_url):
+def resolve_playback_url(page_url, qjs_path=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
+            "cachedir": False,
             # A short-form feed should start quickly on mobile networks; 720p
             # is sufficient for portrait playback and avoids slow huge variants.
             "format": "best[height<=720]/bestvideo[height<=720]+bestaudio/bestvideo+bestaudio/best",
@@ -249,6 +251,8 @@ def resolve_playback_url(page_url):
             "extractor_retries": 1,
             "fragment_retries": 1,
         }
+        if qjs_path and os.path.isfile(qjs_path):
+            options["js_runtimes"] = {"quickjs": {"path": qjs_path}}
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(page_url, download=False)
         formats = info.get("formats") or []
