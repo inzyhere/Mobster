@@ -97,6 +97,8 @@ class MediaAccessibilityService : AccessibilityService() {
                 clearActiveCandidate()
                 sessionTracker.onForegroundAppChanged(packageName)
             }
+            val settings = getSharedPreferences("vidzap_settings", MODE_PRIVATE)
+            if (!settings.getBoolean("auto_detect", false)) return
             verifyCandidate(url, sourcePackage, source, fingerprint)
         }
     }
@@ -138,8 +140,9 @@ class MediaAccessibilityService : AccessibilityService() {
             eventPackage.contains("inputmethod", true) ||
             eventPackage.contains("keyboard", true)
         ) return
-        if (!getSharedPreferences("vidzap_settings", MODE_PRIVATE)
-                .getBoolean("auto_detect", true)
+        val settings = getSharedPreferences("vidzap_settings", MODE_PRIVATE)
+        if (!settings.getBoolean("auto_detect", false) ||
+            !settings.getBoolean("accessibility_disclosure_accepted", false)
         ) {
             networkMonitor.stop()
             sessionTracker.clear()
