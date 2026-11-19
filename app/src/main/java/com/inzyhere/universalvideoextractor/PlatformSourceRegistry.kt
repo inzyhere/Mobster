@@ -92,6 +92,7 @@ internal object PlatformSourceRegistry {
                 }
             host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.watch" || host.endsWith(".fb.watch") ->
                 when {
+                    host == "fb.watch" && path.length > 1 -> Profile("facebook_video", "Facebook Video", Kind.SOCIAL_APP)
                     path.contains("/reel") || path.startsWith("/share/r/") ->
                         Profile("facebook_reels", "Facebook Reels", Kind.SOCIAL_APP)
                     path.contains("/watch") || path.contains("/videos/") || path.startsWith("/share/v/") ->
