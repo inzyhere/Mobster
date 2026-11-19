@@ -60,12 +60,14 @@ class SearchActivity : ComponentActivity() {
         val incoming = intent.getStringExtra(EXTRA_ANALYZE_URL).orEmpty()
         val incomingMedia = intent.getStringExtra(EXTRA_MEDIA_URL).orEmpty()
         val incomingTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        val incomingRequestHeaders = intent.getStringExtra(EXTRA_REQUEST_HEADERS).orEmpty()
         setContent {
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             VidzapTheme(dark) {
                 var link by remember { mutableStateOf(incoming.ifBlank { incomingMedia }) }
                 var resolvedUrl by remember { mutableStateOf(incoming.ifBlank { incomingMedia }) }
                 var title by remember { mutableStateOf(incomingTitle) }
+                var requestHeaders by remember { mutableStateOf(incomingRequestHeaders) }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
                 var status by remember { mutableStateOf("Share a public video link from Chrome or another app, or paste a link here.") }
@@ -81,6 +83,7 @@ class SearchActivity : ComponentActivity() {
                     }.getOrNull().orEmpty().trim()
                     if (text.isNotBlank()) {
                         link = text
+                        requestHeaders = ""
                         formats = emptyList()
                         selected = ""
                         resolvedUrl = ""
@@ -90,14 +93,16 @@ class SearchActivity : ComponentActivity() {
                 fun queueDownload() {
                     if (selected.isBlank()) return
                     val jobDir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mobster_jobs/${UUID.randomUUID()}")
+                    val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
+                    val input = Data.Builder()
+                        .putString(DownloadWorker.KEY_URL, resolvedUrl.ifBlank { link.trim() })
+                        .putString(DownloadWorker.KEY_FORMAT, selected)
+                        .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Mobster download" })
+                        .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                    headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
                     val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                         .setConstraints(DownloadWorker.networkConstraints())
-                        .setInputData(Data.Builder()
-                            .putString(DownloadWorker.KEY_URL, resolvedUrl.ifBlank { link.trim() })
-                            .putString(DownloadWorker.KEY_FORMAT, selected)
-                            .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Mobster download" })
-                            .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
-                            .build())
+                        .setInputData(input.build())
                         .addTag(DownloadWorker.TAG)
                         .build()
                     WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
@@ -137,7 +142,8 @@ class SearchActivity : ComponentActivity() {
                                             candidate,
                                             applicationInfo.nativeLibraryDir + "/libqjs.so",
                                             intent.getStringExtra(EXTRA_SOURCE_PACKAGE).orEmpty(),
-                                            intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty().ifBlank { "manual" }
+                                            intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty().ifBlank { "manual" },
+                                            requestHeaders
                                         )
                                         .toString()
                                 }
@@ -270,6 +276,7 @@ class SearchActivity : ComponentActivity() {
         const val EXTRA_ANALYZE_URL = "com.inzyhere.vidzap.ANALYZE_URL"
         const val EXTRA_MEDIA_URL = "com.inzyhere.vidzap.MEDIA_URL"
         const val EXTRA_TITLE = "com.inzyhere.vidzap.MEDIA_TITLE"
+        const val EXTRA_REQUEST_HEADERS = "com.inzyhere.vidzap.REQUEST_HEADERS"
         const val EXTRA_SOURCE_PACKAGE = "com.inzyhere.vidzap.SOURCE_PACKAGE"
         const val EXTRA_SOURCE_KIND = "com.inzyhere.vidzap.SOURCE_KIND"
         const val EXTRA_SHARE_DIAGNOSTICS = "com.inzyhere.vidzap.SHARE_DIAGNOSTICS"
