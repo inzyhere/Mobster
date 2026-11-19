@@ -109,6 +109,59 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         except Exception as exc:
             errors.append("%s: %s" % (label, str(exc)[:140]))
 
+    if surface == "shorts":
+        def is_short(item):
+            url = str(item.get("url") or "").lower()
+            duration = int(item.get("duration") or 0)
+            short_url = ("/shorts/" in url or "/reel/" in url or
+                         "tiktok.com" in url or "fb.watch" in url or
+                         "/watch/" in url)
+            return duration == 0 or duration <= 180 or short_url
+
+        videos = [item for item in videos if is_short(item)]
+        # A generic search phrase can return long-form videos. Retry with
+        # explicit Shorts-oriented terms before reporting an empty feed.
+        if not videos:
+            for fallback_query in ("viral #shorts", "YouTube Shorts trending",
+                                    "short videos under 60 seconds"):
+                try:
+                    with yt_dlp.YoutubeDL({
+                        "quiet": True, "no_warnings": True, "skip_download": True,
+                        "extract_flat": "in_playlist", "noplaylist": False,
+                    }) as ydl:
+                        fallback_result = ydl.extract_info(
+                            "ytsearch%d:%s" % (end, fallback_query), download=False)
+                    fallback_entries = (fallback_result or {}).get("entries") or []
+                    for entry in fallback_entries[offset:end]:
+                        if not entry:
+                            continue
+                        video_id = str(entry.get("id") or "")
+                        url = (entry.get("webpage_url") or entry.get("original_url")
+                               or entry.get("url") or "")
+                        if not url.startswith(("https://", "http://")) and video_id:
+                            url = "https://www.youtube.com/watch?v=" + video_id
+                        if not url.startswith(("https://", "http://")):
+                            continue
+                        item = {
+                            "id": video_id or url,
+                            "title": entry.get("title") or "Short video",
+                            "url": url,
+                            "thumbnail": _entry_thumbnail(entry, video_id,
+                                entry.get("extractor_key") or entry.get("extractor")),
+                            "uploader": entry.get("uploader") or entry.get("channel") or "",
+                            "duration": int(entry.get("duration") or 0),
+                            "platform": _platform_name(url,
+                                entry.get("extractor_key") or entry.get("extractor"), "YouTube"),
+                        }
+                        if is_short(item) and url not in seen:
+                            videos.append(item)
+                            seen.add(url)
+                    if videos:
+                        source_has_more = len(fallback_entries) >= end
+                        break
+                except Exception as exc:
+                    errors.append("YouTube Shorts fallback: %s" % str(exc)[:120])
+
     # Round-robin by actual platform, not by search engine, to keep the feed mixed.
     grouped = {}
     for item in videos:
