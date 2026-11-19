@@ -41,8 +41,9 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.PullToRefreshBox
+import androidx.compose.material.pullrefresh.PullRefreshIndicator
+import androidx.compose.material.pullrefresh.pullRefresh
+import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -92,7 +93,6 @@ private data class FeedVideo(
 )
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 0) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -220,8 +220,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             }
     }
 
-    PullToRefreshBox(
-        isRefreshing = refreshing,
+    val pullRefreshState = rememberPullRefreshState(
+        refreshing = refreshing,
         onRefresh = {
             if (!loading) scope.launch {
                 refreshing = true
@@ -230,9 +230,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 load(query.ifBlank { "popular videos" }, 0, false)
                 refreshing = false
             }
-        },
-        modifier = modifier
-    ) {
+        }
+    )
+    Box(modifier.fillMaxSize().pullRefresh(pullRefreshState)) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = listState,
@@ -389,6 +389,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             }
         }
     }
+    PullRefreshIndicator(refreshing, pullRefreshState, Modifier.align(Alignment.TopCenter))
     }
 }
 
