@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -196,7 +198,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
             )
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("For you", "Music", "Gaming", "Sports", "Technology", "Comedy").forEach { category ->
                     Surface(
                         onClick = {
@@ -257,7 +259,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
         }
         item {
             if (videos.isNotEmpty()) {
-                Text("Pull down to refresh for more videos.", Modifier.fillMaxWidth().padding(8.dp),
+                Text("Keep scrolling for more videos.", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else if (!loading) {
