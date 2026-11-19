@@ -43,7 +43,7 @@ internal object SharePayloadInspector {
             if (uri == null || !uri.scheme.equals("content", true)) return
             val actualMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
             val effectiveMime = actualMime ?: mime
-            if (effectiveMime?.substringBefore('/') in setOf("video", "audio", "image")) {
+            if (effectiveMime?.substringBefore('/')?.let { it in setOf("video", "audio", "image") } == true) {
                 uris += uri
             }
         }
