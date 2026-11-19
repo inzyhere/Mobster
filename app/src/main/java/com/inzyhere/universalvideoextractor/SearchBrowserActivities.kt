@@ -256,7 +256,7 @@ class BrowserActivity : ComponentActivity() {
                 WorkManager.getInstance(context).enqueueUniqueWork(
                     "vidzap-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
                 )
-                Toast.makeText(context, "Download added to queue", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Downloading started...", Toast.LENGTH_SHORT).show()
                 showDownloadCard = false
             }
 
