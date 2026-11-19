@@ -550,6 +550,7 @@ class BrowserActivity : ComponentActivity() {
             }
         }
     }
+    }
 
     override fun onPause() {
         pageView?.onPause()
