@@ -164,14 +164,22 @@ class MediaAccessibilityService : AccessibilityService() {
         } finally {
             root.recycle()
         }
+        val appProfile = PlatformSourceRegistry.forPackage(expectedPackage)
         val candidate = candidates.toList().asReversed().firstOrNull(::isLikelyMediaPage)
+            ?: candidates.toList().asReversed().firstOrNull { candidate ->
+                PlatformSourceRegistry.isBrowser(appProfile) &&
+                    PlatformSourceRegistry.hasMediaIntent(visibleContent) &&
+                    candidate.startsWith("https://", true).or(candidate.startsWith("http://", true))
+            }
         if (candidate != null) {
+            val urlProfile = PlatformSourceRegistry.forUrl(candidate)
+            val source = "accessibility:${appProfile.key}:${urlProfile.key}"
             MediaDetectionCoordinator.submit(
                 this,
                 candidate,
-                "accessibility",
+                source,
                 expectedPackage,
-                fingerprint = contentFingerprint(candidate, visibleContent)
+                fingerprint = contentFingerprint(candidate, visibleContent + appProfile.key + urlProfile.key)
             )
         } else {
             clearActiveCandidate()
@@ -243,6 +251,9 @@ class MediaAccessibilityService : AccessibilityService() {
         ) || query.contains("mime=video", true) || query.contains("mime=audio", true)
         if (directMedia) return true
 
+        val registeredProfile = PlatformSourceRegistry.forUrl(candidate)
+        if (registeredProfile.key != "generic") return true
+
         return when {
             host == "youtube.com" || host.endsWith(".youtube.com") ->
                 path == "/watch" || path.startsWith("/shorts/") || path.startsWith("/live/")
@@ -294,7 +305,13 @@ class MediaAccessibilityService : AccessibilityService() {
                 val result = withContext(Dispatchers.IO) {
                     ensureVidzapPython(applicationContext)
                     Python.getInstance().getModule("ytdlp_bridge")
-                        .callAttr("analyze", url, applicationInfo.nativeLibraryDir + "/libqjs.so")
+                        .callAttr(
+                            "analyze",
+                            url,
+                            applicationInfo.nativeLibraryDir + "/libqjs.so",
+                            sourcePackage,
+                            source
+                        )
                         .toString()
                 }
                 if (generation != analysisGeneration || activePackage != sourcePackage || currentUrl != url) return@launch
