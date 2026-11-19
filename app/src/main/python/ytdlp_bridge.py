@@ -666,6 +666,10 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
 
 
 
+class _RangeUnsupported(RuntimeError):
+    """The server cannot safely serve the requested byte ranges."""
+
+
 def _try_segmented_http_download(url, output_dir, progress_path, control_path, http_headers=None):
     """Resumable three-connection downloader for ordinary direct media files."""
     parsed = urlsplit(url)
@@ -745,9 +749,9 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
             request_headers["If-Range"] = validator
         with requests.get(url, headers=request_headers, stream=True, allow_redirects=True, timeout=(15, 30)) as response:
             if response.status_code != 206:
-                raise RuntimeError("Server does not support stable byte ranges; use the standard downloader.")
+                raise _RangeUnsupported("Server does not support stable byte ranges; use the standard downloader.")
             if not response.headers.get("Content-Range", "").lower().startswith("bytes %d-" % request_start):
-                raise RuntimeError("Server returned an unexpected byte range.")
+                raise _RangeUnsupported("Server returned an unexpected byte range.")
             with open(part, "ab" if offset else "wb") as output:
                 for data in response.iter_content(chunk_size=256 * 1024):
                     if not data:
@@ -805,6 +809,17 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
             segmented_path = _try_segmented_http_download(url, output_dir, progress_path, control_path, request_headers)
             if segmented_path:
                 return json.dumps({"path": segmented_path, "title": os.path.basename(segmented_path)})
+        except _RangeUnsupported:
+            # A server can advertise ranges during the probe and then ignore or
+            # alter them on a worker request. Discard partial segments and let
+            # yt-dlp retry the URL using its normal single-stream strategy.
+            for index in range(3):
+                partial = os.path.join(output_dir, "range_%d.part" % index)
+                if os.path.exists(partial):
+                    os.remove(partial)
+            manifest = os.path.join(output_dir, "range_manifest.json")
+            if os.path.exists(manifest):
+                os.remove(manifest)
         except RuntimeError as exc:
             if "VIDZAP_PAUSE_REQUESTED" in str(exc):
                 return json.dumps({"ok": True, "paused": True})
