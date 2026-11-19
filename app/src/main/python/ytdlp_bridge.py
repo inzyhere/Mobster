@@ -497,6 +497,88 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
         })
 
 
+
+def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30):
+    """Return a bounded, flat list of public playlist entries without downloading media."""
+    try:
+        limit = max(1, min(int(limit or 30), 50))
+        request_headers = _parse_http_headers(headers_json)
+        options = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": "in_playlist",
+            "noplaylist": False,
+            "playlistend": limit,
+            "ignoreerrors": True,
+            "socket_timeout": 18,
+            "retries": 1,
+            "extractor_retries": 1,
+            "cachedir": False,
+        }
+        options.update(_js_runtime_options(qjs_path))
+        if request_headers:
+            options["http_headers"] = request_headers
+        with YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=False)
+
+        raw_entries = (info or {}).get("entries")
+        if raw_entries is None:
+            return json.dumps({"ok": True, "is_playlist": False, "entries": []})
+
+        entries = []
+        for entry in raw_entries:
+            if not isinstance(entry, dict):
+                continue
+            video_id = str(entry.get("id") or "")
+            extractor = str(entry.get("ie_key") or entry.get("extractor_key") or
+                            entry.get("extractor") or "").lower()
+            candidate = (entry.get("webpage_url") or entry.get("original_url") or
+                         entry.get("url") or "")
+            if not str(candidate).startswith(("https://", "http://")):
+                if "youtube" in extractor and video_id:
+                    candidate = "https://www.youtube.com/watch?v=" + video_id
+                elif "youtube" in extractor and candidate:
+                    candidate = "https://www.youtube.com/watch?v=" + str(candidate)
+                else:
+                    continue
+            parsed = urlsplit(str(candidate))
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                continue
+            thumbnails = entry.get("thumbnails") or []
+            thumbnail = entry.get("thumbnail") or ""
+            if not thumbnail and thumbnails:
+                thumbnail = thumbnails[-1].get("url") or thumbnails[0].get("url") or ""
+            entries.append({
+                "id": video_id or str(candidate),
+                "url": str(candidate),
+                "title": str(entry.get("title") or "Untitled video"),
+                "thumbnail": str(thumbnail),
+                "duration": int(entry.get("duration") or 0),
+                "extractor": extractor,
+            })
+            if len(entries) >= limit:
+                break
+
+        if not entries:
+            return json.dumps({"ok": True, "is_playlist": False, "entries": []})
+        return json.dumps({
+            "ok": True,
+            "is_playlist": True,
+            "title": (info or {}).get("title") or "Playlist",
+            "playlist_id": str((info or {}).get("id") or ""),
+            "playlist_count": int((info or {}).get("playlist_count") or len(entries)),
+            "entries": entries,
+        })
+    except Exception as exc:
+        return json.dumps({
+            "ok": False,
+            "is_playlist": False,
+            "entries": [],
+            "error": str(exc)[:240],
+        })
+
+
 def _progress_hook(progress_path, control_path, stream_name=None, shared_state=None, shared_lock=None):
     def hook(data):
         if os.path.isfile(control_path):
