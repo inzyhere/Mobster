@@ -365,7 +365,10 @@ private fun ResolvedMediaPlayer(
                     }
                 }
             } else error = json.optString("error", "This source did not expose a playable stream.")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
+            android.util.Log.e("MobsterPlayer", "Playback URL resolution failed: $pageUrl", e)
             error = e.message ?: "Could not resolve this video."
         }
     }
@@ -392,6 +395,7 @@ private fun ResolvedMediaPlayer(
                 delay(1000)
             }
         }
+        var playerFailure by remember(pageUrl) { mutableStateOf("") }
         DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl) {
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -402,29 +406,40 @@ private fun ResolvedMediaPlayer(
                         FeedEngagement.record(context, "watch_complete", pageUrl, pageUrl)
                     }
                 }
+                override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
+                    android.util.Log.e("MobsterPlayer", "Media3 playback failed: $pageUrl", playbackError)
+                    playerFailure = playbackError.message ?: "This video format is not supported."
+                }
             }
             player.addListener(listener)
-            if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
-                // Media3 merges the separately delivered video-only and audio-only
-                // tracks into one playback timeline; no temporary re-encode is needed.
-                val factory = DefaultMediaSourceFactory(context)
-                val videoItem = MediaItem.Builder().setUri(videoTrackUrl)
-                    .setSubtitleConfigurations(subtitleConfigurations).build()
-                val videoSource = factory.createMediaSource(videoItem)
-                val audioSource = factory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
-                player.setMediaSource(MergingMediaSource(videoSource, audioSource))
-            } else {
-                player.setMediaItem(MediaItem.Builder().setUri(streamUrl)
-                    .setSubtitleConfigurations(subtitleConfigurations).build())
+            try {
+                if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
+                    val factory = DefaultMediaSourceFactory(context)
+                    val videoItem = MediaItem.Builder().setUri(videoTrackUrl)
+                        .setSubtitleConfigurations(subtitleConfigurations).build()
+                    val videoSource = factory.createMediaSource(videoItem)
+                    val audioSource = factory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
+                    player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+                } else {
+                    player.setMediaItem(MediaItem.Builder().setUri(streamUrl)
+                        .setSubtitleConfigurations(subtitleConfigurations).build())
+                }
+                player.prepare()
+                player.playWhenReady = true
+            } catch (playbackError: Exception) {
+                android.util.Log.e("MobsterPlayer", "Could not prepare media source: $pageUrl", playbackError)
+                playerFailure = playbackError.message ?: "This video could not be prepared."
             }
-            player.prepare()
-            player.playWhenReady = true
             onDispose {
                 player.removeListener(listener)
                 player.release()
             }
         }
-        Box(modifier) {
+        if (playerFailure.isNotBlank()) {
+            Box(modifier, contentAlignment = Alignment.Center) {
+                Text(playerFailure, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else Box(modifier) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx -> PlayerView(ctx).apply {
