@@ -75,9 +75,16 @@ class MediaAccessibilityService : AccessibilityService() {
     private val candidateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != MediaDetectionCoordinator.ACTION_CANDIDATE) return
-            intent.getStringExtra(MediaDetectionCoordinator.EXTRA_URL)
-                ?.takeIf { it.isNotBlank() }
-                ?.let(::verifyCandidate)
+            val url = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_URL)
+                ?.takeIf { it.isNotBlank() } ?: return
+            val source = intent.getStringExtra(MediaDetectionCoordinator.EXTRA_SOURCE).orEmpty()
+            val sourcePackage = if (source.startsWith("browser") || source == "clipboard") {
+                packageName
+            } else {
+                activePackage
+            }
+            if (sourcePackage == packageName) activePackage = packageName
+            verifyCandidate(url, sourcePackage)
         }
     }
 
