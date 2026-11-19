@@ -60,6 +60,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
 import com.chaquo.python.Python
@@ -321,6 +323,9 @@ private fun ResolvedMediaPlayer(
     var streamUrl by remember(pageUrl) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl) { mutableStateOf("") }
+    var httpHeaders by remember(pageUrl) { mutableStateOf(emptyMap<String, String>()) }
+    var videoHeaders by remember(pageUrl) { mutableStateOf(emptyMap<String, String>()) }
+    var audioHeaders by remember(pageUrl) { mutableStateOf(emptyMap<String, String>()) }
     var subtitleConfigurations by remember(pageUrl) {
         mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
     }
@@ -329,6 +334,9 @@ private fun ResolvedMediaPlayer(
         streamUrl = ""
         videoTrackUrl = ""
         audioTrackUrl = ""
+        httpHeaders = emptyMap()
+        videoHeaders = emptyMap()
+        audioHeaders = emptyMap()
         subtitleConfigurations = emptyList()
         error = ""
         try {
@@ -345,6 +353,20 @@ private fun ResolvedMediaPlayer(
                 streamUrl = json.optString("url")
                 videoTrackUrl = json.optString("video_url")
                 audioTrackUrl = json.optString("audio_url")
+                fun readHeaders(key: String): Map<String, String> {
+                    val source = json.optJSONObject(key) ?: return emptyMap()
+                    val result = linkedMapOf<String, String>()
+                    val keys = source.keys()
+                    while (keys.hasNext()) {
+                        val name = keys.next()
+                        val value = source.optString(name)
+                        if (value.isNotBlank()) result[name] = value
+                    }
+                    return result
+                }
+                httpHeaders = readHeaders("http_headers")
+                videoHeaders = readHeaders("video_headers")
+                audioHeaders = readHeaders("audio_headers")
                 onMetadata(json.optString("description"))
                 val subtitleArray = json.optJSONArray("subtitles")
                 subtitleConfigurations = buildList {
@@ -382,7 +404,7 @@ private fun ResolvedMediaPlayer(
             else Text(error, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
-        val player = remember(streamUrl, videoTrackUrl, audioTrackUrl) {
+        val player = remember(streamUrl, videoTrackUrl, audioTrackUrl, httpHeaders, videoHeaders, audioHeaders) {
             runCatching { ExoPlayer.Builder(context).build() }
                 .onFailure { android.util.Log.e("MobsterPlayer", "Could not create Media3 player", it) }
                 .getOrNull()
@@ -424,17 +446,26 @@ private fun ResolvedMediaPlayer(
                 }
             }
             player.addListener(listener)
+            fun mediaSourceFactory(headers: Map<String, String>): DefaultMediaSourceFactory {
+                val httpFactory = DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setDefaultRequestProperties(headers)
+                return DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
+            }
             try {
                 if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
-                    val factory = DefaultMediaSourceFactory(context)
+                    val videoFactory = mediaSourceFactory(videoHeaders)
+                    val audioFactory = mediaSourceFactory(audioHeaders)
                     val videoItem = MediaItem.Builder().setUri(videoTrackUrl)
                         .setSubtitleConfigurations(subtitleConfigurations).build()
-                    val videoSource = factory.createMediaSource(videoItem)
-                    val audioSource = factory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
+                    val videoSource = videoFactory.createMediaSource(videoItem)
+                    val audioSource = audioFactory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
                     player.setMediaSource(MergingMediaSource(videoSource, audioSource))
                 } else {
-                    player.setMediaItem(MediaItem.Builder().setUri(streamUrl)
-                        .setSubtitleConfigurations(subtitleConfigurations).build())
+                    val factory = mediaSourceFactory(httpHeaders)
+                    val item = MediaItem.Builder().setUri(streamUrl)
+                        .setSubtitleConfigurations(subtitleConfigurations).build()
+                    player.setMediaSource(factory.createMediaSource(item))
                 }
                 player.prepare()
                 player.playWhenReady = true
