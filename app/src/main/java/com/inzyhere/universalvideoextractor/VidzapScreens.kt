@@ -193,7 +193,13 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
-    var autoDetect by remember { mutableStateOf(prefs.getBoolean("auto_detect", true)) }
+    var autoDetect by remember {
+        mutableStateOf(
+            prefs.getBoolean("auto_detect", false) &&
+                prefs.getBoolean("accessibility_disclosure_accepted", false)
+        )
+    }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var qualityOpen by remember { mutableStateOf(false) }
     val customTree = remember { prefs.getString("download_tree_uri", null) }
     var customFolderName by remember { mutableStateOf(customTree?.let {
@@ -214,7 +220,24 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     }
     val accessibilitySettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { accessibilityEnabled = isMediaAccessibilityEnabled(context) }
+    ) {
+        accessibilityEnabled = isMediaAccessibilityEnabled(context)
+        if (!accessibilityEnabled) {
+            autoDetect = false
+            prefs.edit().putBoolean("auto_detect", false).apply()
+        }
+    }
+    val requestAccessibilitySetup = {
+        if (prefs.getBoolean("accessibility_disclosure_accepted", false)) {
+            autoDetect = true
+            prefs.edit().putBoolean("auto_detect", true).apply()
+            if (!accessibilityEnabled) {
+                accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        } else {
+            showAccessibilityDisclosure = true
+        }
+    }
     val mediaSessionSettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { mediaSessionAccessEnabled = isMediaSessionAccessEnabled(context) }
@@ -293,9 +316,13 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 "Detect media in other apps",
                 if (autoDetect) "Enabled" else "Disabled",
                 trailing = {
-                    Switch(checked = autoDetect, onCheckedChange = {
-                        autoDetect = it
-                        prefs.edit().putBoolean("auto_detect", it).apply()
+                    Switch(checked = autoDetect, onCheckedChange = { enabled ->
+                        if (enabled) {
+                            requestAccessibilitySetup()
+                        } else {
+                            autoDetect = false
+                            prefs.edit().putBoolean("auto_detect", false).apply()
+                        }
                     })
                 }
             )
@@ -311,9 +338,39 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             androidx.compose.material3.Button(
-                onClick = { accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                onClick = { requestAccessibilitySetup() },
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection") }
+        }
+
+        if (showAccessibilityDisclosure) {
+            AlertDialog(
+                onDismissRequest = { showAccessibilityDisclosure = false },
+                title = { Text("Allow media detection in other apps?") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("To find media while you use another app, Mobster reads text, content descriptions and URLs that the active app exposes through Android's Accessibility interface.")
+                        Text("This information is processed on this device to identify a supported page. Mobster does not upload scanned screen text to a Mobster server. When you ask Mobster to inspect a candidate, it contacts the source website to check whether downloadable formats are available.")
+                        Text("This does not reveal hidden player requests, private app files, or encrypted HTTPS traffic. Many native apps do not expose a usable media URL, so detection is not guaranteed. You can switch detection off at any time.")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        prefs.edit()
+                            .putBoolean("accessibility_disclosure_accepted", true)
+                            .putBoolean("auto_detect", true)
+                            .apply()
+                        autoDetect = true
+                        showAccessibilityDisclosure = false
+                        if (!accessibilityEnabled) {
+                            accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                    }) { Text("Continue") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAccessibilityDisclosure = false }) { Text("Cancel") }
+                }
+            )
         }
 
         SettingsGroup("MEDIA SESSION DETECTION") {
