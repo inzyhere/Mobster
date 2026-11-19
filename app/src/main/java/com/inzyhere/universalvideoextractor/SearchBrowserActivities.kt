@@ -434,7 +434,7 @@ class BrowserActivity : ComponentActivity() {
                                         // Media players often attach their source after the document load event.
                                         listOf(1200L, 3000L, 6000L, 10000L).forEach { delay ->
                                             view?.postDelayed({
-                                                if (view.url == currentUrl) scanPageMedia()
+                                                if (view?.url == currentUrl) scanPageMedia()
                                             }, delay)
                                         }
                                     }
