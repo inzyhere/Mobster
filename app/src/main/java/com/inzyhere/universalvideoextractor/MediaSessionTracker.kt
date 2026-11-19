@@ -5,8 +5,8 @@ import android.os.SystemClock
 import java.util.UUID
 
 /**
- * Correlates foreground-app identity, candidate changes and UID traffic bursts.
- * It deliberately does not infer a media URL from encrypted traffic.
+ * Correlates foreground-app identity, content candidates and UID traffic.
+ * Traffic is supporting evidence only; it never yields decrypted URLs.
  */
 internal class MediaSessionTracker(context: Context) {
     private val prefs = context.applicationContext
@@ -15,7 +15,8 @@ internal class MediaSessionTracker(context: Context) {
     private var sessionId = ""
     private var foregroundPackage = ""
     private var lastCandidate = ""
-    private var lastCandidateSource = ""\n    private var lastFingerprint = ""
+    private var lastCandidateSource = ""
+    private var lastFingerprint = ""
     private var lastCandidateAt = 0L
     private var trafficEvents = 0
     private var totalRxBytes = 0L
@@ -27,9 +28,7 @@ internal class MediaSessionTracker(context: Context) {
         if (packageName.isBlank() || packageName == foregroundPackage) return
         foregroundPackage = packageName
         sessionId = UUID.randomUUID().toString()
-        lastCandidate = ""
-        lastCandidateSource = ""
-        lastCandidateAt = 0L
+        resetCandidate()
         trafficEvents = 0
         totalRxBytes = 0L
         totalTxBytes = 0L
@@ -38,12 +37,19 @@ internal class MediaSessionTracker(context: Context) {
     }
 
     @Synchronized
-    fun onCandidate(packageName: String, url: String, source: String, fingerprint: String = ""): Boolean {
+    fun onCandidate(
+        packageName: String,
+        url: String,
+        source: String,
+        fingerprint: String = ""
+    ): Boolean {
         if (packageName.isBlank() || packageName != foregroundPackage || url.isBlank()) return false
-        if (url == lastCandidate) return false
+        val identity = fingerprint.ifBlank { url }
+        if (url == lastCandidate && identity == lastFingerprint) return false
 
         lastCandidate = url
         lastCandidateSource = source
+        lastFingerprint = identity
         lastCandidateAt = SystemClock.elapsedRealtime()
         persist("candidate_changed")
         return true
@@ -65,8 +71,7 @@ internal class MediaSessionTracker(context: Context) {
     fun clear() {
         foregroundPackage = ""
         sessionId = ""
-        lastCandidate = ""
-        lastCandidateSource = ""
+        resetCandidate()
         trafficEvents = 0
         totalRxBytes = 0L
         totalTxBytes = 0L
@@ -74,12 +79,20 @@ internal class MediaSessionTracker(context: Context) {
         persist("idle")
     }
 
+    private fun resetCandidate() {
+        lastCandidate = ""
+        lastCandidateSource = ""
+        lastFingerprint = ""
+        lastCandidateAt = 0L
+    }
+
     private fun persist(state: String) {
         prefs.edit()
             .putString(KEY_SESSION_ID, sessionId)
             .putString(KEY_FOREGROUND_PACKAGE, foregroundPackage)
             .putString(KEY_CURRENT_CANDIDATE, lastCandidate)
-            .putString(KEY_CANDIDATE_SOURCE, lastCandidateSource)\n            .putString(KEY_CANDIDATE_FINGERPRINT, lastFingerprint)
+            .putString(KEY_CANDIDATE_SOURCE, lastCandidateSource)
+            .putString(KEY_CANDIDATE_FINGERPRINT, lastFingerprint)
             .putLong(KEY_CANDIDATE_AT, lastCandidateAt)
             .putInt(KEY_TRAFFIC_EVENTS, trafficEvents)
             .putLong(KEY_TOTAL_RX, totalRxBytes)
@@ -93,7 +106,8 @@ internal class MediaSessionTracker(context: Context) {
         const val KEY_SESSION_ID = "media_session_id"
         const val KEY_FOREGROUND_PACKAGE = "media_session_foreground_package"
         const val KEY_CURRENT_CANDIDATE = "media_session_current_candidate"
-        const val KEY_CANDIDATE_SOURCE = "media_session_candidate_source"\n        const val KEY_CANDIDATE_FINGERPRINT = "media_session_candidate_fingerprint"
+        const val KEY_CANDIDATE_SOURCE = "media_session_candidate_source"
+        const val KEY_CANDIDATE_FINGERPRINT = "media_session_candidate_fingerprint"
         const val KEY_CANDIDATE_AT = "media_session_candidate_at"
         const val KEY_TRAFFIC_EVENTS = "media_session_traffic_events"
         const val KEY_TOTAL_RX = "media_session_total_rx"
