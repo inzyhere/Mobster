@@ -71,7 +71,16 @@ def search_videos(query, limit=24):
             errors.append("%s: %s" % (fallback_name, str(exc)[:180]))
 
     # Interleave providers so one source cannot dominate the first screen.
-    videos.sort(key=lambda item: (item.get("platform") or "", item.get("title") or ""))
+    # Round-robin by source to mix platforms in the feed.
+    grouped = {}
+    for item in videos:
+        grouped.setdefault(item.get("platform") or "Video", []).append(item)
+    mixed = []
+    while any(grouped.values()):
+        for source in list(grouped):
+            if grouped[source]:
+                mixed.append(grouped[source].pop(0))
+    videos = mixed
     if not videos and errors:
         return json.dumps({
             "ok": False,
@@ -85,3 +94,30 @@ def search_videos(query, limit=24):
         "videos": videos[:limit],
         "sources": sorted(set(item["platform"] for item in videos)),
     })
+
+
+
+def resolve_playback_url(page_url):
+    """Resolve a public page to a direct playable media URL when the extractor exposes one."""
+    try:
+        options = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(page_url, download=False)
+        formats = info.get("formats") or []
+        candidates = [item for item in formats if item.get("url") and item.get("vcodec") != "none"]
+        if not candidates and info.get("url"):
+            direct = info.get("url")
+        elif candidates:
+            candidates.sort(key=lambda item: (
+                item.get("height") or 0,
+                item.get("tbr") or 0,
+                item.get("acodec") != "none"
+            ), reverse=True)
+            direct = candidates[0].get("url")
+        else:
+            direct = ""
+        return json.dumps({"ok": bool(direct), "url": direct or "",
+                           "title": info.get("title") or "",
+                           "error": "" if direct else "No directly playable stream was exposed."})
+    except Exception as exc:
+        return json.dumps({"ok": False, "url": "", "error": str(exc)[:240]})
