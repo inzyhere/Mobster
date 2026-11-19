@@ -431,7 +431,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                                 DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
                                     onClick = { menuExpanded = false; activeTab = 2 })
                                 DropdownMenuItem(text = { Text("About Mobster") }, leadingIcon = { Icon(Icons.Outlined.Info, null) },
-                                    onClick = { menuExpanded = false; activeTab = 3 })
+                                    onClick = { menuExpanded = false; activeTab = 5 })
                                                                 DropdownMenuItem(text = { Text(if (darkMode) "Light mode" else "Dark mode") },
                                     leadingIcon = { Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, null) },
                                     onClick = { menuExpanded = false; onThemeChange(!darkMode) })
@@ -617,6 +617,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             2 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) { BrowserScreen(onAnalyzePage = { candidate -> url = candidate; activeTab = 0; scope.launch { analyze() } }) }
+            5 -> Box(Modifier.fillMaxSize().padding(padding)) { AboutScreen() }
         }
     }
 }
