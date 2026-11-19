@@ -53,6 +53,26 @@ Mobster delegates supported public URLs to yt-dlp. The bundled extractor include
 
 The implementation notes and current platform capability table are in [docs/platform-extraction.md](docs/platform-extraction.md).
 
+
+## Discovery feed and Shorts (experimental)
+
+The feature branch adds two discovery surfaces:
+
+- **Home feed:** searches public, indexable video results across the configured search providers, interleaves and de-duplicates candidates, and supports topic searches, refresh, and page-based loading as the list approaches its end.
+- **Shorts:** a vertical, mixed-source feed that filters for short-form URLs and videos up to three minutes where duration is known. It has its own pagination and an optional auto-advance setting.
+- **Loading states:** Home and Shorts show skeleton placeholders while the first batch is loading; later pages show an in-feed loading indicator.
+- **Playback and download handoff:** feed items can be opened in Mobster's player or sent to the existing URL analyzer for available download formats. A result appearing in a feed does not guarantee that it can be played or downloaded.
+- **Local preference signals:** the app records feed impressions, swipe-away events, search terms, playback starts, native-player watch duration/completion, replay actions, likes, dislikes, saves, and "Not interested" actions. Creator and topic affinity are derived when those fields are available.
+- **On-device ranking:** a small deterministic ranking baseline uses title-token matches, available creator/topic affinity, explicit feedback, novelty, freshness when supplied, and platform diversity. It is not a trained recommendation model and is not equivalent to YouTube, Instagram, or TikTok's ranking systems.
+
+### Recommendation data and privacy
+
+Feed engagement is stored locally in Mobster's app-private SharedPreferences, bounded to the most recent 1,000 events. This experimental implementation does not upload these events or sync them to an account. Clearing app data removes this local profile. Impression tracking is de-duplicated by URL within the retained event history.
+
+Signals are best-effort, not complete analytics: watch duration and completion are measured for Mobster's native Media3 player; the embedded YouTube player does not expose equivalent reliable duration/completion callbacks to this implementation. Swipe-away is inferred from feed visibility/page changes, so it should not be interpreted as proof that a user disliked a video.
+
+Discovery results depend on public search indexing and extractor availability. They are not direct access to each platform's personalized in-app feed, and search results may be repetitive, unavailable, region-dependent, or unsuitable for short-form playback.
+
 ## Known limitations and security boundaries
 
 - **No universal media detection:** Android app sandboxing prevents one app from freely inspecting another app's internal state.
