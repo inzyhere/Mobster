@@ -87,7 +87,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
             .getString("last_query", "popular videos") ?: "popular videos")
     }
     var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
     var page by remember { mutableIntStateOf(0) }
     var hasMore by remember { mutableStateOf(true) }
     val listState = rememberLazyListState()
@@ -100,11 +100,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
-                val prefs = context.getSharedPreferences("mobster_discovery", 0)
-                val watchedTitles = prefs.getString("watched_titles", "").orEmpty()
-                    .split("\n").filter { it.isNotBlank() }
-                val profile = JSONObject().put("watched_titles", org.json.JSONArray(watchedTitles))
-                    .put("seen_urls", org.json.JSONArray(videos.map { it.url }))
+                val profile = FeedEngagement.profile(context)
+                profile.put("seen_urls", org.json.JSONArray(videos.map { it.url }))
                 Python.getInstance().getModule("feed_bridge")
                     .callAttr("search_videos", search, 24, requestedPage, profile.toString()).toString()
             }
@@ -147,6 +144,17 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
     }
 
     LaunchedEffect(Unit) { load(query, 0, false) }
+
+    LaunchedEffect(listState, videos) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+            videos.getOrNull(info.index - 4)
+        } }.collect { visible ->
+            visible.forEach { video ->
+                FeedEngagement.record(context, "impression", video.url, video.title,
+                    video.uploader, video.platform)
+            }
+        }
+    }
 
     LaunchedEffect(listState, videos.size, hasMore, query, loading) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
@@ -218,6 +226,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
                                 if (topic.isBlank()) "popular videos" else "$topic videos"
                             } else "$category videos"
                             query = term
+                            FeedEngagement.record(context, "search", "", term)
                             page = 0; hasMore = true
                             scope.launch { load(term, 0, false) }
                         },
@@ -240,7 +249,12 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
         items(videos, key = { it.url }) { video ->
             FeedVideoCard(
                 video = video,
+                onLike = { FeedEngagement.record(context, "like", video.url, video.title, video.uploader, video.platform) },
+                onDislike = { FeedEngagement.record(context, "dislike", video.url, video.title, video.uploader, video.platform) },
+                onSave = { FeedEngagement.record(context, "save", video.url, video.title, video.uploader, video.platform) },
+                onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform) },
                 onPlay = {
+                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform)
                     rememberWatched(context, video.title)
                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
@@ -296,6 +310,10 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier) {
 private fun FeedVideoCard(
     video: FeedVideo,
     onPlay: () -> Unit,
+    onLike: () -> Unit,
+    onDislike: () -> Unit,
+    onSave: () -> Unit,
+    onNotInterested: () -> Unit,
     onDownload: () -> Unit,
     onOpen: () -> Unit,
     onCopy: () -> Unit
@@ -368,6 +386,10 @@ private fun FeedVideoCard(
                             leadingIcon = { Icon(Icons.Outlined.Download, null) },
                             onClick = { menuExpanded = false; onDownload() }
                         )
+                        DropdownMenuItem(text = { Text("Like") }, onClick = { menuExpanded = false; onLike() })
+                        DropdownMenuItem(text = { Text("Dislike") }, onClick = { menuExpanded = false; onDislike() })
+                        DropdownMenuItem(text = { Text("Save") }, onClick = { menuExpanded = false; onSave() })
+                        DropdownMenuItem(text = { Text("Not interested") }, onClick = { menuExpanded = false; onNotInterested() })
                         DropdownMenuItem(
                             text = { Text("Open original") },
                             onClick = { menuExpanded = false; onOpen() }
