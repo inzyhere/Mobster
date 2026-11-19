@@ -212,9 +212,13 @@ fun DownloadsScreen() {
             found
         }
     }
+    val activeCount = jobs.count { it.state == WorkInfo.State.RUNNING }
+    val queuedCount = jobs.count { it.state == WorkInfo.State.ENQUEUED }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
-        Text("Background transfers stay in the queue if you leave Vidzap.")
+        Text("$activeCount active · $queuedCount queued · up to 3 simultaneous downloads",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Transfers wait for a network connection and keep resumable partial files when the source supports HTTP range requests.")
         if (jobs.isEmpty()) Text("No background downloads yet.")
         jobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
             val jobData = if (work.progress.getString(DownloadWorker.KEY_URL) != null) work.progress else work.outputData
@@ -223,7 +227,14 @@ fun DownloadsScreen() {
             val percent = if (paused) work.outputData.getInt("percent", 0) else work.progress.getInt("percent", 0)
             val failed = work.state == WorkInfo.State.FAILED
             val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
-            val status = when { paused -> "Paused"; failed -> work.outputData.getString("error") ?: "Failed"; work.state == WorkInfo.State.SUCCEEDED -> "Completed"; else -> work.progress.getString("status") ?: work.state.toString().lowercase() }
+            val status = when {
+                paused -> "Paused"
+                work.outputData.getString("status") == "cancelled" -> "Cancelled"
+                failed -> work.outputData.getString("error") ?: "Failed"
+                work.state == WorkInfo.State.SUCCEEDED -> "Completed"
+                work.state == WorkInfo.State.CANCELLED -> "Cancelled"
+                else -> work.progress.getString("status") ?: work.state.toString().lowercase()
+            }
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(name, style = MaterialTheme.typography.titleMedium)
@@ -234,7 +245,15 @@ fun DownloadsScreen() {
                             val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR)
                             if (dir != null) File(dir, "control").writeText("pause")
                         }) { Text("Pause") }
-                        if (paused || failed) Button(onClick = {
+                        if (running) TextButton(onClick = {
+                            val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR)
+                            if (work.state == WorkInfo.State.RUNNING && dir != null) {
+                                File(dir, "control").writeText("cancel")
+                            } else {
+                                workManager.cancelWorkById(work.id)
+                            }
+                        }) { Text("Cancel") }
+                        if (paused || failed || work.state == WorkInfo.State.CANCELLED || work.outputData.getString("status") == "cancelled") Button(onClick = {
                             val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR) ?: return@Button
                             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                                 .setConstraints(DownloadWorker.networkConstraints())
