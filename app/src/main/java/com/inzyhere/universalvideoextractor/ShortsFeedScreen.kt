@@ -33,6 +33,7 @@ import coil.compose.AsyncImage
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -102,7 +103,18 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     }
 
     LaunchedEffect(Unit) { load(0, false) }
+    var lastPage by remember { mutableIntStateOf(-1) }
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading) {
+        val current = videos.getOrNull(pager.currentPage)
+        if (current != null && lastPage != pager.currentPage) {
+            if (lastPage >= 0) videos.getOrNull(lastPage)?.let { previous ->
+                FeedEngagement.record(context, "swipe_away", previous.url, previous.title,
+                    previous.uploader, previous.platform)
+            }
+            FeedEngagement.record(context, "impression", current.url, current.title,
+                current.uploader, current.platform)
+            lastPage = pager.currentPage
+        }
         if (videos.isNotEmpty() && pager.currentPage >= videos.size - 3 && hasMore && !loading) {
             load(page + 1, true)
         }
@@ -126,10 +138,16 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 ShortVideoPage(
                     video = video,
                     onEnded = {
+                        FeedEngagement.record(context, "watch_complete", video.url, video.title,
+                            video.uploader, video.platform, value = video.duration.toLong())
                         if (autoScroll && index < videos.lastIndex) {
                             scope.launch { pager.animateScrollToPage(index + 1) }
                         }
                     },
+                    onLike = { FeedEngagement.record(context, "like", video.url, video.title, video.uploader, video.platform) },
+                    onDislike = { FeedEngagement.record(context, "dislike", video.url, video.title, video.uploader, video.platform) },
+                    onSave = { FeedEngagement.record(context, "save", video.url, video.title, video.uploader, video.platform) },
+                    onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform) },
                     onDownload = {
                         context.startActivity(Intent(context, SearchActivity::class.java).putExtra(
                             SearchActivity.EXTRA_ANALYZE_URL, video.url))
@@ -177,7 +195,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ShortVideoPage(
-    video: ShortFeedVideo, onEnded: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
+    video: ShortFeedVideo, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
+    onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         ShortInlinePlayer(video.url, Modifier.fillMaxSize(), onEnded)
@@ -188,6 +207,10 @@ private fun ShortVideoPage(
             Text(video.uploader, color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.bodySmall)
         }
         Column(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            IconButton(onClick = onLike) { Text("♥", color = Color.White) }
+            IconButton(onClick = onDislike) { Text("↓", color = Color.White) }
+            IconButton(onClick = onSave) { Text("☆", color = Color.White) }
+            IconButton(onClick = onNotInterested) { Text("×", color = Color.White) }
             IconButton(onClick = onDownload) {
                 Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
             }
@@ -228,6 +251,20 @@ private fun ShortInlinePlayer(pageUrl: String, modifier: Modifier, onEnded: () -
         }
     } else {
         val player = remember(stream, videoTrack, audioTrack) { ExoPlayer.Builder(context).build() }
+        LaunchedEffect(player) {
+            var lastRecordedSecond = 0L
+            while (true) {
+                if (player.isPlaying) {
+                    val second = player.currentPosition / 1000L
+                    if (second >= lastRecordedSecond + 5L) {
+                        FeedEngagement.record(context, "watch_duration", pageUrl, pageUrl,
+                            value = second)
+                        lastRecordedSecond = second
+                    }
+                }
+                delay(1000)
+            }
+        }
         DisposableEffect(player, stream, videoTrack, audioTrack) {
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
