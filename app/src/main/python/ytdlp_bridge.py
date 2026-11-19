@@ -202,6 +202,64 @@ def _platform_profile(url, source_package=None, source_kind=None):
     }
 
 
+def _probe_direct_media(url, headers=None):
+    """Return a verified single-file media format only when the server confirms media."""
+    parsed = urlsplit(url)
+    ext = os.path.splitext(parsed.path)[1].lower()
+    supported = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".mp3", ".m4a", ".aac", ".ogg"}
+    if ext not in supported:
+        return None
+    request_headers = {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+        "Range": "bytes=0-0",
+    }
+    if headers:
+        request_headers.update(headers)
+    try:
+        response = requests.get(
+            url, headers=request_headers, stream=True,
+            allow_redirects=True, timeout=(8, 12)
+        )
+    except requests.RequestException:
+        return None
+    try:
+        if response.status_code not in (200, 206):
+            return None
+        mime = (response.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if mime == "text/html" or not (
+            mime.startswith("video/") or mime.startswith("audio/") or
+            mime in ("application/octet-stream", "application/mp4", "application/ogg")
+        ):
+            return None
+        size = 0
+        content_range = response.headers.get("Content-Range", "")
+        match = re.search(r"/(\\d+)$", content_range)
+        if match:
+            size = int(match.group(1))
+        elif response.headers.get("Content-Length", "").isdigit():
+            size = int(response.headers["Content-Length"])
+        title = os.path.basename(parsed.path) or "Direct media"
+        return {
+            "ok": True,
+            "title": unquote(title),
+            "extractor": "DirectMedia",
+            "formats": [{
+                "format_id": "best",
+                "ext": ext.lstrip("."),
+                "resolution": "Original quality",
+                "height": 0,
+                "filesize": size,
+                "format_note": mime,
+                "separate": False,
+            }],
+            "default_format_id": "best",
+            "direct_media": True,
+            "mime_type": mime,
+        }
+    finally:
+        response.close()
+
+
 def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_json=None):
     url = (url or "").strip()
     platform_profile = _platform_profile(url, source_package, source_kind)
@@ -217,6 +275,13 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
 
     logger = DiagnosticLogger()
     try:
+        request_headers = _parse_http_headers(headers_json)
+        direct = _probe_direct_media(url, request_headers)
+        if direct:
+            direct["yt_dlp_version"] = yt_dlp.version.__version__
+            direct["platform_profile"] = platform_profile
+            return json.dumps(direct)
+
         options = {
             "quiet": True,
             "no_warnings": False,
@@ -226,7 +291,6 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
             "logger": logger,
         }
         options.update(_js_runtime_options(qjs_path))
-        request_headers = _parse_http_headers(headers_json)
         if request_headers:
             options["http_headers"] = request_headers
         with YoutubeDL(options) as ydl:
