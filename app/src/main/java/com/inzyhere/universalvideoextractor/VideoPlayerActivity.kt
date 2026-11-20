@@ -226,7 +226,7 @@ private fun PlayerScreen(
         Column(Modifier.fillMaxSize()) {
             if (!fullscreen) {
                 Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
@@ -269,7 +269,7 @@ private fun PlayerScreen(
 
                 if (fullscreen) {
                     Surface(
-                        modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp),
+                        modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.md),
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = .82f)
                     ) {
@@ -282,7 +282,7 @@ private fun PlayerScreen(
 
             if (!fullscreen) {
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().padding(18.dp),
+                    Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().padding(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -520,7 +520,7 @@ private fun YouTubeCustomPlayer(
         )
 
         Row(
-            Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
+            Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = {
@@ -557,7 +557,7 @@ private fun YouTubeCustomPlayer(
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f))
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs)
         ) {
             Slider(
                 value = if (seeking) seekDraftMs.coerceIn(0f, totalDurationMs.coerceAtLeast(1L).toFloat())
@@ -822,7 +822,7 @@ internal fun ResolvedMediaPlayer(
                 androidx.compose.material3.CircularProgressIndicator()
             } else {
                 Column(
-                    Modifier.fillMaxWidth().padding(18.dp),
+                    Modifier.fillMaxWidth().padding(MobsterSpacing.md),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(error, color = androidx.compose.ui.graphics.Color.White)
@@ -1119,7 +1119,7 @@ internal fun ResolvedMediaPlayer(
                 if (gestureMessage.isNotBlank()) {
                     Text(
                         gestureMessage,
-                        Modifier.align(Alignment.Center).padding(12.dp),
+                        Modifier.align(Alignment.Center).padding(MobsterSpacing.md),
                         color = androidx.compose.ui.graphics.Color.White,
                         style = MaterialTheme.typography.titleMedium
                     )
@@ -1127,7 +1127,7 @@ internal fun ResolvedMediaPlayer(
 
                 if (!controlsLocked) {
                     Column(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
                     ) {
                         Slider(
                             value = if (totalDuration > 0L) currentPosition.coerceIn(0L, totalDuration).toFloat() else 0f,
