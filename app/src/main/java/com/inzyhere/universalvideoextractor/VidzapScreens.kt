@@ -711,18 +711,17 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                     }
                     TextButton(onClick = {
                         accountScope.launch {
-                            runCatching {
+                            try {
                                 withContext(Dispatchers.IO) {
                                     ensureVidzapPython(context)
                                     Python.getInstance().getModule("ytdlp_bridge")
                                         .callAttr("set_plugin_enabled", plugin.name, !plugin.enabled,
                                             pluginDirectory.absolutePath).toString()
                                 }
-                            }.onSuccess {
                                 refreshPluginInventory()
                                 pluginStatus += " · Restart Mobster to apply this change."
-                            }.onFailure {
-                                Toast.makeText(context, it.localizedMessage ?: "Plugin update failed.", Toast.LENGTH_LONG).show()
+                            } catch (error: Exception) {
+                                Toast.makeText(context, error.localizedMessage ?: "Plugin update failed.", Toast.LENGTH_LONG).show()
                             }
                         }
                     }) { Text(if (plugin.enabled) "Disable" else "Enable") }
@@ -855,17 +854,16 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                     TextButton(onClick = {
                         pluginToRemove = null
                         accountScope.launch {
-                            runCatching {
+                            try {
                                 withContext(Dispatchers.IO) {
                                     ensureVidzapPython(context)
                                     Python.getInstance().getModule("ytdlp_bridge")
                                         .callAttr("remove_plugin_archive", target, pluginDirectory.absolutePath).toString()
                                 }
-                            }.onSuccess {
                                 refreshPluginInventory()
                                 pluginStatus += " · Restart Mobster to unload removed plugin code."
-                            }.onFailure {
-                                Toast.makeText(context, it.localizedMessage ?: "Plugin removal failed.", Toast.LENGTH_LONG).show()
+                            } catch (error: Exception) {
+                                Toast.makeText(context, error.localizedMessage ?: "Plugin removal failed.", Toast.LENGTH_LONG).show()
                             }
                         }
                     }) { Text("Remove") }
