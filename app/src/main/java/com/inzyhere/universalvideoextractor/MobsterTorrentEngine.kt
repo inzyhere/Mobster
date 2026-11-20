@@ -1,0 +1,222 @@
+package com.inzyhere.universalvideoextractor
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.libtorrent4j.AlertListener
+import org.libtorrent4j.SessionManager
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.alerts.AddTorrentAlert
+import org.libtorrent4j.alerts.Alert
+import org.libtorrent4j.alerts.AlertType
+import org.libtorrent4j.swig.torrent_flags_t
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+data class MobsterTorrentSnapshot(
+    val id: String,
+    val name: String,
+    val progress: Float,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val downloadBytesPerSecond: Int,
+    val uploadBytesPerSecond: Int,
+    val paused: Boolean,
+    val seeding: Boolean,
+    val savePath: String
+)
+
+/**
+ * Native BitTorrent engine for Mobster.
+ *
+ * The native session is kept behind a single-threaded command queue. Magnet URIs
+ * are persisted so the service can rebuild the session after process recreation.
+ * This first integration intentionally uses app-private storage; SAF destinations
+ * need a separate storage adapter and must not be passed to libtorrent as fake paths.
+ */
+object MobsterTorrentEngine {
+    private const val PREFS = "mobster_torrent_engine"
+    private const val KEY_TASKS = "magnet_tasks"
+
+    private val commands = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "mobster-torrent-commands").apply { isDaemon = true }
+    }
+    private val ticker = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "mobster-torrent-status").apply { isDaemon = true }
+    }
+    private val handles = ConcurrentHashMap<String, TorrentHandle>()
+    private val pausedIds = ConcurrentHashMap.newKeySet<String>()
+    private val magnets = ConcurrentHashMap<String, String>()
+    private val mutableDownloads = MutableStateFlow<List<MobsterTorrentSnapshot>>(emptyList())
+    val downloads: StateFlow<List<MobsterTorrentSnapshot>> = mutableDownloads
+
+    @Volatile private var session: SessionManager? = null
+    @Volatile private var appContext: Context? = null
+    @Volatile private var tickerStarted = false
+
+    private val alerts = object : AlertListener {
+        override fun types(): IntArray = intArrayOf(
+            AlertType.ADD_TORRENT.swig(),
+            AlertType.TORRENT_FINISHED.swig()
+        )
+
+        override fun alert(alert: Alert<*>) {
+            if (alert.type() == AlertType.ADD_TORRENT) {
+                runCatching {
+                    val handle = (alert as AddTorrentAlert).handle()
+                    if (handle.isValid()) {
+                        val id = handle.infoHash().toHex().lowercase()
+                        handles[id] = handle
+                        refreshSnapshots()
+                    }
+                }
+            } else if (alert.type() == AlertType.TORRENT_FINISHED) {
+                refreshSnapshots()
+            }
+        }
+    }
+
+    /** Start the foreground service. Call from a visible user action. */
+    fun ensureService(context: Context) {
+        val intent = Intent(context, MobsterTorrentService::class.java)
+        ContextCompat.startForegroundService(context, intent)
+    }
+
+    /** Called by MobsterTorrentService after it has entered the foreground. */
+    fun startEngine(context: Context) {
+        appContext = context.applicationContext
+        commands.execute { ensureStarted(context.applicationContext) }
+    }
+
+    fun addMagnet(context: Context, magnetUri: String, sequentialDownload: Boolean = false): String {
+        val id = infoHashFromMagnet(magnetUri)
+            ?: throw IllegalArgumentException("Magnet link must contain a valid BitTorrent info hash")
+        ensureService(context)
+        startEngine(context)
+        commands.execute {
+            val app = context.applicationContext
+            ensureStarted(app)
+            if (magnets.containsKey(id)) return@execute
+            val saveDir = File(app.filesDir, "torrents").apply { mkdirs() }
+            val flags = if (sequentialDownload) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
+            session?.download(magnetUri, saveDir, flags)
+            magnets[id] = magnetUri
+            persistTasks(app)
+        }
+        return id
+    }
+
+    fun pause(id: String) {
+        commands.execute {
+            handles[id]?.takeIf { it.isValid() }?.pause()
+            pausedIds.add(id)
+            refreshSnapshots()
+        }
+    }
+
+    fun resume(id: String) {
+        commands.execute {
+            handles[id]?.takeIf { it.isValid() }?.resume()
+            pausedIds.remove(id)
+            refreshSnapshots()
+        }
+    }
+
+    /** Removes the torrent task but deliberately leaves downloaded files intact. */
+    fun remove(id: String) {
+        commands.execute {
+            val handle = handles.remove(id)
+            if (handle != null && handle.isValid()) {
+                runCatching { session?.remove(handle) }
+            }
+            pausedIds.remove(id)
+            magnets.remove(id)
+            appContext?.let(::persistTasks)
+            refreshSnapshots()
+        }
+    }
+
+    private fun ensureStarted(context: Context) {
+        if (session?.isRunning == true) return
+        val manager = SessionManager()
+        manager.addListener(alerts)
+        manager.start()
+        session = manager
+
+        val saveDir = File(context.filesDir, "torrents").apply { mkdirs() }
+        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_TASKS, emptySet()).orEmpty().toList()
+        stored.forEach { encoded ->
+            val separator = encoded.indexOf('\t')
+            if (separator > 0 && separator < encoded.lastIndex) {
+                val id = encoded.substring(0, separator)
+                val magnet = encoded.substring(separator + 1)
+                magnets[id] = magnet
+                runCatching { manager.download(magnet, saveDir, torrent_flags_t()) }
+            }
+        }
+        if (!tickerStarted) {
+            tickerStarted = true
+            ticker.scheduleAtFixedRate({ refreshSnapshots() }, 1, 1, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun persistTasks(context: Context) {
+        val values = magnets.entries.map { (id, magnet) -> "$id\t$magnet" }.toSet()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_TASKS, values).apply()
+    }
+
+    private fun refreshSnapshots() {
+        val current = handles.entries.mapNotNull { (id, handle) ->
+            runCatching {
+                if (!handle.isValid()) return@mapNotNull null
+                val status = handle.status()
+                MobsterTorrentSnapshot(
+                    id = id,
+                    name = status.name().ifBlank { "Torrent $id" },
+                    progress = status.progress().coerceIn(0f, 1f),
+                    downloadedBytes = status.totalDone(),
+                    totalBytes = status.totalWanted(),
+                    downloadBytesPerSecond = status.downloadRate(),
+                    uploadBytesPerSecond = status.uploadRate(),
+                    paused = pausedIds.contains(id),
+                    seeding = status.isSeeding(),
+                    savePath = handle.savePath()
+                )
+            }.getOrNull()
+        }.sortedBy { it.name.lowercase() }
+        mutableDownloads.value = current
+    }
+
+    private fun infoHashFromMagnet(value: String): String? {
+        val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("magnet", ignoreCase = true)) return null
+        val xt = uri.getQueryParameter("xt") ?: return null
+        val raw = xt.substringAfterLast(':').trim()
+        if (raw.matches(Regex("[0-9a-fA-F]{40}"))) return raw.lowercase()
+        if (!raw.matches(Regex("[A-Za-z2-7]{32}"))) return null
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        var buffer = 0
+        var bits = 0
+        val bytes = ArrayList<Byte>(20)
+        raw.uppercase().forEach { char ->
+            val value5 = alphabet.indexOf(char)
+            if (value5 < 0) return null
+            buffer = (buffer shl 5) or value5
+            bits += 5
+            if (bits >= 8) {
+                bits -= 8
+                bytes.add(((buffer shr bits) and 0xff).toByte())
+            }
+        }
+        if (bytes.size != 20) return null
+        return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+}
