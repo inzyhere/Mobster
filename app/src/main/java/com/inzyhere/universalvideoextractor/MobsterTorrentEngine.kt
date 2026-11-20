@@ -549,8 +549,8 @@ object MobsterTorrentEngine {
                 // Some magnet producers encode the 34-byte multihash as base32.
                 val decoded = decodeBase32(raw) ?: continue
                 if (decoded.size == 34 &&
-                    decoded[0].toInt() and 0xff == 0x12 &&
-                    decoded[1].toInt() and 0xff == 0x20
+                    (decoded[0].toInt() and 0xff) == 0x12 &&
+                    (decoded[1].toInt() and 0xff) == 0x20
                 ) {
                     v2Fallback = decoded.copyOfRange(2, 22).toHexString()
                 }
