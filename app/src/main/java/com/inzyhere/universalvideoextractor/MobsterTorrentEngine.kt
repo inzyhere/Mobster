@@ -200,6 +200,21 @@ object MobsterTorrentEngine {
         }
     }
 
+    fun resumeAll(context: Context) {
+        ensureService(context)
+        startEngine(context)
+        commands.execute {
+            val app = context.applicationContext
+            ensureStarted(app)
+            pausedIds.clear()
+            handles.values.forEach { handle ->
+                if (handle.isValid()) runCatching { handle.resume() }
+            }
+            persistTasks(app)
+            refreshSnapshots()
+        }
+    }
+
     /** True while at least one saved torrent is not explicitly paused. */
     fun hasRunnableTransfers(): Boolean =
         magnets.keys.any { id -> !pausedIds.contains(id) }
