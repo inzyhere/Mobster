@@ -101,7 +101,7 @@ fun DownloadsScreen() {
                 enabled = jobs.any {
                     (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
                         (it.state == WorkInfo.State.ENQUEUED &&
-                            runCatching { File(DownloadTaskManager.dataFor(it).getString(DownloadWorker.KEY_JOB_DIR) ?: "", "control").readText().trim() }.getOrNull() == "pause")
+                            runCatching { File(DownloadTaskManager.dataFor(it, context).getString(DownloadWorker.KEY_JOB_DIR) ?: "", "control").readText().trim() }.getOrNull() == "pause")
                 }
             ) { Text("Resume all") }
             TextButton(
