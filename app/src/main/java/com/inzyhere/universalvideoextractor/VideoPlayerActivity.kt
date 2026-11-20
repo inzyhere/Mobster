@@ -928,17 +928,9 @@ internal fun ResolvedMediaPlayer(
                 }
             }
         } else {
-            var controlsLocked by remember(pageUrl) { mutableStateOf(false) }
-            var speedMenuExpanded by remember { mutableStateOf(false) }
-            var moreMenuExpanded by remember { mutableStateOf(false) }
-            var audioOnly by remember(pageUrl) {
-                mutableStateOf(context.getSharedPreferences("mobster_playback_state", 0)
-                    .getBoolean("audio_only", false))
-            }
             var gestureMessage by remember { mutableStateOf("") }
             var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
             var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
-            var isPlaying by remember(player) { mutableStateOf(player.isPlaying) }
             var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
             LaunchedEffect(player, pageUrl, autoplayMuted) {
                 muted = autoplayMuted
@@ -948,7 +940,6 @@ internal fun ResolvedMediaPlayer(
                 while (true) {
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
-                    isPlaying = player.isPlaying
                     delay(250)
                 }
             }
@@ -986,29 +977,27 @@ internal fun ResolvedMediaPlayer(
                                 },
                                 onDragCancel = {},
                                 onDrag = { change, amount ->
-                                    if (true) {
-                                        totalX += amount.x
-                                        totalY += amount.y
-                                        if (abs(totalY) > 12f && abs(totalY) > abs(totalX)) {
-                                            if (startX < size.width / 2f) {
-                                                val next = (startBrightness - totalY / size.height).coerceIn(0.02f, 1f)
-                                                (context as? Activity)?.window?.let { window ->
-                                                    val attrs = window.attributes
-                                                    attrs.screenBrightness = next
-                                                    window.attributes = attrs
-                                                }
-                                                gestureMessage = "Brightness ${(next * 100).roundToInt()}%"
-                                            } else {
-                                                val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                                                val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                                val next = (startVolume - (totalY / size.height * maxVolume))
-                                                    .roundToInt().coerceIn(0, maxVolume)
-                                                audio.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                                gestureMessage = "Volume ${next * 100 / maxVolume}%"
+                                    totalX += amount.x
+                                    totalY += amount.y
+                                    if (abs(totalY) > 12f && abs(totalY) > abs(totalX)) {
+                                        if (startX < size.width / 2f) {
+                                            val next = (startBrightness - totalY / size.height).coerceIn(0.02f, 1f)
+                                            (context as? Activity)?.window?.let { window ->
+                                                val attrs = window.attributes
+                                                attrs.screenBrightness = next
+                                                window.attributes = attrs
                                             }
+                                            gestureMessage = "Brightness ${(next * 100).roundToInt()}%"
+                                        } else {
+                                            val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                                            val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                            val next = (startVolume - (totalY / size.height * maxVolume))
+                                                .roundToInt().coerceIn(0, maxVolume)
+                                            audio.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                            gestureMessage = "Volume ${next * 100 / maxVolume}%"
                                         }
-                                        change.consume()
                                     }
+                                    change.consume()
                                 }
                             )
                         },
@@ -1038,21 +1027,19 @@ internal fun ResolvedMediaPlayer(
 
                 // Double-tap hit area stays clear of the bottom controls. It is a
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
-                if (!controlsLocked) {
-                    Box(
-                        Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
-                            .pointerInput(player) {
-                                detectTapGestures(onDoubleTap = { point ->
-                                    val forward = point.x >= size.width / 2f
-                                    val target = if (forward) player.currentPosition + 10_000L
-                                        else (player.currentPosition - 10_000L).coerceAtLeast(0L)
-                                    player.seekTo(target)
-                                    currentPosition = target
-                                    gestureMessage = if (forward) "+10 sec" else "−10 sec"
-                                })
-                            }
-                    )
-                }
+                Box(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
+                        .pointerInput(player) {
+                            detectTapGestures(onDoubleTap = { point ->
+                                val forward = point.x >= size.width / 2f
+                                val target = if (forward) player.currentPosition + 10_000L
+                                    else (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                                player.seekTo(target)
+                                currentPosition = target
+                                gestureMessage = if (forward) "+10 sec" else "−10 sec"
+                            })
+                        }
+                )
 
                 if (gestureMessage.isNotBlank()) {
                     Text(
@@ -1063,7 +1050,7 @@ internal fun ResolvedMediaPlayer(
                     )
                 }
 
-                if (firstFrameRendered && !controlsLocked) {
+                if (firstFrameRendered) {
                     Row(
                         Modifier.align(Alignment.TopEnd).padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically
