@@ -521,7 +521,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 val item = array.optJSONObject(index) ?: continue
                 val name = item.optString("name")
                 if (name.isNotBlank()) rows.add(
-                    ExtractorPluginItem(name, enabled, item.optLong("size_bytes", 0L), item.optBoolean("valid", false), item.optBoolean("compatible", true), item.optString("validation_error").takeIf { it.isNotBlank() })
+                    ExtractorPluginItem(name, enabled, item.optLong("size_bytes", 0L), item.optBoolean("valid", false), item.optBoolean("compatible", true), (item.optString("validation_error").takeIf { it.isNotBlank() } ?: item.optString("compatibility_error").takeIf { it.isNotBlank() }))
                 )
             }
         }
