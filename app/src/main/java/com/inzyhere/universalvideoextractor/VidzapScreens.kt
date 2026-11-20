@@ -267,10 +267,12 @@ fun DownloadsScreen() {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             OutlinedButton(
+                modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
                 onClick = { DownloadTaskManager.pauseAll(context, visibleJobs) },
                 enabled = visibleJobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
             ) { Text("Pause all") }
             OutlinedButton(
+                modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
                 onClick = { DownloadTaskManager.resumeAll(context, visibleJobs) },
                 enabled = visibleJobs.any {
                     (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
@@ -279,6 +281,7 @@ fun DownloadsScreen() {
                 }
             ) { Text("Resume all") }
             TextButton(
+                modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
                 onClick = { DownloadTaskManager.cancelAll(context, visibleJobs) },
                 enabled = jobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
             ) { Text("Cancel all") }
