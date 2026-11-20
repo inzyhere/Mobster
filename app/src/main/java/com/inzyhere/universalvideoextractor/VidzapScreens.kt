@@ -116,6 +116,25 @@ fun DownloadsScreen() {
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(name, style = MaterialTheme.typography.titleMedium)
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val subtitleUris = work.outputData.getString("subtitle_uris")
+                        ?.lineSequence()?.map(String::trim)?.filter(String::isNotBlank)?.toList().orEmpty()
+                    if (subtitleUris.isNotEmpty()) {
+                        Text("Available subtitles", style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            subtitleUris.forEachIndexed { index, rawUri ->
+                                TextButton(onClick = {
+                                    val subtitleUri = Uri.parse(rawUri)
+                                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(subtitleUri,
+                                            context.contentResolver.getType(subtitleUri) ?: "text/plain")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching { context.startActivity(intent) }
+                                }) { Text("Subtitle ${index + 1}") }
+                            }
+                        }
+                    }
                     if (running || paused) LinearProgressIndicator(progress = { if (paused) percent / 100f else percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (running && work.state == WorkInfo.State.RUNNING) TextButton(onClick = {
