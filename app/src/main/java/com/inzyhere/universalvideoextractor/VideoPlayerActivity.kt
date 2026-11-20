@@ -347,8 +347,9 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
                     webViewClient = WebViewClient()
                     val html = """
                         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-                        <style>html,body,#player{margin:0;width:100%;height:100%;background:#000;overflow:hidden}</style></head>
-                        <body><div id="player"></div>
+                        <style>html,body,#player{margin:0;width:100%;height:100%;background:#000;overflow:hidden}
+                        #player-error{display:none;position:absolute;left:0;right:0;bottom:0;padding:12px;background:rgba(0,0,0,.88);color:#fff;font:14px sans-serif;z-index:10}</style></head>
+                        <body><div id="player"></div><div id="player-error"></div>
                         <script>
                         var mobsterPlayer;
                         function onYouTubeIframeAPIReady(){
