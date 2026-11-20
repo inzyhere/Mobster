@@ -72,6 +72,7 @@ dependencies {
     implementation("androidx.browser:browser:1.8.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.media3:media3-datasource-cronet:1.6.1")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.6.1")
