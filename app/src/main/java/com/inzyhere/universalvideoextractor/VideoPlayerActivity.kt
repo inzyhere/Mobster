@@ -45,6 +45,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay
@@ -240,7 +245,9 @@ private fun PlayerScreen(
                     YouTubeCustomPlayer(
                         videoId = youtubeId,
                         modifier = Modifier.fillMaxSize(),
-                        onPlaybackStarted = onPlaybackStarted
+                        onPlaybackStarted = onPlaybackStarted,
+                        isFullscreen = fullscreen,
+                        onToggleFullscreen = { fullscreen = !fullscreen }
                     )
                 } else {
                     ResolvedMediaPlayer(
@@ -251,7 +258,9 @@ private fun PlayerScreen(
                         uploader = uploader,
                         platform = platform,
                         recommendationSurface = recommendationSurface,
-                        onPlaybackStarted = onPlaybackStarted
+                        onPlaybackStarted = onPlaybackStarted,
+                        isFullscreen = fullscreen,
+                        onToggleFullscreen = { fullscreen = !fullscreen }
                     ) { description = it }
                 }
 
@@ -328,7 +337,9 @@ private fun PlayerScreen(
 private fun YouTubeCustomPlayer(
     videoId: String,
     modifier: Modifier = Modifier,
-    onPlaybackStarted: () -> Unit
+    onPlaybackStarted: () -> Unit,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit
 ) {
     val context = LocalContext.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
@@ -413,8 +424,10 @@ private fun YouTubeCustomPlayer(
                     contentDescription = if (playing) "Pause" else "Play",
                     modifier = Modifier.size(30.dp))
             }
-            Text("Playback controls", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = onToggleFullscreen) {
+                Icon(if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen")
+            }
             TextButton(onClick = {
                 runCatching {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId")))
@@ -463,6 +476,8 @@ internal fun ResolvedMediaPlayer(
     platform: String = "",
     recommendationSurface: String = "home",
     onPlaybackStarted: () -> Unit,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
     onMetadata: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -901,12 +916,21 @@ internal fun ResolvedMediaPlayer(
                                 style = MaterialTheme.typography.labelSmall
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = {
+                                IconButton(onClick = {
                                     muted = !muted
                                     player.volume = if (muted) 0f else 1f
                                 }) {
-                                    Text(if (muted) "Unmute" else "Mute",
-                                        color = androidx.compose.ui.graphics.Color.White)
+                                    Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                                        contentDescription = if (muted) "Unmute" else "Mute",
+                                        tint = androidx.compose.ui.graphics.Color.White)
+                                }
+                                IconButton(onClick = {
+                                    showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                        gestureMessage = it
+                                    }
+                                }) {
+                                    Icon(Icons.Outlined.ClosedCaption, contentDescription = "Captions",
+                                        tint = androidx.compose.ui.graphics.Color.White)
                                 }
                                 TextButton(onClick = {
                                     player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
@@ -921,6 +945,11 @@ internal fun ResolvedMediaPlayer(
                                     val end = totalDuration.takeIf { it > 0L } ?: Long.MAX_VALUE
                                     player.seekTo((player.currentPosition + 10_000L).coerceAtMost(end))
                                 }) { Text("+10", color = androidx.compose.ui.graphics.Color.White) }
+                                IconButton(onClick = onToggleFullscreen) {
+                                    Icon(if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                                        tint = androidx.compose.ui.graphics.Color.White)
+                                }
                             }
                         }
                         Row(
