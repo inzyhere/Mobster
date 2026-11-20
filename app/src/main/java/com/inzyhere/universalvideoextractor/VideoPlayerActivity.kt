@@ -506,7 +506,7 @@ private fun ResolvedMediaPlayer(
             }
         }
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
-        DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl) {
+        DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl, resolveAttempt) {
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) onPlaybackStarted()
