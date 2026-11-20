@@ -280,7 +280,7 @@ def _event_examples(profile, surface, now_ms=None):
             row["positive"] += 1.0
         elif watched >= 8 and ratio >= 0.30:
             row["positive"] += 0.35
-        elif row["negative"] > 0 and ratio >= 0.65:
+        if row["negative"] > 0 and ratio >= 0.65:
             # A long-consumed item should not be treated as a negative merely
             # because the user eventually swiped to the next clip.
             row["negative"] *= 0.2
