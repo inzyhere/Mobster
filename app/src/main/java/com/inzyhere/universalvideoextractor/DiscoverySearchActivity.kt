@@ -161,19 +161,16 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
         val webAddress = parsed != null &&
             (parsed.scheme.equals("http", true) || parsed.scheme.equals("https", true)) &&
             validDomain && !clean.any { it.isWhitespace() }
-        val isWebsiteHome = webAddress &&
-            parsed?.encodedPath.orEmpty().trim('/').isEmpty() &&
-            parsed?.query == null && parsed?.fragment == null
-        if (isWebsiteHome) {
-            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-                putExtra(BrowserActivity.EXTRA_START_URL, candidateAddress)
-            })
-            return
-        }
         if (webAddress) {
-            context.startActivity(Intent(context, SearchActivity::class.java).apply {
-                putExtra(SearchActivity.EXTRA_ANALYZE_URL, candidateAddress)
-            })
+            if (isDirectMediaPageUrl(candidateAddress)) {
+                context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                    putExtra(SearchActivity.EXTRA_ANALYZE_URL, candidateAddress)
+                })
+            } else {
+                context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                    putExtra(BrowserActivity.EXTRA_START_URL, candidateAddress)
+                })
+            }
             return
         }
         query = clean
