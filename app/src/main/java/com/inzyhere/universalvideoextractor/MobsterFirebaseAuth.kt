@@ -5,7 +5,7 @@ import android.content.Context
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -31,11 +31,11 @@ object MobsterFirebaseAuth {
         require(serverClientId.isNotBlank()) { "Firebase Web OAuth client ID is missing." }
 
         val credentialManager = CredentialManager.create(context)
-        val googleOption = GetGoogleIdOption.Builder()
-            .setServerClientId(serverClientId)
-            .setFilterByAuthorizedAccounts(false)
-            .setAutoSelectEnabled(false)
-            .build()
+        // Explicit sign-in option always opens the Google account chooser, including
+        // first-time users who have no previously authorized credential on this device.
+        // GetGoogleIdOption(filterByAuthorizedAccounts=false) can still return
+        // NoCredentialException on fresh devices before showing an account picker.
+        val googleOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(googleOption)
             .build()
