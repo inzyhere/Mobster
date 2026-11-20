@@ -587,6 +587,10 @@ def _candidate_was_seen(url, request_seen, persistent_seen):
     return bool(url) and (url in request_seen or url in persistent_seen)
 
 
+def _has_more_after_provider_timeout(source_has_more, generic_discovery):
+    return bool(source_has_more or generic_discovery)
+
+
 def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     """Build one mixed feed from YouTube plus Google-indexed public video pages on other platforms."""
     query = (query or "").strip() or "popular videos"
@@ -749,7 +753,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # Do not block this request while slow providers finish in the background.
         pool.shutdown(wait=False, cancel_futures=True)
     if pending:
-        source_has_more = True
+        # A timed-out provider is not evidence that another page exists.
+        # Keep the timeout visible, but only a full result page or a rotating
+        # generic discovery lane should advertise more results.
         # Preserve which providers missed the feed deadline. Returning only a
         # generic "no public video" message hid the actual failure mode.
         for future in pending:
