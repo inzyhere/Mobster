@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -110,17 +111,17 @@ fun DownloadOptionsSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = MobsterCorners.sheet, topEnd = MobsterCorners.sheet)) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(start = MobsterSpacing.lg, end = MobsterSpacing.lg, bottom = MobsterSpacing.xxl),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
         ) {
             Text("Download options", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(mediaTitle, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             if (analyzing) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     CircularProgressIndicator()
                     Text(status, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -131,16 +132,15 @@ fun DownloadOptionsSheet(
                     color = MaterialTheme.colorScheme.primary)
                 formats.forEach { format ->
                     Surface(
-                        modifier = Modifier.fillMaxWidth().clickable {
+                        modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable {
                             selected = if (format.id in selected) selected - format.id else selected + format.id
                         },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(MobsterCorners.card),
                         color = if (format.id in selected) MaterialTheme.colorScheme.secondaryContainer
                             else MaterialTheme.colorScheme.surfaceVariant,
-                        shadowElevation = if (format.id in selected) 8.dp else 2.dp,
-                        tonalElevation = 2.dp
+                        tonalElevation = 0.dp
                     ) {
-                        Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        Row(Modifier.padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
                             verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = format.id in selected, onCheckedChange = { checked ->
                                 selected = if (checked) selected + format.id else selected - format.id
@@ -159,7 +159,7 @@ fun DownloadOptionsSheet(
                         "wav" to "Convert to WAV",
                         "ogg" to "Convert to OGG (Vorbis)"
                     ).forEach { (value, label) ->
-                        Row(Modifier.fillMaxWidth().clickable { audioOutputFormat = value }, verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { audioOutputFormat = value }, verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = audioOutputFormat == value, onClick = { audioOutputFormat = value })
                             Text(label, style = MaterialTheme.typography.bodyMedium)
                         }
@@ -210,7 +210,7 @@ fun DownloadOptionsSheet(
                     },
                     enabled = selected.isNotEmpty() && !queueing,
                     modifier = Modifier.fillMaxWidth().height(54.dp),
-                    shape = RoundedCornerShape(17.dp)
+                    shape = RoundedCornerShape(MobsterCorners.control)
                 ) {
                     Text(if (queueing) "Starting…" else if (selected.size > 1) "Download ${selected.size} formats" else "Download")
                 }
