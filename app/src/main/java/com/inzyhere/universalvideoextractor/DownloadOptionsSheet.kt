@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 private data class SheetDownloadFormat(val id: String, val label: String)
 
@@ -63,6 +64,7 @@ fun DownloadOptionsSheet(
     var status by remember(url, headersJson) { mutableStateOf("Checking available qualities…") }
     var analyzing by remember(url, headersJson) { mutableStateOf(true) }
     var queueing by remember(url, headersJson) { mutableStateOf(false) }
+    var startDelayHours by remember(url, headersJson) { mutableStateOf(0) }
 
     LaunchedEffect(url, headersJson) {
         analyzing = true
@@ -146,6 +148,18 @@ fun DownloadOptionsSheet(
                         }
                     }
                 }
+                Text("Start time", style = MaterialTheme.typography.titleSmall)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    listOf(0 to "Start now", 1 to "In 1 hour", 6 to "In 6 hours", 24 to "Tomorrow").forEach { (hours, label) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { startDelayHours = hours },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = startDelayHours == hours, onClick = { startDelayHours = hours })
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
                 Button(
                     onClick = {
                         if (selected.isEmpty() || queueing) return@Button
@@ -166,6 +180,7 @@ fun DownloadOptionsSheet(
                             headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
                             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                                 .setConstraints(DownloadWorker.networkConstraints(context))
+                                .setInitialDelay(startDelayHours.toLong(), TimeUnit.HOURS)
                                 .setInputData(input.build())
                                 .addTag(DownloadWorker.TAG)
                                 .build()

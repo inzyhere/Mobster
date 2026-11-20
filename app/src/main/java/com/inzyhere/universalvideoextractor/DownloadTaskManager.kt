@@ -60,7 +60,12 @@ object DownloadTaskManager {
             File(dir).mkdirs()
             File(dir, "control").writeText("cancel")
         }
-        WorkManager.getInstance(context).cancelWorkById(work.id)
+        // Let a running worker observe the marker and stop its extractor/FFmpeg
+        // operation cleanly. Cancelling the CoroutineWorker directly can leave
+        // its Python IO thread alive while WorkManager marks the task cancelled.
+        if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED) {
+            WorkManager.getInstance(context).cancelWorkById(work.id)
+        }
     }
 
     fun resume(context: Context, work: WorkInfo) {
