@@ -65,6 +65,24 @@ import java.util.concurrent.TimeUnit
 
 private data class PlaylistMediaEntry(val id: String, val url: String, val title: String, val durationSeconds: Int, val thumbnail: String)
 
+private fun parsePlaylistEntries(playlistJson: JSONObject): List<PlaylistMediaEntry> {
+    val entriesJson = playlistJson.optJSONArray("entries") ?: return emptyList()
+    return buildList {
+        for (index in 0 until entriesJson.length()) {
+            val item = entriesJson.optJSONObject(index) ?: continue
+            val itemUrl = item.optString("url")
+            if (!isHttpUrl(itemUrl)) continue
+            add(PlaylistMediaEntry(
+                id = item.optString("id", itemUrl),
+                url = itemUrl,
+                title = item.optString("title", "Untitled video"),
+                durationSeconds = item.optInt("duration", 0),
+                thumbnail = item.optString("thumbnail")
+            ))
+        }
+    }
+}
+
 class SearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +101,9 @@ class SearchActivity : ComponentActivity() {
                 var playlistTotalCount by remember { mutableIntStateOf(0) }
                 var selectedPlaylistUrls by remember { mutableStateOf(emptySet<String>()) }
                 var playlistQueueing by remember { mutableStateOf(false) }
+                var playlistNextStart by remember { mutableIntStateOf(31) }
+                var playlistHasMore by remember { mutableStateOf(false) }
+                var playlistLoadingMore by remember { mutableStateOf(false) }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
                 var scheduledAtMillis by remember { mutableStateOf<Long?>(null) }
@@ -105,6 +126,8 @@ class SearchActivity : ComponentActivity() {
                         playlistEntries = emptyList()
                         playlistTotalCount = 0
                         selectedPlaylistUrls = emptySet()
+                        playlistNextStart = 1
+                        playlistHasMore = false
                         formats = emptyList()
                         selected = ""
                         resolvedUrl = ""
@@ -223,6 +246,49 @@ class SearchActivity : ComponentActivity() {
                     }
                 }
 
+                fun loadMorePlaylist() {
+                    if (!playlistHasMore || playlistLoadingMore || resolvedUrl.isBlank()) return
+                    scope.launch {
+                        playlistLoadingMore = true
+                        status = "Loading more playlist videos…"
+                        try {
+                            val start = playlistNextStart
+                            val raw = withContext(Dispatchers.IO) {
+                                ensureVidzapPython(this@SearchActivity)
+                                Python.getInstance().getModule("ytdlp_bridge")
+                                    .callAttr(
+                                        "analyze_playlist",
+                                        resolvedUrl,
+                                        applicationInfo.nativeLibraryDir + "/libqjs.so",
+                                        requestHeaders,
+                                        30,
+                                        start
+                                    ).toString()
+                            }
+                            val json = JSONObject(raw)
+                            if (!json.optBoolean("ok") || !json.optBoolean("is_playlist")) {
+                                throw IllegalStateException(json.optString("error", "More playlist entries are unavailable."))
+                            }
+                            val added = parsePlaylistEntries(json)
+                            playlistEntries = (playlistEntries + added).distinctBy { it.url }
+                            // Newly loaded entries start selected, matching the initial page.
+                            selectedPlaylistUrls = selectedPlaylistUrls + added.map { it.url }
+                            playlistNextStart = json.optInt("next_start", start + 30).coerceAtLeast(start + 1)
+                            playlistTotalCount = maxOf(playlistTotalCount, json.optInt("playlist_count", 0))
+                            playlistHasMore = json.optBoolean("has_more", false)
+                            status = if (added.isEmpty()) {
+                                "No additional unique videos were returned. Try loading the next page again."
+                            } else {
+                                "Loaded ${added.size} more videos · ${playlistEntries.size} available so far."
+                            }
+                        } catch (error: Exception) {
+                            status = "Could not load more playlist items: ${error.message ?: "unknown error"}"
+                        } finally {
+                            playlistLoadingMore = false
+                        }
+                    }
+                }
+
                 fun analyzeLink() {
                     val pageCandidate = link.trim()
                     val candidates = buildList {
@@ -285,24 +351,12 @@ class SearchActivity : ComponentActivity() {
                                     }
                                     val playlistJson = JSONObject(playlistRaw)
                                     if (playlistJson.optBoolean("is_playlist", false)) {
-                                        val entriesJson = playlistJson.optJSONArray("entries")
-                                        val foundEntries = buildList {
-                                            if (entriesJson != null) for (index in 0 until entriesJson.length()) {
-                                                val item = entriesJson.optJSONObject(index) ?: continue
-                                                val itemUrl = item.optString("url")
-                                                if (!isHttpUrl(itemUrl)) continue
-                                                add(PlaylistMediaEntry(
-                                                    id = item.optString("id", itemUrl),
-                                                    url = itemUrl,
-                                                    title = item.optString("title", "Untitled video"),
-                                                    durationSeconds = item.optInt("duration", 0),
-                                                    thumbnail = item.optString("thumbnail")
-                                                ))
-                                            }
-                                        }
+                                        val foundEntries = parsePlaylistEntries(playlistJson)
                                         if (foundEntries.isNotEmpty()) {
                                             playlistEntries = foundEntries
-                                            playlistTotalCount = playlistJson.optInt("playlist_count", foundEntries.size).coerceAtLeast(foundEntries.size)
+                                            playlistTotalCount = playlistJson.optInt("playlist_count", 0).coerceAtLeast(0)
+                                            playlistNextStart = playlistJson.optInt("next_start", foundEntries.size + 1)
+                                            playlistHasMore = playlistJson.optBoolean("has_more", false)
                                             selectedPlaylistUrls = foundEntries.map { it.url }.toSet()
                                             resolvedUrl = candidate
                                             title = playlistJson.optString("title", "Playlist")
@@ -510,6 +564,18 @@ class SearchActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+                                }
+                            }
+                            if (playlistHasMore) {
+                                OutlinedButton(
+                                    onClick = { loadMorePlaylist() },
+                                    enabled = !playlistLoadingMore && !playlistQueueing && !analyzing,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (playlistLoadingMore) CircularProgressIndicator(Modifier.height(16.dp), strokeWidth = 2.dp)
+                                    else Icon(Icons.Outlined.Search, null)
+                                    Spacer(Modifier.padding(horizontal = 4.dp))
+                                    Text(if (playlistLoadingMore) "Loading more…" else "Load next 30 videos")
                                 }
                             }
                             Button(
