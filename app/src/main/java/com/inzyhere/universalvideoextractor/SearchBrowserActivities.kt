@@ -82,6 +82,7 @@ class SearchActivity : ComponentActivity() {
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
                 var status by remember { mutableStateOf("Share a public video link from Chrome or another app, or paste a link here.") }
+                var sourceLocatorStatus by remember { mutableStateOf("") }
                 val shareDiagnostics = remember { intent.getStringExtra(EXTRA_SHARE_DIAGNOSTICS).orEmpty() }
                 var analyzing by remember { mutableStateOf(false) }
                 var attempted by remember { mutableStateOf(false) }
@@ -95,6 +96,7 @@ class SearchActivity : ComponentActivity() {
                     if (text.isNotBlank()) {
                         link = text
                         requestHeaders = ""
+                        sourceLocatorStatus = ""
                         playlistEntries = emptyList()
                         playlistTotalCount = 0
                         selectedPlaylistUrls = emptySet()
@@ -285,6 +287,15 @@ class SearchActivity : ComponentActivity() {
                                         .toString()
                                 }
                                 val json = JSONObject(raw)
+                                json.optJSONObject("source_locator")?.let { locator ->
+                                    val total = locator.optInt("supported_extractor_count")
+                                    val primary = locator.optJSONObject("primary_extractor")
+                                    sourceLocatorStatus = if (primary != null) {
+                                        "Source match: ${primary.optString("name", primary.optString("key"))} · $total bundled extractor entries"
+                                    } else {
+                                        "No dedicated site match · generic fallback available · $total bundled extractor entries"
+                                    }
+                                }
                                 if (!json.optBoolean("ok", true)) {
                                     lastError = json.optString("error", lastError)
                                     continue
@@ -354,6 +365,7 @@ class SearchActivity : ComponentActivity() {
                             onValueChange = {
                                 link = it
                                 requestHeaders = ""
+                                sourceLocatorStatus = ""
                                 playlistEntries = emptyList()
                                 selectedPlaylistUrls = emptySet()
                                 formats = emptyList()
@@ -381,6 +393,13 @@ class SearchActivity : ComponentActivity() {
                             Text(if (analyzing) "Analyzing…" else "Find media")
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (sourceLocatorStatus.isNotBlank()) {
+                            Text(
+                                sourceLocatorStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (playlistEntries.isNotEmpty()) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
