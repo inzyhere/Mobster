@@ -12,13 +12,14 @@
 - **Home playback and downloads:** direct Play action plus an in-place download-options sheet, so choosing a format does not take the user away from the feed.
 - **URL extraction:** Analyze supported page or media URLs with the bundled yt-dlp engine.
 - **Format selection:** Inspect available formats before starting a download.
+- **Large playlists:** Inspect public playlist entries in pages of up to 30, keep selection across pages, and queue the selected items as separate durable download tasks.
 - **Firefox Android extension:** The companion WebExtension observes active HTML video playback and eligible media-resource URLs in the current tab. The user explicitly taps the extension to send the page/stream candidate to Mobster for analysis.
 - **Background downloads:** Queue supported downloads through AndroidX WorkManager.
-- **Scheduled downloads:** Start immediately, use the quick 1/6/24-hour presets, or select an exact local date and time. Android may defer execution for battery or network constraints; the selected time is not an exact-alarm guarantee.
+- **Scheduled downloads:** Start immediately, use the quick 1-hour/6-hour presets, or select an exact local date and time. The same scheduler is exposed from the feed/player download sheet, the URL analyzer, playlist batches, and Shorts. Android may defer execution for battery or network constraints; the selected time is not an exact-alarm guarantee.
 - **Download queue controls:** Review queued/running/completed/failed work, pause, resume, retry, cancel individual or all jobs, and see stored schedule and progress metadata across Activity/app restarts.
 - **Resumable multi-connection downloads:** For direct media servers that support stable byte ranges and validators, Mobster downloads in 2–4 parallel ranges, retries interrupted segments, persists partial chunks, and assembles the completed file. Unsupported range servers fall back to yt-dlp's normal transfer path.
 - **Adaptive streams and format conversion:** yt-dlp handles supported HLS/DASH/fragmented sources; separate audio/video tracks can be downloaded concurrently and merged with FFmpeg. Audio-only output can be converted to MP3, M4A, FLAC, WAV, or OGG where the source and FFmpeg codecs allow it.
-- **Wi-Fi-only downloads:** Optionally hold queued downloads until Android reports an active Wi-Fi transport; changing the preference refreshes eligible queued jobs.
+- **Wi-Fi-only downloads:** Optionally hold queued downloads until Android reports an active Wi-Fi transport (metered Wi-Fi is accepted; mobile data is not). Changing the preference refreshes eligible WorkManager requests and pending Android 14+ torrent-job network requirements.
 - **BitTorrent:** Add magnet links or `.torrent` files, monitor peer/seed connections and transfer progress, pause/resume tasks, and optionally download sequentially for media preview.
 - **Media detection (best effort):** Accessibility-based observation plus an optional Android media-session listener. The latter can receive a media URI only when the source app publishes one in its playback metadata. A floating download bubble is shown only after Mobster identifies usable formats.
 - **Clipboard and sharing:** Detect copied links and accept media or links explicitly shared to Mobster through Android.
@@ -70,6 +71,7 @@ The feature branch adds two discovery surfaces:
 
 - **Home feed:** searches public, indexable video results across the configured search providers, interleaves and de-duplicates candidates, and supports topic searches, refresh, and page-based loading as the list approaches its end.
 - **Shorts:** a vertical, mixed-source feed that filters for short-form URLs and videos up to three minutes where duration is known. It has its own pagination and an optional auto-advance setting.
+- **Shorts downloads:** open the shared quality/format and schedule sheet from a Short, rather than silently selecting the first available format.
 - **Loading states:** Home and Shorts show skeleton placeholders while the first batch is loading; later pages show an in-feed loading indicator.
 - **One-tap playback:** tap a feed card's central Play icon (or thumbnail) to open the Mobster player and start resolving playback. Playback remains source-dependent; a search result is not proof that its stream is playable.
 - **Inline download options:** tap a feed card's Download icon to open the quality/format selector as a bottom sheet over Home. Mobster analyzes the page in place, lets the user choose an available format, queues the download with WorkManager, and dismisses the sheet after queueing. The Home feed stays underneath; the feed download action no longer navigates to the separate analyzer Activity.
