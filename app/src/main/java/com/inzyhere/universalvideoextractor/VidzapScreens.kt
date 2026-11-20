@@ -431,7 +431,9 @@ private fun isMediaSessionAccessEnabled(context: android.content.Context): Boole
 private data class ExtractorPluginItem(
     val name: String,
     val enabled: Boolean,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val valid: Boolean = true,
+    val validationError: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -518,7 +520,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 val item = array.optJSONObject(index) ?: continue
                 val name = item.optString("name")
                 if (name.isNotBlank()) rows.add(
-                    ExtractorPluginItem(name, enabled, item.optLong("size_bytes", 0L))
+                    ExtractorPluginItem(name, enabled, item.optLong("size_bytes", 0L), item.optBoolean("valid", false), item.optString("validation_error").takeIf { it.isNotBlank() })
                 )
             }
         }
