@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.webkit.CookieManager
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.net.HttpURLConnection
 import java.net.URL
 import androidx.compose.foundation.background
@@ -110,6 +113,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var refreshing by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
+    var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
@@ -403,13 +407,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 onPlay = {
                     FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery)
                     rememberWatched(context, video.title)
-                    context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
-                    })
+                    // Reuse the player composable in a full-screen overlay. No
+                    // separate Activity is launched, so Home remains underneath.
+                    activePlayer = video
                 },
                 onDownload = { downloadTarget = video },
                 onOpen = {
@@ -449,6 +449,34 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         }
     }
     PullRefreshIndicator(refreshing, pullRefreshState, Modifier.align(Alignment.TopCenter))
+    }
+    activePlayer?.let { video ->
+        val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
+        val headers = JSONObject().apply {
+            put("referer", video.url)
+            put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+            if (cookie.isNotBlank()) put("cookie", cookie)
+        }.toString()
+        Dialog(
+            onDismissRequest = { activePlayer = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                PlayerScreen(
+                    url = video.url,
+                    title = video.title,
+                    youtubeId = null,
+                    requestHeadersJson = headers,
+                    onBack = { activePlayer = null },
+                    onPlaybackStarted = {
+                        WatchHistoryStore.record(context, WatchHistoryEntry(
+                            url = video.url, title = video.title, thumbnail = video.thumbnail,
+                            uploader = video.uploader, platform = video.platform
+                        ))
+                    }
+                )
+            }
+        }
     }
     downloadTarget?.let { video ->
         DownloadOptionsSheet(
