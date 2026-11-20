@@ -287,7 +287,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
             .statusBarsPadding().navigationBarsPadding()
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(start = MobsterSpacing.xxs, end = MobsterSpacing.sm, top = MobsterSpacing.xs, bottom = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -298,7 +298,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                 onValueChange = { query = it; hasSearched = false },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(MobsterCorners.control),
                 placeholder = { Text("Search videos, music or creators") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
@@ -326,19 +326,19 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
 
         if (suggestions.isNotEmpty() && !hasSearched) {
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                shape = RoundedCornerShape(MobsterCorners.card),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
                 Column {
                     suggestions.take(7).forEach { suggestion ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { runSearch(suggestion) }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { runSearch(suggestion) }
+                                .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(suggestion, Modifier.padding(start = 12.dp), maxLines = 1,
+                            Text(suggestion, Modifier.padding(start = MobsterSpacing.sm), maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -347,13 +347,13 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
         }
 
         if (!hasSearched && suggestions.isEmpty()) {
-            Text("Recent searches", Modifier.padding(start = 18.dp, top = 16.dp, bottom = 8.dp),
+            Text("Recent searches", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.md, bottom = MobsterSpacing.xs),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (history.isNotEmpty()) {
                 history.take(8).forEach { term ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { runSearch(term) }
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { runSearch(term) }
+                            .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -365,13 +365,13 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                     }
                 }
             } else {
-                Text("Your searches will appear here.", Modifier.padding(horizontal = 18.dp),
+                Text("Your searches will appear here.", Modifier.padding(horizontal = MobsterSpacing.md),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)
             }
-            Text("Explore", Modifier.padding(start = 18.dp, top = 18.dp, bottom = 8.dp),
+            Text("Explore", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.lg, bottom = MobsterSpacing.xs),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm), horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                 listOf("Popular videos", "New music", "Gaming", "Comedy").forEach { term ->
                     FilterChip(selected = false, onClick = { runSearch(term) }, label = { Text(term) })
                 }
@@ -380,7 +380,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
 
         if (hasSearched) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf("All", "Videos", "Music", "Shorts").forEach { tab ->
@@ -397,18 +397,18 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
         }
 
         if (hasSearched) {
-            Text(status, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 5.dp),
+            Text(status, Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xxs),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs)
             ) {
                 if (results.isEmpty() && loading) {
                     items(5) {
                         Box(Modifier.fillMaxWidth().height(112.dp).background(
-                            MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)))
+                            MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                     }
                 }
                 items(results, key = { it.url }) { item ->
@@ -422,11 +422,11 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                     } else if (hasMore && results.isNotEmpty()) {
                         Surface(
                             onClick = { runSearch(query, selectedTab, append = true) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
+                            shape = RoundedCornerShape(MobsterCorners.control),
                             color = MaterialTheme.colorScheme.surfaceVariant
                         ) {
-                            Text("Load more results", Modifier.padding(15.dp),
+                            Text("Load more results", Modifier.padding(MobsterSpacing.md),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.labelLarge)
                         }
