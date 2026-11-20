@@ -155,6 +155,35 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertGreater(len(calls), 1)
 
 
+class PublicSearchFallbackTests(unittest.TestCase):
+    def test_youtube_relative_watch_links_are_normalized(self):
+        html = '<html><a href="/watch?v=abcdefghijk">Public video result</a></html>'
+        rows = feed_bridge._parse_public_search_results(html, "YouTube", "youtube.com", 5)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["webpage_url"], "https://www.youtube.com/watch?v=abcdefghijk")
+        self.assertEqual(rows[0]["title"], "Public video result")
+
+    def test_youtube_html_search_extracts_embedded_video_ids(self):
+        html = '{"videoId":"abcdefghijk"},{"videoId":"lmnopqrstuv"}'
+        with patch.object(feed_bridge, "urlopen") as open_url:
+            class Response:
+                def __enter__(self): return self
+                def __exit__(self, *args): return False
+                def read(self, size): return html.encode()
+            open_url.return_value = Response()
+            rows = feed_bridge._fetch_youtube_html_page("popular videos", 5)
+        self.assertEqual([row["id"] for row in rows], ["abcdefghijk", "lmnopqrstuv"])
+
+    def test_youtube_search_falls_back_when_ytdlp_search_fails(self):
+        with patch.object(feed_bridge, "_fetch_youtube_html_page",
+                          return_value=[{"id": "abcdefghijk"}]) as fallback:
+            rows = feed_bridge._fetch_platform_page(
+                "ytsearch", "YouTube", None, "popular videos", "home", 0, 8
+            )
+        self.assertEqual(rows[0]["id"], "abcdefghijk")
+        fallback.assert_called_once()
+
+
 class SearchSourceTests(unittest.TestCase):
     def test_video_platform_sources_do_not_use_removed_google_video_search(self):
         prefixes = {prefix for prefix, _, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES}
