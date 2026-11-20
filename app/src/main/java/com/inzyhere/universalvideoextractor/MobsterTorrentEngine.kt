@@ -315,8 +315,10 @@ object MobsterTorrentEngine {
     private fun torrentDirectory(context: Context): File =
         File(context.filesDir, "torrents").apply { mkdirs() }
 
-    private fun resumeFile(id: String): File =
-        File(torrentDirectory(appContext ?: return File(".", "$id$RESUME_SUFFIX")), "$id$RESUME_SUFFIX")
+    private fun resumeFile(id: String): File {
+        val context = appContext ?: throw IllegalStateException("Torrent engine context is not initialized")
+        return File(torrentDirectory(context), "$id$RESUME_SUFFIX")
+    }
 
     private fun persistTasks(context: Context) {
         val values = magnets.entries.map { (id, magnet) -> "$id\t$magnet" }.toSet()
