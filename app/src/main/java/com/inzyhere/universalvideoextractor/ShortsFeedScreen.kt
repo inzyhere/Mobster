@@ -30,7 +30,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import android.webkit.CookieManager
 import android.webkit.WebSettings
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -486,9 +485,6 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
         JSONObject().apply {
             put("referer", pageUrl)
             put("user-agent", runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
-            CookieManager.getInstance().getCookie(pageUrl)?.takeIf { it.isNotBlank() }?.let {
-                put("cookie", it)
-            }
         }.toString()
     }
     LaunchedEffect(pageUrl, shouldPrepare) {
