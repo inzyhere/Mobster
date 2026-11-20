@@ -1,13 +1,15 @@
 """Security and lifecycle tests for optional yt-dlp plugin archives."""
+import json
 import os
 import tempfile
 import unittest
 import zipfile
 
 try:
-    from ytdlp_bridge import _inspect_plugin_archive
+    from ytdlp_bridge import _inspect_plugin_archive, install_plugin_archive, set_plugin_enabled, remove_plugin_archive, _plugin_restart_marker
 except ImportError:
     _inspect_plugin_archive = None
+    install_plugin_archive = set_plugin_enabled = remove_plugin_archive = _plugin_restart_marker = None
 
 
 @unittest.skipIf(_inspect_plugin_archive is None, "yt-dlp runtime is unavailable")
@@ -60,6 +62,26 @@ class PluginArchiveValidationTests(unittest.TestCase):
         self.write_archive([("README.txt", "not a plugin")])
         with self.assertRaisesRegex(ValueError, "must contain"):
             _inspect_plugin_archive(self.archive_path)
+
+    def test_install_enable_disable_remove_tracks_restart_state(self):
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+        ])
+        plugin_dir = os.path.join(self.temp_dir.name, "installed")
+        result = json.loads(install_plugin_archive(self.archive_path, plugin_dir, "example.zip"))
+        self.assertTrue(result["ok"])
+        marker = _plugin_restart_marker(plugin_dir)
+        self.assertTrue(os.path.isfile(marker))
+        with open(marker, "r", encoding="utf-8") as stream:
+            self.assertEqual(json.load(stream)["action"], "install")
+        set_plugin_enabled("example.zip", False, plugin_dir)
+        self.assertTrue(os.path.isfile(os.path.join(plugin_dir, "disabled", "example.zip")))
+        set_plugin_enabled("example.zip", True, plugin_dir)
+        self.assertTrue(os.path.isfile(os.path.join(plugin_dir, "example.zip")))
+        remove_plugin_archive("example.zip", plugin_dir)
+        self.assertFalse(os.path.exists(os.path.join(plugin_dir, "example.zip")))
+        with open(marker, "r", encoding="utf-8") as stream:
+            self.assertEqual(json.load(stream)["action"], "remove")
 
 
 if __name__ == "__main__":
