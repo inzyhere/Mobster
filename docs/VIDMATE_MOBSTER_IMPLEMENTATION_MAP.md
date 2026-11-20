@@ -8,10 +8,10 @@ This document turns the static findings in VIDMATE_REVERSE_ENGINEERING.md into a
 |---|---|---|
 | Home | Heterogeneous card response, card normalization, sorting and ad interleaving | Keep a typed feed-card layer; keep video metadata separate from resolved streams |
 | Shorts | Paginated list, per-item detail/player metadata, cache, engagement calls | Fetch cards first; enrich only active/next items; keep provider cursor and engagement state separate |
-| Player | Media3/ExoPlayer, persistent playback service, Cronet datasource, cookies/ranges | Keep MediaSessionService; evaluate Cronet upstream only after a compile-tested adapter exists |
-| Extractor | UtProxyCenter + UtProvider host contract | Prototype a narrow metadata/stream-info adapter in isolation; don't load the entire plugin into the main app first |
+| Player | Media3/ExoPlayer, persistent playback service, Cronet datasource, cookies/ranges | Mobster now has a shared Media3 Cronet datasource path, prefers Google Play services Cronet when available, and falls back to DefaultHttpDataSource |
+| Extractor | UtProxyCenter + UtProvider host contract | Production Mobster extraction remains on the independent yt-dlp bridge. VidMate's UtProvider adapter is not integrated; its host-service closure is still incomplete |
 | Downloads | Multi-part HTTP ranges, per-part validation/recovery, merge state | Port the observable state machine into Mobster's queue with explicit HTTP 200/no-range fallback |
-| BitTorrent | Binder service contract, torrent models, tracker config; engine internals not isolated | Use a real maintained BitTorrent library after license/security review; don't mistake VidMate's parcel models for an engine |
+| BitTorrent | Binder service contract, torrent models, tracker config; engine internals not isolated | Mobster now uses libtorrent4j with magnet ingestion, DHT/tracker discovery, sequential mode, pause/resume and per-torrent fast-resume persistence. Real peer-transfer/device validation remains required |
 
 ## Implementation order
 
@@ -57,8 +57,27 @@ A VidMate-compatible extractor bridge would need, at minimum, implementations fo
 ## Current evidence boundary
 Static APK analysis has identified VidMate's client models, service operation names, host dependencies and several call paths. It has not recovered the server-side recommendation algorithm, proven that VidMate endpoints remain live, recovered the complete torrent engine, or validated a transplanted component at runtime. The Mobster work should proceed through compatible interfaces and independently implemented behaviour unless and until a component's reuse rights, dependency closure and runtime operation are all verified.
 
-## Cronet feasibility check (current AndroidX API research)
+## Cronet implementation status
 
-Mobster currently declares Media3 1.6.1 and does not declare `media3-datasource-cronet` or a Cronet engine provider. AndroidX publishes a separate `androidx.media3:media3-datasource-cronet` artifact; its current `CronetDataSource.Factory` requires an instantiated `org.chromium.net.CronetEngine` and an `Executor`. The current API documentation says not to use Cronet when a suitable engine is unavailable; use `DefaultHttpDataSource` in that case. The old fallback-factory constructor path is deprecated/removed in current Media3 docs.
+Mobster now declares `androidx.media3:media3-datasource-cronet:1.6.1` and `com.google.android.gms:play-services-cronet:18.1.1`. `MediaPlaybackCache` creates one shared Cronet engine using `CronetUtil.buildCronetEngine(context, null, true)`, preferring the Google Play services provider, and retains `DefaultHttpDataSource` as a fallback when the provider is missing or datasource construction fails. The cache remains shared and bounded. This is source-level integration; CI compilation and runtime provider selection still need confirmation on a physical device without assuming every Android distribution has Google Play services.
 
-This means adding only the Media3 Cronet adapter is insufficient. Mobster must choose between a bundled Cronet provider (larger APK/native payload) and a Play-services/provider-dependent engine (smaller app but not guaranteed on every device). Because Mobster prioritizes a lightweight APK, keep the existing DefaultHttpDataSource path as the baseline and prototype Cronet behind a runtime-availability check before making it a production dependency. Do not bump the entire Media3 stack solely for this experiment; first compile-test the adapter against the project's pinned 1.6.1 version and measure APK size.
+## BitTorrent fast-resume implementation status
+
+Mobster now saves each torrent's libtorrent fast-resume data through `TorrentHandle.saveResumeData()` and `SaveResumeDataAlert`, serializes it with `AddTorrentParams.writeResumeDataBuf()`, and restores it through `libtorrent.read_resume_data_ex()` plus `SessionHandle.asyncAddTorrent()`. Session/DHT state is stored separately; it is not confused with per-torrent verified piece state. Pause and sequential-download preferences are persisted separately. Shutdown requests resume data and waits briefly for the async alerts before stopping the session. If a resume file is absent or invalid, Mobster re-adds the magnet so libtorrent can check existing files instead of trusting invalid resume metadata.
+
+The service is started from the visible Downloads screen and handles Android's `dataSync` foreground-service timeout by saving state and stopping. On Android versions enforcing the six-hour `dataSync` budget, this is a safe stop/resume boundary, not a promise of uninterrupted multi-day transfers. A user-initiated data transfer job is a separate lifecycle implementation and remains future work.
+
+## What cannot be recovered from the APK alone
+
+- VidMate's private server-side recommendation weights/model and production data are not embedded in the client package. Mobster's on-device ranker is an independent, explainable recommender using local watch/search/reaction signals and available YouTube library interests; it is not a copy of VidMate's algorithm.
+- The complete Tencent Shadow runtime and host-service dependencies are not a self-contained Android library. A production transplant would require the full licensed runtime and host implementation, not just the obfuscated plugin archive. Mobster currently avoids loading VidMate's plugin and uses its independent yt-dlp extractor.
+- A static APK cannot prove that private API endpoints are currently live or reveal server credentials, user-specific feed payloads, or server-side code.
+
+## Remaining acceptance tests
+
+- Build the current branch and inspect the APK artifact after the fast-resume and Cronet changes.
+- Run a real public magnet transfer, pause/resume it, kill the process, relaunch, and verify that already-completed pieces are retained after fast-resume restoration.
+- Verify Cronet provider selection on a Google Play-enabled device and HTTP fallback on a device without a suitable provider.
+- Run public and legitimately authenticated test URLs for each provider Mobster claims to support; record provider-by-provider outcomes rather than generalizing from one success.
+- Test Android 15+ dataSync timeout, verify resume data was written, and restart the transfer from a foreground user action.
+- Run the extractor integration against yt-dlp independently of VidMate; do not label the VidMate UtProvider port complete until its complete host interface is implemented and exercised on-device.
