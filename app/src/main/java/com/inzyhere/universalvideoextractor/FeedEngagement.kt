@@ -28,14 +28,21 @@ object FeedEngagement {
                 if (old.optString("type") == type && old.optString("url") == url) return
             }
         }
+        val eventAt = System.currentTimeMillis()
         rows.put(JSONObject().put("type", type).put("url", url).put("title", title)
             .put("creator", creator).put("platform", platform).put("topic", topic)
-            .put("value", value).put("at", System.currentTimeMillis()))
+            .put("value", value).put("at", eventAt))
         val bounded = JSONArray()
         for (i in (rows.length() - 1000).coerceAtLeast(0) until rows.length()) {
             bounded.put(rows.getJSONObject(i))
         }
         prefs.edit().putString(EVENTS, bounded.toString()).apply()
+        // Sync meaningful account activity only; impressions stay on-device.
+        runCatching {
+            MobsterFirebaseAuth.syncEngagementEvent(
+                context, type, url, title, creator, platform, topic, value, eventAt
+            )
+        }
     }
 
     fun wasWatched(context: Context, url: String): Boolean {
