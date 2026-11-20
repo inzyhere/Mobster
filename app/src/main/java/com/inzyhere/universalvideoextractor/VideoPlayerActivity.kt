@@ -560,6 +560,16 @@ internal fun ResolvedMediaPlayer(
                     ) {
                         OutlinedButton(onClick = {
                             runCatching {
+                                context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                                    putExtra(BrowserActivity.EXTRA_START_URL, pageUrl)
+                                })
+                            }
+                        }) {
+                            Text("Open in Mobster Browser")
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(onClick = {
+                            runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl)))
                             }
                         }) {
