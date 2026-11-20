@@ -185,7 +185,8 @@ object YouTubeAccountClient {
     private fun normalizeVideoId(input: String): String {
         val value = input.trim()
         if (value.matches(Regex("[A-Za-z0-9_-]{11}"))) return value
-        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return ""
+        val normalizedUrl = if (value.contains("://")) value else "https://$value"
+        val uri = runCatching { java.net.URI(normalizedUrl) }.getOrNull() ?: return ""
         val host = uri.host?.lowercase().orEmpty()
         return when {
             host == "youtu.be" || host.endsWith(".youtu.be") ->
