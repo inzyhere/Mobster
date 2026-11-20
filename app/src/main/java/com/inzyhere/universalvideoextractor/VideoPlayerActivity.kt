@@ -927,16 +927,23 @@ internal fun ResolvedMediaPlayer(
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     val videoSource = videoFactory.createMediaSource(videoItem)
                     val audioSource = audioFactory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
+                    val restoreDescriptor = JSONObject()
+                        .put("video_url", videoTrackUrl).put("audio_url", audioTrackUrl)
+                        .put("video_headers", JSONObject(videoHeaders))
+                        .put("audio_headers", JSONObject(audioHeaders)).toString()
                     playbackBinder?.play(
                         MergingMediaSource(true, videoSource, audioSource),
-                        pageUrl
+                        pageUrl,
+                        restoreDescriptor
                     )
                 } else {
                     val factory = mediaSourceFactory(httpHeaders)
                     val item = MediaItem.Builder().setUri(streamUrl)
                         .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(mediaTitle).setDisplayTitle(mediaTitle).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
-                    playbackBinder?.play(factory.createMediaSource(item), pageUrl)
+                    val restoreDescriptor = JSONObject()
+                        .put("stream_url", streamUrl).put("headers", JSONObject(httpHeaders)).toString()
+                    playbackBinder?.play(factory.createMediaSource(item), pageUrl, restoreDescriptor)
                 }
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source: $pageUrl", playbackError)
