@@ -142,10 +142,16 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # which frequently returns nothing. Fan out across independent YouTube
     # discovery queries, then merge and diversify the returned candidates.
     if generic_home:
-        search_sources = [("ytsearch", "YouTube", None)] * len(home_lanes)
+        # Four independent discovery lanes, each allowed to fill the requested
+        # page on its own. This avoids the old eight-results ceiling caused by
+        # dividing 24 results across providers that often return nothing.
+        search_sources = [("ytsearch", "YouTube", None)] * 4
     elif generic_shorts:
-        search_sources = [("ytsearch", "YouTube", None)] * len(shorts_lanes)
-    per_source = max(12 if surface in ("shorts", "music") else 8, limit // max(1, len(search_sources)))
+        search_sources = [("ytsearch", "YouTube", None)] * 6
+    per_source = max(
+        limit if generic_home else (12 if surface in ("shorts", "music") else 8),
+        limit // max(1, len(search_sources))
+    )
     offset = page * per_source
     rotation_epoch = int(time.time() // 1800)
 
