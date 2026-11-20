@@ -83,6 +83,26 @@ class PluginArchiveValidationTests(unittest.TestCase):
         with open(marker, "r", encoding="utf-8") as stream:
             self.assertEqual(json.load(stream)["action"], "remove")
 
+    def test_manifest_reports_yt_dlp_compatibility(self):
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+            ("mobster-plugin.json", json.dumps({
+                "id": "example-plugin", "name": "Example", "version": "1.0",
+                "min_ytdlp_version": "9999.0"
+            })),
+        ])
+        result = _inspect_plugin_archive(self.archive_path)
+        self.assertFalse(result["manifest"]["compatible"])
+        self.assertIn("Requires yt-dlp", result["manifest"]["compatibility_error"])
+
+    def test_rejects_malformed_manifest(self):
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+            ("mobster-plugin.json", "not-json"),
+        ])
+        with self.assertRaisesRegex(ValueError, "valid UTF-8 JSON"):
+            _inspect_plugin_archive(self.archive_path)
+
 
 if __name__ == "__main__":
     unittest.main()
