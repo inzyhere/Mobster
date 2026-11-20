@@ -862,6 +862,9 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             options["http_headers"] = request_headers
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(page_url, download=False)
+        if info.get("_type") == "playlist" or info.get("entries") is not None:
+            return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
+                               "error": "This link points to a channel or playlist, not a single video."})
         formats = info.get("formats") or []
         requested = info.get("requested_formats") or []
         if len(requested) >= 2:
@@ -879,6 +882,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
 
         candidates = [
             f for f in formats if f.get("url")
+            and f.get("url") != page_url
             and f.get("vcodec") not in (None, "none")
             and f.get("acodec") not in (None, "none")
         ]
@@ -891,7 +895,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
                                "http_headers": _media_headers(candidates[0], info, request_headers), "mode": "combined"})
 
         # Some extractors expose a single HLS/DASH manifest instead of a combined format.
-        manifests = [f for f in formats if f.get("url") and
+        manifests = [f for f in formats if f.get("url") and f.get("url") != page_url and
                      ("m3u8" in str(f.get("protocol", "")) or "dash" in str(f.get("protocol", "")))]
         if manifests:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
@@ -900,7 +904,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
                                "subtitles": _subtitle_tracks(info),
                                "http_headers": _media_headers(manifests[0], info, request_headers), "mode": "manifest"})
 
-        if info.get("url"):
+        if info.get("url") and info.get("url") != page_url:
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
