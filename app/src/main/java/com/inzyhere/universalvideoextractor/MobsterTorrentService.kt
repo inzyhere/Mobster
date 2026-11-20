@@ -59,10 +59,11 @@ class MobsterTorrentService : Service() {
     @androidx.annotation.RequiresApi(35)
     override fun onTimeout(startId: Int, fgsType: Int) {
         monitorTask?.cancel(false)
-        MobsterTorrentEngine.stopEngine {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf(startId)
-        }
+        // Android 15 allows only a few seconds after this callback. Stop the
+        // foreground service immediately; the engine checkpoints asynchronously.
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+        MobsterTorrentEngine.stopEngine()
     }
 
     override fun onDestroy() {
