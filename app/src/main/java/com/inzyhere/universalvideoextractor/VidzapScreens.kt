@@ -40,6 +40,24 @@ fun DownloadsScreen() {
     var showAddTorrent by remember { mutableStateOf(false) }
     var magnetDraft by remember { mutableStateOf("") }
     var sequentialTorrent by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val torrentFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        MobsterTorrentEngine.addTorrentFile(context, uri, sequentialTorrent)
+                    }
+                }.onSuccess {
+                    sequentialTorrent = false
+                    showAddTorrent = false
+                    Toast.makeText(context, "Torrent added", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, it.message ?: "Could not add torrent file", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     LaunchedEffect(Unit) { MobsterTorrentEngine.restoreServiceIfNeeded(context) }
     val jobs by produceState(initialValue = emptyList<WorkInfo>(), workManager) {
         while (true) {
@@ -126,7 +144,7 @@ fun DownloadsScreen() {
                 Text("BitTorrent", style = MaterialTheme.typography.titleLarge)
                 Text("Native multi-peer transfers", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = { showAddTorrent = true }) { Text("Add magnet") }
+            Button(onClick = { showAddTorrent = true }) { Text("Add torrent") }
         }
         if (wifiOnlyEnabled && !isUnmetered) {
             Surface(
@@ -159,13 +177,20 @@ fun DownloadsScreen() {
                     Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Text(torrent.name, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (torrent.seeding) "Seeding" else if (torrent.paused) "Paused" else "Downloading · ${formatTorrentRate(torrent.downloadBytesPerSecond)}",
+                            if (torrent.seeding) "Seeding · ↑ ${formatTorrentRate(torrent.uploadBytesPerSecond)}"
+                            else if (torrent.paused) "Paused"
+                            else "Downloading · ↓ ${formatTorrentRate(torrent.downloadBytesPerSecond)} · ↑ ${formatTorrentRate(torrent.uploadBytesPerSecond)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         LinearProgressIndicator(progress = { torrent.progress }, modifier = Modifier.fillMaxWidth())
                         Text(
                             "${(torrent.progress * 100).toInt()}% · ${formatTorrentBytes(torrent.downloadedBytes)} / ${formatTorrentBytes(torrent.totalBytes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "${torrent.connectedPeers} peers · ${torrent.connectedSeeds} seeders connected",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -195,6 +220,12 @@ fun DownloadsScreen() {
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             Checkbox(checked = sequentialTorrent, onCheckedChange = { sequentialTorrent = it })
                             Text("Sequential download (useful for previewing media)")
+                        }
+                        TextButton(
+                            onClick = { torrentFilePicker.launch(arrayOf("*/*")) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Choose .torrent file")
                         }
                         Text("Files are stored in Mobster's app-private torrent folder. Removing a task does not delete downloaded files.",
                             style = MaterialTheme.typography.bodySmall,
