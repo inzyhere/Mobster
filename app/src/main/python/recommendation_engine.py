@@ -21,6 +21,7 @@ STOP = {
 BASE_WEIGHTS = {
     "query_overlap": 1.15,
     "history_overlap": 0.72,
+    "negative_history_overlap": -0.95,
     "creator_affinity": 0.65,
     "topic_affinity": 0.55,
     "freshness": 0.20,
@@ -76,12 +77,15 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
     title_tokens = set(_tokens(item.get("title", "")))
     creator_tokens = set(_tokens(item.get("uploader", "")))
     query_tokens = set(_tokens(query))
-    interest_tokens = set()
+    positive_interest_tokens = set()
     for key in ("watched_titles", "searched_queries", "liked_titles",
-                "disliked_titles", "skipped_titles", "saved_titles",
-                "youtube_liked_titles"):
+                "saved_titles", "youtube_liked_titles"):
         for value in profile.get(key, []) or []:
-            interest_tokens.update(_tokens(value))
+            positive_interest_tokens.update(_tokens(value))
+    negative_interest_tokens = set()
+    for key in ("disliked_titles", "skipped_titles"):
+        for value in profile.get(key, []) or []:
+            negative_interest_tokens.update(_tokens(value))
 
     features = {"bias": 1.0, "surface:" + str(surface): 1.0}
     for token in title_tokens:
@@ -105,7 +109,10 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
         len(title_tokens & query_tokens) / float(max(1, len(query_tokens)))
     )
     features["history_overlap"] = (
-        len(title_tokens & interest_tokens) / float(max(1, len(title_tokens)))
+        len(title_tokens & positive_interest_tokens) / float(max(1, len(title_tokens)))
+    )
+    features["negative_history_overlap"] = (
+        len(title_tokens & negative_interest_tokens) / float(max(1, len(title_tokens)))
     )
 
     creator_affinity = profile.get("creator_affinity", {}) or {}
