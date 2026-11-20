@@ -212,8 +212,15 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                if (append) hasMore = false
-                if (videos.isEmpty()) error = json.optString("error", "Short videos are temporarily unavailable.")
+                if (consecutiveEmptyPages < 4) {
+                    consecutiveEmptyPages += 1
+                    retryPage = nextPage + 1
+                    hasMore = true
+                    error = if (videos.isEmpty()) "Searching more short-video sources…" else ""
+                } else {
+                    hasMore = false
+                    if (videos.isEmpty()) error = json.optString("error", "Short videos are temporarily unavailable.")
+                }
             } else {
                 val array = json.optJSONArray("videos")
                 val incoming = buildList {
