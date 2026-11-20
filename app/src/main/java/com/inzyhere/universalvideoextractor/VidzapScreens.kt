@@ -477,7 +477,10 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
     var downloadRecommendations by remember {
-        mutableStateOf(prefs.getBoolean(DownloadRecommendationWorker.KEY_ENABLED, true))
+        mutableStateOf(
+            prefs.getBoolean(DownloadRecommendationWorker.KEY_ENABLED, true) &&
+                androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+        )
     }
     val downloadRecommendationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
