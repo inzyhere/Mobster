@@ -228,6 +228,7 @@ private fun PlayerScreen(
             }
             ResolvedMediaPlayer(
                 pageUrl = url,
+                mediaTitle = title,
                 requestHeadersJson = requestHeadersJson,
                 modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                 onPlaybackStarted = onPlaybackStarted
@@ -676,7 +677,7 @@ private fun ResolvedMediaPlayer(
                                 Text("${player.playbackParameters.speed}×")
                             }
                             DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { speedMenuExpanded = false }) {
-                                listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f).forEach { rate ->
+                                listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f).forEach { rate ->
                                     DropdownMenuItem(
                                         text = { Text("${rate}×") },
                                         onClick = {

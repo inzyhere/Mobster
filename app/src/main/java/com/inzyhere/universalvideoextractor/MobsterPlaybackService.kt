@@ -135,6 +135,10 @@ class MobsterPlaybackService : MediaSessionService() {
     private fun persistPlaybackPosition() {
         if (!::player.isInitialized) return
         val key = activePlaybackKey ?: return
+        if (player.playbackState == Player.STATE_ENDED) {
+            preferences.edit().remove(positionKey(key)).apply()
+            return
+        }
         preferences.edit().putLong(positionKey(key), player.currentPosition.coerceAtLeast(0L)).apply()
     }
 
