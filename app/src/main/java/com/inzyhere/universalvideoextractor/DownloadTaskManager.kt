@@ -49,6 +49,10 @@ object DownloadTaskManager {
     fun dataFor(work: WorkInfo, context: Context): Data {
         if (work.progress.getString(DownloadWorker.KEY_URL) != null) return work.progress
         if (work.outputData.getString(DownloadWorker.KEY_URL) != null) return work.outputData
+        // WorkInfo exposes its original input even before the worker starts. This
+        // keeps queued jobs actionable (pause, cancel, restart) before progress
+        // metadata has been written by DownloadWorker.
+        if (work.inputData.getString(DownloadWorker.KEY_URL) != null) return work.inputData
         val raw = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
             .getString(work.id.toString(), null) ?: return Data.EMPTY
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return Data.EMPTY
