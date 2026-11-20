@@ -467,7 +467,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
             player.addListener(listener)
             try {
                 if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
-                    val factory = DefaultMediaSourceFactory(context)
+                    val factory = MediaPlaybackCache.mediaSourceFactory(context)
                     player.setMediaSource(MergingMediaSource(
                         factory.createMediaSource(MediaItem.fromUri(videoTrack)),
                         factory.createMediaSource(MediaItem.fromUri(audioTrack))
