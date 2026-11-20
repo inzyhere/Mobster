@@ -46,6 +46,7 @@ object MobsterFirebaseAuth {
                 when (error.statusCode) {
                     10 -> "Google sign-in configuration error (DEVELOPER_ERROR). Check the app SHA-1/SHA-256 fingerprints in Firebase."
                     16 -> "Google account re-authentication was declined. Unlock the Google account in Android Settings, then try again."
+                    12501 -> "Google sign-in was cancelled before an account was selected."
                     else -> "Google sign-in failed (code ${error.statusCode}). Please try again."
                 }, error
             )
