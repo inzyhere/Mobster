@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import android.webkit.CookieManager
+import android.webkit.WebSettings
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -492,16 +494,6 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
         }
     }
     if (!shouldPrepare || (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank()))) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            if (thumbnail.isNotBlank()) {
-                AsyncImage(model = thumbnail, contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            }
-            if (isActive && failure.isBlank()) ShortsVideoLoader()
-            else if (isActive) Text(failure, Modifier.padding(24.dp), color = Color.White)
-        }
-    } else {
- && (videoTrack.isBlank() || audioTrack.isBlank()))) {
         Box(modifier, contentAlignment = Alignment.Center) {
             if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,
