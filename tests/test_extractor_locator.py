@@ -57,6 +57,7 @@ class ExtractorLocatorTests(unittest.TestCase):
         cls.modules = {
             "yt_dlp": fake_yt_dlp,
             "yt_dlp.extractor": fake_extractors,
+            "requests": types.ModuleType("requests"),
         }
         with patch.dict(sys.modules, cls.modules):
             cls.bridge = importlib.import_module("ytdlp_bridge")
