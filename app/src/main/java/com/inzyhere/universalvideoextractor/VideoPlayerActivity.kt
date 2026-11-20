@@ -178,11 +178,13 @@ private fun PlayerScreen(
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
 
+    // Do not force a configuration/orientation change for fullscreen. Keep the
+    // exact same player composable mounted while its viewport changes size;
+    // recreating it here used to tear down/re-resolve the stream and flash white.
     DisposableEffect(fullscreen) {
         val window = (context as? Activity)?.window
         val decor = window?.decorView
         if (fullscreen) {
-            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             decor?.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -190,87 +192,97 @@ private fun PlayerScreen(
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         } else {
-            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
         onDispose {
-            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
 
-    if (fullscreen) {
-        Box(Modifier.fillMaxSize()) {
-            ResolvedMediaPlayer(
-                pageUrl = url,
-                mediaTitle = title,
-                requestHeadersJson = requestHeadersJson,
-                modifier = Modifier.fillMaxSize(),
-                onPlaybackStarted = onPlaybackStarted
-            ) { description = it }
-            Surface(
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = .82f)
-            ) {
-                IconButton(onClick = { fullscreen = false }) { Text("×", style = MaterialTheme.typography.titleLarge) }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            if (!fullscreen) {
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                    IconButton(onClick = { fullscreen = true }) { Text("⛶", style = MaterialTheme.typography.titleLarge) }
+                }
             }
-        }
-    } else {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+
+            // A single stable player instance serves compact and fullscreen layouts.
+            Box(
+                modifier = if (fullscreen) Modifier.fillMaxSize()
+                    else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             ) {
-                IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                IconButton(onClick = { fullscreen = true }) { Text("⛶", style = MaterialTheme.typography.titleLarge) }
+                ResolvedMediaPlayer(
+                    pageUrl = url,
+                    mediaTitle = title,
+                    requestHeadersJson = requestHeadersJson,
+                    modifier = Modifier.fillMaxSize(),
+                    onPlaybackStarted = onPlaybackStarted
+                ) { description = it }
+
+                if (fullscreen) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp),
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = .82f)
+                    ) {
+                        IconButton(onClick = { fullscreen = false }) {
+                            Text("×", style = MaterialTheme.typography.titleLarge)
+                        }
+                    }
+                }
             }
-            ResolvedMediaPlayer(
-                pageUrl = url,
-                mediaTitle = title,
-                requestHeadersJson = requestHeadersJson,
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                onPlaybackStarted = onPlaybackStarted
-            ) { description = it }
-            Column(
-                Modifier.weight(1f).fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                if (description.isNotBlank()) {
-                    Text(
-                        description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = if (descriptionExpanded) Int.MAX_VALUE else 4
-                    )
-                    if (description.length > 180) {
+
+            if (!fullscreen) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    if (description.isNotBlank()) {
                         Text(
-                            if (descriptionExpanded) "Show less" else "Show more",
-                            modifier = Modifier.clickable { descriptionExpanded = !descriptionExpanded },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
+                            description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 4
+                        )
+                        if (description.length > 180) {
+                            Text(
+                                if (descriptionExpanded) "Show less" else "Show more",
+                                modifier = Modifier.clickable { descriptionExpanded = !descriptionExpanded },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else {
+                        Text(
+                            "Description isn't available from this source.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                } else {
-                    Text(
-                        "Description isn't available from this source.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = { showDownloadOptions = true },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = null)
+                        Text("  Check download options")
+                    }
+                    OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                        Text("Close player")
+                    }
                 }
-                Spacer(Modifier.weight(1f))
-                Button(onClick = { showDownloadOptions = true },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(16.dp)) {
-                    Icon(Icons.Outlined.Download, contentDescription = null)
-                    Text("  Check download options")
-                }
-                OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Close player") }
             }
         }
     }
+
     if (showDownloadOptions) {
         DownloadOptionsSheet(
             url = url,
@@ -699,7 +711,7 @@ private fun ResolvedMediaPlayer(
                             playbackBinder?.setAudioOnly(audioOnly)
                         }) { Text(if (audioOnly) "Video on" else "Audio only") }
                         TextButton(onClick = {
-                            TrackSelectionDialogBuilder(context, "Video quality", player, C.TRACK_TYPE_VIDEO).build().show()
+                            showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality")
                         }) { Text("Video") }
                         TextButton(onClick = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -709,10 +721,10 @@ private fun ResolvedMediaPlayer(
                             }
                         }) { Text("PiP") }
                         TextButton(onClick = {
-                            TrackSelectionDialogBuilder(context, "Audio track", player, C.TRACK_TYPE_AUDIO).build().show()
+                            showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_AUDIO, "Audio track")
                         }) { Text("Audio") }
                         TextButton(onClick = {
-                            TrackSelectionDialogBuilder(context, "Subtitles", player, C.TRACK_TYPE_TEXT).build().show()
+                            showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles")
                         }) { Text("CC") }
                         TextButton(onClick = { controlsLocked = true }) { Text("Lock") }
                     }
@@ -728,6 +740,35 @@ private fun ResolvedMediaPlayer(
             }
         }
         }
+    }
+}
+
+private fun showSafeTrackSelectionDialog(
+    context: Context,
+    player: Player,
+    trackType: Int,
+    title: String
+) {
+    val available = player.currentTracks.groups.any { group ->
+        group.type == trackType && group.isSupported && group.length > 0
+    }
+    if (!available) {
+        android.widget.Toast.makeText(
+            context,
+            when (trackType) {
+                C.TRACK_TYPE_TEXT -> "No subtitles are available for this video."
+                C.TRACK_TYPE_VIDEO -> "No alternate video qualities are available."
+                else -> "No alternate audio tracks are available."
+            },
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
+        return
+    }
+    runCatching {
+        TrackSelectionDialogBuilder(context, title, player, trackType).build().show()
+    }.onFailure { error ->
+        android.util.Log.e("MobsterPlayer", "Could not open $title selector", error)
+        android.widget.Toast.makeText(context, "Couldn't open $title options.", android.widget.Toast.LENGTH_SHORT).show()
     }
 }
 
