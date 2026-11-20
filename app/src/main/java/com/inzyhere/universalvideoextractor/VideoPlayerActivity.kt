@@ -671,8 +671,8 @@ internal fun ResolvedMediaPlayer(
     platform: String = "",
     recommendationSurface: String = "home",
     onPlaybackStarted: () -> Unit,
-    isFullscreen: Boolean,
-    onToggleFullscreen: () -> Unit,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
     onMetadata: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
