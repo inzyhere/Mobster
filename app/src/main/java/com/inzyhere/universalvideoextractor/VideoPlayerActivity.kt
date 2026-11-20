@@ -390,8 +390,18 @@ private fun YouTubeCustomPlayer(
                     webViewClient = WebViewClient()
                     addJavascriptInterface(object {
                         @android.webkit.JavascriptInterface
-                        fun onPlaying() {
-                            context.mainExecutor.execute { onPlaybackStarted() }
+                        fun onPlayerStateChanged(state: Int) {
+                            context.mainExecutor.execute {
+                                playing = state == 1
+                                if (state == 1) onPlaybackStarted()
+                            }
+                        }
+
+                        @android.webkit.JavascriptInterface
+                        fun onPlaybackRateChanged(rate: Float) {
+                            context.mainExecutor.execute {
+                                if (rate > 0f) playbackSpeed = rate
+                            }
                         }
                     }, "MobsterBridge")
                     val html = """
@@ -407,7 +417,8 @@ private fun YouTubeCustomPlayer(
                             playerVars:{playsinline:1,controls:1,disablekb:0,rel:0,enablejsapi:1,origin:'https://www.youtube-nocookie.com'},
                             events:{
                               onReady:function(){window.mobsterReady=true;},
-                              onStateChange:function(event){if(event.data===1){MobsterBridge.onPlaying();}},
+                              onStateChange:function(event){MobsterBridge.onPlayerStateChanged(event.data);},
+                              onPlaybackRateChange:function(event){MobsterBridge.onPlaybackRateChanged(event.data);},
                               onError:function(event){
                                 var box=document.getElementById('player-error');
                                 if(box){box.textContent='YouTube cannot play this video here (error '+event.data+'). Try opening the original video in YouTube.';box.style.display='block';}
