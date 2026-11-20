@@ -439,8 +439,19 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         if (uri != null) {
             val imported = runCatching {
                 val rawModel = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()?.use { it.readText() }
-                    ?: error("Could not read the selected model file.")
+                    ?.bufferedReader()?.use { reader ->
+                        buildString {
+                            val chunk = CharArray(8192)
+                            while (true) {
+                                val count = reader.read(chunk)
+                                if (count < 0) break
+                                require(length + count <= 512 * 1024) {
+                                    "Recommendation model file is too large."
+                                }
+                                append(chunk, 0, count)
+                            }
+                        }
+                    } ?: error("Could not read the selected model file.")
                 require(FeedEngagement.installReferenceRankerModel(context, rawModel)) {
                     "This is not a supported Mobster recommendation model."
                 }
@@ -556,7 +567,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             OutlinedButton(
-                onClick = { referenceModelPicker.launch(arrayOf("application/json", "text/json")) },
+                onClick = { referenceModelPicker.launch(arrayOf("application/json", "text/json", "text/*")) },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Import calibrated recommendation model")
