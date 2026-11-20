@@ -96,9 +96,11 @@ def _plugin_manifest(archive):
     current = _version_tuple(getattr(getattr(yt_dlp, "version", None), "__version__", ""))
     compatible = True
     reason = None
-    if minimum and current and current < minimum:
+    if (minimum or maximum) and not current:
+        compatible, reason = False, "Cannot verify compatibility because the yt-dlp version is unavailable."
+    elif minimum and current < minimum:
         compatible, reason = False, "Requires yt-dlp " + str(manifest["min_ytdlp_version"]) + " or newer."
-    elif maximum and current and current > maximum:
+    elif maximum and current > maximum:
         compatible, reason = False, "Supports yt-dlp up to " + str(manifest["max_ytdlp_version"]) + "."
     if minimum and maximum and minimum > maximum:
         raise ValueError("Plugin manifest minimum yt-dlp version exceeds its maximum.")
