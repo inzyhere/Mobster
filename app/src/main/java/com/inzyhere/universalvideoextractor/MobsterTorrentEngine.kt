@@ -521,25 +521,63 @@ object MobsterTorrentEngine {
     private fun infoHashFromMagnet(value: String): String? {
         val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return null
         if (!uri.scheme.equals("magnet", ignoreCase = true)) return null
-        val xt = uri.getQueryParameter("xt") ?: return null
-        val raw = xt.substringAfterLast(':').trim()
-        if (raw.matches(Regex("[0-9a-fA-F]{40}"))) return raw.lowercase()
-        if (!raw.matches(Regex("[A-Za-z2-7]{32}"))) return null
+
+        var v2Fallback: String? = null
+        val exactTopics = runCatching { uri.getQueryParameters("xt") }.getOrDefault(emptyList())
+        for (topic in exactTopics) {
+            val type = topic.substringBeforeLast(':', "").substringAfterLast(':')
+            val raw = topic.substringAfterLast(':').trim()
+
+            if (type.equals("urn:btih", ignoreCase = true) ||
+                topic.startsWith("urn:btih:", ignoreCase = true)
+            ) {
+                if (raw.matches(Regex("[0-9a-fA-F]{40}"))) return raw.lowercase()
+                val decoded = decodeBase32(raw) ?: continue
+                if (raw.length == 32 && decoded.size == 20) {
+                    return decoded.toHexString()
+                }
+            }
+
+            if (type.equals("urn:btmh", ignoreCase = true) ||
+                topic.startsWith("urn:btmh:", ignoreCase = true)
+            ) {
+                // BEP 52 SHA-256 multihash: 0x12 (sha2-256), 0x20 (32-byte digest).
+                if (raw.matches(Regex("1220[0-9a-fA-F]{64}"))) {
+                    v2Fallback = raw.substring(4, 44).lowercase()
+                    continue
+                }
+                // Some magnet producers encode the 34-byte multihash as base32.
+                val decoded = decodeBase32(raw) ?: continue
+                if (decoded.size == 34 &&
+                    decoded[0].toInt() and 0xff == 0x12 &&
+                    decoded[1].toInt() and 0xff == 0x20
+                ) {
+                    v2Fallback = decoded.copyOfRange(2, 22).toHexString()
+                }
+            }
+        }
+        return v2Fallback
+    }
+
+    private fun decodeBase32(encoded: String): ByteArray? {
+        if (encoded.isBlank() || !encoded.matches(Regex("[A-Za-z2-7]+"))) return null
         val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
         var buffer = 0
         var bits = 0
-        val bytes = ArrayList<Byte>(20)
-        raw.uppercase().forEach { char ->
+        val bytes = ArrayList<Byte>(encoded.length * 5 / 8)
+        for (char in encoded.uppercase()) {
             val value5 = alphabet.indexOf(char)
             if (value5 < 0) return null
             buffer = (buffer shl 5) or value5
             bits += 5
-            if (bits >= 8) {
+            while (bits >= 8) {
                 bits -= 8
                 bytes.add(((buffer shr bits) and 0xff).toByte())
             }
         }
-        if (bytes.size != 20) return null
-        return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return bytes.toByteArray()
     }
+
+    private fun ByteArray.toHexString(): String =
+        joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
