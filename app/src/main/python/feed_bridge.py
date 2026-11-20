@@ -236,7 +236,7 @@ def _fetch_youtube_html_page(query, per_source):
         "Accept": "text/html,application/xhtml+xml",
         "Accept-Language": "en-US,en;q=0.8",
     })
-    with urlopen(request, timeout=7) as response:
+    with urlopen(request, timeout=4.0) as response:
         html = response.read(3 * 1024 * 1024).decode("utf-8", "replace")
     rows = _parse_public_search_results(html, "YouTube", "youtube.com", per_source)
     if rows:
@@ -252,82 +252,166 @@ def _fetch_youtube_html_page(query, per_source):
 
 
 def _fetch_youtube_discovery(query, per_source):
-    """Try YouTube's public results HTML before search-engine indexing."""
+    """Try public YouTube HTML and indexed results without serial timeout stacking."""
+    pool = ThreadPoolExecutor(max_workers=2)
+    futures = {
+        pool.submit(_fetch_youtube_html_page, query, per_source),
+        pool.submit(_fetch_indexed_platform_page, "YouTube", "youtube.com", query, per_source),
+    }
+    results = []
+    deadline = time.monotonic() + 3.8
+    first_result_at = None
     try:
-        rows = _fetch_youtube_html_page(query, per_source)
-        if rows:
-            return rows
-    except Exception:
-        pass
-    return _fetch_indexed_platform_page("YouTube", "youtube.com", query, per_source)
+        while futures and time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            if first_result_at is not None:
+                remaining = min(remaining, max(0.0, first_result_at + 0.35 - time.monotonic()))
+            if remaining <= 0:
+                break
+            done, futures = wait(futures, timeout=remaining, return_when=FIRST_COMPLETED)
+            for future in done:
+                try:
+                    rows = future.result()
+                    if rows:
+                        results.extend(rows)
+                        if first_result_at is None:
+                            first_result_at = time.monotonic()
+                except Exception:
+                    pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    unique, seen = [], set()
+    for row in results:
+        url = row.get("webpage_url") or row.get("url") or row.get("id")
+        if url and url not in seen:
+            seen.add(url)
+            unique.append(row)
+    return unique[:per_source]
 
 
 def _fetch_indexed_platform_page(label, domain, query, per_source):
-    """Search public indexes with independent fallbacks; never require platform login."""
+    """Query public indexes concurrently so one slow search engine cannot starve a feed."""
     search_query = "site:%s %s" % (domain, query)
     endpoints = (
         ("rss", "https://www.bing.com/search?" + urlencode({"format": "rss", "q": search_query})),
         ("html", "https://html.duckduckgo.com/html/?" + urlencode({"q": search_query})),
         ("html", "https://www.google.com/search?" + urlencode({"tbm": "vid", "q": search_query})),
     )
-    failures = []
-    for kind, endpoint in endpoints:
-        try:
-            request = Request(endpoint, headers={
-                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                              "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                "Accept": "application/rss+xml,application/xml,text/html;q=0.9,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.8",
-            })
-            with urlopen(request, timeout=4.5) as response:
-                body = response.read(2 * 1024 * 1024).decode("utf-8", "replace")
-            results = (_parse_bing_rss_results(body, label, domain, per_source)
-                       if kind == "rss"
-                       else _parse_public_search_results(body, label, domain, per_source))
-            if results:
-                return results
-        except Exception as exc:
-            failures.append(str(exc)[:90])
+
+    def fetch(kind, endpoint):
+        request = Request(endpoint, headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                          "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept": "application/rss+xml,application/xml,text/html;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.8",
+        })
+        with urlopen(request, timeout=3.2) as response:
+            body = response.read(2 * 1024 * 1024).decode("utf-8", "replace")
+        return (_parse_bing_rss_results(body, label, domain, per_source)
+                if kind == "rss"
+                else _parse_public_search_results(body, label, domain, per_source))
+
+    pool = ThreadPoolExecutor(max_workers=3)
+    futures = {pool.submit(fetch, kind, endpoint) for kind, endpoint in endpoints}
+    failures, results = [], []
+    deadline = time.monotonic() + 3.6
+    first_result_at = None
+    try:
+        while futures and time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            if first_result_at is not None:
+                remaining = min(remaining, max(0.0, first_result_at + 0.3 - time.monotonic()))
+            if remaining <= 0:
+                break
+            done, futures = wait(futures, timeout=remaining, return_when=FIRST_COMPLETED)
+            for future in done:
+                try:
+                    rows = future.result()
+                    if rows:
+                        results.extend(rows)
+                        if first_result_at is None:
+                            first_result_at = time.monotonic()
+                except Exception as exc:
+                    failures.append(str(exc)[:90])
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    unique, seen = [], set()
+    for row in results:
+        url = row.get("webpage_url") or row.get("url") or row.get("id")
+        if url and url not in seen:
+            seen.add(url)
+            unique.append(row)
+            if len(unique) >= per_source:
+                break
+    if unique:
+        return unique
     if failures:
         raise RuntimeError("public indexes unavailable: " + "; ".join(failures[:2]))
     return []
 
 
-
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
     if prefix == "websearch" and domain:
-        search_query = query
-        if surface == "shorts":
-            search_query = (search_query + " short video").strip()
+        search_query = (query + " short video").strip() if surface == "shorts" else query
         return _fetch_indexed_platform_page(label, domain, search_query, per_source)
+
     search_query = query if not domain else "%s site:%s" % (query, domain)
     if surface == "shorts":
         search_query = (search_query + (" #shorts" if prefix == "ytsearch" else " short video")).strip()
     search_term = "%s%d:%s" % (prefix, offset + per_source, search_query)
-    options = {
-        "quiet": True, "no_warnings": True, "skip_download": True,
-        "extract_flat": "in_playlist", "noplaylist": False,
-        "playliststart": offset + 1,
-        "playlistend": offset + per_source,
-        "socket_timeout": 7,
-        "retries": 0,
-        "extractor_retries": 0,
-    }
-    try:
+
+    def native_search():
+        options = {
+            "quiet": True, "no_warnings": True, "skip_download": True,
+            "extract_flat": "in_playlist", "noplaylist": False,
+            "playliststart": offset + 1,
+            "playlistend": offset + per_source,
+            "socket_timeout": 4.0,
+            "retries": 0,
+            "extractor_retries": 0,
+        }
         with yt_dlp.YoutubeDL(options) as ydl:
             result = ydl.extract_info(search_term, download=False)
-        entries = (result or {}).get("entries") or []
-        if entries:
-            return entries
-    except Exception:
-        # YouTube's search endpoint can rate-limit yt-dlp independently of
-        # public watch pages. Fall back to indexed public results.
-        if domain is None and label == "YouTube":
-            return _fetch_youtube_discovery(query, per_source)
-        raise
-    if domain is None and label == "YouTube":
-        return _fetch_youtube_discovery(query, per_source)
-    return []
+        return (result or {}).get("entries") or []
+
+    if label == "YouTube" and domain is None:
+        # Race native yt-dlp search against the public HTML/index fallbacks.
+        # The old serial chain could take 14+ seconds, longer than either
+        # Home's or Shorts' overall discovery deadline, yielding false empty feeds.
+        pool = ThreadPoolExecutor(max_workers=2)
+        futures = {pool.submit(native_search), pool.submit(_fetch_youtube_discovery, query, per_source)}
+        results = []
+        deadline = time.monotonic() + 4.8
+        first_result_at = None
+        try:
+            while futures and time.monotonic() < deadline:
+                remaining = deadline - time.monotonic()
+                if first_result_at is not None:
+                    remaining = min(remaining, max(0.0, first_result_at + 0.35 - time.monotonic()))
+                if remaining <= 0:
+                    break
+                done, futures = wait(futures, timeout=remaining, return_when=FIRST_COMPLETED)
+                for future in done:
+                    try:
+                        rows = future.result()
+                        if rows:
+                            results.extend(rows)
+                            if first_result_at is None:
+                                first_result_at = time.monotonic()
+                    except Exception:
+                        pass
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        unique, seen = [], set()
+        for row in results:
+            url = row.get("webpage_url") or row.get("original_url") or row.get("url") or row.get("id")
+            if url and url not in seen:
+                seen.add(url)
+                unique.append(row)
+        return unique[:per_source]
+
+    return native_search()
+
 
 
 def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
