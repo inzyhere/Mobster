@@ -872,6 +872,18 @@ def _parse_content_range(value):
     return tuple(map(int, match.groups())) if match else None
 
 
+def _clear_segmented_http_state(output_dir):
+    """Discard every byte-range fragment and its manifest before a single-stream fallback."""
+    for name in os.listdir(output_dir):
+        if re.fullmatch(r"range_\\d+\\.part", name):
+            path = os.path.join(output_dir, name)
+            if os.path.isfile(path):
+                os.remove(path)
+    manifest = os.path.join(output_dir, "range_manifest.json")
+    if os.path.isfile(manifest):
+        os.remove(manifest)
+
+
 def _try_segmented_http_download(url, output_dir, progress_path, control_path, http_headers=None):
     """Resumable adaptive multi-connection downloader for ordinary direct media files."""
     parsed = urlsplit(url)
@@ -1074,13 +1086,7 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
             # A server can advertise ranges during the probe and then ignore or
             # alter them on a worker request. Discard partial segments and let
             # yt-dlp retry the URL using its normal single-stream strategy.
-            for index in range(3):
-                partial = os.path.join(output_dir, "range_%d.part" % index)
-                if os.path.exists(partial):
-                    os.remove(partial)
-            manifest = os.path.join(output_dir, "range_manifest.json")
-            if os.path.exists(manifest):
-                os.remove(manifest)
+            _clear_segmented_http_state(output_dir)
         except RuntimeError as exc:
             if "VIDZAP_PAUSE_REQUESTED" in str(exc):
                 return json.dumps({"ok": True, "paused": True})
