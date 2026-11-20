@@ -22,6 +22,51 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class PlaylistPaginationTests(unittest.TestCase):
+    def test_playlist_analysis_requests_the_requested_page(self):
+        captured = {}
+
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                captured.update(options)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, _url, download=False):
+                self_download = download
+                self.assert_download = self_download
+                return {
+                    "title": "Test playlist",
+                    "id": "playlist-id",
+                    "playlist_count": 90,
+                    "entries": [{
+                        "id": "video-31",
+                        "ie_key": "Youtube",
+                        "url": "https://www.youtube.com/watch?v=video31",
+                        "title": "Video 31",
+                    }],
+                }
+
+        with patch.object(ytdlp_bridge, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(ytdlp_bridge.analyze_playlist(
+                "https://www.youtube.com/playlist?list=example",
+                limit=30,
+                start=31,
+            ))
+
+        self.assertEqual(captured.get("playliststart"), 31)
+        self.assertEqual(captured.get("playlistend"), 60)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["playlist_start"], 31)
+        self.assertEqual(result["next_start"], 32)
+        self.assertTrue(result["has_more"])
+        self.assertEqual(result["entries"][0]["title"], "Video 31")
+
+
 class YouTubeAccessClassificationTests(unittest.TestCase):
     def test_bot_verification_is_not_reported_as_sign_in_required(self):
         state, message = ytdlp_bridge._classify_access_error(
