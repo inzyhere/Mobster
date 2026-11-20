@@ -39,6 +39,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.ui.PlayerView
@@ -76,7 +77,7 @@ private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
 
 private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
     if (json == null) return emptyMap()
-    val allowed = setOf("user-agent", "referer", "origin", "accept", "accept-language")
+    val allowed = setOf("user-agent", "referer", "origin", "accept", "accept-language", "cookie")
     val result = linkedMapOf<String, String>()
     val keys = json.keys()
     while (keys.hasNext()) {
@@ -557,7 +558,13 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     } else {
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
         val player = remember(stream, videoTrack, audioTrack) {
-            runCatching { ExoPlayer.Builder(context).build() }
+            runCatching {
+                val loadControl = DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(4_000, 20_000, 500, 1_200)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+                ExoPlayer.Builder(context).setLoadControl(loadControl).build()
+            }
                 .onFailure { android.util.Log.e("MobsterShorts", "Could not create Shorts player", it) }
                 .getOrNull()
         }
