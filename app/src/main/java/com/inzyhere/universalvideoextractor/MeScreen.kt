@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -40,6 +41,7 @@ fun MeScreen(
     var signedInUser by remember { mutableStateOf(MobsterFirebaseAuth.currentUser()) }
     var signingIn by remember { mutableStateOf(false) }
     var isAdmin by remember { mutableStateOf(false) }
+    var provisioningAdmin by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
@@ -220,7 +222,37 @@ fun MeScreen(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Admin access", fontWeight = FontWeight.SemiBold)
-                    Text(if (isAdmin) "Administrator access verified by Firebase." else "Standard account. Admin access is granted only through a server-issued Firebase admin claim; there is no shared password in the app.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (isAdmin) "Administrator access verified by Firebase." else "Admin access is restricted to the Google account configured by the server. The app cannot grant itself administrator privileges.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (signedInUser != null && !isAdmin) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    provisioningAdmin = true
+                                    try {
+                                        FirebaseFunctions.getInstance()
+                                            .getHttpsCallable("claimMobsterAdmin")
+                                            .call()
+                                            .await()
+                                        signedInUser?.getIdToken(true)?.await()
+                                        isAdmin = signedInUser?.getIdToken(false)?.await()?.claims?.get("admin") as? Boolean == true
+                                        Toast.makeText(context, if (isAdmin) "Administrator access verified." else "Admin claim was assigned. Reopen Me to refresh access.", Toast.LENGTH_LONG).show()
+                                    } catch (error: Exception) {
+                                        Toast.makeText(context, error.localizedMessage ?: "This account is not configured as the Mobster administrator, or the admin function is not deployed yet.", Toast.LENGTH_LONG).show()
+                                    } finally {
+                                        provisioningAdmin = false
+                                    }
+                                }
+                            },
+                            enabled = !provisioningAdmin,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (provisioningAdmin) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (provisioningAdmin) "Verifying account…" else "Verify administrator access")
+                        }
+                    }
                 }
             }
         }
