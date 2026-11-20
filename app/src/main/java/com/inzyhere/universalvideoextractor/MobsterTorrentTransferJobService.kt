@@ -3,6 +3,8 @@ package com.inzyhere.universalvideoextractor
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -34,10 +36,18 @@ class MobsterTorrentTransferJobService : JobService() {
         activeParams = params
         finishing.set(false)
 
+        val pauseIntent = PendingIntent.getBroadcast(
+            this,
+            NOTIFICATION_ID,
+            Intent(this, MobsterTorrentActionReceiver::class.java)
+                .setAction(MobsterTorrentActionReceiver.ACTION_PAUSE_ALL),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Mobster torrent transfers")
             .setContentText("Peer-to-peer transfers are running")
+            .addAction(android.R.drawable.ic_media_pause, "Pause transfers", pauseIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
