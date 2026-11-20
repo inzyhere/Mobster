@@ -294,12 +294,12 @@ def _fetch_youtube_html_page(query, per_source):
     } for video_id in ids[:per_source]]
 
 
-def _fetch_youtube_discovery(query, per_source):
+def _fetch_youtube_discovery(query, per_source, offset=0):
     """Try public YouTube HTML and indexed results without serial timeout stacking."""
     pool = ThreadPoolExecutor(max_workers=2)
     futures = {
         pool.submit(_fetch_youtube_html_page, query, per_source),
-        pool.submit(_fetch_indexed_platform_page, "YouTube", "youtube.com", query, per_source),
+        pool.submit(_fetch_indexed_platform_page, "YouTube", "youtube.com", query, per_source, offset),
     }
     results = []
     deadline = time.monotonic() + 3.8
@@ -426,7 +426,7 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         # The old serial chain could take 14+ seconds, longer than either
         # Home's or Shorts' overall discovery deadline, yielding false empty feeds.
         pool = ThreadPoolExecutor(max_workers=2)
-        futures = {pool.submit(native_search), pool.submit(_fetch_youtube_discovery, query, per_source)}
+        futures = {pool.submit(native_search), pool.submit(_fetch_youtube_discovery, query, per_source, offset)}
         results = []
         deadline = time.monotonic() + 4.8
         first_result_at = None
