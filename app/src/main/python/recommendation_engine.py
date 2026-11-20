@@ -1,26 +1,39 @@
-"""On-device candidate ranking for Mobster's mixed-platform feeds.
+"""Personalized, feedback-trained ranking for Mobster's cross-platform feeds.
 
-This is a transparent, deterministic baseline inspired by published recommender
-principles: relevance, freshness, novelty and source diversity. It is not a
-replica of YouTube's private model and does not pretend search results contain
-engagement metrics they do not expose.
+The runtime ranker combines transparent priors with a lightweight pairwise model
+trained from local engagement.  A separate reference-distillation API can learn
+surface-specific weights from ordered VidMate feed observations.  The latter is
+black-box imitation: it does not claim to recover VidMate's private server code.
 """
 import math
 import re
-from collections import Counter
+import time
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 
+FEATURE_VERSION = 1
 STOP = {
     "the", "and", "for", "with", "from", "this", "that", "you", "your",
     "are", "was", "how", "what", "why", "video", "videos", "official",
     "short", "shorts", "reel", "reels", "new", "best", "top", "full",
 }
+BASE_WEIGHTS = {
+    "query_overlap": 1.15,
+    "history_overlap": 0.72,
+    "creator_affinity": 0.65,
+    "topic_affinity": 0.55,
+    "freshness": 0.20,
+    "popularity": 0.12,
+    "novelty": 0.18,
+    "has_thumbnail": 0.08,
+    "duration:short": 0.05,
+}
 
 
 def _tokens(value):
-    return [t for t in re.findall(r"[a-z0-9]{3,}", str(value or "").lower())
-            if t not in STOP]
+    return [token for token in re.findall(r"[a-z0-9]{3,}", str(value or "").lower())
+            if token not in STOP]
 
 
 def _safe_int(value, default=0):
@@ -30,12 +43,317 @@ def _safe_int(value, default=0):
         return default
 
 
-def rank_candidates(videos, profile=None, surface="home"):
-    """Rank candidates using available local implicit feedback and exploration.
+def _safe_float(value, default=0.0):
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
 
-    profile keys: watched_titles, searched_queries, liked_titles,
-    disliked_titles, skipped_titles. Missing data is treated as unknown,
-    never as a negative signal.
+
+def _normalise_name(value):
+    return "_".join(_tokens(value))[:80]
+
+
+def _sigmoid(value):
+    if value >= 30:
+        return 1.0
+    if value <= -30:
+        return 0.0
+    return 1.0 / (1.0 + math.exp(-value))
+
+
+def _dot(left, right):
+    if len(left) > len(right):
+        left, right = right, left
+    return sum(value * right.get(key, 0.0) for key, value in left.items())
+
+
+def _feature_vector(item, profile=None, surface="home", query="", now=None):
+    """Sparse, bounded feature representation shared by online and reference training."""
+    profile = profile or {}
+    now = now or datetime.now(timezone.utc)
+    title_tokens = set(_tokens(item.get("title", "")))
+    creator_tokens = set(_tokens(item.get("uploader", "")))
+    query_tokens = set(_tokens(query))
+    interest_tokens = set()
+    for key in ("watched_titles", "searched_queries", "liked_titles",
+                "disliked_titles", "skipped_titles", "saved_titles",
+                "youtube_liked_titles"):
+        for value in profile.get(key, []) or []:
+            interest_tokens.update(_tokens(value))
+
+    features = {"bias": 1.0, "surface:" + str(surface): 1.0}
+    for token in title_tokens:
+        features["word:" + token] = 1.0
+    for token in creator_tokens:
+        features["creator_word:" + token] = 1.0
+    creator = _normalise_name(item.get("uploader", ""))
+    if creator:
+        features["creator:" + creator] = 1.0
+    platform = _normalise_name(item.get("platform", "web"))
+    if platform:
+        features["platform:" + platform] = 1.0
+
+    duration = max(0, _safe_int(item.get("duration")))
+    duration_bucket = ("unknown" if duration <= 0 else
+                       "short" if duration <= 180 else
+                       "medium" if duration <= 1200 else "long")
+    features["duration:" + duration_bucket] = 1.0
+    features["has_thumbnail"] = 1.0 if item.get("thumbnail") else 0.0
+    features["query_overlap"] = (
+        len(title_tokens & query_tokens) / float(max(1, len(query_tokens)))
+    )
+    features["history_overlap"] = (
+        len(title_tokens & interest_tokens) / float(max(1, len(title_tokens)))
+    )
+
+    creator_affinity = profile.get("creator_affinity", {}) or {}
+    topic_affinity = profile.get("topic_affinity", {}) or {}
+    creator_key = str(item.get("uploader") or "")
+    topic_key = str(item.get("category") or item.get("topic") or "")
+    features["creator_affinity"] = max(-1.0, min(1.0,
+        _safe_float(creator_affinity.get(creator_key, 0)) / 8.0))
+    features["topic_affinity"] = max(-1.0, min(1.0,
+        _safe_float(topic_affinity.get(topic_key, 0)) / 8.0))
+
+    freshness = 0.0
+    date_value = str(item.get("upload_date") or "")
+    if date_value:
+        try:
+            uploaded = datetime.strptime(date_value, "%Y%m%d").replace(tzinfo=timezone.utc)
+            age_days = max(0.0, (now - uploaded).total_seconds() / 86400.0)
+            freshness = math.exp(-age_days / 30.0)
+        except (TypeError, ValueError):
+            pass
+    features["freshness"] = freshness
+    views = max(0, _safe_int(item.get("view_count")))
+    features["popularity"] = min(1.0, math.log1p(views) / 32.0)
+    seen = set(profile.get("seen_urls", []) or [])
+    features["novelty"] = 0.0 if str(item.get("url") or "") in seen else 1.0
+    return features
+
+
+def _event_examples(profile, surface, now_ms=None):
+    """Collapse noisy playback ticks into one weakly-labelled example per video."""
+    now_ms = now_ms or int(time.time() * 1000)
+    events = profile.get("feedback_events", []) or []
+    grouped = {}
+    for event in events[-600:]:
+        if not isinstance(event, dict):
+            continue
+        event_surface = str(event.get("surface") or "home")
+        if event_surface != surface:
+            continue
+        url = str(event.get("url") or "")
+        if not url:
+            continue
+        row = grouped.setdefault(url, {
+            "item": {
+                "url": url,
+                "title": str(event.get("title") or ""),
+                "uploader": str(event.get("creator") or ""),
+                "platform": str(event.get("platform") or "Web video"),
+                "duration": max(0, _safe_int(event.get("duration"))),
+                "topic": str(event.get("query") or event.get("topic") or ""),
+            },
+            "positive": 0.0, "negative": 0.0, "max_watch": 0,
+            "duration": 0, "at": 0, "position": -1,
+        })
+        item = row["item"]
+        if event.get("title"):
+            item["title"] = str(event["title"])
+        if event.get("creator"):
+            item["uploader"] = str(event["creator"])
+        if event.get("platform"):
+            item["platform"] = str(event["platform"])
+        row["duration"] = max(row["duration"], max(0, _safe_int(event.get("duration"))))
+        row["max_watch"] = max(row["max_watch"], max(0, _safe_int(event.get("value")))
+                               if event.get("type") == "watch_duration" else 0)
+        row["at"] = max(row["at"], _safe_int(event.get("at")))
+        if _safe_int(event.get("position"), -1) >= 0:
+            row["position"] = _safe_int(event.get("position"), -1)
+
+        kind = str(event.get("type") or "")
+        if kind == "like":
+            row["positive"] += 3.0
+        elif kind == "save":
+            row["positive"] += 2.0
+        elif kind in ("watch_complete", "replay"):
+            row["positive"] += 2.2
+            row["max_watch"] = max(row["max_watch"], _safe_int(event.get("value")))
+        elif kind == "watch_start":
+            row["positive"] += 0.12
+        elif kind == "dislike":
+            row["negative"] += 3.0
+        elif kind == "not_interested":
+            row["negative"] += 4.0
+        elif kind == "swipe_away":
+            row["negative"] += 0.85
+        elif kind == "watch_duration":
+            # The player emits periodic seconds; the maximum is interpreted after
+            # all events have been collapsed, not counted as hundreds of labels.
+            pass
+
+    examples = []
+    for row in grouped.values():
+        duration = row["duration"]
+        watched = row["max_watch"]
+        ratio = min(1.0, watched / float(duration)) if duration > 0 else 0.0
+        if watched >= 8 and ratio >= 0.65:
+            row["positive"] += 1.5
+        elif watched >= 8 and ratio >= 0.30:
+            row["positive"] += 0.55
+        elif row["negative"] > 0 and ratio >= 0.65:
+            # A long-consumed item should not be treated as a negative merely
+            # because the user eventually swiped to the next clip.
+            row["negative"] *= 0.2
+        label = row["positive"] - row["negative"]
+        if label >= 0.65:
+            target = 1
+        elif label <= -0.65:
+            target = -1
+        else:
+            continue
+        at = row["at"]
+        if at and at < 10_000_000_000:
+            at *= 1000
+        age_days = max(0.0, (now_ms - at) / 86_400_000.0) if at else 0.0
+        recency = math.exp(-age_days / 45.0)
+        position = row["position"]
+        exposure = 1.0 / math.sqrt(1.0 + max(0, position) * 0.12)
+        weight = min(4.0, abs(label)) * recency * exposure
+        if weight < 0.04:
+            continue
+        examples.append((row["item"], target, weight))
+    return examples[-180:]
+
+
+def _train_pairwise(examples, initial_weights=None, epochs=3, learning_rate=0.035):
+    """Small deterministic pairwise logistic ranker (BPR-style SGD)."""
+    weights = dict(BASE_WEIGHTS)
+    if isinstance(initial_weights, dict):
+        for key, value in initial_weights.items():
+            if isinstance(key, str):
+                weights[key] = max(-4.0, min(4.0, _safe_float(value)))
+    positives = [sample for sample in examples if sample[1] > 0]
+    negatives = [sample for sample in examples if sample[1] < 0]
+    if not positives or not negatives:
+        return weights, 0
+
+    pairs = []
+    # Most recent, strongest examples are already at the tail of event order.
+    positives = positives[-48:]
+    negatives = negatives[-48:]
+    for positive in positives:
+        for negative in negatives:
+            pair_weight = min(positive[2], negative[2])
+            if pair_weight > 0:
+                pairs.append((positive[3], negative[3], pair_weight))
+    pairs = pairs[-1800:]
+    if not pairs:
+        return weights, 0
+
+    for _ in range(max(1, min(6, int(epochs)))):
+        for positive_features, negative_features, pair_weight in pairs:
+            keys = set(positive_features) | set(negative_features)
+            difference = {
+                key: positive_features.get(key, 0.0) - negative_features.get(key, 0.0)
+                for key in keys
+            }
+            probability = _sigmoid(_dot(weights, difference))
+            gradient = learning_rate * pair_weight * (1.0 - probability)
+            for key, value in difference.items():
+                weights[key] = max(-5.0, min(5.0,
+                    weights.get(key, 0.0) + gradient * value
+                    - learning_rate * 0.002 * weights.get(key, 0.0)))
+    return weights, len(pairs)
+
+
+def fit_reference_model(sessions, epochs=5, learning_rate=0.04):
+    """Distil ordered black-box reference feeds into a portable Mobster ranker.
+
+    Each session has: surface, query, candidates (metadata dicts), and
+    reference_order (ordered candidate URLs as actually displayed by VidMate).
+    Only candidates present in both fields contribute training pairs.
+    """
+    by_surface = defaultdict(list)
+    session_count = 0
+    pair_count = 0
+    for session in sessions or []:
+        if not isinstance(session, dict):
+            continue
+        surface = str(session.get("surface") or "home")
+        query = str(session.get("query") or "")
+        candidates = session.get("candidates") or []
+        reference_order = session.get("reference_order") or []
+        if not isinstance(candidates, list) or not isinstance(reference_order, list):
+            continue
+        by_url = {}
+        for item in candidates:
+            if isinstance(item, dict) and item.get("url"):
+                by_url[str(item["url"])] = item
+        ranked = []
+        for rank, url in enumerate(reference_order):
+            item = by_url.get(str(url))
+            if item is not None:
+                ranked.append((rank, item))
+        if len(ranked) < 2:
+            continue
+        now = datetime.now(timezone.utc)
+        for rank, item in ranked:
+            by_surface[surface].append((rank, _feature_vector(
+                item, {}, surface, query, now
+            )))
+        session_count += 1
+
+    model_weights = {}
+    for surface, rows in by_surface.items():
+        pairs = []
+        # Rank 0 is preferred over rank 1 etc. Generate bounded pair samples.
+        rows = rows[-400:]
+        for i, (rank_a, features_a) in enumerate(rows):
+            for rank_b, features_b in rows[i + 1:]:
+                if rank_a == rank_b:
+                    continue
+                preferred, other = ((features_a, features_b) if rank_a < rank_b
+                                    else (features_b, features_a))
+                pairs.append((preferred, other, 1.0))
+        pairs = pairs[-5000:]
+        if not pairs:
+            continue
+        weights = dict(BASE_WEIGHTS)
+        for _ in range(max(1, min(8, int(epochs)))):
+            for preferred, other, weight in pairs:
+                difference = {
+                    key: preferred.get(key, 0.0) - other.get(key, 0.0)
+                    for key in (set(preferred) | set(other))
+                }
+                probability = _sigmoid(_dot(weights, difference))
+                gradient = learning_rate * weight * (1.0 - probability)
+                for key, value in difference.items():
+                    weights[key] = max(-5.0, min(5.0,
+                        weights.get(key, 0.0) + gradient * value
+                        - learning_rate * 0.001 * weights.get(key, 0.0)))
+        model_weights[surface] = weights
+        pair_count += len(pairs)
+
+    return {
+        "version": FEATURE_VERSION,
+        "source": "vidmate_black_box_observations",
+        "trained_at": datetime.now(timezone.utc).isoformat(),
+        "sessions": session_count,
+        "pairs": pair_count,
+        "weights": model_weights,
+    }
+
+
+def rank_candidates(videos, profile=None, surface="home"):
+    """Rank candidates using local feedback plus optional VidMate reference weights.
+
+    The runtime learns from recent impressions and outcomes. If a calibrated
+    reference model is installed in profile['reference_ranker'], its
+    surface-specific weights are used as the prior for that surface.
     """
     profile = profile or {}
     watched = Counter(t for title in profile.get("watched_titles", []) for t in _tokens(title))
@@ -49,13 +367,27 @@ def rank_candidates(videos, profile=None, surface="home"):
     youtube_liked_channels = [set(_tokens(name)) for name in profile.get("youtube_liked_channels", [])]
     creator_affinity = profile.get("creator_affinity", {}) or {}
     topic_affinity = profile.get("topic_affinity", {}) or {}
-    seen_urls = set(profile.get("seen_urls", []))
-    blocked_urls = set(profile.get("blocked_urls", []))
+    seen_urls = set(profile.get("seen_urls", []) or [])
+    blocked_urls = set(profile.get("blocked_urls", []) or [])
+    query = str(profile.get("active_query") or "")
     now = datetime.now(timezone.utc)
+
+    reference = profile.get("reference_ranker") or {}
+    reference_weights = {}
+    if isinstance(reference, dict) and _safe_int(reference.get("version")) == FEATURE_VERSION:
+        all_weights = reference.get("weights") or {}
+        if isinstance(all_weights, dict):
+            reference_weights = all_weights.get(surface) or all_weights.get("home") or {}
+    examples = []
+    for item, label, weight in _event_examples(profile, surface):
+        features = _feature_vector(item, profile, surface, query, now)
+        examples.append((item, label, weight, features))
+    learned_weights, _ = _train_pairwise(examples, reference_weights)
 
     scored = []
     for index, item in enumerate(videos):
-        if str(item.get("url") or "") in blocked_urls:
+        url = str(item.get("url") or "")
+        if url in blocked_urls:
             continue
         title_tokens = set(_tokens(item.get("title", "")))
         creator_tokens = set(_tokens(item.get("uploader", "")))
@@ -63,8 +395,6 @@ def rank_candidates(videos, profile=None, surface="home"):
         topic = str(item.get("category") or item.get("topic") or "")
         positive = sum(watched[t] * 0.9 + searched[t] * 0.45 + liked[t] * 2.2
                        for t in title_tokens)
-        # YouTube account likes and subscriptions are explicit preference signals.
-        # Apply them to every platform rather than restricting recommendations to YouTube.
         positive += sum(youtube_liked[t] * 2.6 for t in title_tokens)
         positive += sum(saved[t] * 1.5 for t in title_tokens)
         if creator_tokens:
@@ -78,28 +408,21 @@ def rank_candidates(videos, profile=None, surface="home"):
                         if set(_tokens(name)) & title_tokens)
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
                        for t in title_tokens)
-        novelty = 0.0 if item.get("url") in seen_urls else 0.65
-        freshness = 0.0
-        try:
-            views = max(0, _safe_int(item.get("view_count")))
-            popularity = min(0.8, math.log1p(views) / 40.0)
-        except (TypeError, ValueError):
-            popularity = 0.0
-        date_value = item.get("upload_date")
-        if date_value:
-            try:
-                uploaded = datetime.strptime(str(date_value), "%Y%m%d").replace(tzinfo=timezone.utc)
-                age_days = max(0.0, (now - uploaded).total_seconds() / 86400.0)
-                freshness = math.exp(-age_days / 30.0) * 0.35
-            except (TypeError, ValueError):
-                pass
-        # Exploration prevents a narrow title-match loop for new users.
-        exploration = 0.35 / (1.0 + positive)
+
+        features = _feature_vector(item, profile, surface, query, now)
+        learned_score = _dot(learned_weights, features)
+        novelty = 0.0 if url in seen_urls else 0.65
+        popularity = features.get("popularity", 0.0) * 0.8
+        freshness = features.get("freshness", 0.0) * 0.35
+        exploration = 0.35 / (1.0 + max(0.0, positive))
         surface_bias = 0.2 if surface == "shorts" and 0 < _safe_int(item.get("duration")) <= 180 else 0.0
-        score = positive - negative + novelty + freshness + popularity + exploration + surface_bias
+        # Keep the observed-signal baseline useful on cold start; pairwise and
+        # reference weights gradually become more influential as examples grow.
+        learned_scale = 0.55 if examples else 0.35
+        score = (positive - negative + novelty + freshness + popularity
+                 + exploration + surface_bias + learned_score * learned_scale)
         scored.append((score, index, item))
 
-    # Greedy reranking penalises consecutive items from the same platform.
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
     ranked, platform_counts = [], Counter()
     while remaining:
