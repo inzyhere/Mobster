@@ -6,6 +6,7 @@ import android.os.IBinder
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
@@ -16,6 +17,7 @@ import androidx.media3.session.MediaSessionService
  * The UI binds locally for rendering while MediaSession exposes system controls
  * and allows playback to survive Activity teardown.
  */
+@OptIn(UnstableApi::class)
 class MobsterPlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private var mediaSession: MediaSession? = null
@@ -27,7 +29,7 @@ class MobsterPlaybackService : MediaSessionService() {
             get() = this@MobsterPlaybackService.player
 
         fun play(source: MediaSource, playbackKey: String) {
-            if (activePlaybackKey == playbackKey && player.mediaItemCount > 0) return
+            if (activePlaybackKey == playbackKey) return
             activePlaybackKey = playbackKey
             player.setMediaSource(source)
             player.prepare()
