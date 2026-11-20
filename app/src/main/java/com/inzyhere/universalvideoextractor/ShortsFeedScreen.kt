@@ -75,7 +75,7 @@ private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
         val key = keys.next()
         val value = json.optString(key).trim()
         if (key.lowercase() in allowed && value.isNotBlank() &&
-            value.length <= 4096 && !value.contains('\\r') && !value.contains('\\n')) {
+            value.length <= 4096 && !value.contains('\r') && !value.contains('\n')) {
             result[key] = value
         }
     }
@@ -498,6 +498,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     val videoFactory = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders)
                     val audioFactory = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
                     player.setMediaSource(MergingMediaSource(
+                        true,
                         videoFactory.createMediaSource(MediaItem.fromUri(videoTrack)),
                         audioFactory.createMediaSource(MediaItem.fromUri(audioTrack))
                     ))
