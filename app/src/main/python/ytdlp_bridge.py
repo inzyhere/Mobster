@@ -34,7 +34,7 @@ def _inspect_plugin_archive(archive_path):
             total_size = 0
             has_plugin_module = False
             for entry in entries:
-                normalized = entry.filename.replace("\\\\", "/")
+                normalized = entry.filename.replace("\\", "/")
                 path = PurePosixPath(normalized)
                 if path.is_absolute() or ".." in path.parts or not path.parts:
                     raise ValueError("Plugin archive contains an unsafe file path.")
