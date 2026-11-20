@@ -52,10 +52,10 @@ class MobsterPlaybackService : MediaSessionService() {
             ) return
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
-            if (restoreDescriptor.isNotBlank()) {
-                preferences.edit().putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
-                    .putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, restoreDescriptor).apply()
-            }
+            val state = preferences.edit().putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
+            if (restoreDescriptor.isNotBlank()) state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, restoreDescriptor)
+            else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
+            state.putBoolean(KEY_PLAY_WHEN_READY, true).apply()
             player.setMediaSource(source)
             val savedPosition = preferences.getLong(positionKey(playbackKey), 0L)
             if (savedPosition > 0L) player.seekTo(savedPosition)
@@ -124,6 +124,9 @@ class MobsterPlaybackService : MediaSessionService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     activePlaybackKey?.let { preferences.edit().remove(positionKey(it)).apply() }
+                    activePlaybackKey = null
+                    preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
+                        .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
                 } else {
                     persistPlaybackPosition()
                 }
