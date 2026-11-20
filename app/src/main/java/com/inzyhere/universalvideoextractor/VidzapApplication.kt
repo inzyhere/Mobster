@@ -2,13 +2,31 @@ package com.inzyhere.universalvideoextractor
 
 import android.app.Application
 import androidx.work.Configuration
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import androidx.core.view.WindowCompat
 import android.util.Log
 import com.google.android.gms.net.CronetProviderInstaller
+import java.util.concurrent.TimeUnit
 
 class VidzapApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
+        // The recommendation worker only reads local engagement and posts an
+        // occasional suggestion; it never downloads media or uploads history.
+        runCatching {
+            val recommendationWork = PeriodicWorkRequestBuilder<DownloadRecommendationWorker>(
+                24, TimeUnit.HOURS
+            ).build()
+            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                DownloadRecommendationWorker.UNIQUE_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                recommendationWork
+            )
+        }.onFailure {
+            Log.w("MobsterDownloadTips", "Could not schedule smart download suggestions.", it)
+        }
         // The Play Services Cronet provider is installed asynchronously. Player
         // creation remains non-blocking and keeps DefaultHttpDataSource as its
         // fallback until the provider is ready.
