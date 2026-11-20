@@ -1,5 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.ClipboardManager
 import android.widget.Toast
@@ -262,7 +263,14 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var busy by remember { mutableStateOf(false) }
     var analyzed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    BackHandler(enabled = activeTab != 0) { activeTab = 0 }
+    BackHandler(enabled = true) {
+        if (activeTab != 0) {
+            activeTab = 0
+        } else {
+            // Keep the task alive in the background instead of finishing MainActivity.
+            (context as? Activity)?.moveTaskToBack(false)
+        }
+    }
 
     suspend fun analyze() {
         busy = true
