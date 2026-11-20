@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import hashlib
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from html.parser import HTMLParser
@@ -223,6 +224,30 @@ def _parse_bing_rss_results(xml_text, label, domain, limit):
     return rows
 
 
+def _fetch_youtube_html_page(query, per_source):
+    """Fallback discovery when yt-dlp's search endpoint is blocked or empty."""
+    endpoint = "https://www.youtube.com/results?" + urlencode({"search_query": query})
+    request = Request(endpoint, headers={
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.8",
+    })
+    with urlopen(request, timeout=7) as response:
+        html = response.read(3 * 1024 * 1024).decode("utf-8", "replace")
+    rows = _parse_public_search_results(html, "YouTube", "youtube.com", per_source)
+    if rows:
+        return rows
+    ids = list(dict.fromkeys(re.findall(r'"videoId"\\s*:\\s*"([A-Za-z0-9_-]{11})"', html)))
+    return [{
+        "id": video_id,
+        "webpage_url": "https://www.youtube.com/watch?v=" + video_id,
+        "title": "YouTube video · " + query,
+        "extractor_key": "Youtube",
+        "duration": 0,
+    } for video_id in ids[:per_source]]
+
+
 def _fetch_indexed_platform_page(label, domain, query, per_source):
     """Search public indexes with independent fallbacks; never require platform login."""
     search_query = "site:%s %s" % (domain, query)
@@ -284,7 +309,7 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         # YouTube's search endpoint can rate-limit yt-dlp independently of
         # public watch pages. Fall back to indexed public results.
         if domain is None and label == "YouTube":
-            return _fetch_indexed_platform_page("YouTube", "youtube.com", query, per_source)
+            return _fetch_youtube_html_page(query, per_source)
         raise
     if domain is None and label == "YouTube":
         return _fetch_indexed_platform_page("YouTube", "youtube.com", query, per_source)
