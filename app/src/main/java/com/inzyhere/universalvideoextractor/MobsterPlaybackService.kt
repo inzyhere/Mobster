@@ -43,7 +43,8 @@ class MobsterPlaybackService : MediaSessionService() {
         fun play(source: MediaSource, playbackKey: String) {
             if (activePlaybackKey == playbackKey &&
                 player.playerError == null &&
-                player.playbackState != Player.STATE_IDLE
+                player.playbackState != Player.STATE_IDLE &&
+                player.playbackState != Player.STATE_ENDED
             ) return
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
@@ -146,11 +147,9 @@ class MobsterPlaybackService : MediaSessionService() {
         persistPlaybackPosition()
         progressHandler.removeCallbacks(checkpoint)
         isPlaying = false
-        mediaSession?.run {
-            player.release()
-            release()
-        }
+        mediaSession?.release()
         mediaSession = null
+        if (::player.isInitialized) player.release()
         super.onDestroy()
     }
 
