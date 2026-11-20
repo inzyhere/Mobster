@@ -428,6 +428,11 @@ private fun YouTubeCustomPlayer(
                                 if (rate > 0f) playbackSpeed = rate
                             }
                         }
+
+                        @android.webkit.JavascriptInterface
+                        fun onCaptionsChanged(enabled: Boolean) {
+                            context.mainExecutor.execute { captionsEnabled = enabled }
+                        }
                     }, "MobsterBridge")
                     val html = """
                         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
@@ -472,10 +477,28 @@ private fun YouTubeCustomPlayer(
                           function mobsterToggleCaptions(){
                             if(!mobsterPlayer)return 'unavailable';
                             try {
-                              var tracks=mobsterPlayer.getOption('captions','tracklist')||[];
                               var current=mobsterPlayer.getOption('captions','track');
-                              if(current&&current.languageCode){mobsterPlayer.setOption('captions','track',{});return 'off';}
-                              if(tracks.length){mobsterPlayer.loadModule('captions');mobsterPlayer.setOption('captions','track',tracks[0]);return 'on';}
+                              if(current&&current.languageCode){
+                                mobsterPlayer.unloadModule('captions');
+                                return 'off';
+                              }
+                              mobsterPlayer.loadModule('captions');
+                              var applyFirstTrack=function(){
+                                try {
+                                  var tracks=mobsterPlayer.getOption('captions','tracklist')||[];
+                                  if(tracks.length){
+                                    mobsterPlayer.setOption('captions','track',tracks[0]);
+                                    MobsterBridge.onCaptionsChanged(true);
+                                    return true;
+                                  }
+                                } catch(e) {}
+                                return false;
+                              };
+                              if(applyFirstTrack())return 'on';
+                              window.setTimeout(function(){
+                                if(!applyFirstTrack())MobsterBridge.onCaptionsChanged(false);
+                              },600);
+                              return 'loading';
                             } catch(e) {}
                             return 'unavailable';
                           }
@@ -512,7 +535,9 @@ private fun YouTubeCustomPlayer(
                     }.getOrNull()
                     if (result == "on") captionsEnabled = true
                     else if (result == "off") captionsEnabled = false
-                    else Toast.makeText(context, "Captions aren't available for this video.", Toast.LENGTH_SHORT).show()
+                    else if (result == "loading") {
+                        Toast.makeText(context, "Loading captions…", Toast.LENGTH_SHORT).show()
+                    } else Toast.makeText(context, "Captions aren't available for this video.", Toast.LENGTH_SHORT).show()
                 }
             }) {
                 Icon(
