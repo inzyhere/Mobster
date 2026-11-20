@@ -1023,46 +1023,46 @@ internal fun ResolvedMediaPlayer(
                         }
                 )
 
-                if (firstFrameRendered) {
-                    Row(
-                        Modifier.align(Alignment.TopEnd).padding(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = {
-                            muted = !muted
-                            player.volume = if (muted) 0f else 1f
-                        }) {
-                            Icon(
-                                if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                                contentDescription = if (muted) "Unmute" else "Mute",
-                                tint = androidx.compose.ui.graphics.Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(onClick = {
-                            showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-                            }
-                        }) {
-                            Icon(
-                                Icons.Outlined.ClosedCaption,
-                                contentDescription = "Subtitles",
-                                tint = androidx.compose.ui.graphics.Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                // Keep the two minimal controls and hairline seek track available
+                // over the poster as well as after the first decoded frame.
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        muted = !muted
+                        player.volume = if (muted) 0f else 1f
+                    }) {
+                        Icon(
+                            if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                            contentDescription = if (muted) "Unmute" else "Mute",
+                            tint = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    MobsterSlimSeekBar(
-                        positionMs = currentPosition,
-                        durationMs = totalDuration,
-                        onSeek = { target ->
-                            player.seekTo(target)
-                            currentPosition = target
-                        },
-                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    IconButton(onClick = {
+                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                        }
+                    }) {
+                        Icon(
+                            Icons.Outlined.ClosedCaption,
+                            contentDescription = "Subtitles",
+                            tint = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
+                MobsterSlimSeekBar(
+                    positionMs = currentPosition,
+                    durationMs = totalDuration,
+                    onSeek = { target ->
+                        player.seekTo(target)
+                        currentPosition = target
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
 
         }
         }
