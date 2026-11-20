@@ -21,6 +21,23 @@ _EXTRACTOR_INVENTORY_LOCK = threading.Lock()
 _CONFIGURED_PLUGIN_DIR = None
 
 
+def _merge_container_for_formats(video, audio):
+    """Choose a container that can carry both selected elementary streams."""
+    video_codec = str(video.get("vcodec") or "").lower()
+    audio_codec = str(audio.get("acodec") or "").lower()
+    video_ext = str(video.get("ext") or "").lower()
+    audio_ext = str(audio.get("ext") or "").lower()
+    mp4_video = video_codec.startswith(("avc", "h264", "hev", "hvc", "av01")) or video_ext in ("mp4", "m4v", "mov")
+    aac_audio = audio_codec.startswith(("mp4a", "aac")) or audio_ext in ("m4a", "mp4")
+    webm_video = video_codec.startswith(("vp8", "vp9", "av01")) or video_ext == "webm"
+    webm_audio = audio_codec.startswith(("opus", "vorbis")) or audio_ext == "webm"
+    if mp4_video and aac_audio:
+        return "mp4"
+    if webm_video and webm_audio:
+        return "webm"
+    return "mkv"
+
+
 def _inspect_plugin_archive(archive_path):
     """Validate a trusted-by-user yt-dlp plugin ZIP before making it executable."""
     if not os.path.isfile(archive_path):
@@ -546,28 +563,13 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
             and item.get("format_id")
         ]
 
-        def merge_container(video, audio):
-            video_codec = str(video.get("vcodec") or "").lower()
-            audio_codec = str(audio.get("acodec") or "").lower()
-            video_ext = str(video.get("ext") or "").lower()
-            audio_ext = str(audio.get("ext") or "").lower()
-            mp4_video = video_codec.startswith(("avc", "h264", "hev", "hvc", "av01")) or video_ext in ("mp4", "m4v", "mov")
-            aac_audio = audio_codec.startswith(("mp4a", "aac")) or audio_ext in ("m4a", "mp4")
-            webm_video = video_codec.startswith(("vp8", "vp9", "av01")) or video_ext == "webm"
-            webm_audio = audio_codec.startswith(("opus", "vorbis")) or audio_ext == "webm"
-            if mp4_video and aac_audio:
-                return "mp4"
-            if webm_video and webm_audio:
-                return "webm"
-            return "mkv"
-
         separate_formats = []
         if audio_only:
             for video in video_only:
                 audio = max(
                     audio_only,
                     key=lambda item: (
-                        merge_container(video, item) != "mkv",
+                        _merge_container_for_formats(video, item) != "mkv",
                         item.get("abr") or 0,
                         item.get("asr") or 0,
                         item.get("filesize") or item.get("filesize_approx") or 0,
@@ -576,7 +578,7 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
                 video_size = video.get("filesize") or video.get("filesize_approx") or 0
                 audio_size = audio.get("filesize") or audio.get("filesize_approx") or 0
                 height = video.get("height") or 0
-                output_ext = merge_container(video, audio)
+                output_ext = _merge_container_for_formats(video, audio)
                 separate_formats.append({
                     "format_id": str(video["format_id"]) + "::" + str(audio["format_id"]) + "::" + output_ext,
                     "video_format_id": str(video["format_id"]),
