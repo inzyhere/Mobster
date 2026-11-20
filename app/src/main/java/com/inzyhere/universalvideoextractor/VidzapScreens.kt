@@ -476,6 +476,31 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
+    var downloadRecommendations by remember {
+        mutableStateOf(prefs.getBoolean(DownloadRecommendationWorker.KEY_ENABLED, true))
+    }
+    val downloadRecommendationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        downloadRecommendations = granted
+        prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, granted).apply()
+        Toast.makeText(
+            context,
+            if (granted) "Smart download suggestions enabled" else "Notification permission is needed for download suggestions",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+    fun updateDownloadRecommendations(enabled: Boolean) {
+        if (!enabled) {
+            downloadRecommendations = false
+            prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, false).apply()
+        } else if (android.os.Build.VERSION.SDK_INT >= 33) {
+            downloadRecommendationPermissionLauncher.launch("android.permission.POST_NOTIFICATIONS")
+        } else {
+            downloadRecommendations = true
+            prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, true).apply()
+        }
+    }
     fun updateWifiOnlyDownloads(enabled: Boolean) {
         wifiOnlyDownloads = enabled
         prefs.edit().putBoolean("downloads_wifi_only", enabled).apply()
@@ -802,6 +827,14 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                     Switch(checked = wifiOnlyDownloads, onCheckedChange = ::updateWifiOnlyDownloads)
                 },
                 onClick = { updateWifiOnlyDownloads(!wifiOnlyDownloads) }
+            )
+            SettingsPreferenceRow(
+                "Smart download suggestions",
+                if (downloadRecommendations) "Occasional suggestions based on videos you watch, replay or save" else "Disabled",
+                trailing = {
+                    Switch(checked = downloadRecommendations, onCheckedChange = ::updateDownloadRecommendations)
+                },
+                onClick = { updateDownloadRecommendations(!downloadRecommendations) }
             )
             ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
                 TextField(
