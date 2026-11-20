@@ -477,3 +477,29 @@ class VideoRouteValidationTests(unittest.TestCase):
         rows = feed_bridge._parse_bing_rss_results(xml, "YouTube", "youtube.com", 5)
         self.assertEqual([row["webpage_url"] for row in rows],
                          ["https://www.youtube.com/watch?v=abcdefghijk"])
+
+
+class PlaybackResolverSafetyTests(unittest.TestCase):
+    def test_resolver_never_returns_the_source_webpage_as_a_media_stream(self):
+        page_url = "https://www.youtube.com/@creator"
+        class FakeYdl:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def extract_info(self, url, download=False):
+                return {"url": page_url, "formats": []}
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", return_value=FakeYdl()):
+            result = json.loads(feed_bridge.resolve_playback_url(page_url))
+        self.assertFalse(result["ok"])
+        self.assertNotEqual(result.get("url"), page_url)
+
+    def test_resolver_rejects_channel_playlist_results(self):
+        page_url = "https://www.youtube.com/@creator"
+        class FakeYdl:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def extract_info(self, url, download=False):
+                return {"_type": "playlist", "entries": [], "formats": []}
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", return_value=FakeYdl()):
+            result = json.loads(feed_bridge.resolve_playback_url(page_url))
+        self.assertFalse(result["ok"])
+        self.assertIn("channel or playlist", result["error"])
