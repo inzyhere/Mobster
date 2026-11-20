@@ -175,7 +175,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
                 val canRotateDiscovery = search.trim().equals("popular videos", true)
-                if (canRotateDiscovery && consecutiveEmptyPages < 4) {
+                if (canRotateDiscovery && consecutiveEmptyPages < 12) {
                     consecutiveEmptyPages += 1
                     retryPage = requestedPage + 1
                     hasMore = true
@@ -206,7 +206,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 val addedCount = merged.size - videos.size
                 val canRotateDiscovery = search.trim().equals("popular videos", true) &&
                     json.optBoolean("has_more", false)
-                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 4) {
+                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 12) {
                     // Search indexes can exhaust one lane or return duplicates. Move
                     // to the next topic/offset instead of declaring the feed finished.
                     consecutiveEmptyPages += 1
@@ -257,7 +257,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             }
                         }
                     }
-                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 4) {
+                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 12) {
                         hasMore = false
                         message = "You've reached the currently available public results. Pull to refresh."
                         consecutiveEmptyPages = 0
