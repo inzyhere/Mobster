@@ -311,7 +311,13 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 }
             }
         } else if (videos.isNotEmpty()) {
-            VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { index ->
+            VerticalPager(
+                state = pager,
+                modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = 1,
+                userScrollEnabled = true,
+                key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
+            ) { index ->
                 val video = videos[index]
                 val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + 1
                 ShortVideoPage(
@@ -736,10 +742,17 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
 
 
 private class SwipeThroughPlayerView(context: Context) : PlayerView(context) {
-    // PlayerView's native touch dispatch can swallow vertical drags from the
-    // surrounding Compose VerticalPager. The pager owns gestures; this view
-    // is video output only.
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean = false
+    init {
+        // This is a video surface, not a touch controller. Let Compose's
+        // VerticalPager own vertical gestures instead of allowing PlayerView
+        // to claim the gesture stream after a few page transitions.
+        useController = false
+        isClickable = false
+        isFocusable = false
+        isFocusableInTouchMode = false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean = false
 }
 
 @Composable
