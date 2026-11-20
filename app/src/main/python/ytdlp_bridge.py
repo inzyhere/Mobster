@@ -147,21 +147,40 @@ def plugin_inventory(plugin_dir):
             continue
         for name in sorted(os.listdir(directory)):
             path = os.path.join(directory, name)
-            if os.path.isfile(path) and name.lower().endswith(".zip"):
-                target.append({"name": name, "size_bytes": os.path.getsize(path)})
+            if not os.path.isfile(path) or not name.lower().endswith(".zip"):
+                continue
+            item = {"name": name, "size_bytes": os.path.getsize(path), "valid": False}
+            try:
+                item["validation"] = _inspect_plugin_archive(path)
+                item["valid"] = True
+            except Exception as error:
+                item["validation_error"] = str(error)[:240]
+            target.append(item)
     try:
         from yt_dlp.globals import plugin_ies
         loaded = sorted(plugin_ies.value.keys())
     except Exception:
         loaded = []
+    try:
+        yt_dlp_version = yt_dlp.version.__version__
+    except Exception:
+        yt_dlp_version = "unknown"
+    marker = _plugin_restart_marker(plugin_dir)
+    pending = None
+    if os.path.isfile(marker):
+        try:
+            with open(marker, "r", encoding="utf-8") as stream:
+                pending = json.load(stream)
+        except (OSError, ValueError):
+            pending = {"action": "unknown", "plugin": "", "error": "Pending change marker is unreadable."}
     return json.dumps({
         "ok": True, "enabled": enabled, "disabled": disabled,
         "loaded_extractor_plugins": loaded,
         "loaded_extractor_plugin_count": len(loaded),
-        "restart_required": os.path.isfile(_plugin_restart_marker(plugin_dir)),
-        "pending_change": (json.load(open(_plugin_restart_marker(plugin_dir), encoding="utf-8")) if os.path.isfile(_plugin_restart_marker(plugin_dir)) else None),
+        "yt_dlp_version": yt_dlp_version,
+        "restart_required": pending is not None,
+        "pending_change": pending,
     })
-
 
 def install_plugin_archive(source_path, plugin_dir, display_name=None):
     """Install a validated archive atomically; activation occurs on next app startup."""
