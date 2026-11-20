@@ -237,6 +237,9 @@ private fun PlayerScreen(
                     mediaTitle = title,
                     requestHeadersJson = requestHeadersJson,
                     modifier = Modifier.fillMaxSize(),
+                    uploader = uploader,
+                    platform = platform,
+                    recommendationSurface = recommendationSurface,
                     onPlaybackStarted = onPlaybackStarted
                 ) { description = it }
 
@@ -394,6 +397,9 @@ internal fun ResolvedMediaPlayer(
     modifier: Modifier = Modifier,
     thumbnailUrl: String = "",
     autoplayMuted: Boolean = false,
+    uploader: String = "",
+    platform: String = "",
+    recommendationSurface: String = "home",
     onPlaybackStarted: () -> Unit,
     onMetadata: (String) -> Unit = {}
 ) {
@@ -573,7 +579,7 @@ internal fun ResolvedMediaPlayer(
                 if (player.isPlaying) {
                     val second = player.currentPosition / 1000L
                     if (second >= lastRecordedSecond + 5L) {
-                        FeedEngagement.record(context, "watch_duration", pageUrl, title,
+                        FeedEngagement.record(context, "watch_duration", pageUrl, mediaTitle,
                             uploader, platform, value = second,
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
                             surface = recommendationSurface)
@@ -594,7 +600,7 @@ internal fun ResolvedMediaPlayer(
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_ENDED) {
-                        FeedEngagement.record(context, "watch_complete", pageUrl, title,
+                        FeedEngagement.record(context, "watch_complete", pageUrl, mediaTitle,
                             uploader, platform, value = (player.duration / 1000L).coerceAtLeast(0L),
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
                             surface = recommendationSurface)
