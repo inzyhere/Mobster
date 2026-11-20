@@ -377,6 +377,22 @@ class SearchSourceTests(unittest.TestCase):
         self.assertEqual(rows[0]["webpage_url"], "https://www.instagram.com/reel/abc/")
         self.assertEqual(rows[0]["title"], "Public reel")
 
+    def test_public_search_parser_extracts_nested_video_thumbnail(self):
+        html = """
+          <a href="https://www.instagram.com/reel/abc/">
+            <img data-src="https://cdn.example/reel-cover.jpg">
+            Public reel
+          </a>
+        """
+        rows = feed_bridge._parse_public_search_results(html, "Instagram", "instagram.com", 8)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["thumbnail"], "https://cdn.example/reel-cover.jpg")
+
+    def test_open_graph_parser_extracts_social_preview_image(self):
+        parser = feed_bridge._OpenGraphImageParser()
+        parser.feed('<meta property="og:image" content="https://cdn.example/vimeo-cover.jpg">')
+        self.assertEqual(parser.image, "https://cdn.example/vimeo-cover.jpg")
+
     def test_video_search_excludes_music_only_source(self):
         labels = {label for _, label, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES}
         self.assertNotIn("SoundCloud", labels)
@@ -470,13 +486,16 @@ class VideoRouteValidationTests(unittest.TestCase):
                 self.assertTrue(feed_bridge._is_video_page_url(label, domain, url))
 
     def test_bing_rss_discards_channel_pages(self):
-        xml = """<rss><channel>
+        xml = """<rss xmlns:media="http://search.yahoo.com/mrss/"><channel>
           <item><title>Channel</title><link>https://www.youtube.com/@creator</link></item>
-          <item><title>Video</title><link>https://www.youtube.com/watch?v=abcdefghijk</link></item>
+          <item><title>Video</title><link>https://www.youtube.com/watch?v=abcdefghijk</link>
+            <media:thumbnail url="https://cdn.example/video-cover.jpg" />
+          </item>
         </channel></rss>"""
         rows = feed_bridge._parse_bing_rss_results(xml, "YouTube", "youtube.com", 5)
         self.assertEqual([row["webpage_url"] for row in rows],
                          ["https://www.youtube.com/watch?v=abcdefghijk"])
+        self.assertEqual(rows[0]["thumbnail"], "https://cdn.example/video-cover.jpg")
 
 
 class PlaybackResolverSafetyTests(unittest.TestCase):
