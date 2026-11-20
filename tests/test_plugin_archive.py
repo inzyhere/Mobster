@@ -94,7 +94,8 @@ class PluginArchiveValidationTests(unittest.TestCase):
                 "min_ytdlp_version": "9999.0"
             })),
         ])
-        result = _inspect_plugin_archive(self.archive_path)
+        with mock.patch.object(ytdlp_bridge, "yt_dlp", mock.Mock(version=mock.Mock(__version__="2026.1.1"))):
+            result = _inspect_plugin_archive(self.archive_path)
         self.assertFalse(result["manifest"]["compatible"])
         self.assertIn("Requires yt-dlp", result["manifest"]["compatibility_error"])
 
