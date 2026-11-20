@@ -82,6 +82,8 @@ object DownloadTaskManager {
         // Let a running worker observe the marker and stop its extractor/FFmpeg
         // operation cleanly. Cancelling the CoroutineWorker directly can leave its Python IO thread alive while WorkManager marks the task cancelled.
         if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED) {
+            dataFor(work, context).getString(DownloadWorker.KEY_HEADERS_FILE)
+                ?.let { MediaRequestHeaders.deletePersisted(File(it)) }
             WorkManager.getInstance(context).cancelWorkById(work.id)
         }
     }
