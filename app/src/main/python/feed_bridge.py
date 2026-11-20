@@ -630,16 +630,25 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # A generic search phrase can return long-form videos. Retry with
         # explicit Shorts-oriented terms before reporting an empty feed.
         if len(videos) < min(8, limit):
-            fallback_queries = ("viral #shorts", "YouTube Shorts trending",
-                                "short videos under 60 seconds")
-            fallback_pool = ThreadPoolExecutor(max_workers=3)
+            fallback_queries = ("viral short videos", "trending reels",
+                                "popular creator clips")
+            # Refill Shorts from every eligible video platform, not just YouTube.
+            # Each platform gets a short-form query and competes on the same deadline.
+            fallback_sources = [
+                source for source in search_sources
+                if not _provider_is_cooling_down(source[1], source[2])
+            ]
+            fallback_pool = ThreadPoolExecutor(max_workers=min(8, max(1, len(fallback_sources))))
             fallback_futures = {
-                fallback_pool.submit(_fetch_platform_page, "ytsearch", "YouTube", None,
-                                     fallback_query, "shorts", offset, per_source): fallback_query
-                for fallback_query in fallback_queries
+                fallback_pool.submit(
+                    _fetch_platform_page, prefix, label, domain,
+                    fallback_queries[index % len(fallback_queries)],
+                    "shorts", offset, per_source
+                ): (label, domain)
+                for index, (prefix, label, domain) in enumerate(fallback_sources)
             }
             fallback_pending = set(fallback_futures)
-            fallback_deadline = time.monotonic() + 1.5
+            fallback_deadline = time.monotonic() + 2.0
             try:
                 while fallback_pending and len(videos) < min(8, limit):
                     remaining = fallback_deadline - time.monotonic()
@@ -651,9 +660,10 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                     if not done:
                         break
                     for future in done:
-                        fallback_query = fallback_futures[future]
+                        fallback_label, fallback_domain = fallback_futures[future]
                         try:
                             fallback_entries = future.result()
+                            _record_provider_result(fallback_label, fallback_domain, True)
                             if len(fallback_entries) >= per_source:
                                 source_has_more = True
                             for entry in fallback_entries:
@@ -683,7 +693,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                     videos.append(item)
                                     seen.add(url)
                         except Exception as exc:
-                            errors.append("YouTube Shorts fallback: %s" % str(exc)[:120])
+                            _record_provider_result(fallback_label, fallback_domain, False)
+                            errors.append("%s Shorts fallback: %s" % (fallback_label, str(exc)[:100]))
             finally:
                 # Slow fallback searches must not hold up an already usable feed.
                 fallback_pool.shutdown(wait=False, cancel_futures=True)
