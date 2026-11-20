@@ -1016,14 +1016,19 @@ internal fun ResolvedMediaPlayer(
                 Box(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
                         .pointerInput(player) {
-                            detectTapGestures(onDoubleTap = { point ->
-                                val forward = point.x >= size.width / 2f
-                                val target = if (forward) player.currentPosition + 10_000L
-                                    else (player.currentPosition - 10_000L).coerceAtLeast(0L)
-                                player.seekTo(target)
-                                currentPosition = target
-                                gestureMessage = if (forward) "+10 sec" else "−10 sec"
-                            })
+                            detectTapGestures(
+                                onTap = {
+                                    if (player.isPlaying) player.pause() else player.play()
+                                },
+                                onDoubleTap = { point ->
+                                    val forward = point.x >= size.width / 2f
+                                    val target = if (forward) player.currentPosition + 10_000L
+                                        else (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    player.seekTo(target)
+                                    currentPosition = target
+                                    gestureMessage = if (forward) "+10 sec" else "−10 sec"
+                                }
+                            )
                         }
                 )
 
