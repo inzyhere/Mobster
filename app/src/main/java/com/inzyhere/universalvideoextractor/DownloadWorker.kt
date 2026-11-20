@@ -47,7 +47,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         var removeHeadersAfterFinish = false
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
-        controlFile.delete()
+        // Preserve commands written while this work item is waiting in WorkManager's queue.
 
         createChannel()
         setForeground(foregroundInfo(title, 0, "Waiting for a download slot"))

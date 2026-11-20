@@ -91,14 +91,28 @@ fun DownloadsScreen() {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
         Text("$activeCount active · $queuedCount queued · up to 3 simultaneous downloads",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Transfers wait for a network connection and keep resumable partial files when the source supports HTTP range requests.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { DownloadTaskManager.pauseAll(context, jobs) },
+                enabled = jobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
+            ) { Text("Pause all") }
+            OutlinedButton(
+                onClick = { DownloadTaskManager.resumeAll(context, jobs) },
+                enabled = jobs.any {
+                    (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
+                        (it.state == WorkInfo.State.ENQUEUED &&
+                            runCatching { File(DownloadTaskManager.dataFor(it).getString(DownloadWorker.KEY_JOB_DIR) ?: "", "control").readText().trim() }.getOrNull() == "pause")
+                }
+            ) { Text("Resume all") }
+            TextButton(
+                onClick = { DownloadTaskManager.cancelAll(context, jobs) },
+                enabled = jobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
+            ) { Text("Cancel all") }
+        }
+        Text("Transfers survive app restarts through WorkManager. Pause keeps partial files; retry reuses the same task folder when the source supports resume.")
         if (jobs.isEmpty()) Text("No background downloads yet.")
         jobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
-            val jobData = when {
-                work.progress.getString(DownloadWorker.KEY_URL) != null -> work.progress
-                work.outputData.getString(DownloadWorker.KEY_URL) != null -> work.outputData
-                else -> Data.EMPTY
-            }
+            val jobData = DownloadTaskManager.dataFor(work)
             val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
             val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
             val percent = if (paused) work.outputData.getInt("percent", 0) else work.progress.getInt("percent", 0)
@@ -110,6 +124,7 @@ fun DownloadsScreen() {
                 failed -> work.outputData.getString("error") ?: "Failed"
                 work.state == WorkInfo.State.SUCCEEDED -> "Completed"
                 work.state == WorkInfo.State.CANCELLED -> "Cancelled"
+                work.state == WorkInfo.State.ENQUEUED -> "Queued · waiting for network or a free slot"
                 else -> work.progress.getString("status") ?: work.state.toString().lowercase()
             }
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -137,28 +152,15 @@ fun DownloadsScreen() {
                     }
                     if (running || paused) LinearProgressIndicator(progress = { if (paused) percent / 100f else percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (running && work.state == WorkInfo.State.RUNNING) TextButton(onClick = {
-                            val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR)
-                            if (dir != null) File(dir, "control").writeText("pause")
+                        if (running) TextButton(onClick = {
+                            DownloadTaskManager.pause(context, work)
                         }) { Text("Pause") }
                         if (running) TextButton(onClick = {
-                            val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR)
-                            if (work.state == WorkInfo.State.RUNNING && dir != null) {
-                                File(dir, "control").writeText("cancel")
-                            } else {
-                                workManager.cancelWorkById(work.id)
-                            }
+                            DownloadTaskManager.cancel(context, work)
                         }) { Text("Cancel") }
-                        if (paused || failed || work.state == WorkInfo.State.CANCELLED || work.outputData.getString("status") == "cancelled") Button(onClick = {
-                            val dir = jobData.getString(DownloadWorker.KEY_JOB_DIR) ?: return@Button
-                            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                                .setConstraints(DownloadWorker.networkConstraints())
-                                .setInputData(Data.Builder().putString(DownloadWorker.KEY_URL, jobData.getString(DownloadWorker.KEY_URL))
-                                    .putString(DownloadWorker.KEY_FORMAT, jobData.getString(DownloadWorker.KEY_FORMAT))
-                                    .putString(DownloadWorker.KEY_TITLE, name).putString(DownloadWorker.KEY_JOB_DIR, dir)
-                                    .putString(DownloadWorker.KEY_HEADERS_FILE, jobData.getString(DownloadWorker.KEY_HEADERS_FILE)).build())
-                                .addTag(DownloadWorker.TAG).build()
-                            workManager.enqueueUniqueWork(DownloadWorker.uniqueName(File(dir).name), ExistingWorkPolicy.REPLACE, request)
+                        if (paused || failed || work.state == WorkInfo.State.CANCELLED ||
+                            work.outputData.getString("status") == "cancelled") Button(onClick = {
+                            DownloadTaskManager.resume(context, work)
                         }) { Text(if (paused) "Resume" else "Retry") }
                     }
                 }
