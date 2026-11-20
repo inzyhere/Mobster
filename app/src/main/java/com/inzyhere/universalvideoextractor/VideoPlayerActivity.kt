@@ -328,6 +328,8 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
     val context = LocalContext.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
     var playing by remember(videoId) { mutableStateOf(false) }
+    var speedMenuExpanded by remember(videoId) { mutableStateOf(false) }
+    var playbackSpeed by remember(videoId) { mutableStateOf(1f) }
     Column(modifier) {
         AndroidView(
             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -352,13 +354,20 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
                         function onYouTubeIframeAPIReady(){
                           mobsterPlayer=new YT.Player('player',{
                             width:'100%',height:'100%',videoId:'$videoId',
-                            playerVars:{playsinline:1,controls:1,disablekb:0,rel:0},
-                            events:{onReady:function(){window.mobsterReady=true;}}
+                            playerVars:{playsinline:1,controls:1,disablekb:0,rel:0,enablejsapi:1,origin:'https://www.youtube-nocookie.com'},
+                            events:{
+                              onReady:function(){window.mobsterReady=true;},
+                              onError:function(event){
+                                var box=document.getElementById('player-error');
+                                if(box){box.textContent='YouTube cannot play this video here (error '+event.data+'). Try opening the original video in YouTube.';box.style.display='block';}
+                              }
+                            }
                           });
                         }
                         function mobsterPlay(){if(mobsterPlayer)mobsterPlayer.playVideo();}
                         function mobsterPause(){if(mobsterPlayer)mobsterPlayer.pauseVideo();}
                         function mobsterReplay(){if(mobsterPlayer){mobsterPlayer.seekTo(0,true);mobsterPlayer.playVideo();}}
+                        function mobsterSetPlaybackRate(rate){if(mobsterPlayer){mobsterPlayer.setPlaybackRate(rate);}}
                         var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';
                         document.head.appendChild(tag);
                         </script></body></html>
@@ -389,6 +398,26 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
             }
             Text("Playback controls", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box {
+                TextButton(onClick = { speedMenuExpanded = true }) {
+                    Text("${playbackSpeed}×")
+                }
+                DropdownMenu(
+                    expanded = speedMenuExpanded,
+                    onDismissRequest = { speedMenuExpanded = false }
+                ) {
+                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { speed ->
+                        DropdownMenuItem(
+                            text = { Text(if (speed == 1f) "Normal" else "${speed}×") },
+                            onClick = {
+                                playbackSpeed = speed
+                                speedMenuExpanded = false
+                                webView?.evaluateJavascript("mobsterSetPlaybackRate(${speed})", null)
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
     DisposableEffect(videoId) {
