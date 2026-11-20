@@ -96,6 +96,13 @@ object MobsterTorrentEngine {
                     val handle = (alert as AddTorrentAlert).handle()
                     if (handle.isValid()) {
                         val id = handle.infoHash().toHex().lowercase()
+                        // A user may remove a magnet while its metadata is still
+                        // being fetched. Ignore the late add alert instead of
+                        // resurrecting an invisible transfer.
+                        if (!magnets.containsKey(id)) {
+                            runCatching { session?.remove(handle) }
+                            return@runCatching
+                        }
                         handles[id] = handle
                         // Explicit pause/resume must not be overridden by libtorrent's
                         // auto-managed queue. Mobster owns this task's lifecycle.
@@ -172,10 +179,18 @@ object MobsterTorrentEngine {
             if (magnets.containsKey(id)) return@execute
             val saveDir = torrentDirectory(app)
             val flags = if (sequentialDownload) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
-            session?.download(magnetUri, saveDir, flags)
+            // Publish the task identity before async_add_torrent can emit its
+            // ADD_TORRENT alert on libtorrent's alert thread.
             magnets[id] = magnetUri
             if (sequentialDownload) sequentialIds.add(id) else sequentialIds.remove(id)
             persistTasks(app)
+            runCatching { session?.download(magnetUri, saveDir, flags) }
+                .onFailure { error ->
+                    magnets.remove(id)
+                    sequentialIds.remove(id)
+                    persistTasks(app)
+                    android.util.Log.e("MobsterTorrent", "Unable to add magnet $id", error)
+                }
             refreshSnapshots()
         }
         return id
