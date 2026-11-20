@@ -464,8 +464,10 @@ object MobsterTorrentEngine {
                 stream.write(bytes)
                 stream.fd.sync()
             }
-            if (target.exists() && !target.delete()) throw IllegalStateException("Unable to replace ${target.name}")
-            if (!temporary.renameTo(target)) throw IllegalStateException("Unable to commit ${target.name}")
+            // Same-directory rename replaces the old checkpoint atomically.
+            // Deleting the destination first creates a crash window with no
+            // valid resume file if the process dies before the rename.
+            android.system.Os.rename(temporary.absolutePath, target.absolutePath)
         }.onFailure {
             android.util.Log.e("MobsterTorrent", "Unable to persist ${target.name}", it)
         }
