@@ -28,58 +28,37 @@ object MobsterFirebaseAuth {
 
     fun currentUser(): FirebaseUser? = auth.currentUser
 
-    suspend fun signIn(activity: Activity, context: Context): FirebaseUser {
+    fun googleSignInIntent(context: Context): Intent {
         val serverClientId = context.getString(R.string.default_web_client_id)
         require(serverClientId.isNotBlank()) { "Firebase Web OAuth client ID is missing." }
-
-        val credentialManager = CredentialManager.create(context)
-        // Explicit sign-in option always opens the Google account chooser, including
-        // first-time users who have no previously authorized credential on this device.
-        // GetGoogleIdOption(filterByAuthorizedAccounts=false) can still return
-        // NoCredentialException on fresh devices before showing an account picker.
-        val signInRequest = GetCredentialRequest.Builder()
-            .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId).build())
+        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestEmail()
+            .requestIdToken(serverClientId)
             .build()
-        // A subset of Play Services versions can fail the dedicated Sign in
-        // with Google flow with status 16 ("Account reauth failed"). Clear the
-        // stale provider state, retry once, then use the standard Google ID
-        // option with account filtering disabled as a compatibility fallback.
-        val result = try {
-            credentialManager.getCredential(activity, signInRequest)
-        } catch (firstError: Exception) {
-            val isReauthFailure = firstError.toString().contains("Account reauth failed", ignoreCase = true) ||
-                firstError.toString().contains("status code: 16", ignoreCase = true) ||
-                firstError.toString().contains("error code 16", ignoreCase = true)
-            if (!isReauthFailure) throw firstError
-            runCatching {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            }
-            try {
-                credentialManager.getCredential(activity, signInRequest)
-            } catch (_: Exception) {
-                val fallbackOption = GetGoogleIdOption.Builder()
-                    .setServerClientId(serverClientId)
-                    .setFilterByAuthorizedAccounts(false)
-                    .setAutoSelectEnabled(false)
-                    .build()
-                val fallbackRequest = GetCredentialRequest.Builder()
-                    .addCredentialOption(fallbackOption)
-                    .build()
-                credentialManager.getCredential(activity, fallbackRequest)
-            }
-        }
-        val credential = result.credential
-        if (credential !is CustomCredential ||
-            credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-        ) {
-            throw IllegalStateException("Google did not return a valid sign-in credential.")
-        }
+        return GoogleSignIn.getClient(context, options).signInIntent
+    }
 
-        val googleToken = GoogleIdTokenCredential.createFrom(credential.data)
-        val firebaseCredential = GoogleAuthProvider.getCredential(googleToken.idToken, null)
-        val user = auth.signInWithCredential(firebaseCredential).await().user
+    suspend fun completeGoogleSignIn(context: Context, data: Intent?): FirebaseUser {
+        val idToken = try {
+            val serverClientId = context.getString(R.string.default_web_client_id)
+            require(serverClientId.isNotBlank()) { "Firebase Web OAuth client ID is missing." }
+            val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestEmail().requestIdToken(serverClientId).build()
+            GoogleSignIn.getSignedInAccountFromIntent(data).getResult(ApiException::class.java).idToken
+        } catch (error: ApiException) {
+            throw IllegalStateException(
+                when (error.statusCode) {
+                    10 -> "Google sign-in configuration error (DEVELOPER_ERROR). Check the app SHA-1/SHA-256 fingerprints in Firebase."
+                    16 -> "Google account re-authentication was declined. Unlock the Google account in Android Settings, then try again."
+                    else -> "Google sign-in failed (code ${error.statusCode}). Please try again."
+                }, error
+            )
+        }
+        val token = idToken ?: throw IllegalStateException(
+            "Google did not return an ID token. Check the Web OAuth client ID and SHA fingerprints."
+        )
+        val user = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await().user
             ?: throw IllegalStateException("Firebase did not return a signed-in user.")
-
         syncLocalLibrary(context, user)
         return user
     }
@@ -283,12 +262,11 @@ object MobsterFirebaseAuth {
 
     suspend fun signOut(context: Context) {
         auth.signOut()
-        // Firebase sign-out alone does not clear Google's cached credential
-        // selection state. Clear both sessions so the next account selection
-        // does not enter a stale AccountReauth flow.
-        runCatching {
-            CredentialManager.create(context)
-                .clearCredentialState(ClearCredentialStateRequest())
+        val clientId = context.getString(R.string.default_web_client_id)
+        if (clientId.isNotBlank()) {
+            val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestEmail().requestIdToken(clientId).build()
+            runCatching { GoogleSignIn.getClient(context, options).signOut().await() }
         }
     }
 
