@@ -47,15 +47,25 @@ class DiscoveryFanoutTests(unittest.TestCase):
 
         def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
             calls.append((query, offset, per_source))
+            hosts = {
+                "YouTube": "www.youtube.com",
+                "Facebook": "www.facebook.com",
+                "Instagram": "www.instagram.com",
+                "TikTok": "www.tiktok.com",
+                "Vimeo": "vimeo.com",
+                "Dailymotion": "www.dailymotion.com",
+                "Reddit": "www.reddit.com",
+                "X": "www.x.com",
+            }
             return [
                 {
-                    "id": "%s-%d-%d" % (query.replace(" ", "-"), offset, index),
-                    "webpage_url": "https://www.youtube.com/watch?v=%s-%d-%d" % (
-                        query.replace(" ", "-"), offset, index
+                    "id": "%s-%s-%d-%d" % (label, query.replace(" ", "-"), offset, index),
+                    "webpage_url": "https://%s/video/%s-%d-%d" % (
+                        hosts[label], query.replace(" ", "-"), offset, index
                     ),
                     "title": "%s clip %d" % (query, index),
                     "duration": 45,
-                    "extractor_key": "Youtube",
+                    "extractor_key": label,
                 }
                 for index in range(per_source)
             ]
