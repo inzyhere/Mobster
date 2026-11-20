@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Environment
 import android.widget.Toast
+import android.webkit.CookieManager
+import android.webkit.WebSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -232,6 +234,22 @@ class SearchActivity : ComponentActivity() {
                         var lastError = "The source did not expose downloadable formats."
                         try {
                             for (candidate in candidates) {
+                                // Reuse only this page's on-device WebView session.
+                                // Cookies remain in memory here and are encrypted by
+                                // MediaRequestHeaders if a user queues a download.
+                                val candidateHeaders = runCatching {
+                                    val merged = JSONObject(requestHeaders.ifBlank { "{}" })
+                                    val browserCookie = CookieManager.getInstance().getCookie(candidate).orEmpty()
+                                    if (browserCookie.isNotBlank() && !merged.has("Cookie") && !merged.has("cookie")) {
+                                        merged.put("Cookie", browserCookie)
+                                    }
+                                    if (!merged.has("Referer") && !merged.has("referer")) merged.put("Referer", candidate)
+                                    if (!merged.has("User-Agent") && !merged.has("user-agent")) {
+                                        merged.put("User-Agent", WebSettings.getDefaultUserAgent(this@SearchActivity))
+                                    }
+                                    merged.toString()
+                                }.getOrDefault(requestHeaders)
+                                if (candidateHeaders.isNotBlank()) requestHeaders = candidateHeaders
                                 if (isProbablePlaylistUrl(candidate)) {
                                     val playlistRaw = withContext(Dispatchers.IO) {
                                         ensureVidzapPython(this@SearchActivity)
@@ -240,7 +258,7 @@ class SearchActivity : ComponentActivity() {
                                                 "analyze_playlist",
                                                 candidate,
                                                 applicationInfo.nativeLibraryDir + "/libqjs.so",
-                                                requestHeaders
+                                                candidateHeaders
                                             ).toString()
                                     }
                                     val playlistJson = JSONObject(playlistRaw)
@@ -282,7 +300,7 @@ class SearchActivity : ComponentActivity() {
                                             applicationInfo.nativeLibraryDir + "/libqjs.so",
                                             intent.getStringExtra(EXTRA_SOURCE_PACKAGE).orEmpty(),
                                             intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty().ifBlank { "manual" },
-                                            requestHeaders
+                                            candidateHeaders
                                         )
                                         .toString()
                                 }
