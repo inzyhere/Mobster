@@ -10,8 +10,8 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * WorkManager owns durable execution state. SharedPreferences stores only the
- * small input snapshot which WorkInfo intentionally does not expose.
+ * WorkManager owns durable execution state. SharedPreferences stores the
+ * small input snapshot because WorkInfo does not expose the original input data.
  */
 object DownloadTaskManager {
     private const val META_PREFS = "mobster_download_task_metadata"
@@ -49,10 +49,7 @@ object DownloadTaskManager {
     fun dataFor(work: WorkInfo, context: Context): Data {
         if (work.progress.getString(DownloadWorker.KEY_URL) != null) return work.progress
         if (work.outputData.getString(DownloadWorker.KEY_URL) != null) return work.outputData
-        // WorkInfo exposes its original input even before the worker starts. This
-        // keeps queued jobs actionable (pause, cancel, restart) before progress
-        // metadata has been written by DownloadWorker.
-        if (work.inputData.getString(DownloadWorker.KEY_URL) != null) return work.inputData
+        // The original request input is snapshotted by record() when enqueued.
         val raw = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
             .getString(work.id.toString(), null) ?: return Data.EMPTY
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return Data.EMPTY
@@ -83,8 +80,7 @@ object DownloadTaskManager {
             File(dir, "control").writeText("cancel")
         }
         // Let a running worker observe the marker and stop its extractor/FFmpeg
-        // operation cleanly. Cancelling the CoroutineWorker directly can leave
-        // its Python IO thread alive while WorkManager marks the task cancelled.
+        // operation cleanly. Cancelling the CoroutineWorker directly can leave its Python IO thread alive while WorkManager marks the task cancelled.
         if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED) {
             WorkManager.getInstance(context).cancelWorkById(work.id)
         }
