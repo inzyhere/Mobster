@@ -1,7 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
-import android.app.Activity
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -20,7 +21,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.exceptions.NoCredentialException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.functions.FirebaseFunctions
@@ -44,6 +44,29 @@ fun MeScreen(
     var isAdmin by remember { mutableStateOf(false) }
     var provisioningAdmin by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    val googleSignInLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        scope.launch {
+            if (result.resultCode != android.app.Activity.RESULT_OK) {
+                signingIn = false
+                Toast.makeText(context, "Google sign-in was cancelled.", Toast.LENGTH_SHORT).show()
+            } else {
+                try {
+                    val account = MobsterFirebaseAuth.completeGoogleSignIn(context, result.data)
+                    signedInUser = account
+                    displayName = account.displayName?.takeIf { it.isNotBlank() } ?: displayName
+                    preferences.edit().putString("display_name", displayName).apply()
+                    Toast.makeText(context, "Mobster account connected.", Toast.LENGTH_SHORT).show()
+                } catch (error: Exception) {
+                    Toast.makeText(context, error.localizedMessage ?: "Google sign-in failed.", Toast.LENGTH_LONG).show()
+                } finally {
+                    signingIn = false
+                }
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         val auth = FirebaseAuth.getInstance()
@@ -109,30 +132,14 @@ fun MeScreen(
                     if (signedInUser == null) {
                         Button(
                             onClick = {
-                                val activity = context as? Activity
-                                if (activity == null) {
-                                    Toast.makeText(context, "Unable to open Google sign-in from this screen.", Toast.LENGTH_LONG).show()
-                                } else {
-                                    scope.launch {
+                                runCatching { MobsterFirebaseAuth.googleSignInIntent(context) }
+                                    .onSuccess { intent ->
                                         signingIn = true
-                                        try {
-                                            val account = MobsterFirebaseAuth.signIn(activity, context)
-                                            signedInUser = account
-                                            displayName = account.displayName?.takeIf { it.isNotBlank() } ?: displayName
-                                            preferences.edit().putString("display_name", displayName).apply()
-                                            Toast.makeText(context, "Mobster account connected.", Toast.LENGTH_SHORT).show()
-                                        } catch (error: Exception) {
-                                            val message = if (error is NoCredentialException) {
-                                                "No Google account is available on this device. Add one in Android Settings, then try again."
-                                            } else {
-                                                error.localizedMessage ?: "Google sign-in failed. Please try again."
-                                            }
-                                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                                        } finally {
-                                            signingIn = false
-                                        }
+                                        googleSignInLauncher.launch(intent)
                                     }
-                                }
+                                    .onFailure { error ->
+                                        Toast.makeText(context, error.localizedMessage ?: "Unable to start Google sign-in.", Toast.LENGTH_LONG).show()
+                                    }
                             },
                             enabled = !signingIn,
                             modifier = Modifier.fillMaxWidth()
