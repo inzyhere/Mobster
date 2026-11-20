@@ -204,6 +204,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // can see the actual reason instead of a disappearing download.
             val lastPercent = readProgress(progressFile).optInt("percent", 0).coerceIn(0, 99)
             postFailureNotification(title, reason)
+            // Retryable attempts retain encrypted browser cookies; only the
+            // terminal failure path removes the credentials for this task.
+            removeHeadersAfterFinish = true
             return Result.failure(jobResult("failed", lastPercent).putString("error", reason).build())
         } finally {
             if (removeHeadersAfterFinish) MediaRequestHeaders.deletePersisted(headersFile)
