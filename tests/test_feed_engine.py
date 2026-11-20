@@ -155,6 +155,48 @@ class SegmentedDownloadTests(unittest.TestCase):
             with open(output, "rb") as downloaded:
                 self.assertEqual(downloaded.read(), payload)
 
+    def test_rejects_range_response_with_inconsistent_content_length(self):
+        payload = b"0123456789abcdefgh"
+        class FakeRequestException(Exception):
+            pass
+        class FakeResponse:
+            def __init__(self, start, end, probe=False):
+                self.status_code = 206
+                self.headers = {
+                    "Content-Range": f"bytes {start}-{end}/{len(payload)}",
+                    "ETag": '"stable-v1"',
+                }
+                if not probe:
+                    self.headers["Content-Length"] = str(end - start)
+                else:
+                    self.headers["Content-Disposition"] = 'attachment; filename="video.mp4"'
+            def close(self):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def iter_content(self, chunk_size):
+                yield payload[0:1]
+        class FakeRequests:
+            RequestException = FakeRequestException
+            @staticmethod
+            def get(_url, headers, **_kwargs):
+                value = headers["Range"]
+                if value == "bytes=0-0":
+                    return FakeResponse(0, 0, probe=True)
+                start, end = map(int, value.removeprefix("bytes=").split("-"))
+                return FakeResponse(start, end)
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(ytdlp_bridge, "requests", FakeRequests):
+                with self.assertRaises(ytdlp_bridge._RangeUnsupported):
+                    ytdlp_bridge._try_segmented_http_download(
+                        "https://cdn.example.test/video.mp4", directory,
+                        os.path.join(directory, "progress.json"),
+                        os.path.join(directory, "control"),
+                    )
+            part = os.path.join(directory, "range_0.part")
+            self.assertFalse(os.path.exists(part))
     def test_resume_manifest_does_not_persist_signed_url(self):
         signed_url = "https://cdn.example.test/video.mp4?token=secret-signed-token"
 
