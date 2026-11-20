@@ -84,6 +84,13 @@ def _plugin_manifest(archive):
         if key in manifest:
             if not isinstance(manifest[key], str) or not _version_tuple(manifest[key]):
                 raise ValueError("Plugin manifest field '" + key + "' must contain a version.")
+    for key in ("author", "license"):
+        if key in manifest and (not isinstance(manifest[key], str) or len(manifest[key]) > 120):
+            raise ValueError("Plugin manifest field '" + key + "' is invalid.")
+    capabilities = manifest.get("capabilities", [])
+    if not isinstance(capabilities, list) or len(capabilities) > 32 or any(
+            not isinstance(value, str) or len(value) > 64 for value in capabilities):
+        raise ValueError("Plugin manifest capabilities must be a short list of strings.")
     minimum = _version_tuple(manifest.get("min_ytdlp_version"))
     maximum = _version_tuple(manifest.get("max_ytdlp_version"))
     current = _version_tuple(getattr(yt_dlp.version, "__version__", ""))
@@ -93,6 +100,8 @@ def _plugin_manifest(archive):
         compatible, reason = False, "Requires yt-dlp " + str(manifest["min_ytdlp_version"]) + " or newer."
     elif maximum and current and current > maximum:
         compatible, reason = False, "Supports yt-dlp up to " + str(manifest["max_ytdlp_version"]) + "."
+    if minimum and maximum and minimum > maximum:
+        raise ValueError("Plugin manifest minimum yt-dlp version exceeds its maximum.")
     return {
         "id": plugin_id,
         "name": manifest.get("name", plugin_id),
@@ -214,6 +223,8 @@ def plugin_inventory(plugin_dir):
             try:
                 item["validation"] = _inspect_plugin_archive(path)
                 item["valid"] = True
+                manifest = item["validation"].get("manifest")
+                item["compatible"] = manifest is None or manifest.get("compatible", True)
             except Exception as error:
                 item["validation_error"] = str(error)[:240]
             target.append(item)
@@ -250,6 +261,9 @@ def install_plugin_archive(source_path, plugin_dir, display_name=None):
     plugin_dir = os.path.abspath(plugin_dir)
     os.makedirs(plugin_dir, exist_ok=True)
     archive_info = _inspect_plugin_archive(source_path)
+    manifest = archive_info.get("manifest")
+    if manifest and not manifest.get("compatible", True):
+        raise ValueError(manifest.get("compatibility_error") or "Plugin is incompatible with this yt-dlp version.")
     raw_name = display_name or os.path.basename(source_path)
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(str(raw_name))).strip("._")
     if not name:
@@ -263,9 +277,25 @@ def install_plugin_archive(source_path, plugin_dir, display_name=None):
     with _PLUGIN_LIFECYCLE_LOCK:
         try:
             shutil.copyfile(source_path, temporary)
-            _inspect_plugin_archive(temporary)
-            os.replace(temporary, target)
-            _mark_plugin_restart_required(plugin_dir, "install", name)
+            copied_info = _inspect_plugin_archive(temporary)
+            copied_manifest = copied_info.get("manifest")
+            if copied_manifest and not copied_manifest.get("compatible", True):
+                raise ValueError(copied_manifest.get("compatibility_error") or "Plugin is incompatible with this yt-dlp version.")
+            backup = target + ".previous"
+            had_previous = os.path.isfile(target)
+            if had_previous:
+                os.replace(target, backup)
+            try:
+                os.replace(temporary, target)
+                _mark_plugin_restart_required(plugin_dir, "install", name)
+            except Exception:
+                if os.path.isfile(target):
+                    os.remove(target)
+                if had_previous and os.path.isfile(backup):
+                    os.replace(backup, target)
+                raise
+            if os.path.isfile(backup):
+                os.remove(backup)
         finally:
             if os.path.exists(temporary):
                 os.remove(temporary)
