@@ -113,13 +113,38 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 video.delete(); audio.delete()
                 merged
             } else File(json.getString("path"))
+            // Subtitle sidecars are optional: a source may expose none, or its
+            // subtitle endpoint may reject a second metadata request. Never fail
+            // an otherwise successful media download because captions are absent.
+            val subtitleUris = withContext(Dispatchers.IO) {
+                runCatching {
+                    val subtitleDir = File(jobDir, "subtitles").apply { mkdirs() }
+                    val subtitleJson = Python.getInstance().getModule("ytdlp_bridge")
+                        .callAttr("download_subtitles", url, subtitleDir.absolutePath,
+                            applicationContext.applicationInfo.nativeLibraryDir + "/libqjs.so",
+                            headersJson).toString()
+                    val paths = JSONObject(subtitleJson).optJSONArray("paths")
+                    buildList {
+                        if (paths != null) for (index in 0 until paths.length()) {
+                            val file = File(paths.optString(index))
+                            if (file.isFile && file.length() > 0L) {
+                                publish(file)?.let { add(it.toString()) }
+                            }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
             val uri = withContext(Dispatchers.IO) { publish(source) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
-            Toast.makeText(applicationContext, "Download finished", Toast.LENGTH_SHORT).show()
+            val completionText = if (subtitleUris.isEmpty()) "Download finished"
+                else "Download finished · " + subtitleUris.size + " subtitle file(s)"
+            Toast.makeText(applicationContext, completionText, Toast.LENGTH_SHORT).show()
             postCompletionNotification(title)
             removeHeadersAfterFinish = true
-            return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
+            val result = jobResult("completed", 100).putString("uri", uri.toString())
+            if (subtitleUris.isNotEmpty()) result.putString("subtitle_uris", subtitleUris.joinToString("\n"))
+            return Result.success(result.build())
         } catch (e: kotlinx.coroutines.CancellationException) {
             removeHeadersAfterFinish = true
             runCatching { controlFile.writeText("cancel") }
@@ -272,7 +297,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val path = if (movies) Environment.DIRECTORY_MOVIES + "/Vidzap" else Environment.DIRECTORY_DOWNLOADS + "/Vidzap"
         val mime = when (source.extension.lowercase()) {
             "mp4", "m4v" -> "video/mp4"; "webm" -> "video/webm"; "mp3" -> "audio/mpeg"
-            "m4a", "aac" -> "audio/mp4"; "mkv" -> "application/x-matroska"; else -> "application/octet-stream"
+            "m4a", "aac" -> "audio/mp4"; "mkv" -> "application/x-matroska"
+            "vtt" -> "text/vtt"; "srt" -> "application/x-subrip"
+            "ass", "ssa" -> "text/x-ssa"; "ttml" -> "application/ttml+xml"
+            else -> "application/octet-stream"
         }
         if (!customTree.isNullOrBlank()) {
             val tree = DocumentFile.fromTreeUri(applicationContext, android.net.Uri.parse(customTree))
