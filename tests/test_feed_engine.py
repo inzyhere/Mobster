@@ -802,7 +802,7 @@ class VidMateRankerTrainingPipelineTests(unittest.TestCase):
             input_path = Path(directory) / "observations.jsonl"
             output_path = Path(directory) / "ranker.json"
             input_path.write_text(
-                "\\n".join(json.dumps(row) for row in rows) + "\\n",
+                "\n".join(json.dumps(row) for row in rows) + "\n",
                 encoding="utf-8",
             )
             model = train_vidmate_ranker.train_dataset(input_path, output_path)
