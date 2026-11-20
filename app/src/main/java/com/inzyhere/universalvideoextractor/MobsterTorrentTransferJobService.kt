@@ -158,6 +158,24 @@ class MobsterTorrentTransferJobService : JobService() {
             }.getOrDefault(false)
         }
 
+        /**
+         * Rebuild a pending Android 14+ transfer job after the Wi-Fi-only policy
+         * changes. A running UIDT job is left alive; the torrent engine enforces
+         * the new policy at runtime and will pause/resume its session accordingly.
+         */
+        fun refreshNetworkRequirement(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || activeJob.get()) return
+            runCatching {
+                val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+                if (scheduler.getPendingJob(JOB_ID) != null) scheduler.cancel(JOB_ID)
+                if (MobsterTorrentEngine.hasPersistedRunnableTransfers(context)) {
+                    schedule(context)
+                }
+            }.onFailure {
+                android.util.Log.w("MobsterTorrent", "Could not refresh the torrent network requirement.", it)
+            }
+        }
+
         @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         fun cancel(context: Context) {
             context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID)
