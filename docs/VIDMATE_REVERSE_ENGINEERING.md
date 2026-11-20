@@ -291,3 +291,20 @@ This establishes that the Home feed response is not simply rendered as a raw lis
 The same DEX invocation map also shows a search/video card conversion path that reads `FeedData` identifiers and `VideoData` URL/title/image, then builds analyzer/download metadata with a referer, playability flag and player parameters. That is useful evidence that a feed card's displayed metadata and its playable/downloadable analyzer item are separate client objects. Mobster should likewise keep discovery-card metadata separate from the resolved Media3 stream, and should not equate a non-empty page URL with a playable media URL.
 
 **Integration implication:** Mobster's feed pipeline should preserve a typed heterogeneous card model (video, image, shelf, banner/ad, etc.), run explicit card normalization/order rules, and only then create the visible feed list. Keep ad placement isolated from recommendation ranking and keep the resolved stream object separate from the original page URL.
+
+
+## Torrent subsystem: recovered contract and boundary
+
+The torrent portion is more than a placeholder UI, but the APK's statically recoverable code is concentrated around data models and a Binder service contract:
+
+- `IDownloadInf` exposes `addTorrentTask`, `deleteTorrentTask`, `getTorrentList`, `pauseTorrentTask`, `resumeTorrentTask`, and `startTorrentEngine`.
+- The app-side `DownloadClient` (`com.nemo.vidmate.download.a`) forwards pause/resume/start calls through the service proxy (`Laawa/aa`) and handles torrent-state callbacks.
+- `Torrent` is a Parcelable model containing the originating `VideoItem`, torrent identifier/file/path information, selected file list, torrent name and state flags including sequential download, finished, paused and metadata-loading.
+- `TorrentMetaInfo` contains torrent name, SHA-1 hash, comment, creator, total size, creation date, file count, piece length, piece count and file list.
+- `BencodeFileItem` stores a file path, file index and size.
+- `TorrentStateParcel` is a separate Parcelable state update carrying identifiers, state/status values, progress, byte counters, rates and related numeric state. Its exact obfuscated fields have not all been semantically decoded.
+- The database includes a `tracker_item` table with tracker URLs, and config/model classes expose tracker/DHT configuration.
+
+A scan of the decoded DEX and native libraries did not identify a recognizable libtorrent/jlibtorrent implementation or a dedicated `libtorrent.so`. That is **not** proof no torrent engine exists: it could be dynamically loaded, embedded under obfuscated names, or provided by another runtime component. The main APK does contain Binder service methods and tracker configuration, but the piece-selection, peer protocol, announce/DHT and socket implementation has not been recovered.
+
+**Mobster decision:** treat VidMate's torrent support as a service contract and state-model reference, not as a reusable torrent engine yet. Mobster needs a real, properly licensed BitTorrent implementation (or a separately verified runtime component) before claiming parity. Do not implement a fake torrent engine by merely copying the Parcelable models or UI actions.
