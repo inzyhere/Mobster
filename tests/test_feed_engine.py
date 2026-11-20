@@ -155,6 +155,46 @@ class SegmentedDownloadTests(unittest.TestCase):
             with open(output, "rb") as downloaded:
                 self.assertEqual(downloaded.read(), payload)
 
+    def test_resume_manifest_does_not_persist_signed_url(self):
+        signed_url = "https://cdn.example.test/video.mp4?token=secret-signed-token"
+
+        class FakeRequestException(Exception):
+            pass
+
+        class FakeResponse:
+            status_code = 206
+            headers = {
+                "Content-Range": "bytes 0-0/64",
+                "ETag": '"stable-v1"',
+                "Content-Disposition": 'attachment; filename="video.mp4"',
+            }
+            def close(self):
+                pass
+
+        class FakeRequests:
+            RequestException = FakeRequestException
+            @staticmethod
+            def get(_url, headers, **_kwargs):
+                if headers.get("Range") == "bytes=0-0":
+                    return FakeResponse()
+                raise FakeRequestException("simulated connection loss")
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(ytdlp_bridge, "requests", FakeRequests):
+                with self.assertRaisesRegex(RuntimeError, "Network interrupted"):
+                    ytdlp_bridge._try_segmented_http_download(
+                        signed_url,
+                        directory,
+                        os.path.join(directory, "progress.json"),
+                        os.path.join(directory, "control"),
+                    )
+            with open(os.path.join(directory, "range_manifest.json"), encoding="utf-8") as stream:
+                manifest = json.load(stream)
+            serialized = json.dumps(manifest)
+            self.assertNotIn("secret-signed-token", serialized)
+            self.assertNotIn("video.mp4?token=", serialized)
+            self.assertEqual(manifest["version"], 2)
+            self.assertEqual(len(manifest["url_fingerprint"]), 64)
     def test_interrupted_segment_retries_from_saved_offset(self):
         payload = b"mobster-retry-test"
         class FakeRequestException(Exception):
