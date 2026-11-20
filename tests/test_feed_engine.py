@@ -697,3 +697,24 @@ class RecommendationLearningTests(unittest.TestCase):
         self.assertEqual(model["sessions"], 0)
         self.assertEqual(model["pairs"], 0)
         self.assertEqual(model["weights"], {})
+
+    def test_unlike_and_unsave_retract_positive_feedback_labels(self):
+        now = int(__import__("time").time() * 1000)
+        profile = {
+            "feedback_events": [
+                {"type": "like", "surface": "home", "url": "https://example.com/item",
+                 "title": "Space exploration video", "creator": "Orbital Lab",
+                 "platform": "YouTube", "at": now},
+                {"type": "unlike", "surface": "home", "url": "https://example.com/item",
+                 "title": "Space exploration video", "creator": "Orbital Lab",
+                 "platform": "YouTube", "at": now + 1},
+                {"type": "save", "surface": "home", "url": "https://example.com/item",
+                 "title": "Space exploration video", "creator": "Orbital Lab",
+                 "platform": "YouTube", "at": now + 2},
+                {"type": "unsave", "surface": "home", "url": "https://example.com/item",
+                 "title": "Space exploration video", "creator": "Orbital Lab",
+                 "platform": "YouTube", "at": now + 3},
+            ]
+        }
+        examples = recommendation_engine._event_examples(profile, "home")
+        self.assertEqual(examples, [])
