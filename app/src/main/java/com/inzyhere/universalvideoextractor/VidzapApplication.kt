@@ -4,10 +4,6 @@ import android.app.Application
 import androidx.work.Configuration
 import androidx.core.view.WindowCompat
 
-/**
- * Keeps a bounded number of independent download jobs active at once.
- * Each job can also use a small number of concurrent HLS/DASH fragments.
- */
 class VidzapApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
@@ -34,6 +30,3 @@ class VidzapApplication : Application(), Configuration.Provider {
             .build()
 }
 
-object DownloadConcurrency {
-    val permits = kotlinx.coroutines.sync.Semaphore(3)
-}
