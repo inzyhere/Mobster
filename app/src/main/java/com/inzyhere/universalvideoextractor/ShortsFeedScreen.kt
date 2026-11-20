@@ -6,6 +6,7 @@ import android.os.Environment
 import android.widget.Toast
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.CookieManager
 import android.webkit.WebViewClient
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -458,6 +459,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     var audioHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var failure by remember(pageUrl) { mutableStateOf("") }
     var useWebFallback by remember(pageUrl) { mutableStateOf(false) }
+    val fallbackWebView = remember(pageUrl) { mutableStateOf<WebView?>(null) }
     LaunchedEffect(pageUrl, shouldPrepare) {
         if (!shouldPrepare || stream.isNotBlank() || videoTrack.isNotBlank()) return@LaunchedEffect
         try {
@@ -490,10 +492,27 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webChromeClient = WebChromeClient()
             webViewClient = WebViewClient()
+            fallbackWebView.value = this
             loadUrl(pageUrl)
-        } }, update = { if (it.url != pageUrl) it.loadUrl(pageUrl) })
+        } }, update = { view ->
+            if (view.url != pageUrl) view.loadUrl(pageUrl)
+        }, onRelease = { view ->
+            fallbackWebView.value = null
+            view.stopLoading()
+            view.loadUrl("about:blank")
+            view.destroy()
+        })
+        LaunchedEffect(isActive, useWebFallback) {
+            fallbackWebView.value?.evaluateJavascript(
+                if (isActive) "document.querySelectorAll('video').forEach(v => v.play().catch(() => {}));"
+                else "document.querySelectorAll('video').forEach(v => v.pause());",
+                null
+            )
+        }
     } else if (!shouldPrepare || (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank()))) {
         Box(modifier, contentAlignment = Alignment.Center) {
             if (thumbnail.isNotBlank()) {
