@@ -78,6 +78,7 @@ object MobsterTorrentEngine {
 
     @Volatile private var session: SessionManager? = null
     @Volatile private var appContext: Context? = null
+    @Volatile private var engineReady = false
     @Volatile private var tickerTask: ScheduledFuture<*>? = null
     @Volatile private var shutdownResumeLatch: CountDownLatch? = null
 
@@ -245,9 +246,12 @@ object MobsterTorrentEngine {
         }
     }
 
-    /** True while at least one saved torrent is not explicitly paused. */
-    fun hasRunnableTransfers(): Boolean =
-        magnets.keys.any { id -> !pausedIds.contains(id) }
+    /**
+     * null means the native session/task list is still being restored.
+     * A Boolean is returned only after the engine has finished loading saved tasks.
+     */
+    fun hasRunnableTransfers(): Boolean? =
+        if (!engineReady) null else magnets.keys.any { id -> !pausedIds.contains(id) }
 
     /** Removes the task but intentionally leaves completed and partial payload files. */
     fun remove(id: String) {
@@ -274,7 +278,11 @@ object MobsterTorrentEngine {
     }
 
     private fun ensureStarted(context: Context) {
-        if (session?.isRunning == true) return
+        if (session?.isRunning == true) {
+            engineReady = true
+            return
+        }
+        engineReady = false
         appContext = context.applicationContext
         val saveDir = torrentDirectory(context)
         val stateFile = File(saveDir, "session.state")
@@ -317,6 +325,7 @@ object MobsterTorrentEngine {
             }, 2, RESUME_INTERVAL_SECONDS, TimeUnit.SECONDS)
         }
         refreshSnapshots()
+        engineReady = true
     }
 
     /**
@@ -400,6 +409,7 @@ object MobsterTorrentEngine {
                     runCatching { manager.stop() }
                 }
                 session = null
+                engineReady = false
                 handles.clear()
                 // Keep pausedIds in memory and on disk; clearing them here caused
                 // the UI to lose paused state until the next process restart.
