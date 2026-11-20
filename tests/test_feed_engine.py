@@ -457,6 +457,20 @@ class RecommendationTests(unittest.TestCase):
         )
         self.assertEqual(ranked[0]["url"], "https://example.com/space")
 
+    def test_malformed_public_metrics_do_not_break_feed_ranking(self):
+        rows = [
+            {"url": "https://example.com/short", "title": "Space documentary",
+             "duration": "unknown", "view_count": "not-a-number", "platform": "Web"},
+            {"url": "https://example.com/food", "title": "Cooking tutorial",
+             "duration": None, "view_count": None, "platform": "Web"},
+        ]
+        ranked = recommendation_engine.rank_candidates(
+            rows, {"creator_affinity": {"": "invalid"}, "topic_affinity": {"unknown": None}},
+            "shorts"
+        )
+        self.assertEqual({item["url"] for item in ranked},
+                         {"https://example.com/short", "https://example.com/food"})
+
 
 if __name__ == "__main__":
     unittest.main()
