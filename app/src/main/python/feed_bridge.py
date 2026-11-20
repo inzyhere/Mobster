@@ -674,7 +674,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     pending = set(futures)
     # Cold-start discovery is deliberately bounded; cached results render
     # immediately while this request replenishes the next batch.
-    deadline = time.monotonic() + (5.0 if surface in ("home", "search") else (4.0 if surface == "shorts" else 3.5))
+    deadline = time.monotonic() + (7.5 if surface in ("home", "search") else (7.0 if surface == "shorts" else 4.5))
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
@@ -683,7 +683,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         while pending and time.monotonic() < deadline:
             remaining = deadline - time.monotonic()
             if first_result_at is not None:
-                remaining = min(remaining, max(0.0, first_result_at + 1.5 - time.monotonic()))
+                remaining = min(remaining, max(0.0, first_result_at + 3.0 - time.monotonic()))
             if remaining <= 0:
                 break
             done, pending = wait(
@@ -743,7 +743,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # generic "no public video" message hid the actual failure mode.
         for future in pending:
             label, domain, _prefix = futures[future]
-            _record_provider_result(label, domain, False)
+            # A single feed deadline miss is not proof that a provider is
+            # unhealthy. Do not trip its circuit breaker: slower public search
+            # indexes must get another chance on the next page/refresh.
             errors.append("%s: search timed out before returning results" % label)
     if cooling_providers:
         errors.extend("%s: temporarily cooling down after repeated failures" % label
@@ -772,7 +774,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 for index, (prefix, label, domain) in enumerate(fallback_sources)
             }
             fallback_pending = set(fallback_futures)
-            fallback_deadline = time.monotonic() + 2.0
+            fallback_deadline = time.monotonic() + 3.5
             try:
                 # Collect the full short deadline rather than stopping after
                 # the first platform supplies eight clips. Otherwise one fast
