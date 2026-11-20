@@ -3,6 +3,8 @@ package com.inzyhere.universalvideoextractor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
+import android.content.Context
+import android.content.ContextWrapper
 import android.app.Activity
 import androidx.activity.result.IntentSenderRequest
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
@@ -345,10 +347,16 @@ private fun LibraryAction(icon: androidx.compose.ui.graphics.vector.ImageVector,
 }
 
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 private fun YouTubeAccountSection() {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = context.findActivity()
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf<YouTubeAccountSnapshot?>(null) }
