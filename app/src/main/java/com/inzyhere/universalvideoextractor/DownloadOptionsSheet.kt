@@ -260,6 +260,10 @@ fun DownloadOptionsSheet(
                         if (selected.isEmpty() || queueing) return@Button
                         queueing = true
                         val manager = WorkManager.getInstance(context)
+                        val now = System.currentTimeMillis()
+                        val plannedStartAt = scheduledAtMillis
+                            ?: if (startDelayHours > 0) now + TimeUnit.HOURS.toMillis(startDelayHours.toLong()) else 0L
+                        val initialDelayMillis = (plannedStartAt - now).coerceAtLeast(0L)
                         selected.forEachIndexed { index, formatId ->
                             val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
                                 "mobster_jobs/${UUID.randomUUID()}")
@@ -272,17 +276,14 @@ fun DownloadOptionsSheet(
                                 .putString(DownloadWorker.KEY_FORMAT, formatId)
                                 .putString(DownloadWorker.KEY_TITLE, jobTitle)
                                 .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
                             if (formats.firstOrNull { it.id == formatId }?.audioOnly == true) {
                                 input.putString(DownloadWorker.KEY_AUDIO_CONVERSION, audioOutputFormat)
                             }
                             headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
                             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                                 .setConstraints(DownloadWorker.networkConstraints(context))
-                                .setInitialDelay(
-                                    scheduledAtMillis?.let { (it - System.currentTimeMillis()).coerceAtLeast(0L) }
-                                        ?: TimeUnit.HOURS.toMillis(startDelayHours.toLong()),
-                                    TimeUnit.MILLISECONDS
-                                )
+                                .setInitialDelay(initialDelayMillis, TimeUnit.MILLISECONDS)
                                 .setInputData(input.build())
                                 .addTag(DownloadWorker.TAG)
                                 .build()
