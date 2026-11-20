@@ -239,7 +239,8 @@ private fun PlayerScreen(
                     // playback when YouTube permits its embed player.
                     YouTubeCustomPlayer(
                         videoId = youtubeId,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        onPlaybackStarted = onPlaybackStarted
                     )
                 } else {
                     ResolvedMediaPlayer(
@@ -324,7 +325,11 @@ private fun PlayerScreen(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) {
+private fun YouTubeCustomPlayer(
+    videoId: String,
+    modifier: Modifier = Modifier,
+    onPlaybackStarted: () -> Unit
+) {
     val context = LocalContext.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
     var playing by remember(videoId) { mutableStateOf(false) }
@@ -386,11 +391,15 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
             IconButton(onClick = {
                 webView?.evaluateJavascript("mobsterReplay()", null)
                 FeedEngagement.record(context, "replay", "https://www.youtube.com/watch?v=$videoId", videoId)
+                onPlaybackStarted()
                 playing = true
             }) { Icon(Icons.Outlined.Replay, contentDescription = "Replay") }
             IconButton(onClick = {
                 if (playing) webView?.evaluateJavascript("mobsterPause()", null)
-                else webView?.evaluateJavascript("mobsterPlay()", null)
+                else {
+                    webView?.evaluateJavascript("mobsterPlay()", null)
+                    onPlaybackStarted()
+                }
                 playing = !playing
             }) {
                 Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
@@ -399,6 +408,11 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
             }
             Text("Playback controls", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId")))
+                }
+            }) { Text("Open in YouTube") }
             Box {
                 TextButton(onClick = { speedMenuExpanded = true }) {
                     Text("${playbackSpeed}×")
