@@ -59,6 +59,7 @@ object MobsterTorrentEngine {
     private const val KEY_SEQUENTIAL = "sequential_torrents"
     private const val RESUME_SUFFIX = ".resume"
     private const val RESUME_INTERVAL_SECONDS = 45L
+    private const val NETWORK_POLICY_POLL_SECONDS = 5L
     private const val SHUTDOWN_RESUME_TIMEOUT_SECONDS = 7L
 
     private val commands = Executors.newSingleThreadExecutor { r ->
@@ -82,6 +83,7 @@ object MobsterTorrentEngine {
     @Volatile private var tickerTask: ScheduledFuture<*>? = null
     @Volatile private var shutdownResumeLatch: CountDownLatch? = null
     @Volatile private var sessionPausedForNetworkPolicy = false
+    @Volatile private var lastResumeCheckpointAt = 0L
 
     private val alerts = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
@@ -335,13 +337,18 @@ object MobsterTorrentEngine {
         }
 
         applyNetworkPolicy()
+        lastResumeCheckpointAt = System.currentTimeMillis()
         if (tickerTask?.isCancelled != false) {
             tickerTask = ticker.scheduleAtFixedRate({
                 applyNetworkPolicy()
                 refreshSnapshots()
-                persistSessionState()
-                requestPeriodicResumeData()
-            }, 2, 5, TimeUnit.SECONDS)
+                val now = System.currentTimeMillis()
+                if (now - lastResumeCheckpointAt >= RESUME_INTERVAL_SECONDS * 1000L) {
+                    persistSessionState()
+                    requestPeriodicResumeData()
+                    lastResumeCheckpointAt = now
+                }
+            }, 2, NETWORK_POLICY_POLL_SECONDS, TimeUnit.SECONDS)
         }
         refreshSnapshots()
         engineReady = true
