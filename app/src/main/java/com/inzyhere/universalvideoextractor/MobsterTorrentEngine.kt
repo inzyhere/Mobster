@@ -281,7 +281,7 @@ object MobsterTorrentEngine {
         val tasks = preferences.getStringSet(KEY_TASKS, emptySet()).orEmpty()
         val paused = preferences.getStringSet(KEY_PAUSED, emptySet()).orEmpty()
         return tasks.any { encoded ->
-            val separator = encoded.indexOf('\\t')
+            val separator = encoded.indexOf('\t')
             separator > 0 && encoded.substring(0, separator) !in paused
         }
     }
