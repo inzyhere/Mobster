@@ -55,7 +55,7 @@ class DownloadRecommendationWorker(
                 .getString("events", "[]"))
         }.getOrElse { JSONArray() }
         val candidates = linkedMapOf<String, Candidate>()
-        val blocked = hashSetOf<String>()
+        val blockedAt = linkedMapOf<String, Long>()
 
         for (index in 0 until events.length()) {
             val event = events.optJSONObject(index) ?: continue
@@ -65,14 +65,20 @@ class DownloadRecommendationWorker(
             val at = event.optLong("at", 0L)
             if (at <= 0L || now - at > MAX_EVENT_AGE_MS) continue
             if (type in setOf("dislike", "not_interested", "swipe_away")) {
-                blocked.add(url)
+                blockedAt[url] = at
+                continue
+            }
+            if (type in setOf("undislike", "undo_not_interested")) {
+                blockedAt.remove(url)
                 continue
             }
             val points = when (type) {
                 "save" -> 5
+                "unsave" -> -5
                 "watch_complete" -> 4
                 "replay" -> 2
                 "like" -> 1
+                "unlike" -> -1
                 "watch_duration" -> {
                     val watched = event.optLong("value", 0L)
                     val duration = event.optLong("duration", 0L)
@@ -85,13 +91,14 @@ class DownloadRecommendationWorker(
                 }
                 else -> 0
             }
-            if (points <= 0) continue
+            if (points == 0) continue
             val candidate = candidates.getOrPut(url) {
                 Candidate(url, event.optString("title").ifBlank { "A video you watched" },
                     event.optString("platform"))
             }
             candidate.score += points
-            if (at >= candidate.lastEngagedAt) {
+            if (blockedAt[url]?.let { at > it } == true) blockedAt.remove(url)
+            if (points > 0 && at >= candidate.lastEngagedAt) {
                 candidate.lastEngagedAt = at
                 candidate.title = event.optString("title").ifBlank { candidate.title }
                 candidate.platform = event.optString("platform").ifBlank { candidate.platform }
@@ -127,7 +134,7 @@ class DownloadRecommendationWorker(
 
         val best = candidates.values
             .asSequence()
-            .filter { it.score >= MIN_SCORE && it.url !in blocked }
+            .filter { it.score >= MIN_SCORE && it.url !in blockedAt }
             .filter { it.url !in recentlyRecommended && it.url !in activeOrCompletedUrls }
             .maxWithOrNull(compareBy<Candidate> { it.score }.thenBy { it.lastEngagedAt })
             ?: return Result.success()
