@@ -582,13 +582,14 @@ def _subtitle_tracks(info):
     return tracks
 
 def _safe_context_headers(headers_json):
-    """Parse only non-sensitive browser request context; never forward cookies or credentials."""
+    """Parse browser request context locally; cookies are never logged or cloud-synced."""
     allowed = {
         "user-agent": "User-Agent",
         "referer": "Referer",
         "origin": "Origin",
         "accept": "Accept",
         "accept-language": "Accept-Language",
+        "cookie": "Cookie",
     }
     try:
         raw = json.loads(headers_json) if isinstance(headers_json, str) else headers_json
@@ -607,7 +608,7 @@ def _safe_context_headers(headers_json):
 
 def _media_headers(media_format, info, context_headers=None):
     """Forward only ordinary playback headers needed by the native HTTP data source."""
-    allowed = {"user-agent", "referer", "origin", "accept", "accept-language"}
+    allowed = {"user-agent", "referer", "origin", "accept", "accept-language", "cookie"}
     merged = {}
     sources = (
         info.get("http_headers") or {},
