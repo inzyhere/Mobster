@@ -357,7 +357,7 @@ class PublicSearchFallbackTests(unittest.TestCase):
                 "ytsearch", "YouTube", None, "popular videos", "home", 0, 8
             )
         self.assertEqual(rows[0]["id"], "abcdefghijk")
-        fallback.assert_called_once()
+        fallback.assert_called_once_with("popular videos", 8, 0)
 
 
 class SearchSourceTests(unittest.TestCase):
