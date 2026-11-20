@@ -73,7 +73,7 @@ object FeedEngagement {
         val blocked = linkedSetOf<String>()
         // Keep the latest explicit skip state per video. Undoing "not interested"
         // must remove that negative signal, but a separate swipe-away remains.
-        val skippedByUrl = linkedMapOf<String, Pair<String, String>>()
+        val skippedByUrl = linkedMapOf<String, MutableList<Pair<String, String>>>()
         for (i in 0 until rows.length()) {
             val e = rows.optJSONObject(i) ?: continue
             val title = e.optString("title")
@@ -88,14 +88,18 @@ object FeedEngagement {
                 "like" -> if (title.isNotBlank()) liked.put(title)
                 "dislike" -> if (title.isNotBlank()) disliked.put(title)
                 "swipe_away" -> if (title.isNotBlank()) {
-                    skippedByUrl[url.ifBlank { "swipe:$i" }] = "swipe_away" to title
+                    skippedByUrl.getOrPut(url.ifBlank { "swipe:$i" }) { mutableListOf() }
+                        .add("swipe_away" to title)
                 }
                 "not_interested" -> if (title.isNotBlank()) {
-                    skippedByUrl[url.ifBlank { "not_interested:$i" }] = "not_interested" to title
+                    skippedByUrl.getOrPut(url.ifBlank { "not_interested:$i" }) { mutableListOf() }
+                        .add("not_interested" to title)
                 }
                 "undo_not_interested" -> {
                     val previous = skippedByUrl[url]
-                    if (previous?.first == "not_interested") skippedByUrl.remove(url)
+                    val lastNotInterested = previous?.indexOfLast { it.first == "not_interested" } ?: -1
+                    if (lastNotInterested >= 0) previous?.removeAt(lastNotInterested)
+                    if (previous.isNullOrEmpty()) skippedByUrl.remove(url)
                 }
                 "save" -> if (title.isNotBlank()) saved.put(title)
             }
@@ -120,7 +124,7 @@ object FeedEngagement {
                 topics.put(topic, topics.optInt(topic, 0) + adjustedWeight)
             }
         }
-        skippedByUrl.values.forEach { (_, skippedTitle) -> skipped.put(skippedTitle) }
+        skippedByUrl.values.flatten().forEach { (_, skippedTitle) -> skipped.put(skippedTitle) }
         val currentLiked = JSONArray()
         val currentDisliked = JSONArray()
         val currentSaved = JSONArray()
