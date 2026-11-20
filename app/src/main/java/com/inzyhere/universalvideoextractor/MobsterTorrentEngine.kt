@@ -96,7 +96,14 @@ object MobsterTorrentEngine {
                     if (handle.isValid()) {
                         val id = handle.infoHash().toHex().lowercase()
                         handles[id] = handle
-                        if (pausedIds.contains(id)) runCatching { handle.pause() }
+                        // Explicit pause/resume must not be overridden by libtorrent's
+                        // auto-managed queue. Mobster owns this task's lifecycle.
+                        runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED) }
+                        if (pausedIds.contains(id)) {
+                            runCatching { handle.pause() }
+                        } else {
+                            runCatching { handle.resume() }
+                        }
                         refreshSnapshots()
                     }
                 }
