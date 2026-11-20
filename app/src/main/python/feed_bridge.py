@@ -705,7 +705,10 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         while pending and time.monotonic() < deadline:
             remaining = deadline - time.monotonic()
             if first_result_at is not None:
-                remaining = min(remaining, max(0.0, first_result_at + 3.0 - time.monotonic()))
+                # Give slower independent platform indexes time to contribute;
+                # the previous 3-second cutoff often finalized a YouTube-heavy
+                # batch before the other public indexes returned.
+                remaining = min(remaining, max(0.0, first_result_at + 4.8 - time.monotonic()))
             if remaining <= 0:
                 break
             done, pending = wait(
@@ -851,18 +854,23 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 # Slow fallback searches must not hold up an already usable feed.
                 fallback_pool.shutdown(wait=False, cancel_futures=True)
 
-    # Round-robin by actual platform, not by search engine, to keep the feed mixed.
+    # Rank within each platform, then round-robin the ranked queues. Ranking
+    # the combined list after mixing used to undo the platform balance: a single
+    # high-scoring provider could occupy nearly every visible feed slot.
     grouped = {}
     for item in videos:
         grouped.setdefault(item["platform"], []).append(item)
-    mixed = []
     source_counts = {platform: len(items) for platform, items in grouped.items()}
-    while any(grouped.values()):
-        for platform in list(grouped):
-            if grouped[platform]:
-                mixed.append(grouped[platform].pop(0))
-
-    mixed = recommendation_engine.rank_candidates(mixed, profile, surface)
+    ranked_groups = {
+        platform: recommendation_engine.rank_candidates(items, profile, surface)
+        for platform, items in grouped.items()
+    }
+    mixed = []
+    platform_order = list(ranked_groups)
+    while any(ranked_groups.values()):
+        for platform in platform_order:
+            if ranked_groups[platform]:
+                mixed.append(ranked_groups[platform].pop(0))
     # Resolve public poster metadata concurrently when search indexes omit images.
     mixed = _enrich_missing_thumbnails(mixed, maximum=min(16, limit))
 
