@@ -506,7 +506,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
             view.loadUrl("about:blank")
             view.destroy()
         })
-        LaunchedEffect(isActive, useWebFallback) {
+        LaunchedEffect(isActive, useWebFallback, fallbackWebView.value) {
             fallbackWebView.value?.evaluateJavascript(
                 if (isActive) "document.querySelectorAll('video').forEach(v => v.play().catch(() => {}));"
                 else "document.querySelectorAll('video').forEach(v => v.pause());",
