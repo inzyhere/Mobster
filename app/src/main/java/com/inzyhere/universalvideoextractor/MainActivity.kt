@@ -104,6 +104,13 @@ private fun extractSharedUrl(intent: android.content.Intent): String? {
 internal fun ensureVidzapPython(context: android.content.Context) {
     synchronized(Python::class.java) {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+        val pluginDirectory = File(context.applicationContext.filesDir, "yt-dlp-plugins")
+        runCatching {
+            Python.getInstance().getModule("ytdlp_bridge")
+                .callAttr("configure_plugin_directory", pluginDirectory.absolutePath)
+        }.onFailure {
+            android.util.Log.w("MobsterExtractors", "Could not configure optional yt-dlp plugins.", it)
+        }
     }
 }
 
