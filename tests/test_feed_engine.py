@@ -197,6 +197,70 @@ class SegmentedDownloadTests(unittest.TestCase):
                     )
             part = os.path.join(directory, "range_0.part")
             self.assertFalse(os.path.exists(part))
+    def test_rejects_untrusted_range_responses(self):
+        payload = b"0123456789abcdefgh"
+        scenarios = ("ignored_range", "range_start", "changed_total", "changed_etag", "missing_etag", "range_not_satisfiable")
+
+        for scenario in scenarios:
+            with self.subTest(scenario=scenario):
+                class FakeRequestException(Exception):
+                    pass
+
+                class FakeResponse:
+                    def __init__(self, start, end, probe=False):
+                        self.status_code = 206
+                        self.headers = {
+                            "Content-Range": f"bytes {start}-{end}/{len(payload)}",
+                            "ETag": '"stable-v1"',
+                        }
+                        if probe:
+                            self.headers["Content-Disposition"] = 'attachment; filename="video.mp4"'
+                        elif scenario == "ignored_range":
+                            self.status_code = 200
+                        elif scenario == "range_start":
+                            self.headers["Content-Range"] = f"bytes {start + 1}-{end}/{len(payload)}"
+                        elif scenario == "changed_total":
+                            self.headers["Content-Range"] = f"bytes {start}-{end}/{len(payload) + 1}"
+                        elif scenario == "changed_etag":
+                            self.headers["ETag"] = '"stable-v2"'
+                        elif scenario == "missing_etag":
+                            self.headers.pop("ETag")
+                        elif scenario == "range_not_satisfiable":
+                            self.status_code = 416
+
+                    def close(self):
+                        pass
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_args):
+                        return False
+
+                    def iter_content(self, chunk_size):
+                        yield payload
+
+                class FakeRequests:
+                    RequestException = FakeRequestException
+
+                    @staticmethod
+                    def get(_url, headers, **_kwargs):
+                        value = headers["Range"]
+                        if value == "bytes=0-0":
+                            return FakeResponse(0, 0, probe=True)
+                        start, end = map(int, value.removeprefix("bytes=").split("-"))
+                        return FakeResponse(start, end)
+
+                with tempfile.TemporaryDirectory() as directory:
+                    with patch.object(ytdlp_bridge, "requests", FakeRequests):
+                        with self.assertRaises(ytdlp_bridge._RangeUnsupported):
+                            ytdlp_bridge._try_segmented_http_download(
+                                "https://cdn.example.test/video.mp4",
+                                directory,
+                                os.path.join(directory, "progress.json"),
+                                os.path.join(directory, "control"),
+                            )
+
     def test_resume_manifest_does_not_persist_signed_url(self):
         signed_url = "https://cdn.example.test/video.mp4?token=secret-signed-token"
 
