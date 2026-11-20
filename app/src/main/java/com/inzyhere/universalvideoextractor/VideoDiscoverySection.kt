@@ -555,10 +555,30 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     manuallyClosedVideo = activePlayer?.url.orEmpty()
                     activePlayer = null
                 },
-                onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform, feedQuery, surface = "home", duration = video.duration.toLong(), position = videos.indexOf(video)) },
-                onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform, feedQuery, surface = "home", duration = video.duration.toLong(), position = videos.indexOf(video)) },
-                onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform, feedQuery, surface = "home", duration = video.duration.toLong(), position = videos.indexOf(video)) },
-                onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video)) },
+                onLike = {
+                    val selected = FeedEngagement.toggleReaction(context, "like", video.url, video.title,
+                        video.uploader, video.platform, feedQuery, surface = "home",
+                        duration = video.duration.toLong(), position = videos.indexOf(video))
+                    Toast.makeText(context, if (selected) "Added to your likes" else "Like removed", Toast.LENGTH_SHORT).show()
+                },
+                onDislike = {
+                    val selected = FeedEngagement.toggleReaction(context, "dislike", video.url, video.title,
+                        video.uploader, video.platform, feedQuery, surface = "home",
+                        duration = video.duration.toLong(), position = videos.indexOf(video))
+                    Toast.makeText(context, if (selected) "Feedback saved · showing less like this" else "Dislike removed", Toast.LENGTH_SHORT).show()
+                },
+                onSave = {
+                    val saved = FeedEngagement.toggleSaved(context, video.url, video.title,
+                        video.uploader, video.platform, feedQuery, surface = "home",
+                        duration = video.duration.toLong(), position = videos.indexOf(video))
+                    Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
+                },
+                onNotInterested = {
+                    FeedEngagement.record(context, "not_interested", video.url, video.title,
+                        video.uploader, video.platform, feedQuery, duration = video.duration.toLong(),
+                        surface = "home", position = videos.indexOf(video))
+                    Toast.makeText(context, "Got it · we'll show you less like this", Toast.LENGTH_SHORT).show()
+                },
                 onPlay = {
                     FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video))
                     rememberWatched(context, video.title)
