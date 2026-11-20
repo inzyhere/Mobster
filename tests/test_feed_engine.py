@@ -197,6 +197,71 @@ class SegmentedDownloadTests(unittest.TestCase):
                     )
             part = os.path.join(directory, "range_0.part")
             self.assertFalse(os.path.exists(part))
+    def test_truncated_range_resumes_at_exact_persisted_offset(self):
+        payload = b"0123456789abcdefgh"
+        requested = []
+        first_segment_attempts = 0
+
+        class FakeRequestException(Exception):
+            pass
+
+        class FakeResponse:
+            def __init__(self, start, end, data, probe=False):
+                self.status_code = 206
+                self.data = data
+                self.headers = {
+                    "Content-Range": f"bytes {start}-{end}/{len(payload)}",
+                    "Content-Length": str(end - start + 1),
+                    "ETag": '"stable-v1"',
+                }
+                if probe:
+                    self.headers["Content-Disposition"] = 'attachment; filename="video.mp4"'
+
+            def close(self):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def iter_content(self, chunk_size):
+                if self.data:
+                    yield self.data
+
+        class FakeRequests:
+            RequestException = FakeRequestException
+
+            @staticmethod
+            def get(_url, headers, **_kwargs):
+                nonlocal first_segment_attempts
+                value = headers["Range"]
+                if value == "bytes=0-0":
+                    return FakeResponse(0, 0, payload[:1], probe=True)
+                start, end = map(int, value.removeprefix("bytes=").split("-"))
+                requested.append((start, end))
+                data = payload[start:end + 1]
+                if start == 0:
+                    first_segment_attempts += 1
+                    if first_segment_attempts == 1:
+                        data = data[:2]
+                return FakeResponse(start, end, data)
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(ytdlp_bridge, "requests", FakeRequests):
+                output = ytdlp_bridge._try_segmented_http_download(
+                    "https://cdn.example.test/video.mp4",
+                    directory,
+                    os.path.join(directory, "progress.json"),
+                    os.path.join(directory, "control"),
+                )
+            with open(output, "rb") as downloaded:
+                self.assertEqual(downloaded.read(), payload)
+
+        self.assertIn((0, 8), requested)
+        self.assertIn((2, 8), requested)
+
     def test_rejects_untrusted_range_responses(self):
         payload = b"0123456789abcdefgh"
         scenarios = ("ignored_range", "range_start", "changed_total", "changed_etag", "missing_etag", "range_not_satisfiable")
