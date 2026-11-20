@@ -867,8 +867,13 @@ class _RangeUnsupported(RuntimeError):
     """The server cannot safely serve the requested byte ranges."""
 
 
+def _parse_content_range(value):
+    match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", str(value or "").strip(), re.I)
+    return tuple(map(int, match.groups())) if match else None
+
+
 def _try_segmented_http_download(url, output_dir, progress_path, control_path, http_headers=None):
-    """Resumable three-connection downloader for ordinary direct media files."""
+    """Resumable adaptive multi-connection downloader for ordinary direct media files."""
     parsed = urlsplit(url)
     ext = os.path.splitext(parsed.path)[1].lower()
     if ext not in (".mp4", ".m4v", ".mov", ".webm", ".mkv", ".mp3", ".m4a", ".aac", ".ogg"):
@@ -947,7 +952,7 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                 "downloaded_bytes": downloaded,
                 "total_bytes": total,
                 "speed": ("%.1f MB/s" % (speed / 1048576)) if speed else "",
-                "status": "Downloading in 3 connections",
+                "status": "Downloading in %d connections" % count,
                 "filename": filename
             }
             with open(progress_path + ".tmp", "w", encoding="utf-8") as stream:
@@ -980,10 +985,10 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                             "Server does not support stable byte ranges; use the standard downloader."
                         )
                     content_range = response.headers.get("Content-Range", "")
-                    match = re.fullmatch(r"bytes\\s+(\\d+)-(\\d+)/(\\d+)", content_range.strip(), re.I)
-                    if not match:
+                    parsed_range = _parse_content_range(content_range)
+                    if parsed_range is None:
                         raise _RangeUnsupported("Server omitted a valid Content-Range response.")
-                    range_start, range_end, remote_total = map(int, match.groups())
+                    range_start, range_end, remote_total = parsed_range
                     if range_start != request_start or range_end > end or remote_total != total:
                         raise _RangeUnsupported("Server returned a mismatched byte range or changed file size.")
                     response_validator = response.headers.get("ETag") or response.headers.get("Last-Modified")
