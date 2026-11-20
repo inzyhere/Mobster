@@ -57,7 +57,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     try {
                         setForeground(foregroundInfo(title, percent, message))
                     } catch (error: Exception) {
-                        val isBackgroundStartDenied = generateSequence(error) { it.cause }
+                        val isBackgroundStartDenied = generateSequence<Throwable>(error) { it.cause }
                             .any { it.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException" }
                         if (!isBackgroundStartDenied) throw error
                         foregroundStartBlocked = true
