@@ -116,6 +116,9 @@ fun MeScreen(
             LibraryAction(Icons.Outlined.History, "Watch history", "Recently watched videos", onClick = onOpenHistory)
         }
         item {
+            LibraryAction(Icons.Outlined.Download, "Downloads", "Active transfers and saved files", onClick = onOpenDownloads)
+        }
+        item {
             LibraryAction(Icons.Outlined.ThumbUp, "Liked videos", "${liked.size} videos", onClick = {
                 Toast.makeText(context, "Liked videos: ${liked.size}", Toast.LENGTH_SHORT).show()
             })
