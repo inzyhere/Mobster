@@ -268,12 +268,12 @@ fun DownloadsScreen() {
         Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             OutlinedButton(
                 modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
-                onClick = { DownloadTaskManager.pauseAll(context, visibleJobs) },
+                onClick = { DownloadTaskManager.pauseAll(context, visibleJobs); Toast.makeText(context, "All active downloads paused", Toast.LENGTH_SHORT).show() },
                 enabled = visibleJobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
             ) { Text("Pause all") }
             OutlinedButton(
                 modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
-                onClick = { DownloadTaskManager.resumeAll(context, visibleJobs) },
+                onClick = { DownloadTaskManager.resumeAll(context, visibleJobs); Toast.makeText(context, "Resuming paused downloads", Toast.LENGTH_SHORT).show() },
                 enabled = visibleJobs.any {
                     (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
                         (it.state == WorkInfo.State.ENQUEUED &&
@@ -282,7 +282,7 @@ fun DownloadsScreen() {
             ) { Text("Resume all") }
             TextButton(
                 modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
-                onClick = { DownloadTaskManager.cancelAll(context, visibleJobs) },
+                onClick = { DownloadTaskManager.cancelAll(context, visibleJobs); Toast.makeText(context, "Cancelling active downloads…", Toast.LENGTH_SHORT).show() },
                 enabled = jobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
             ) { Text("Cancel all") }
         }
@@ -364,22 +364,27 @@ fun DownloadsScreen() {
                     Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                         if (running) TextButton(onClick = {
                             DownloadTaskManager.pause(context, work)
+                            Toast.makeText(context, "Download paused", Toast.LENGTH_SHORT).show()
                         }) { Text("Pause") }
                         if (running) TextButton(onClick = {
                             DownloadTaskManager.cancel(context, work)
+                            Toast.makeText(context, "Download cancelled", Toast.LENGTH_SHORT).show()
                         }) { Text("Cancel") }
                         if (paused || failed || work.state == WorkInfo.State.CANCELLED ||
                             work.outputData.getString("status") == "cancelled") Button(onClick = {
                             DownloadTaskManager.resume(context, work)
+                            Toast.makeText(context, if (paused) "Download resumed" else "Retrying download", Toast.LENGTH_SHORT).show()
                         }) { Text(if (paused) "Resume" else "Retry") }
                         if (work.state == WorkInfo.State.ENQUEUED) OutlinedButton(onClick = {
                             DownloadTaskManager.restartQueued(context, work)
+                            Toast.makeText(context, "Download returned to queue", Toast.LENGTH_SHORT).show()
                         }) { Text("Restart queued") }
                         val terminal = work.state == WorkInfo.State.SUCCEEDED ||
                             work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.CANCELLED
                         if (terminal) TextButton(onClick = {
                             DownloadTaskManager.hideFromHistory(context, work.id)
                             hiddenIds = hiddenIds + work.id.toString()
+                            Toast.makeText(context, "Removed from download history", Toast.LENGTH_SHORT).show()
                         }) { Text("Remove from history") }
                     }
                 }
