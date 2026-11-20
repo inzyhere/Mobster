@@ -343,6 +343,60 @@ def fit_reference_model(sessions, epochs=5, learning_rate=0.04):
         "weights": model_weights,
     }
 
+def evaluate_reference_model(sessions, model):
+    """Evaluate a distilled model against held-out ordered reference sessions.
+
+    Returns pairwise accuracy over comparable items only. A tie receives half
+    credit; missing or malformed candidates are ignored rather than marked wrong.
+    """
+    weights_by_surface = (model or {}).get("weights") or {}
+    correct = 0.0
+    comparisons = 0
+    evaluated_sessions = 0
+    now = datetime.now(timezone.utc)
+    for session in sessions or []:
+        if not isinstance(session, dict):
+            continue
+        surface = str(session.get("surface") or "home")
+        weights = weights_by_surface.get(surface) or weights_by_surface.get("home") or {}
+        if not isinstance(weights, dict) or not weights:
+            continue
+        query = str(session.get("query") or "")
+        candidates = session.get("candidates") or []
+        order = session.get("reference_order") or []
+        by_url = {
+            str(item.get("url")): item for item in candidates
+            if isinstance(item, dict) and item.get("url")
+        }
+        ranked = []
+        for rank, url in enumerate(order):
+            item = by_url.get(str(url))
+            if item is None:
+                continue
+            score = _dot(weights, _feature_vector(item, {}, surface, query, now))
+            ranked.append((rank, score))
+        session_compared = 0
+        for i, (rank_a, score_a) in enumerate(ranked):
+            for rank_b, score_b in ranked[i + 1:]:
+                if rank_a == rank_b:
+                    continue
+                earlier_score, later_score = (
+                    (score_a, score_b) if rank_a < rank_b else (score_b, score_a)
+                )
+                correct += 1.0 if earlier_score > later_score else (
+                    0.5 if earlier_score == later_score else 0.0
+                )
+                comparisons += 1
+                session_compared += 1
+        if session_compared:
+            evaluated_sessions += 1
+    return {
+        "sessions": evaluated_sessions,
+        "comparisons": comparisons,
+        "pairwise_accuracy": (correct / comparisons) if comparisons else None,
+    }
+
+
 def rank_candidates(videos, profile=None, surface="home"):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
