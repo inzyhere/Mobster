@@ -858,3 +858,20 @@ class VidMateRankerTrainingPipelineTests(unittest.TestCase):
         self.assertEqual(state["creators"]["orbital_lab"], 1)
         self.assertEqual(state["creator_rejections"]["orbital_lab"], 1)
         self.assertGreater(state["topics"]["space"], 0)
+
+    def test_undo_not_interested_retracts_negative_training_and_fatigue(self):
+        now = int(__import__("time").time() * 1000)
+        url = "https://example.com/video"
+        profile = {
+            "feedback_events": [
+                {"type": "not_interested", "surface": "home", "url": url,
+                 "title": "Space documentary", "creator": "Orbital Lab",
+                 "platform": "YouTube", "at": now - 1000},
+                {"type": "undo_not_interested", "surface": "home", "url": url,
+                 "title": "Space documentary", "creator": "Orbital Lab",
+                 "platform": "YouTube", "at": now},
+            ]
+        }
+        self.assertEqual(recommendation_engine._event_examples(profile, "home"), [])
+        state = recommendation_engine._recent_exposure_state(profile, "home", now)
+        self.assertNotIn("orbital_lab", state["creator_rejections"])
