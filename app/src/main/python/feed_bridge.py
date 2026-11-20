@@ -8,6 +8,7 @@ import time
 from urllib.parse import urlparse, urlencode, urlunparse, parse_qs
 from xml.etree import ElementTree
 from urllib.request import Request, urlopen
+import threading
 import yt_dlp
 import recommendation_engine
 
@@ -31,6 +32,44 @@ MUSIC_PLATFORM_SEARCHES = [
 ]
 
 PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [("scsearch", "SoundCloud", None)]
+
+# Per-process circuit breaker: a broken search index should not be hit on every
+# page/scroll. Cooldowns are short and self-healing; no platform is permanently
+# disabled and every surface continues to fan out across independent platforms.
+_PROVIDER_LOCK = threading.Lock()
+_PROVIDER_HEALTH = {}
+_PROVIDER_FAILURE_THRESHOLD = 2
+_PROVIDER_BASE_COOLDOWN_SECONDS = 30.0
+_PROVIDER_MAX_COOLDOWN_SECONDS = 300.0
+
+
+def _provider_key(label, domain):
+    return (str(label or "").lower(), str(domain or "native").lower())
+
+
+def _provider_is_cooling_down(label, domain, now=None):
+    now = time.monotonic() if now is None else now
+    with _PROVIDER_LOCK:
+        state = _PROVIDER_HEALTH.get(_provider_key(label, domain)) or {}
+        return float(state.get("open_until", 0.0)) > now
+
+
+def _record_provider_result(label, domain, success, now=None):
+    now = time.monotonic() if now is None else now
+    key = _provider_key(label, domain)
+    with _PROVIDER_LOCK:
+        state = _PROVIDER_HEALTH.setdefault(key, {"failures": 0, "open_until": 0.0})
+        if success:
+            state["failures"] = 0
+            state["open_until"] = 0.0
+            return
+        failures = int(state.get("failures", 0)) + 1
+        state["failures"] = failures
+        if failures >= _PROVIDER_FAILURE_THRESHOLD:
+            exponent = min(4, failures - _PROVIDER_FAILURE_THRESHOLD)
+            cooldown = min(_PROVIDER_MAX_COOLDOWN_SECONDS,
+                           _PROVIDER_BASE_COOLDOWN_SECONDS * (2 ** exponent))
+            state["open_until"] = now + cooldown
 
 
 def _platform_name(url, extractor="", fallback=""):
@@ -479,7 +518,11 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # so one slow Google-indexed source held the entire Home feed hostage.
     pool = ThreadPoolExecutor(max_workers=min(8, len(search_sources)))
     futures = {}
+    cooling_providers = []
     for source_index, (prefix, label, domain) in enumerate(search_sources):
+        if _provider_is_cooling_down(label, domain):
+            cooling_providers.append(label)
+            continue
         effective_query = query
         effective_offset = offset
         if generic_home:
@@ -525,6 +568,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 label, domain, prefix = futures[future]
                 try:
                     entries = future.result()
+                    _record_provider_result(label, domain, True)
                     if len(entries) >= per_source:
                         source_has_more = True
                     for entry in entries:
@@ -556,6 +600,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                             "platform": host_platform,
                         })
                 except Exception as exc:
+                    _record_provider_result(label, domain, False)
                     errors.append("%s: %s" % (label, str(exc)[:140]))
             if videos and first_result_at is None:
                 first_result_at = time.monotonic()
@@ -567,8 +612,12 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # Preserve which providers missed the feed deadline. Returning only a
         # generic "no public video" message hid the actual failure mode.
         for future in pending:
-            label, _domain, _prefix = futures[future]
+            label, domain, _prefix = futures[future]
+            _record_provider_result(label, domain, False)
             errors.append("%s: search timed out before returning results" % label)
+    if cooling_providers:
+        errors.extend("%s: temporarily cooling down after repeated failures" % label
+                      for label in cooling_providers)
 
     if surface == "shorts":
         videos = [item for item in videos if _is_short_candidate(item)]
