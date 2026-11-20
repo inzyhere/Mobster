@@ -138,19 +138,16 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         "food shorts", "satisfying videos shorts", "pet videos shorts",
         "movie scene shorts", "travel shorts", "tech shorts",
     )
-    # Generic discovery must not depend on legacy Google Video Search (gvsearch),
-    # which frequently returns nothing. Fan out across independent YouTube
-    # discovery queries, then merge and diversify the returned candidates.
+    # Home discovery fans out across independent video platforms. YouTube uses
+    # yt-dlp's native search; other providers use domain-targeted public-index
+    # searches. Unavailable providers are allowed to fail independently.
     if generic_home:
-        # Four independent discovery lanes, each allowed to fill the requested
-        # page on its own. This avoids the old eight-results ceiling caused by
-        # dividing 24 results across providers that often return nothing.
-        search_sources = [("ytsearch", "YouTube", None)] * 4
+        search_sources = VIDEO_PLATFORM_SEARCHES
     elif generic_shorts:
         search_sources = [("ytsearch", "YouTube", None)] * 3
     per_source = max(
-        limit if generic_home else (12 if surface in ("shorts", "music") else 8),
-        limit // max(1, len(search_sources))
+        8 if generic_home else (12 if surface in ("shorts", "music") else 8),
+        (limit + max(1, len(search_sources)) - 1) // max(1, len(search_sources))
     )
     offset = page * per_source
     rotation_epoch = int(time.time() // 1800)
