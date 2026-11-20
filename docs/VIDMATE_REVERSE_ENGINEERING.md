@@ -139,6 +139,53 @@ A torrent service contract exposes add/start/stop/list/state and connection/spee
 
 `libvidmatecodec.so` is an FFmpeg 6.0.1 build with `--enable-gpl`, `libx264` and `--disable-network`, exposing JNI `runFFmpeg` / `stopFFmpeg`. It is a local conversion/mux component, not the network streaming player. It requires a separate licensing decision; Mobster already has its own FFmpeg integration.
 
+## Additional verified client contracts
+
+### Home feed model fields
+
+`FeedData` exposes:
+- `abTag`, `cf`, `cate1`, `ctype`, `lang`
+- author and channel/channel ID
+- id, source, source tag, publish time
+- view, like, dislike, comment, share, download, play-use and report counters
+- liked state
+
+`VideoData` exposes:
+- URL, title, image and large image
+- duration, width, height, live state/tag
+- itag list
+- first-video/showed/showed-WSA flags
+
+`RecoVideos` and `VideoDataList` each expose a `hasMore` pagination flag. `HomeTabs` is dynamically populated and carries tab metadata (URL, image, animation, order, status, tags and extra data). This is enough to model the client-facing feed contract, but not to infer the private ranker.
+
+### Extractor operation registry
+
+The secondary extractor API DEX contains these named operation strings:
+- `video.init_playback`
+- `video.init_playback.shorts`
+- `video.playerInfo`
+- `video.nextInfo`
+- `video.relatedVideo`
+- `video.get_watch`
+- `shorts.list`
+- `shorts.detailInfo`
+- `shorts.playerInfo`
+- `shorts.reelWatch`
+- `explore.trending`
+- `explore.trendingTab`
+- `search.list`
+- `playlist.detailInfo`
+
+These are client-side operation identifiers. They do not establish public API availability, authentication requirements, endpoint URLs, or that Mobster can call them directly.
+
+### Download state model
+
+`MTVideoTask` maintains a collection of `MTDownloadPart` ranges and progress. Its validation paths account for HTTP servers that ignore byte ranges and return HTTP 200, invalid/missing offsets, missing part files and size mismatches. `VideoTask` tracks audio/video/subtitle paths and sizes, merge state, speed/progress and special SABR/VM3U8 modes. This suggests the first downloader port should be a state-machine port, not a wholesale service transplant.
+
+### Native library interpretation
+
+`libvidmatecodec.so` is identified as an FFmpeg 6.0.1 JNI library with local `runFFmpeg` / `stopFFmpeg` entry points and network support disabled. It should not be confused with the online player or extractor. Mobster already has an FFmpeg dependency, so the native library is not the first integration target.
+
 ## Integration decision
 
 The most promising first prototype is the `UtProxyCenter` bridge: load the plugin/JAR in an isolated classloader, implement or host the required provider services, then prove one `UtParser.getVideoInfo(Detail(url))` call on-device. Only after that works should we attempt the full Shadow plugin runtime for VidMate's player/Shorts activities.
