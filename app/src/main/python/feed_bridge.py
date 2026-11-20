@@ -326,7 +326,7 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
             return _fetch_youtube_discovery(query, per_source)
         raise
     if domain is None and label == "YouTube":
-        return _fetch_indexed_platform_page("YouTube", "youtube.com", query, per_source)
+        return _fetch_youtube_discovery(query, per_source)
     return []
 
 
@@ -370,7 +370,19 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     if generic_home:
         search_sources = VIDEO_PLATFORM_SEARCHES
     elif generic_shorts:
-        search_sources = [("ytsearch", "YouTube", None)] * 3
+        # Shorts discovery must not depend on YouTube alone. Query independent
+        # public video indexes in parallel so one blocked provider cannot empty
+        # the entire vertical feed.
+        search_sources = [
+            ("ytsearch", "YouTube", None),
+            ("websearch", "Instagram", "instagram.com"),
+            ("websearch", "TikTok", "tiktok.com"),
+            ("websearch", "Facebook", "facebook.com"),
+            ("websearch", "Vimeo", "vimeo.com"),
+            ("websearch", "Dailymotion", "dailymotion.com"),
+            ("websearch", "Reddit", "reddit.com"),
+            ("websearch", "X", "x.com"),
+        ]
     per_source = max(
         8 if generic_home else (12 if surface in ("shorts", "music") else 8),
         (limit + max(1, len(search_sources)) - 1) // max(1, len(search_sources))
@@ -394,17 +406,19 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             effective_query = home_lanes[lane_index]
             effective_offset = (page // 3) * per_source
         elif generic_shorts:
-            # Two pages cover all Shorts lanes; subsequent cycles paginate
-            # deeper within those lanes rather than repeating the first batch.
-            lane_index = (rotation_epoch + (page % 2) * 6 + source_index * 5) % len(shorts_lanes)
+            # Rotate each platform through distinct short-form topics. Web
+            # providers use public-index results; YouTube uses its own Shorts
+            # search plus the HTML/index fallback when yt-dlp returns empty.
+            lane_index = (rotation_epoch + (page % len(shorts_lanes)) * 3
+                          + source_index * 5) % len(shorts_lanes)
             effective_query = shorts_lanes[lane_index]
-            effective_offset = (page // 2) * per_source
+            effective_offset = (page // len(shorts_lanes)) * per_source
         futures[pool.submit(
             _fetch_platform_page, prefix, label, domain, effective_query,
             surface, effective_offset, per_source
         )] = (label, domain, prefix)
     pending = set(futures)
-    deadline = time.monotonic() + (8.0 if surface in ("home", "search") else 3.5)
+    deadline = time.monotonic() + (8.0 if surface in ("home", "search") else (6.5 if surface == "shorts" else 3.5))
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
