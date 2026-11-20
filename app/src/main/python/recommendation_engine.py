@@ -300,6 +300,9 @@ def fit_reference_model(sessions, epochs=5, learning_rate=0.04):
             continue
         surface = str(session.get("surface") or "home")
         query = str(session.get("query") or "")
+        reference_profile = session.get("profile") or {}
+        if not isinstance(reference_profile, dict):
+            reference_profile = {}
         candidates = session.get("candidates") or []
         reference_order = session.get("reference_order") or []
         if not isinstance(candidates, list) or not isinstance(reference_order, list):
@@ -312,7 +315,7 @@ def fit_reference_model(sessions, epochs=5, learning_rate=0.04):
         for rank, url in enumerate(reference_order):
             item = by_url.get(str(url))
             if item is not None:
-                ranked.append((rank, _feature_vector(item, {}, surface, query, now)))
+                ranked.append((rank, _feature_vector(item, reference_profile, surface, query, now)))
         if len(ranked) < 2:
             continue
         session_pairs = []
@@ -375,6 +378,9 @@ def evaluate_reference_model(sessions, model):
         if not isinstance(weights, dict) or not weights:
             continue
         query = str(session.get("query") or "")
+        reference_profile = session.get("profile") or {}
+        if not isinstance(reference_profile, dict):
+            reference_profile = {}
         candidates = session.get("candidates") or []
         order = session.get("reference_order") or []
         by_url = {
@@ -386,7 +392,7 @@ def evaluate_reference_model(sessions, model):
             item = by_url.get(str(url))
             if item is None:
                 continue
-            score = _dot(weights, _feature_vector(item, {}, surface, query, now))
+            score = _dot(weights, _feature_vector(item, reference_profile, surface, query, now))
             ranked.append((rank, score))
         session_compared = 0
         for i, (rank_a, score_a) in enumerate(ranked):
