@@ -401,6 +401,24 @@ class RecommendationTests(unittest.TestCase):
         )
         self.assertEqual([item["url"] for item in ranked], ["https://example.com/keep"])
 
+    def test_youtube_account_signals_personalize_candidates_across_platforms(self):
+        rows = [
+            {"url": "https://www.instagram.com/reel/a/", "title": "Street food tour",
+             "uploader": "City Bites", "platform": "Instagram"},
+            {"url": "https://www.tiktok.com/@creator/video/2", "title": "Space launch explained",
+             "uploader": "Orbital Lab", "platform": "TikTok"},
+            {"url": "https://www.facebook.com/watch/c/", "title": "New recipe ideas",
+             "uploader": "Home Kitchen", "platform": "Facebook"},
+        ]
+        profile = {
+            "youtube_account_connected": True,
+            "youtube_liked_titles": ["Space launch documentary", "Rocket science explained"],
+            "youtube_subscribed_channels": ["Orbital Lab"],
+            "youtube_liked_channels": [],
+        }
+        ranked = recommendation_engine.rank_candidates(rows, profile, "home")
+        self.assertEqual(ranked[0]["url"], "https://www.tiktok.com/@creator/video/2")
+
     def test_positive_history_influences_ranking(self):
         rows = [
             {"url": "https://example.com/cooking", "title": "Cooking recipes", "platform": "Web"},
