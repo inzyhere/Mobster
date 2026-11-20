@@ -509,6 +509,15 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
     return []
 
 
+def _discovery_entry_url(entry, prefix):
+    """Return a real destination URL; only native YouTube search may synthesize one."""
+    url = (entry.get("webpage_url") or entry.get("original_url") or entry.get("url") or "")
+    video_id = str(entry.get("id") or "")
+    if not url.startswith(("https://", "http://")) and video_id and prefix == "ytsearch":
+        return "https://www.youtube.com/watch?v=" + video_id
+    return url if url.startswith(("https://", "http://")) else ""
+
+
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
     if prefix == "websearch" and domain:
         search_query = (query + " short video").strip() if surface == "shorts" else query
@@ -704,11 +713,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                         if not entry:
                             continue
                         video_id = str(entry.get("id") or "")
-                        url = (entry.get("webpage_url") or entry.get("original_url")
-                               or entry.get("url") or "")
-                        if not url.startswith(("https://", "http://")) and video_id and prefix == "ytsearch":
-                            url = "https://www.youtube.com/watch?v=" + video_id
-                        if not url.startswith(("https://", "http://")):
+                        url = _discovery_entry_url(entry, prefix)
+                        if not url:
                             continue
                         host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
                         if domain and host_platform != label:
@@ -770,7 +776,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                     _fetch_platform_page, prefix, label, domain,
                     fallback_queries[index % len(fallback_queries)],
                     "shorts", offset, per_source
-                ): (label, domain)
+                ): (label, domain, prefix)
                 for index, (prefix, label, domain) in enumerate(fallback_sources)
             }
             fallback_pending = set(fallback_futures)
@@ -789,7 +795,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                     if not done:
                         break
                     for future in done:
-                        fallback_label, fallback_domain = fallback_futures[future]
+                        fallback_label, fallback_domain, fallback_prefix = fallback_futures[future]
                         try:
                             fallback_entries = future.result()
                             _record_provider_result(fallback_label, fallback_domain, True)
@@ -799,11 +805,13 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                 if not entry:
                                     continue
                                 video_id = str(entry.get("id") or "")
-                                url = (entry.get("webpage_url") or entry.get("original_url")
-                                       or entry.get("url") or "")
-                                if not url.startswith(("https://", "http://")) and video_id:
-                                    url = "https://www.youtube.com/watch?v=" + video_id
-                                if not url.startswith(("https://", "http://")):
+                                url = _discovery_entry_url(entry, fallback_prefix)
+                                if not url:
+                                    continue
+                                detected_platform = _platform_name(
+                                    url, entry.get("extractor_key") or entry.get("extractor"), fallback_label
+                                )
+                                if fallback_domain and detected_platform != fallback_label:
                                     continue
                                 item = {
                                     "id": video_id or url,
@@ -816,8 +824,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                     "duration": int(entry.get("duration") or 0),
                                     "upload_date": entry.get("upload_date") or "",
                                     "view_count": int(entry.get("view_count") or 0),
-                                    "platform": _platform_name(url,
-                                        entry.get("extractor_key") or entry.get("extractor"), "YouTube"),
+                                    "platform": detected_platform,
                                 }
                                 if _is_short_candidate(item) and url not in seen and url not in seen_urls:
                                     videos.append(item)
