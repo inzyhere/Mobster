@@ -55,6 +55,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -606,6 +609,17 @@ internal fun ResolvedMediaPlayer(
                     .getBoolean("audio_only", false))
             }
             var gestureMessage by remember { mutableStateOf("") }
+            var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
+            var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
+            var isPlaying by remember(player) { mutableStateOf(player.isPlaying) }
+            LaunchedEffect(player) {
+                while (true) {
+                    currentPosition = player.currentPosition.coerceAtLeast(0L)
+                    totalDuration = player.duration.takeIf { it > 0L } ?: 0L
+                    isPlaying = player.isPlaying
+                    delay(250)
+                }
+            }
             LaunchedEffect(gestureMessage) {
                 if (gestureMessage.isNotBlank()) {
                     delay(1_100)
@@ -615,17 +629,6 @@ internal fun ResolvedMediaPlayer(
             Box(modifier) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
-                        .pointerInput(player, controlsLocked) {
-                            detectTapGestures(onDoubleTap = { point ->
-                                if (!controlsLocked) {
-                                    val forward = point.x >= size.width / 2f
-                                    val target = if (forward) player.currentPosition + 10_000L
-                                        else (player.currentPosition - 10_000L).coerceAtLeast(0L)
-                                    player.seekTo(target)
-                                    gestureMessage = if (forward) "+10 seconds" else "−10 seconds"
-                                }
-                            })
-                        }
                         .pointerInput(player, controlsLocked) {
                             var startX = 0f
                             var totalX = 0f
@@ -679,85 +682,135 @@ internal fun ResolvedMediaPlayer(
                         },
                     factory = { ctx -> PlayerView(ctx).apply {
                         this.player = player
-                        useController = !controlsLocked
-                        controllerAutoShow = true
+                        useController = false
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                     } },
                     update = {
                         it.player = player
-                        it.useController = !controlsLocked
+                        it.useController = false
                     }
                 )
 
+                // Double-tap hit area stays clear of the bottom controls. It is a
+                // transparent Compose layer, so the native PlayerView cannot swallow it.
+                if (!controlsLocked) {
+                    Box(
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
+                            .pointerInput(player) {
+                                detectTapGestures(onDoubleTap = { point ->
+                                    val forward = point.x >= size.width / 2f
+                                    val target = if (forward) player.currentPosition + 10_000L
+                                        else (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    player.seekTo(target)
+                                    currentPosition = target
+                                    gestureMessage = if (forward) "+10 sec" else "−10 sec"
+                                })
+                            }
+                    )
+                }
+
                 if (gestureMessage.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.Center),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = .88f)
-                    ) {
-                        Text(gestureMessage, Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                            style = MaterialTheme.typography.titleMedium)
-                    }
+                    Text(
+                        gestureMessage,
+                        Modifier.align(Alignment.Center).padding(12.dp),
+                        color = androidx.compose.ui.graphics.Color.White,
+                        style = MaterialTheme.typography.titleMedium
+                    )
                 }
 
                 if (!controlsLocked) {
-                    Row(
-                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(6.dp),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
-                        Box {
-                            TextButton(onClick = { speedMenuExpanded = true }) {
-                                Text("${player.playbackParameters.speed}×")
+                        Slider(
+                            value = if (totalDuration > 0L) currentPosition.coerceIn(0L, totalDuration).toFloat() else 0f,
+                            onValueChange = { currentPosition = it.toLong(); player.seekTo(it.toLong()) },
+                            valueRange = 0f..(totalDuration.coerceAtLeast(1L).toFloat())
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "${formatPlayerTime(currentPosition)} / ${formatPlayerTime(totalDuration)}",
+                                color = androidx.compose.ui.graphics.Color.White,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = {
+                                    player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
+                                }) { Text("−10", color = androidx.compose.ui.graphics.Color.White) }
+                                TextButton(onClick = {
+                                    if (player.isPlaying) player.pause() else player.play()
+                                }) {
+                                    Text(if (isPlaying) "Ⅱ" else "▶", color = androidx.compose.ui.graphics.Color.White,
+                                        style = MaterialTheme.typography.titleLarge)
+                                }
+                                TextButton(onClick = {
+                                    val end = totalDuration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                    player.seekTo((player.currentPosition + 10_000L).coerceAtMost(end))
+                                }) { Text("+10", color = androidx.compose.ui.graphics.Color.White) }
                             }
-                            DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { speedMenuExpanded = false }) {
-                                listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f).forEach { rate ->
-                                    DropdownMenuItem(
-                                        text = { Text("${rate}×") },
-                                        onClick = {
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box {
+                                TextButton(onClick = { speedMenuExpanded = true }) {
+                                    Text("${player.playbackParameters.speed}×", color = androidx.compose.ui.graphics.Color.White)
+                                }
+                                DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { speedMenuExpanded = false }) {
+                                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
+                                        DropdownMenuItem(text = { Text("${rate}×") }, onClick = {
                                             player.setPlaybackSpeed(rate)
                                             context.getSharedPreferences("mobster_playback_state", 0).edit()
                                                 .putFloat("playback_speed", rate).apply()
                                             speedMenuExpanded = false
-                                        }
-                                    )
+                                        })
+                                    }
                                 }
                             }
+                            TextButton(onClick = {
+                                showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                    gestureMessage = it
+                                }
+                            }) { Text("CC", color = androidx.compose.ui.graphics.Color.White) }
+                            TextButton(onClick = {
+                                showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality") {
+                                    gestureMessage = it
+                                }
+                            }) { Text("Quality", color = androidx.compose.ui.graphics.Color.White) }
+                            TextButton(onClick = {
+                                showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_AUDIO, "Audio track") {
+                                    gestureMessage = it
+                                }
+                            }) { Text("Audio", color = androidx.compose.ui.graphics.Color.White) }
+                            TextButton(onClick = {
+                                audioOnly = !audioOnly
+                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build()
+                                context.getSharedPreferences("mobster_playback_state", 0).edit()
+                                    .putBoolean("audio_only", audioOnly).apply()
+                                playbackBinder?.setAudioOnly(audioOnly)
+                            }) { Text(if (audioOnly) "Video" else "Audio only", color = androidx.compose.ui.graphics.Color.White) }
+                            TextButton(onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    (context as? Activity)?.enterPictureInPictureMode(
+                                        PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+                                    )
+                                }
+                            }) { Text("PiP", color = androidx.compose.ui.graphics.Color.White) }
+                            TextButton(onClick = { controlsLocked = true }) { Text("Lock", color = androidx.compose.ui.graphics.Color.White) }
                         }
-                        TextButton(onClick = {
-                            audioOnly = !audioOnly
-                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build()
-                            context.getSharedPreferences("mobster_playback_state", 0).edit()
-                                .putBoolean("audio_only", audioOnly).apply()
-                            playbackBinder?.setAudioOnly(audioOnly)
-                        }) { Text(if (audioOnly) "Video on" else "Audio only") }
-                        TextButton(onClick = {
-                            showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality")
-                        }) { Text("Video") }
-                        TextButton(onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                (context as? Activity)?.enterPictureInPictureMode(
-                                    PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
-                                )
-                            }
-                        }) { Text("PiP") }
-                        TextButton(onClick = {
-                            showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_AUDIO, "Audio track")
-                        }) { Text("Audio") }
-                        TextButton(onClick = {
-                            showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles")
-                        }) { Text("CC") }
-                        TextButton(onClick = { controlsLocked = true }) { Text("Lock") }
                     }
                 } else {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = .88f)
-                    ) {
-                        TextButton(onClick = { controlsLocked = false }) { Text("Unlock") }
-                    }
+                    TextButton(
+                        onClick = { controlsLocked = false },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                    ) { Text("Unlock", color = androidx.compose.ui.graphics.Color.White) }
                 }
             }
         }
@@ -765,32 +818,40 @@ internal fun ResolvedMediaPlayer(
     }
 }
 
+private fun formatPlayerTime(milliseconds: Long): String {
+    val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
+    else "%d:%02d".format(minutes, seconds)
+}
+
 private fun showSafeTrackSelectionDialog(
     context: Context,
     player: Player,
     trackType: Int,
-    title: String
+    title: String,
+    onUnavailable: (String) -> Unit
 ) {
     val available = player.currentTracks.groups.any { group ->
         group.type == trackType && group.isSupported && group.length > 0
     }
     if (!available) {
-        android.widget.Toast.makeText(
-            context,
+        onUnavailable(
             when (trackType) {
-                C.TRACK_TYPE_TEXT -> "No subtitles are available for this video."
-                C.TRACK_TYPE_VIDEO -> "No alternate video qualities are available."
-                else -> "No alternate audio tracks are available."
-            },
-            android.widget.Toast.LENGTH_SHORT
-        ).show()
+                C.TRACK_TYPE_TEXT -> "No subtitles available"
+                C.TRACK_TYPE_VIDEO -> "No alternate quality available"
+                else -> "No alternate audio tracks available"
+            }
+        )
         return
     }
     runCatching {
         TrackSelectionDialogBuilder(context, title, player, trackType).build().show()
     }.onFailure { error ->
         android.util.Log.e("MobsterPlayer", "Could not open $title selector", error)
-        android.widget.Toast.makeText(context, "Couldn't open $title options.", android.widget.Toast.LENGTH_SHORT).show()
+        onUnavailable("Couldn't open $title options")
     }
 }
 
