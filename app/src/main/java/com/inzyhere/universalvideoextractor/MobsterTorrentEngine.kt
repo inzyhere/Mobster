@@ -345,6 +345,9 @@ object MobsterTorrentEngine {
             if (ec.value() != 0) throw IllegalStateException("Invalid resume data: ${ec.message()}")
             val params = AddTorrentParams(nativeParams)
             params.setSavePath(saveDir.absolutePath)
+            if (sequentialIds.contains(id)) {
+                params.setFlags(params.getFlags().or_(TorrentFlags.SEQUENTIAL_DOWNLOAD))
+            }
             SessionHandle(manager.swig()).asyncAddTorrent(params)
             true
         }.onFailure {
