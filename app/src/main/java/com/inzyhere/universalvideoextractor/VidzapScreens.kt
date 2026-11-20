@@ -433,6 +433,7 @@ private data class ExtractorPluginItem(
     val enabled: Boolean,
     val sizeBytes: Long,
     val valid: Boolean = true,
+    val compatible: Boolean = true,
     val validationError: String? = null
 )
 
@@ -520,7 +521,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 val item = array.optJSONObject(index) ?: continue
                 val name = item.optString("name")
                 if (name.isNotBlank()) rows.add(
-                    ExtractorPluginItem(name, enabled, item.optLong("size_bytes", 0L), item.optBoolean("valid", false), item.optString("validation_error").takeIf { it.isNotBlank() })
+                    ExtractorPluginItem(name, enabled, item.optLong("size_bytes", 0L), item.optBoolean("valid", false), item.optBoolean("compatible", true), item.optString("validation_error").takeIf { it.isNotBlank() })
                 )
             }
         }
@@ -538,7 +539,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         }
         pluginStatus = "yt-dlp " + json.optString("yt_dlp_version", "unknown") + " · " +
             "${rows.count { it.enabled }} enabled · ${rows.count { !it.enabled }} disabled · " +
-            "${rows.count { it.valid }} valid archives · " +
+            "${rows.count { it.valid }} valid archives · ${rows.count { it.valid && it.compatible }} compatible · " +
             "${json.optInt("loaded_extractor_plugin_count")} custom extractor classes loaded" + pendingLabel
     }
     val pluginPicker = rememberLauncherForActivityResult(
@@ -745,16 +746,20 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                         Text(
                             (if (plugin.enabled) "Enabled" else "Disabled") +
                                 " · " + android.text.format.Formatter.formatShortFileSize(context, plugin.sizeBytes) +
-                                if (plugin.valid) " · Archive valid" else " · Invalid archive",
+                                when {
+                                    !plugin.valid -> " · Invalid archive"
+                                    !plugin.compatible -> " · yt-dlp incompatible"
+                                    else -> " · Archive valid"
+                                },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (plugin.valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                            color = if (plugin.valid && plugin.compatible) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
                         )
-                        if (!plugin.valid && !plugin.validationError.isNullOrBlank()) {
+                        if ((!plugin.valid || !plugin.compatible) && !plugin.validationError.isNullOrBlank()) {
                             Text(plugin.validationError, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    TextButton(enabled = plugin.enabled || plugin.valid, onClick = {
+                    TextButton(enabled = plugin.enabled || (plugin.valid && plugin.compatible), onClick = {
                         accountScope.launch {
                             try {
                                 withContext(Dispatchers.IO) {
