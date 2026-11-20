@@ -142,7 +142,7 @@ fun DownloadsScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)) {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
                 Text("BitTorrent", style = MaterialTheme.typography.titleLarge)
                 Text("Native multi-peer transfers", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -151,12 +151,12 @@ fun DownloadsScreen() {
         if (wifiOnlyEnabled && !isWifi) {
             Surface(
                 Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MobsterCorners.control),
                 color = MaterialTheme.colorScheme.secondaryContainer
             ) {
                 Text(
                     "BitTorrent is waiting for unmetered Wi-Fi. Your mobile data will not be used.",
-                    Modifier.padding(12.dp),
+                    Modifier.padding(MobsterSpacing.sm),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
@@ -164,7 +164,7 @@ fun DownloadsScreen() {
         }
         if (torrentDownloads.isEmpty()) {
             if (hasSavedTorrentTasks) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                     Text("Saved torrent transfers are ready to resume.")
                     Button(onClick = { MobsterTorrentEngine.resumeAll(context) }) {
                         Text("Resume torrent transfers")
@@ -196,7 +196,7 @@ fun DownloadsScreen() {
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                             if (torrent.paused) Button(onClick = { MobsterTorrentEngine.resume(context, torrent.id) }) { Text("Resume") }
                             else OutlinedButton(onClick = { MobsterTorrentEngine.pause(torrent.id) }) { Text("Pause") }
                             TextButton(onClick = { MobsterTorrentEngine.remove(torrent.id) }) { Text("Remove task") }
@@ -210,7 +210,7 @@ fun DownloadsScreen() {
                 onDismissRequest = { showAddTorrent = false },
                 title = { Text("Add BitTorrent magnet") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                         OutlinedTextField(
                             value = magnetDraft,
                             onValueChange = { magnetDraft = it },
@@ -258,14 +258,14 @@ fun DownloadsScreen() {
         if (queuedCount > 0) {
             Surface(
                 Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(MobsterCorners.card),
                 color = MaterialTheme.colorScheme.secondaryContainer
             ) {
-                Text(queuedReason, Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall,
+                Text(queuedReason, Modifier.padding(MobsterSpacing.md), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             OutlinedButton(
                 onClick = { DownloadTaskManager.pauseAll(context, visibleJobs) },
                 enabled = visibleJobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
@@ -315,7 +315,7 @@ fun DownloadsScreen() {
                 else -> work.progress.getString("status") ?: work.state.toString().lowercase()
             }
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.panel), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(MobsterSpacing.lg), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     Text(name, style = MaterialTheme.typography.titleMedium)
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val subtitleUris = work.outputData.getString("subtitle_uris")
@@ -323,7 +323,7 @@ fun DownloadsScreen() {
                     if (subtitleUris.isNotEmpty()) {
                         Text("Available subtitles", style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
                             subtitleUris.forEachIndexed { index, rawUri ->
                                 TextButton(onClick = {
                                     val subtitleUri = Uri.parse(rawUri)
@@ -358,7 +358,7 @@ fun DownloadsScreen() {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                         if (running) TextButton(onClick = {
                             DownloadTaskManager.pause(context, work)
                         }) { Text("Pause") }
@@ -395,10 +395,10 @@ fun DownloadsScreen() {
                     try { context.startActivity(intent) } catch (_: Exception) { }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(MobsterCorners.card),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Row(Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Text("Open", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
