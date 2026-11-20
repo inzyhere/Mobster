@@ -185,14 +185,24 @@ object MobsterTorrentEngine {
         }
     }
 
-    fun resume(id: String) {
+    fun resume(context: Context, id: String) {
+        // This call is always made from the visible Downloads UI, so scheduling
+        // a new UIDT job is tied to an explicit user action.
+        ensureService(context)
+        startEngine(context)
         commands.execute {
-            handles[id]?.takeIf { it.isValid() }?.resume()
+            val app = context.applicationContext
+            ensureStarted(app)
             pausedIds.remove(id)
-            appContext?.let(::persistTasks)
+            handles[id]?.takeIf { it.isValid() }?.resume()
+            persistTasks(app)
             refreshSnapshots()
         }
     }
+
+    /** True while at least one saved torrent is not explicitly paused. */
+    fun hasRunnableTransfers(): Boolean =
+        magnets.keys.any { id -> !pausedIds.contains(id) }
 
     /** Removes the task but intentionally leaves completed and partial payload files. */
     fun remove(id: String) {
@@ -335,20 +345,25 @@ object MobsterTorrentEngine {
         }
     }
 
-    fun stopEngine() {
+    fun stopEngine(onStopped: (() -> Unit)? = null) {
         commands.execute {
-            val manager = session
-            if (manager != null && manager.isRunning) {
-                saveAllResumeDataBeforeShutdown()
-                persistSessionState()
-                runCatching { manager.stop() }
+            try {
+                val manager = session
+                if (manager != null && manager.isRunning) {
+                    saveAllResumeDataBeforeShutdown()
+                    persistSessionState()
+                    runCatching { manager.stop() }
+                }
+                session = null
+                handles.clear()
+                // Keep pausedIds in memory and on disk; clearing them here caused
+                // the UI to lose paused state until the next process restart.
+                tickerTask?.cancel(false)
+                tickerTask = null
+                refreshSnapshots()
+            } finally {
+                onStopped?.invoke()
             }
-            session = null
-            handles.clear()
-            pausedIds.clear()
-            tickerTask?.cancel(false)
-            tickerTask = null
-            refreshSnapshots()
         }
     }
 
