@@ -564,6 +564,11 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         pool.shutdown(wait=False, cancel_futures=True)
     if pending:
         source_has_more = True
+        # Preserve which providers missed the feed deadline. Returning only a
+        # generic "no public video" message hid the actual failure mode.
+        for future in pending:
+            label, _domain, _prefix = futures[future]
+            errors.append("%s: search timed out before returning results" % label)
 
     if surface == "shorts":
         videos = [item for item in videos if _is_short_candidate(item)]
