@@ -91,6 +91,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var videos by remember { mutableStateOf(emptyList<ShortFeedVideo>()) }
     var loading by remember { mutableStateOf(true) }
+    // Ignore stale network completions after a refresh or a newer feed request.
+    var requestGeneration by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(0) }
     var hasMore by remember { mutableStateOf(true) }
     var autoScroll by remember {
@@ -159,6 +161,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
 
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
+        val requestId = if (append) requestGeneration else ++requestGeneration
         val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
         val cacheKey = "shorts_page_$nextPage"
         run {
@@ -190,6 +193,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 }
             }.onFailure { android.util.Log.w("MobsterShorts", "Ignoring invalid Shorts cache", it) }
         }
+        if (requestId != requestGeneration) return
         loading = true
         error = ""
         try {
@@ -201,6 +205,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     .callAttr("search_videos", "popular short videos reels shorts", 12, nextPage,
                         profile.toString(), "shorts").toString()
             }
+            if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
                 if (append) hasMore = false
@@ -227,11 +232,13 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                 if (videos.isEmpty()) error = "No short videos were returned by the available public sources."
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (t: Throwable) {
-            if (videos.isEmpty()) error = "Couldn't load short videos. Check your connection and retry."
+            if (requestId == requestGeneration && videos.isEmpty()) error = "Couldn't load short videos. Check your connection and retry."
             android.util.Log.e("MobsterShorts", "Short feed failed", t)
         } finally {
-            loading = false
+            if (requestId == requestGeneration) loading = false
         }
     }
 
@@ -248,7 +255,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 current.uploader, current.platform)
             lastPage = pager.currentPage
         }
-        if (videos.isNotEmpty() && pager.currentPage >= videos.size - 3 && hasMore && !loading) {
+        if (videos.isNotEmpty() && pager.currentPage >= videos.size - 4 && hasMore && !loading) {
             load(page + 1, true)
         }
     }
