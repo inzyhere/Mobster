@@ -881,7 +881,13 @@ class _RangeUnsupported(RuntimeError):
 
 def _parse_content_range(value):
     match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", str(value or "").strip(), re.I)
-    return tuple(map(int, match.groups())) if match else None
+    if not match:
+        return None
+    start, end, total = map(int, match.groups())
+    # HTTP byte ranges are inclusive and must stay within the representation.
+    if start > end or total <= 0 or end >= total:
+        return None
+    return start, end, total
 
 
 def _clear_segmented_http_state(output_dir):
