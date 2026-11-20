@@ -69,16 +69,20 @@ object MediaPlaybackCache {
             return runCatching {
                 CronetDataSource.Factory(engine, cronetExecutor)
                     .setDefaultRequestProperties(headers)
-                    .setConnectionTimeoutMs(15_000)
-                    .setReadTimeoutMs(30_000)
+                    .setConnectionTimeoutMs(8_000)
+                    .setReadTimeoutMs(20_000)
                     .setHandleSetCookieRequests(true)
             }.getOrElse {
                 DefaultHttpDataSource.Factory()
+                    .setConnectTimeoutMs(8_000)
+                    .setReadTimeoutMs(20_000)
                     .setAllowCrossProtocolRedirects(true)
                     .setDefaultRequestProperties(headers)
             }
         }
         return DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(20_000)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(headers)
     }
