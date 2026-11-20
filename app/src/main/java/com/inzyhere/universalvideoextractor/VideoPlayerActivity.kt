@@ -111,6 +111,8 @@ class VideoPlayerActivity : ComponentActivity() {
         val url = intent.getStringExtra(EXTRA_PLAYER_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" }
         val requestHeadersJson = intent.getStringExtra(EXTRA_PLAYER_HEADERS).orEmpty()
+        val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
+            ?.takeIf { it == "shorts" } ?: "home"
         if (!isValidPlayerUrl(url)) {
             finish()
             return
@@ -132,12 +134,16 @@ class VideoPlayerActivity : ComponentActivity() {
                     title = title,
                     youtubeId = youtubeVideoId(url),
                     requestHeadersJson = requestHeadersJson,
+                    uploader = historyEntry.uploader,
+                    platform = historyEntry.platform,
+                    recommendationSurface = recommendationSurface,
                     onBack = { finish() },
                     onPlaybackStarted = {
                         if (!historyRecorded) {
                             WatchHistoryStore.record(this, historyEntry)
                             FeedEngagement.record(this, "watch_start", url, title,
-                                historyEntry.uploader, historyEntry.platform)
+                                historyEntry.uploader, historyEntry.platform,
+                                surface = recommendationSurface)
                             historyRecorded = true
                         }
                     },
@@ -153,6 +159,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_UPLOADER = "com.inzyhere.mobster.PLAYER_UPLOADER"
         const val EXTRA_PLAYER_PLATFORM = "com.inzyhere.mobster.PLAYER_PLATFORM"
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
+        const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
     }
 }
 
@@ -174,6 +181,9 @@ private fun PlayerScreen(
     title: String,
     youtubeId: String?,
     requestHeadersJson: String,
+    uploader: String,
+    platform: String,
+    recommendationSurface: String,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
 ) {
@@ -563,8 +573,10 @@ internal fun ResolvedMediaPlayer(
                 if (player.isPlaying) {
                     val second = player.currentPosition / 1000L
                     if (second >= lastRecordedSecond + 5L) {
-                        FeedEngagement.record(context, "watch_duration", pageUrl, pageUrl,
-                            value = second)
+                        FeedEngagement.record(context, "watch_duration", pageUrl, title,
+                            uploader, platform, value = second,
+                            duration = (player.duration / 1000L).coerceAtLeast(0L),
+                            surface = recommendationSurface)
                         lastRecordedSecond = second
                     }
                 }
@@ -582,7 +594,10 @@ internal fun ResolvedMediaPlayer(
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_ENDED) {
-                        FeedEngagement.record(context, "watch_complete", pageUrl, pageUrl)
+                        FeedEngagement.record(context, "watch_complete", pageUrl, title,
+                            uploader, platform, value = (player.duration / 1000L).coerceAtLeast(0L),
+                            duration = (player.duration / 1000L).coerceAtLeast(0L),
+                            surface = recommendationSurface)
                     }
                 }
                 override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
