@@ -173,7 +173,7 @@ class DownloadRecommendationWorker(
             NotificationManagerCompat.from(applicationContext).notify(NOTIFICATION_ID, notification)
 
             val history = JSONArray()
-            (recentlyRecommended + best.url).takeLast(30).forEach(history::put)
+            (recentlyRecommended + best.url).toList().takeLast(30).forEach { history.put(it) }
             state.edit()
                 .putLong(KEY_LAST_SENT_AT, now)
                 .putString(KEY_RECENT_URLS, history.toString())
