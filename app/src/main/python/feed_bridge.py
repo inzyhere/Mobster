@@ -1,28 +1,31 @@
 import json
 import os
+import hashlib
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from html.parser import HTMLParser
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlencode, urlunparse, parse_qs
+from urllib.request import Request, urlopen
 import yt_dlp
 import recommendation_engine
 
 
 VIDEO_PLATFORM_SEARCHES = [
     ("ytsearch", "YouTube", None),
-    ("gvsearch", "Facebook", "facebook.com"),
-    ("gvsearch", "Instagram", "instagram.com"),
-    ("gvsearch", "TikTok", "tiktok.com"),
-    ("gvsearch", "Vimeo", "vimeo.com"),
-    ("gvsearch", "Dailymotion", "dailymotion.com"),
-    ("gvsearch", "Reddit", "reddit.com"),
-    ("gvsearch", "X", "x.com"),
+    ("websearch", "Facebook", "facebook.com"),
+    ("websearch", "Instagram", "instagram.com"),
+    ("websearch", "TikTok", "tiktok.com"),
+    ("websearch", "Vimeo", "vimeo.com"),
+    ("websearch", "Dailymotion", "dailymotion.com"),
+    ("websearch", "Reddit", "reddit.com"),
+    ("websearch", "X", "x.com"),
 ]
 
 MUSIC_PLATFORM_SEARCHES = [
     ("ytsearch", "YouTube", None),
     ("scsearch", "SoundCloud", None),
-    ("gvsearch", "SoundCloud", "soundcloud.com"),
-    ("gvsearch", "Bandcamp", "bandcamp.com"),
+    ("websearch", "SoundCloud", "soundcloud.com"),
+    ("websearch", "Bandcamp", "bandcamp.com"),
 ]
 
 PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [("scsearch", "SoundCloud", None)]
@@ -85,7 +88,104 @@ def _is_short_candidate(item):
     return duration == 0 or 0 < duration <= 180
 
 
+
+class _PublicSearchParser(HTMLParser):
+    """Collect ordinary result links from public search-engine HTML."""
+    def __init__(self):
+        super().__init__()
+        self.links = []
+        self._href = None
+        self._text = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            attrs = dict(attrs)
+            self._href = attrs.get("href")
+            self._text = []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._href is not None:
+            self.links.append((self._href, " ".join(" ".join(self._text).split())))
+            self._href = None
+            self._text = []
+
+
+def _parse_public_search_results(html, label, domain, limit):
+    parser = _PublicSearchParser()
+    parser.feed(html or "")
+    rows, seen = [], set()
+    for href, title in parser.links:
+        if not href:
+            continue
+        candidate = href
+        parsed = urlparse(candidate)
+        if parsed.hostname and ("duckduckgo.com" in parsed.hostname):
+            target = parse_qs(parsed.query).get("uddg", [])
+            if target:
+                candidate = target[0]
+        parsed = urlparse(candidate)
+        host = (parsed.hostname or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        if not parsed.scheme.startswith("http"):
+            continue
+        if not (host == domain or host.endswith("." + domain)):
+            continue
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        digest = hashlib.sha256(candidate.encode("utf-8")).hexdigest()[:20]
+        rows.append({
+            "id": digest,
+            "webpage_url": candidate,
+            "title": title or (label + " video"),
+            "extractor_key": label,
+            "duration": 0,
+        })
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def _fetch_indexed_platform_page(label, domain, query, per_source):
+    """Find public posts/videos on a platform without relying on removed gvsearch."""
+    search_query = "site:%s %s" % (domain, query)
+    endpoints = (
+        "https://html.duckduckgo.com/html/?" + urlencode({"q": search_query}),
+        "https://www.google.com/search?" + urlencode({"tbm": "vid", "q": search_query}),
+    )
+    last_error = None
+    for endpoint in endpoints:
+        try:
+            request = Request(endpoint, headers={
+                "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
+                              "(KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36",
+                "Accept": "text/html,application/xhtml+xml",
+                "Accept-Language": "en-US,en;q=0.8",
+            })
+            with urlopen(request, timeout=7) as response:
+                html = response.read(2 * 1024 * 1024).decode("utf-8", "replace")
+            results = _parse_public_search_results(html, label, domain, per_source)
+            if results:
+                return results
+        except Exception as exc:
+            last_error = exc
+    if last_error:
+        raise RuntimeError("public search failed: %s" % str(last_error)[:100])
+    return []
+
+
+
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
+    if prefix == "websearch" and domain:
+        search_query = query
+        if surface == "shorts":
+            search_query = (search_query + " short video").strip()
+        return _fetch_indexed_platform_page(label, domain, search_query, per_source)
     search_query = query if not domain else "%s site:%s" % (query, domain)
     if surface == "shorts":
         search_query = (search_query + (" #shorts" if prefix == "ytsearch" else " short video")).strip()
