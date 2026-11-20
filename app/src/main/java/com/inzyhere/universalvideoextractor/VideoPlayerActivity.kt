@@ -387,6 +387,7 @@ private fun ResolvedMediaPlayer(
             playbackBinder = null
         }
     }
+    var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
@@ -397,7 +398,7 @@ private fun ResolvedMediaPlayer(
         mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
     }
     var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
-    LaunchedEffect(pageUrl, requestHeadersJson) {
+    LaunchedEffect(pageUrl, requestHeadersJson, resolveAttempt) {
         streamUrl = ""
         videoTrackUrl = ""
         audioTrackUrl = ""
@@ -553,8 +554,7 @@ private fun ResolvedMediaPlayer(
                     Text(playerFailure, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = {
                         playerFailure = ""
-                        player.prepare()
-                        player.play()
+                        resolveAttempt += 1
                     }) { Text("Retry playback") }
                 }
             }
@@ -676,6 +676,8 @@ private fun ResolvedMediaPlayer(
                                         text = { Text("${rate}×") },
                                         onClick = {
                                             player.setPlaybackSpeed(rate)
+                                            context.getSharedPreferences("mobster_playback_state", 0).edit()
+                                                .putFloat("playback_speed", rate).apply()
                                             speedMenuExpanded = false
                                         }
                                     )

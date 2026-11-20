@@ -41,7 +41,10 @@ class MobsterPlaybackService : MediaSessionService() {
             get() = this@MobsterPlaybackService.player
 
         fun play(source: MediaSource, playbackKey: String) {
-            if (activePlaybackKey == playbackKey) return
+            if (activePlaybackKey == playbackKey &&
+                player.playerError == null &&
+                player.playbackState != Player.STATE_IDLE
+            ) return
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
             player.setMediaSource(source)
@@ -84,6 +87,8 @@ class MobsterPlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .build()
+        val savedSpeed = preferences.getFloat("playback_speed", 1f).coerceIn(0.25f, 3f)
+        player.setPlaybackSpeed(savedSpeed)
         mediaSession = MediaSession.Builder(this, player).build()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlayingNow: Boolean) {
