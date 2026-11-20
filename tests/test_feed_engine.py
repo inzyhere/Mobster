@@ -1,6 +1,8 @@
 import sys
 import types
 import unittest
+from unittest.mock import patch
+import json
 
 sys.path.insert(0, "app/src/main/python")
 # feed_bridge only needs yt_dlp when a live search is executed; these unit tests
@@ -22,11 +24,13 @@ class ShortsFilteringTests(unittest.TestCase):
             "url": "https://www.youtube.com/watch?v=abc", "duration": 420
         }))
 
-    def test_unknown_duration_requires_explicit_short_route(self):
+    def test_unknown_duration_is_kept_for_shorts_search_candidates(self):
         self.assertTrue(feed_bridge._is_short_candidate({
             "url": "https://www.youtube.com/shorts/abc", "duration": 0
         }))
-        self.assertFalse(feed_bridge._is_short_candidate({
+        # Flat search results often use /watch URLs and omit duration even
+        # when the query itself was Shorts-specific.
+        self.assertTrue(feed_bridge._is_short_candidate({
             "url": "https://www.youtube.com/watch?v=abc", "duration": 0
         }))
 
@@ -35,6 +39,56 @@ class ShortsFilteringTests(unittest.TestCase):
             "url": "https://www.instagram.com/reel/abc/", "duration": 240
         }))
 
+
+
+class DiscoveryFanoutTests(unittest.TestCase):
+    def test_generic_home_fans_out_and_returns_more_than_one_provider_page(self):
+        calls = []
+
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            calls.append((query, offset, per_source))
+            return [
+                {
+                    "id": "%s-%d-%d" % (query.replace(" ", "-"), offset, index),
+                    "webpage_url": "https://www.youtube.com/watch?v=%s-%d-%d" % (
+                        query.replace(" ", "-"), offset, index
+                    ),
+                    "title": "%s clip %d" % (query, index),
+                    "duration": 45,
+                    "extractor_key": "Youtube",
+                }
+                for index in range(per_source)
+            ]
+
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos("popular videos", 24, 0, "{}", "home"))
+
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertGreaterEqual(len(result["videos"]), 24)
+        self.assertGreater(len(calls), 1)
+        self.assertTrue(result["has_more"])
+
+    def test_generic_shorts_uses_multiple_shorts_search_lanes(self):
+        calls = []
+
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            calls.append(query)
+            return [{
+                "id": "short-%d-%d" % (len(calls), index),
+                "webpage_url": "https://www.youtube.com/watch?v=short-%d-%d" % (len(calls), index),
+                "title": "Short clip",
+                "duration": 0,
+                "extractor_key": "Youtube",
+            } for index in range(per_source)]
+
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos(
+                "popular short videos reels shorts", 24, 0, "{}", "shorts"
+            ))
+
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertGreaterEqual(len(result["videos"]), 8)
+        self.assertGreater(len(calls), 1)
 
 
 class SearchSourceTests(unittest.TestCase):
