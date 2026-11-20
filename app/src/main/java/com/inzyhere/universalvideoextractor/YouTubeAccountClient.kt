@@ -13,6 +13,13 @@ data class YouTubePlaylistSummary(
     val videoCount: Int
 )
 
+data class YouTubePlaylistVideo(
+    val playlistItemId: String,
+    val videoId: String,
+    val title: String,
+    val channelTitle: String
+)
+
 data class YouTubeSubscriptionSummary(
     val channelId: String,
     val title: String
@@ -36,17 +43,17 @@ data class YouTubeAccountSnapshot(
 )
 
 /**
- * Read-only integration with the official YouTube Data API.
- * OAuth access tokens are short-lived and are deliberately never persisted by Mobster.
+ * Official YouTube Data API client. The management scope is requested only
+ * after the user explicitly chooses to connect/manage their YouTube account.
+ * Access tokens are held in memory by the UI and are never persisted here.
  */
 object YouTubeAccountClient {
-    const val READ_ONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+    const val MANAGEMENT_SCOPE = "https://www.googleapis.com/auth/youtube"
     private const val API_BASE = "https://www.googleapis.com/youtube/v3/"
 
     suspend fun loadAccount(accessToken: String): YouTubeAccountSnapshot = withContext(Dispatchers.IO) {
-        require(accessToken.isNotBlank()) { "YouTube authorization did not return an access token." }
-
-        val channelResponse = get("channels", mapOf(
+        requireToken(accessToken)
+        val channelResponse = request("GET", "channels", mapOf(
             "part" to "snippet,statistics,contentDetails",
             "mine" to "true",
             "maxResults" to "1"
@@ -83,16 +90,11 @@ object YouTubeAccountClient {
             )
         }
 
-        // Ask the authenticated channel resource for its real liked-videos
-        // playlist ID. Never hardcode LL: special playlist IDs are not stable
-        // substitutes for the ID returned for this channel.
         val likesPlaylistId = channel.optJSONObject("contentDetails")
             ?.optJSONObject("relatedPlaylists")
             ?.optString("likes")
             ?.takeIf { it.isNotBlank() }
-        val likedVideos = if (likesPlaylistId == null) {
-            emptyList()
-        } else {
+        val likedVideos = if (likesPlaylistId == null) emptyList() else {
             getAllItems("playlistItems", mapOf(
                 "part" to "snippet,contentDetails",
                 "playlistId" to likesPlaylistId,
@@ -120,6 +122,83 @@ object YouTubeAccountClient {
         )
     }
 
+    suspend fun loadPlaylistVideos(accessToken: String, playlistId: String): List<YouTubePlaylistVideo> =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            getAllItems("playlistItems", mapOf(
+                "part" to "snippet,contentDetails",
+                "playlistId" to playlistId,
+                "maxResults" to "50"
+            ), accessToken).map { item ->
+                val snippet = item.optJSONObject("snippet") ?: JSONObject()
+                val details = item.optJSONObject("contentDetails") ?: JSONObject()
+                YouTubePlaylistVideo(
+                    playlistItemId = item.optString("id"),
+                    videoId = details.optString("videoId"),
+                    title = snippet.optString("title", "YouTube video"),
+                    channelTitle = snippet.optString("videoOwnerChannelTitle")
+                )
+            }.filter { it.playlistItemId.isNotBlank() && it.videoId.isNotBlank() }
+        }
+
+    suspend fun createPlaylist(accessToken: String, title: String): YouTubePlaylistSummary =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            val cleanTitle = title.trim()
+            require(cleanTitle.isNotBlank()) { "Enter a playlist name." }
+            val body = JSONObject()
+                .put("snippet", JSONObject().put("title", cleanTitle))
+                .put("status", JSONObject().put("privacyStatus", "private"))
+            val created = request("POST", "playlists", mapOf("part" to "snippet,status"), accessToken, body)
+            YouTubePlaylistSummary(
+                id = created.optString("id"),
+                title = created.optJSONObject("snippet")?.optString("title") ?: cleanTitle,
+                videoCount = 0
+            )
+        }
+
+    suspend fun addVideoToPlaylist(accessToken: String, playlistId: String, videoId: String) =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            val cleanId = normalizeVideoId(videoId)
+            require(cleanId.isNotBlank()) { "Enter a valid YouTube video URL or ID." }
+            val body = JSONObject().put("snippet", JSONObject()
+                .put("playlistId", playlistId)
+                .put("resourceId", JSONObject()
+                    .put("kind", "youtube#video")
+                    .put("videoId", cleanId)))
+            request("POST", "playlistItems", mapOf("part" to "snippet"), accessToken, body)
+        }
+
+    suspend fun removeVideoFromPlaylist(accessToken: String, playlistItemId: String) =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            request("DELETE", "playlistItems", mapOf("id" to playlistItemId), accessToken)
+        }
+
+    suspend fun deletePlaylist(accessToken: String, playlistId: String) =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            request("DELETE", "playlists", mapOf("id" to playlistId), accessToken)
+        }
+
+    private fun normalizeVideoId(input: String): String {
+        val value = input.trim()
+        if (value.matches(Regex("[A-Za-z0-9_-]{11}"))) return value
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return ""
+        val host = uri.host?.lowercase().orEmpty()
+        return when {
+            host == "youtu.be" || host.endsWith(".youtu.be") ->
+                uri.path.trim('/').substringBefore('/').takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.orEmpty()
+            host.contains("youtube.com") ->
+                (uri.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("v=") }?.substringAfter("v=")
+                    ?: uri.path.substringAfter("/shorts/", "").substringBefore('/')
+                    .takeIf { it.isNotBlank() })
+                    ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.orEmpty()
+            else -> ""
+        }
+    }
+
     private fun getAllItems(
         path: String,
         parameters: Map<String, String>,
@@ -130,7 +209,7 @@ object YouTubeAccountClient {
         do {
             val pageParameters = parameters.toMutableMap()
             pageToken?.let { pageParameters["pageToken"] = it }
-            val response = get(path, pageParameters, accessToken)
+            val response = request("GET", path, pageParameters, accessToken)
             val items = response.optJSONArray("items")
             if (items != null) {
                 for (index in 0 until items.length()) {
@@ -142,37 +221,54 @@ object YouTubeAccountClient {
         return results
     }
 
-    private fun get(path: String, parameters: Map<String, String>, accessToken: String): JSONObject {
+    private fun request(
+        method: String,
+        path: String,
+        parameters: Map<String, String>,
+        accessToken: String,
+        body: JSONObject? = null
+    ): JSONObject {
         val query = parameters.entries.joinToString("&") { (key, value) ->
             "${encode(key)}=${encode(value)}"
         }
-        val connection = (URL(API_BASE + path + "?" + query).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
+        val connection = (URL(API_BASE + path + if (query.isBlank()) "" else "?$query")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = method
             connectTimeout = 15_000
             readTimeout = 20_000
             setRequestProperty("Authorization", "Bearer $accessToken")
             setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
         }
         try {
+            if (body != null) {
+                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val responseBody = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (status !in 200..299) {
-                val error = runCatching {
-                    JSONObject(body).optJSONObject("error")?.optString("message")
+                val apiError = runCatching {
+                    JSONObject(responseBody).optJSONObject("error")?.optString("message")
                 }.getOrNull().orEmpty()
                 throw IllegalStateException(
-                    if (error.isNotBlank()) "YouTube API error ($status): $error"
+                    if (apiError.isNotBlank()) "YouTube API error ($status): $apiError"
                     else "YouTube API request failed ($status)."
                 )
             }
-            return JSONObject(body)
+            return if (responseBody.isBlank()) JSONObject() else JSONObject(responseBody)
         } finally {
             connection.disconnect()
         }
     }
 
+    private fun requireToken(accessToken: String) {
+        require(accessToken.isNotBlank()) { "YouTube authorization did not return an access token." }
+    }
+
     private fun encode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
-
 }
