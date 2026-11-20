@@ -62,7 +62,6 @@ class ExtractorRegistryMatchingTests(unittest.TestCase):
         }
         for url, expected in cases.items():
             with self.subTest(url=url):
-                result = ytdlp_bridge._locate_extractor(url) if False else None
                 from extractor_locator import locate_extractor
                 match = locate_extractor(url, registry)
                 self.assertEqual(match["primary_extractor"]["key"], expected)
