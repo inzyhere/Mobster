@@ -112,79 +112,21 @@ fun MeScreen(
         item {
             Text("Me", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            Text("Your Mobster library and account", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Your library", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(58.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.Person, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(30.dp))
-                            }
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(signedInUser?.displayName?.takeIf { it.isNotBlank() } ?: displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                            Text(signedInUser?.email ?: "Guest profile • This device", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        IconButton(onClick = { nameDraft = displayName; showEditName = true }) {
-                            Icon(Icons.Outlined.Edit, contentDescription = "Edit profile name")
-                        }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(48.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Person, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(26.dp))
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Outlined.AccountCircle, tint = MaterialTheme.colorScheme.primary, contentDescription = null)
-                        Column(Modifier.weight(1f)) {
-                            Text("Google account", fontWeight = FontWeight.Medium)
-                            Text(signedInUser?.email ?: "Not connected", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text(if (signedInUser != null) "Connected" else "Guest", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (signedInUser == null) {
-                        Button(
-                            onClick = {
-                                runCatching { MobsterFirebaseAuth.googleSignInIntent(context) }
-                                    .onSuccess { intent ->
-                                        signingIn = true
-                                        googleSignInLauncher.launch(intent)
-                                    }
-                                    .onFailure { error ->
-                                        Toast.makeText(context, error.localizedMessage ?: "Unable to start Google sign-in.", Toast.LENGTH_LONG).show()
-                                    }
-                            },
-                            enabled = !signingIn,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (signingIn) {
-                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(10.dp))
-                            }
-                            Text(if (signingIn) "Connecting…" else "Continue with Google")
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    MobsterFirebaseAuth.signOut(context)
-                                    signedInUser = null
-                                    Toast.makeText(context, "Signed out of Mobster.", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Sign out") }
-                    }
-                    Text(
-                        if (signedInUser == null)
-                            "New to Mobster? Continue with Google creates your account automatically. Returning users are signed in to the same account. Your Watch Later library and profile then sync across devices."
-                        else
-                            "Your Mobster profile and saved videos are linked to this Google account. YouTube access is a separate optional connection.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text("Your library, subscriptions and downloads", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { nameDraft = displayName; showEditName = true }) {
+                    Icon(Icons.Outlined.Edit, contentDescription = "Edit profile name")
                 }
             }
         }
@@ -249,44 +191,7 @@ fun MeScreen(
                 }
             }
         }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Admin access", fontWeight = FontWeight.SemiBold)
-                    Text(if (isAdmin) "Administrator access verified by Firebase." else "Admin access is restricted to the Google account configured by the server. The app cannot grant itself administrator privileges.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (signedInUser != null && !isAdmin) {
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    provisioningAdmin = true
-                                    try {
-                                        FirebaseFunctions.getInstance()
-                                            .getHttpsCallable("claimMobsterAdmin")
-                                            .call()
-                                            .await()
-                                        signedInUser?.getIdToken(true)?.await()
-                                        isAdmin = signedInUser?.getIdToken(false)?.await()?.claims?.get("admin") as? Boolean == true
-                                        Toast.makeText(context, if (isAdmin) "Administrator access verified." else "Admin claim was assigned. Reopen Me to refresh access.", Toast.LENGTH_LONG).show()
-                                    } catch (error: Exception) {
-                                        Toast.makeText(context, error.localizedMessage ?: "This account is not configured as the Mobster administrator, or the admin function is not deployed yet.", Toast.LENGTH_LONG).show()
-                                    } finally {
-                                        provisioningAdmin = false
-                                    }
-                                }
-                            },
-                            enabled = !provisioningAdmin,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (provisioningAdmin) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text(if (provisioningAdmin) "Verifying account…" else "Verify administrator access")
-                        }
-                    }
-                }
-            }
-        }
+
     }
 
     if (showEditName) {
@@ -435,6 +340,37 @@ private fun YouTubeAccountSection() {
         refreshAccount(token)
     }
 
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("connected", false)) {
+            loading = true
+            val request = AuthorizationRequest.builder()
+                .setRequestedScopes(listOf(
+                    Scope(YouTubeAccountClient.READ_ONLY_SCOPE),
+                    Scope(YouTubeAccountClient.PLAYLIST_WRITE_SCOPE)
+                ))
+                .build()
+            val host = activity
+            if (host != null) {
+                Identity.getAuthorizationClient(host).authorize(request)
+                    .addOnSuccessListener { authorization ->
+                        if (authorization.hasResolution()) {
+                            loading = false
+                            errorMessage = "Your YouTube permission needs attention. Tap Reconnect to continue."
+                        } else {
+                            acceptYouTubeAuthorization(authorization.accessToken, authorization.grantedScopes)
+                        }
+                    }
+                    .addOnFailureListener { error ->
+                        loading = false
+                        errorMessage = error.localizedMessage ?: "Couldn't restore the YouTube connection. Tap Reconnect."
+                    }
+            } else {
+                loading = false
+            }
+        }
+    }
+
     val authorizationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -517,7 +453,7 @@ private fun YouTubeAccountSection() {
                     CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(9.dp))
                 }
-                Text(if (loading) "Loading YouTube…" else if (snapshot == null) "Connect YouTube account" else "Refresh YouTube data")
+                Text(if (loading) "Restoring YouTube…" else if (snapshot == null) "Connect / Reconnect YouTube" else "Refresh library")
             }
             errorMessage?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -646,7 +582,7 @@ private fun YouTubeAccountSection() {
                 }
 
                 Text("Subscriptions (${account.subscriptions.size})", fontWeight = FontWeight.SemiBold)
-                account.subscriptions.take(8).forEach { channel ->
+                account.subscriptions.forEach { channel ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Subscriptions, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
@@ -654,7 +590,7 @@ private fun YouTubeAccountSection() {
                     }
                 }
                 Text("Liked videos (${account.likedVideos.size})", fontWeight = FontWeight.SemiBold)
-                account.likedVideos.take(8).forEach { video ->
+                account.likedVideos.forEach { video ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.ThumbUp, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
