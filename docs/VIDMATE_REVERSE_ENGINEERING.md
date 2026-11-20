@@ -35,6 +35,28 @@ Identified components:
 
 The online player is a custom orchestration/UI layer around AndroidX Media3 ExoPlayer, with a dedicated playback service, analytics, track/player state and custom data-source/preload code.
 
+## Player transport and service-control details
+
+The static invocation map shows the player transport is more than an ExoPlayer wrapper:
+
+- VidMate registers a custom Media3 module named `media3.datasource.cronet`.
+- `DuplicationCronetDataSource` is constructed with a Chromium `CronetEngine`, executor, timeout/buffer parameters, request properties and additional host configuration.
+- Its request builder copies request properties into Cronet headers, applies HTTP method and byte-range headers, and has explicit cookie attachment/parsing helpers.
+- It waits for asynchronous Cronet connection/read callbacks using a Media3 `ConditionVariable`, and maps response status/IO failures into Media3 datasource exceptions.
+- The online player binds a dedicated `MainPlayer` service and an `ExpandableSurfaceView`; UI mode and resize mode are managed separately from the ExoPlayer service.
+
+The service action strings include:
+- `com.nemo.vidmate.vplayer.MainPlayer.CLOSE`
+- `ACTION_PLAY_NEXT` / `ACTION_PLAY_PREVIOUS`
+- `ACTION_FAST_FORWARD` / `ACTION_FAST_REWIND`
+- `PLAY_PAUSE`
+- `REPEAT`
+- `ACTION_SHUFFLE`
+- `ACTION_RECREATE_NOTIFICATION`
+- `NOTIFY_DELETED`
+
+This is strong evidence for a persistent playback service that owns playback state while the activity owns the player UI. Mobster already has a Media3 `MediaSessionService`; the closest compatible port is to preserve that service/UI separation and evaluate Cronet as an optional upstream datasource with a default HTTP fallback, rather than importing the entire VidMate activity stack.
+
 ## Shorts
 
 Identified module:
