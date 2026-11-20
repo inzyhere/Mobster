@@ -132,6 +132,20 @@ class PluginArchiveValidationTests(unittest.TestCase):
         with open(target, "rb") as stream:
             self.assertEqual(stream.read(), original)
 
+    def test_failed_enable_marker_rolls_archive_back_to_disabled(self):
+        plugin_dir = os.path.join(self.temp_dir.name, "installed")
+        disabled_dir = os.path.join(plugin_dir, "disabled")
+        os.makedirs(disabled_dir)
+        self.write_archive([("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass")])
+        target = os.path.join(disabled_dir, "example.zip")
+        with open(self.archive_path, "rb") as source, open(target, "wb") as destination:
+            destination.write(source.read())
+        with mock.patch.object(ytdlp_bridge, "_mark_plugin_restart_required", side_effect=OSError("marker failure")):
+            with self.assertRaisesRegex(OSError, "marker failure"):
+                set_plugin_enabled("example.zip", True, plugin_dir)
+        self.assertTrue(os.path.isfile(target))
+        self.assertFalse(os.path.exists(os.path.join(plugin_dir, "example.zip")))
+
 
 if __name__ == "__main__":
     unittest.main()
