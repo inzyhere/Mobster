@@ -594,6 +594,10 @@ internal fun ResolvedMediaPlayer(
                 override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
                     android.util.Log.e("MobsterPlayer", "Media3 playback failed: $pageUrl", playbackError)
                     playerFailure = playbackError.message ?: "This video format is not supported."
+                    streamUrl = ""
+                    videoTrackUrl = ""
+                    audioTrackUrl = ""
+                    useWebFallback = true
                 }
             }
             player.addListener(listener)
