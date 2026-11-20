@@ -76,6 +76,23 @@ object FeedEngagement {
         return false
     }
 
+
+    /**
+     * Adds the currently loaded candidates without discarding impressions from
+     * earlier pages or app sessions. The list is bounded and ordered oldest to
+     * newest so the ranker can use it as a durable novelty hint.
+     */
+    fun addSeenCandidates(profile: JSONObject, urls: Collection<String>, limit: Int = 1000) {
+        val ordered = linkedSetOf<String>()
+        val previous = profile.optJSONArray("seen_urls") ?: JSONArray()
+        for (i in 0 until previous.length()) {
+            previous.optString(i).takeIf { it.isNotBlank() }?.let(ordered::add)
+        }
+        urls.forEach { it.trim().takeIf(String::isNotBlank)?.let(ordered::add) }
+        val bounded = ordered.toList().takeLast(limit.coerceAtLeast(1))
+        profile.put("seen_urls", JSONArray(bounded))
+    }
+
     fun profile(context: Context): JSONObject {
         val rows = runCatching {
             JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(EVENTS, "[]"))
