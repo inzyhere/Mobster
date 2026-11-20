@@ -56,7 +56,7 @@ def _mark_plugin_restart_required(plugin_dir, action, plugin_name):
 
 
 def _version_tuple(value):
-    parts = re.findall(r"\\d+", str(value or ""))
+    parts = re.findall(r"\d+", str(value or ""))
     return tuple(int(part) for part in parts[:4]) if parts else ()
 
 
