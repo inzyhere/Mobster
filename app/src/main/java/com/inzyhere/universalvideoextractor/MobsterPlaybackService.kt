@@ -13,8 +13,10 @@ import javax.crypto.spec.GCMParameterSpec
 import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -49,6 +51,7 @@ class MobsterPlaybackService : MediaSessionService() {
     private val preferences by lazy { getSharedPreferences("mobster_playback_state", MODE_PRIVATE) }
     private val progressHandler = Handler(Looper.getMainLooper())
     private val restoreScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var restoreJob: Job? = null
     private val checkpoint = object : Runnable {
         override fun run() {
             persistPlaybackPosition()
@@ -61,6 +64,8 @@ class MobsterPlaybackService : MediaSessionService() {
             get() = this@MobsterPlaybackService.player
 
         fun play(source: MediaSource, playbackKey: String, restoreDescriptor: String = "") {
+            restoreJob?.cancel()
+            restoreJob = null
             if (activePlaybackKey == playbackKey &&
                 player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
@@ -92,6 +97,8 @@ class MobsterPlaybackService : MediaSessionService() {
             )
         }
         fun stopPlayback() {
+            restoreJob?.cancel()
+            restoreJob = null
             player.stop()
             player.clearMediaItems()
             activePlaybackKey = null
@@ -183,7 +190,7 @@ class MobsterPlaybackService : MediaSessionService() {
         if (pageUrl.startsWith("https://") || pageUrl.startsWith("http://")) {
             // CDN URLs are commonly signed and short-lived. Re-extract from the
             // original page after process death instead of blindly replaying them.
-            restoreScope.launch {
+            restoreJob = restoreScope.launch {
                 try {
                     val resolverHeaders = buildMap {
                         put("Referer", pageUrl)
@@ -205,6 +212,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     require(fresh.optBoolean("ok")) {
                         fresh.optString("error", "The source could not provide a fresh stream.")
                     }
+                    if (activePlaybackKey != null && activePlaybackKey != key) return@launch
                     val source = createResolvedMediaSource(fresh)
                     val freshDescriptor = JSONObject()
                         .put("page_url", pageUrl)
@@ -224,6 +232,8 @@ class MobsterPlaybackService : MediaSessionService() {
                     player.seekTo(savedPosition)
                     player.prepare()
                     player.playWhenReady = wasPlaying
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (error: Exception) {
                     android.util.Log.w("MobsterPlayback", "Fresh playback restoration failed", error)
                     // Keep the encrypted source-page descriptor so a later user
