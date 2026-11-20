@@ -895,3 +895,41 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
     if not os.path.isfile(path):
         raise RuntimeError("Download finished but the output file could not be located.")
     return json.dumps({"path": path, "title": info.get("title") or "Video"})
+
+
+def download_subtitles(url, output_dir, qjs_path=None, headers_json=None):
+    """Download public subtitle sidecars without downloading or modifying the media."""
+    os.makedirs(output_dir, exist_ok=True)
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,
+        "writesubtitles": True,
+        "writeautomaticsub": True,
+        "subtitleslangs": ["all"],
+        "subtitlesformat": "vtt/best",
+        "outtmpl": os.path.join(output_dir, "%(title).120s [%(id)s].%(ext)s"),
+        "restrictfilenames": True,
+        "overwrites": True,
+        "ignoreerrors": True,
+        "retries": 2,
+        "fragment_retries": 2,
+    }
+    options.update(_js_runtime_options(qjs_path))
+    request_headers = _parse_http_headers(headers_json)
+    if request_headers:
+        options["http_headers"] = request_headers
+    try:
+        with YoutubeDL(options) as ydl:
+            ydl.extract_info(url, download=True)
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": str(exc), "paths": []})
+    paths = []
+    for name in os.listdir(output_dir):
+        path = os.path.join(output_dir, name)
+        if os.path.isfile(path) and os.path.splitext(name)[1].lower() in (
+            ".vtt", ".srt", ".ass", ".ssa", ".ttml"
+        ):
+            paths.append(path)
+    return json.dumps({"ok": True, "paths": sorted(paths)})
