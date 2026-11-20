@@ -460,6 +460,27 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
+    fun updateWifiOnlyDownloads(enabled: Boolean) {
+        wifiOnlyDownloads = enabled
+        prefs.edit().putBoolean("downloads_wifi_only", enabled).apply()
+        // WorkManager snapshots constraints when a request is enqueued. Rebuild
+        // only unpaused queued jobs so turning Wi-Fi-only off can release them
+        // onto mobile data, and turning it on tightens their network policy.
+        accountScope.launch {
+            val queued = withContext(Dispatchers.IO) {
+                WorkManager.getInstance(context).getWorkInfosByTag(DownloadWorker.TAG).get()
+            }
+            queued.filter { work ->
+                work.state == WorkInfo.State.ENQUEUED && runCatching {
+                    val dir = DownloadTaskManager.dataFor(work, context)
+                        .getString(DownloadWorker.KEY_JOB_DIR) ?: return@runCatching false
+                    val command = File(dir, "control").takeIf { it.isFile }
+                        ?.readText()?.trim()?.lowercase()
+                    command.isNullOrBlank()
+                }.getOrDefault(false)
+            }.forEach { DownloadTaskManager.restartQueued(context, it) }
+        }
+    }
     var autoDetect by remember {
         mutableStateOf(
             prefs.getBoolean("auto_detect", false) &&
@@ -741,15 +762,9 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 "Download on Wi-Fi only",
                 if (wifiOnlyDownloads) "Queued and resumed downloads wait for a Wi-Fi connection before starting" else "Downloads may use mobile data",
                 trailing = {
-                    Switch(checked = wifiOnlyDownloads, onCheckedChange = { enabled ->
-                        wifiOnlyDownloads = enabled
-                        prefs.edit().putBoolean("downloads_wifi_only", enabled).apply()
-                    })
+                    Switch(checked = wifiOnlyDownloads, onCheckedChange = ::updateWifiOnlyDownloads)
                 },
-                onClick = {
-                    wifiOnlyDownloads = !wifiOnlyDownloads
-                    prefs.edit().putBoolean("downloads_wifi_only", wifiOnlyDownloads).apply()
-                }
+                onClick = { updateWifiOnlyDownloads(!wifiOnlyDownloads) }
             )
             ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
                 TextField(
