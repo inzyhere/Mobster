@@ -586,6 +586,9 @@ class MultiConnectionRangeParsingTests(unittest.TestCase):
     def test_rejects_malformed_content_range_header(self):
         self.assertIsNone(ytdlp_bridge._parse_content_range("bytes */4096"))
         self.assertIsNone(ytdlp_bridge._parse_content_range("bytes 0-99/*"))
+        self.assertIsNone(ytdlp_bridge._parse_content_range("bytes 10-9/4096"))
+        self.assertIsNone(ytdlp_bridge._parse_content_range("bytes 0-4096/4096"))
+        self.assertIsNone(ytdlp_bridge._parse_content_range("bytes 0-1/0"))
 
 
 class AdaptivePlaybackSelectionTests(unittest.TestCase):
