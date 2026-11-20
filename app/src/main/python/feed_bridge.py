@@ -1016,8 +1016,9 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         )):
             detail = (
                 "YouTube is asking for anti-bot verification, not simply a Google sign-in. "
-                "Open this video in the official YouTube app or browser, complete any "
-                "verification there, then retry. Mobster cannot bypass the challenge."
+                "Open this video in Mobster's built-in browser; if YouTube permits verification "
+                "in that session, complete it there and retry. Mobster cannot import the "
+                "official YouTube app's private cookies or bypass the challenge."
             )
         elif any(term in lowered for term in ("po token", "potoken", "proof of origin")):
             detail = (
