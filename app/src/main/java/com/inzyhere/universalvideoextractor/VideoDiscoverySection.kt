@@ -369,12 +369,12 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             Box(Modifier.animateItem()) {
             FeedVideoCard(
                 video = video,
-                onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform, query) },
-                onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform, query) },
-                onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform, query) },
-                onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform, query) },
+                onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform, feedQuery) },
+                onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform, feedQuery) },
+                onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform, feedQuery) },
+                onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform, feedQuery) },
                 onPlay = {
-                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, query)
+                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery)
                     rememberWatched(context, video.title)
                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
