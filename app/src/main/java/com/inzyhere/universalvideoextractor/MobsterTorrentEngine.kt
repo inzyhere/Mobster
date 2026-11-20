@@ -81,6 +81,7 @@ object MobsterTorrentEngine {
     @Volatile private var engineReady = false
     @Volatile private var tickerTask: ScheduledFuture<*>? = null
     @Volatile private var shutdownResumeLatch: CountDownLatch? = null
+    @Volatile private var sessionPausedForNetworkPolicy = false
 
     private val alerts = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
@@ -309,6 +310,7 @@ object MobsterTorrentEngine {
         manager.addListener(alerts)
         manager.start(restoredParams ?: SessionParams())
         session = manager
+        sessionPausedForNetworkPolicy = false
 
         val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         pausedIds.clear()
@@ -332,12 +334,14 @@ object MobsterTorrentEngine {
             }
         }
 
+        applyNetworkPolicy()
         if (tickerTask?.isCancelled != false) {
             tickerTask = ticker.scheduleAtFixedRate({
+                applyNetworkPolicy()
                 refreshSnapshots()
                 persistSessionState()
                 requestPeriodicResumeData()
-            }, 2, RESUME_INTERVAL_SECONDS, TimeUnit.SECONDS)
+            }, 2, 5, TimeUnit.SECONDS)
         }
         refreshSnapshots()
         engineReady = true
@@ -374,6 +378,32 @@ object MobsterTorrentEngine {
     private fun requestPeriodicResumeData() {
         handles.values.forEach { handle ->
             if (handle.isValid()) runCatching { handle.saveResumeData() }
+        }
+    }
+
+    /** Apply the same Wi-Fi-only preference used by WorkManager downloads. */
+    private fun applyNetworkPolicy() {
+        val context = appContext ?: return
+        val manager = session ?: return
+        val wifiOnly = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
+            .getBoolean("downloads_wifi_only", false)
+        val meteredOrOffline = if (wifiOnly) {
+            val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+            val network = connectivity?.activeNetwork
+            val capabilities = network?.let(connectivity::getNetworkCapabilities)
+            capabilities == null ||
+                !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        } else false
+
+        if (meteredOrOffline && !sessionPausedForNetworkPolicy) {
+            runCatching { manager.pause() }
+            sessionPausedForNetworkPolicy = true
+        } else if (!meteredOrOffline && sessionPausedForNetworkPolicy) {
+            runCatching { manager.resume() }
+            sessionPausedForNetworkPolicy = false
         }
     }
 
