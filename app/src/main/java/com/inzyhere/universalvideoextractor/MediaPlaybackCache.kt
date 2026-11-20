@@ -1,23 +1,42 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
-import androidx.media3.database.StandaloneDatabaseProvider
-import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.cronet.CronetDataSource
+import androidx.media3.datasource.cronet.CronetUtil
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import org.chromium.net.CronetEngine
 
 /**
  * Shared bounded playback cache. The full player and Shorts reuse recently viewed
  * media segments without keeping entire videos in memory.
+ *
+ * VidMate's player uses a Cronet-backed Media3 datasource. Mobster mirrors that
+ * transport option without requiring an embedded Cronet binary: use an installed,
+ * non-fallback Cronet provider when Android can supply one, otherwise keep the
+ * smaller DefaultHttpDataSource path.
  */
+@OptIn(UnstableApi::class)
 object MediaPlaybackCache {
     private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
     @Volatile private var instance: SimpleCache? = null
+    @Volatile private var sharedCronetEngine: CronetEngine? = null
+    private val cronetExecutor: ExecutorService by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "mobster-cronet-callbacks").apply { isDaemon = true }
+        }
+    }
 
     private fun cache(context: Context): SimpleCache {
         instance?.let { return it }
@@ -30,11 +49,45 @@ object MediaPlaybackCache {
         }
     }
 
-    fun dataSourceFactory(context: Context, headers: Map<String, String> = emptyMap()): DataSource.Factory {
-        val http = DefaultHttpDataSource.Factory()
+    /**
+     * Returns null when no suitable Cronet provider is installed. CronetUtil
+     * deliberately excludes Java/fallback providers; in that case Media3's
+     * DefaultHttpDataSource is more efficient and remains the safe baseline.
+     */
+    private fun cronetEngine(context: Context): CronetEngine? {
+        sharedCronetEngine?.let { return it }
+        return synchronized(this) {
+            sharedCronetEngine ?: runCatching {
+                CronetUtil.buildCronetEngine(context.applicationContext)
+            }.getOrNull()?.also { sharedCronetEngine = it }
+        }
+    }
+
+    private fun httpFactory(context: Context, headers: Map<String, String>): HttpDataSource.Factory {
+        val engine = cronetEngine(context)
+        if (engine != null) {
+            return runCatching {
+                CronetDataSource.Factory(engine, cronetExecutor)
+                    .setDefaultRequestProperties(headers)
+                    .setConnectionTimeoutMs(15_000)
+                    .setReadTimeoutMs(30_000)
+                    .setHandleSetCookieRequests(true)
+            }.getOrElse {
+                DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setDefaultRequestProperties(headers)
+            }
+        }
+        return DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(headers)
-        val upstream = DefaultDataSource.Factory(context.applicationContext, http)
+    }
+
+    fun dataSourceFactory(context: Context, headers: Map<String, String> = emptyMap()): DataSource.Factory {
+        val upstream = DefaultDataSource.Factory(
+            context.applicationContext,
+            httpFactory(context.applicationContext, headers)
+        )
         return CacheDataSource.Factory()
             .setCache(cache(context))
             .setUpstreamDataSourceFactory(upstream)
