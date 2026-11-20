@@ -965,6 +965,13 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertTrue(result["ok"], result.get("error"))
         self.assertTrue(result["has_more"])
 
+class DiscoveryPaginationTruthTests(unittest.TestCase):
+    def test_timed_out_providers_do_not_claim_another_page(self):
+        # The timeout path is deliberately distinct from a provider returning
+        # a full page; uncertainty must not create endless empty pagination.
+        self.assertFalse(feed_bridge._has_more_after_provider_timeout(False, False))
+
+
 class ProviderHealthTests(unittest.TestCase):
     def setUp(self):
         with feed_bridge._PROVIDER_LOCK:
