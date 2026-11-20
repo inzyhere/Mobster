@@ -835,7 +835,8 @@ class VidMateRankerTrainingPipelineTests(unittest.TestCase):
             "feedback_events": [
                 {"type": "impression", "surface": "home",
                  "url": "https://example.com/recent",
-                 "creator": "Orbital Lab", "topic": "space science",
+                 "title": "Space science documentary",
+                 "creator": "Orbital Lab", "topic": "popular videos",
                  "at": now - 60_000},
                 {"type": "not_interested", "surface": "home",
                  "url": "https://example.com/rejected",
