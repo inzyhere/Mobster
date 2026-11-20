@@ -161,7 +161,7 @@ The Android app is built with Gradle. The CI workflow is at [`.github/workflows/
 
 ## YouTube account connection (read-only)
 
-The **Me** screen has a separate, optional YouTube authorization flow. It requests only the `youtube.readonly` scope and reads the signed-in channel profile/statistics, the first page of the user's playlists and subscriptions, and liked videos through the official YouTube Data API v3. This connection is separate from Firebase sign-in; the Mobster Google account does not automatically grant YouTube access.
+The **Me** screen has a separate, optional YouTube authorization flow. It requests only the `youtube.readonly` scope and reads the signed-in channel profile/statistics, the user's paginated playlists and subscriptions, and liked videos through the channel's API-provided likes playlist. This connection is separate from Firebase sign-in; the Mobster Google account does not automatically grant YouTube access.
 
 Before testing, the project owner must enable **YouTube Data API v3** in the Google Cloud project and configure an Android OAuth client for package `com.inzyhere.universalvideoextractor` with the correct app-signing SHA-1 fingerprint. Complete the OAuth consent-screen branding and provide the required privacy-policy and terms URLs. Google may require OAuth verification before the app can be distributed broadly. The integration uses Google's short-lived on-device authorization token and does not persist the token or request a client secret.
 
