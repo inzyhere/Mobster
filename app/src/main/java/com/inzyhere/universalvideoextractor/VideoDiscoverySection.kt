@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -450,9 +451,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         modifier = Modifier.fillMaxSize(),
         state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp
+            start = MobsterSpacing.md, top = MobsterSpacing.sm, end = MobsterSpacing.md, bottom = MobsterSpacing.xl
         ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -470,7 +471,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                shape = RoundedCornerShape(17.dp),
+                shape = RoundedCornerShape(MobsterCorners.control),
                 placeholder = { Text("Search videos or enter a web address") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
@@ -487,18 +488,18 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             if (suggestions.isNotEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MobsterCorners.card),
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Column {
                         suggestions.take(6).forEach { suggestion ->
                             Row(
-                                Modifier.fillMaxWidth().clickable { submitFeedSearch(suggestion) }
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { submitFeedSearch(suggestion) }
+                                    .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(suggestion, Modifier.padding(start = 12.dp), maxLines = 1,
+                                Text(suggestion, Modifier.padding(start = MobsterSpacing.sm), maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -527,10 +528,10 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             page = 0; hasMore = true
                             scope.launch { load(term, 0, false) }
                         },
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(MobsterCorners.sheet),
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
-                        Text(category, Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                        Text(category, Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                             style = MaterialTheme.typography.labelLarge)
                     }
                 }
@@ -597,8 +598,24 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 videos.isNotEmpty() -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                !loading -> Text("Try searching for a topic to fill your feed.", Modifier.padding(12.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                !loading -> Surface(
+                    onClick = {
+                        page = 0
+                        hasMore = true
+                        scope.launch { load(feedQuery, 0, false) }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
+                    shape = RoundedCornerShape(MobsterCorners.card),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                        Text("No videos loaded", style = MaterialTheme.typography.titleMedium)
+                        Text("Check your connection or try discovery again.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Retry discovery", style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                }
             }
         }
     }
