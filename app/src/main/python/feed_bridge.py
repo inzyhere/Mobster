@@ -590,6 +590,11 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         profile = json.loads(profile_json or "{}")
     except (TypeError, ValueError):
         profile = {}
+    if not isinstance(profile, dict):
+        profile = {}
+    # Search intent is a first-class context feature for the same ranker used
+    # by Home and Shorts, not a fabricated engagement metric.
+    profile["active_query"] = query
     seen_urls = set(profile.get("seen_urls", []) or [])
     generic_home = query.lower() in {"popular videos", "trending videos", "for you"}
     generic_shorts = surface == "shorts" and query.lower() in {
