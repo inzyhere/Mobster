@@ -739,7 +739,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         SettingsGroup("DOWNLOADS") {
             SettingsPreferenceRow(
                 "Download on Wi-Fi only",
-                if (wifiOnlyDownloads) "New downloads and resumed tasks wait for an unmetered connection" else "Downloads may use mobile data",
+                if (wifiOnlyDownloads) "Queued and resumed downloads check for an unmetered connection before starting" else "Downloads may use mobile data",
                 trailing = {
                     Switch(checked = wifiOnlyDownloads, onCheckedChange = { enabled ->
                         wifiOnlyDownloads = enabled
