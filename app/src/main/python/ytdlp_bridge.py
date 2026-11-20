@@ -101,6 +101,21 @@ def _parse_http_headers(headers_json):
 def _classify_access_error(error_text, diagnostic_text):
     """Classify access failures without claiming that every 403 is a paywall."""
     text = (str(error_text) + "\\n" + str(diagnostic_text)).lower()
+    # YouTube's "Sign in to confirm you're not a bot" page is an anti-abuse
+    # verification challenge, not proof that the video itself requires a login.
+    if any(term in text for term in (
+        "confirm you're not a bot", "confirm you’re not a bot",
+        "confirm you are not a bot", "verify you're human", "verify you are human",
+        "automated queries", "unusual traffic", "complete the captcha",
+        "captcha required", "not a robot"
+    )):
+        return ("verification_required",
+                "YouTube is asking for an anti-bot verification. This is not a normal sign-in error. Open the video in the official YouTube app or browser, complete any verification there, then retry. Mobster cannot bypass YouTube's challenge.")
+    if any(term in text for term in (
+        "po token", "potoken", "proof of origin"
+    )):
+        return ("verification_required",
+                "YouTube requires a Proof-of-Origin token for this request. Mobster does not have a valid token provider for this session. Try the official YouTube app/browser or another public source; Mobster will not bypass the challenge.")
     if any(term in text for term in (
         "http error 429", "429 too many requests", "too many requests",
         "http 429", "status code 429"
