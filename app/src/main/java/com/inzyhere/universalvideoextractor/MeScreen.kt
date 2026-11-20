@@ -373,7 +373,7 @@ private fun YouTubeAccountSection() {
     ) { result ->
         try {
             val authorization = Identity.getAuthorizationClient(context)
-                .getAuthorizationResultFromIntent(result.data)
+                .getAuthorizationResultFromIntent(requireNotNull(result.data) { "Google authorization returned no result." })
             val token = authorization.accessToken
             if (token.isNullOrBlank()) {
                 errorMessage = "Google did not return YouTube access. Please try again."
