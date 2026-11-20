@@ -137,6 +137,9 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                         ViewGroup.LayoutParams.MATCH_PARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.loadsImagesAutomatically = true
+                    android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                    android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     settings.mediaPlaybackRequiresUserGesture = true
                     settings.loadsImagesAutomatically = true
                     webChromeClient = object : WebChromeClient() {
