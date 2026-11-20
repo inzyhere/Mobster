@@ -606,6 +606,9 @@ private fun FeedVideoCard(
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                     thumbnailUrl = video.thumbnail,
                     autoplayMuted = true,
+                    uploader = video.uploader,
+                    platform = video.platform,
+                    recommendationSurface = "home",
                     onPlaybackStarted = {
                         WatchHistoryStore.record(context, WatchHistoryEntry(
                             url = video.url, title = video.title, thumbnail = video.thumbnail,
