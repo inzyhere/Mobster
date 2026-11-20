@@ -2,6 +2,14 @@ package com.inzyhere.universalvideoextractor
 
 import android.content.Intent
 import android.os.Binder
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
@@ -53,8 +61,9 @@ class MobsterPlaybackService : MediaSessionService() {
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
             val state = preferences.edit().putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
-            if (restoreDescriptor.isNotBlank()) state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, restoreDescriptor)
-            else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
+            if (restoreDescriptor.isNotBlank()) {
+                state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(restoreDescriptor))
+            } else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
             state.putBoolean(KEY_PLAY_WHEN_READY, true).apply()
             player.setMediaSource(source)
             val savedPosition = preferences.getLong(positionKey(playbackKey), 0L)
@@ -141,7 +150,13 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private fun restoreLastPlayback() {
         val key = preferences.getString(KEY_ACTIVE_PLAYBACK_KEY, null) ?: return
-        val descriptor = preferences.getString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, null) ?: return
+        val storedDescriptor = preferences.getString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, null) ?: return
+        val descriptor = runCatching { decryptPlaybackDescriptor(storedDescriptor) }.getOrElse {
+            android.util.Log.w("MobsterPlayback", "Saved playback credentials could not be decrypted", it)
+            preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
+                .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
+            return
+        }
         runCatching {
             val json = JSONObject(descriptor)
             fun headers(name: String): Map<String, String> {
@@ -203,6 +218,49 @@ class MobsterPlaybackService : MediaSessionService() {
         if (!player.isPlaying) stopSelf()
     }
 
+    /**
+     * Playback descriptors may contain signed URLs, cookies, and authorization
+     * headers. Encrypt them with an Android Keystore key instead of persisting
+     * those credentials as plaintext in SharedPreferences.
+     */
+    private fun playbackDescriptorKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(KEY_PLAYBACK_DESCRIPTOR_KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_PLAYBACK_DESCRIPTOR_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun encryptPlaybackDescriptor(value: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, playbackDescriptorKey())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val payload = cipher.iv + encrypted
+        return "v1:" + Base64.encodeToString(payload, Base64.NO_WRAP)
+    }
+
+    private fun decryptPlaybackDescriptor(value: String): String {
+        // Migrate descriptors written by earlier builds: encrypt them on the
+        // next playback write, but never treat ciphertext as a URL/JSON string.
+        if (!value.startsWith("v1:")) return value
+        val payload = Base64.decode(value.substring(3), Base64.NO_WRAP)
+        require(payload.size > 12) { "Saved playback descriptor is truncated" }
+        val iv = payload.copyOfRange(0, 12)
+        val ciphertext = payload.copyOfRange(12, payload.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, playbackDescriptorKey(), GCMParameterSpec(128, iv))
+        return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
+    }
+
     private fun persistPlaybackPosition() {
         if (!::player.isInitialized) return
         val key = activePlaybackKey ?: return
@@ -236,6 +294,7 @@ class MobsterPlaybackService : MediaSessionService() {
         const val ACTION_STOP_PLAYBACK = "com.inzyhere.mobster.STOP_PLAYBACK"
         private const val KEY_ACTIVE_PLAYBACK_KEY = "active_playback_key"
         private const val KEY_ACTIVE_PLAYBACK_DESCRIPTOR = "active_playback_descriptor"
+        private const val KEY_PLAYBACK_DESCRIPTOR_KEY_ALIAS = "mobster_playback_descriptor_v1"
         private const val KEY_PLAY_WHEN_READY = "play_when_ready"
     }
 }
