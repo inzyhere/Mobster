@@ -164,7 +164,7 @@ object FeedEngagement {
             if (event.optString("type") in setOf(
                     "impression", "watch_start", "watch_duration", "watch_complete",
                     "replay", "like", "unlike", "dislike", "undislike", "save", "unsave",
-                    "not_interested", "swipe_away"
+                    "not_interested", "undo_not_interested", "swipe_away"
                 )) feedbackEvents.put(JSONObject(event.toString()))
         }
         val profile = JSONObject().put("watched_titles", watched).put("searched_queries", searched)
