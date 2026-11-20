@@ -117,7 +117,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
-        if (!append) {
+        run {
             val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
             if (!cached.isNullOrBlank()) {
                 runCatching {
@@ -137,7 +137,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             }
                         }
                         if (cachedVideos.isNotEmpty()) {
-                            videos = cachedVideos.distinctBy { it.url }
+                            videos = (if (append) videos + cachedVideos else cachedVideos).distinctBy { it.url }
                             page = requestedPage
                             hasMore = cachedJson.optBoolean("has_more", true)
                             message = "Showing recent videos · updating feed…"
