@@ -849,6 +849,10 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     return json.dumps({
         "ok": True, "query": query, "videos": mixed[:limit],
         "sources": sorted(set(item["platform"] for item in mixed)),
+        # Keep provider failures visible when some platforms returned results.
+        # This lets the app explain a YouTube-only response instead of silently
+        # presenting it as a complete cross-platform result set.
+        "provider_errors": errors[:6],
         "has_more": bool(
             source_has_more
             or generic_home
