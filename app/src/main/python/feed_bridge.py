@@ -332,13 +332,17 @@ def _fetch_youtube_discovery(query, per_source):
     return unique[:per_source]
 
 
-def _fetch_indexed_platform_page(label, domain, query, per_source):
+def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
     """Query public indexes concurrently so one slow search engine cannot starve a feed."""
     search_query = "site:%s %s" % (domain, query)
+    # Search engines expose different page-offset parameters. Without these,
+    # every indexed platform returned its first page forever, even while the
+    # app advanced its feed page counter.
+    offset = max(0, int(offset or 0))
     endpoints = (
-        ("rss", "https://www.bing.com/search?" + urlencode({"format": "rss", "q": search_query})),
-        ("html", "https://html.duckduckgo.com/html/?" + urlencode({"q": search_query})),
-        ("html", "https://www.google.com/search?" + urlencode({"tbm": "vid", "q": search_query})),
+        ("rss", "https://www.bing.com/search?" + urlencode({"format": "rss", "q": search_query, "first": offset + 1})),
+        ("html", "https://html.duckduckgo.com/html/?" + urlencode({"q": search_query, "s": offset})),
+        ("html", "https://www.google.com/search?" + urlencode({"tbm": "vid", "q": search_query, "start": offset})),
     )
 
     def fetch(kind, endpoint):
@@ -396,7 +400,7 @@ def _fetch_indexed_platform_page(label, domain, query, per_source):
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
     if prefix == "websearch" and domain:
         search_query = (query + " short video").strip() if surface == "shorts" else query
-        return _fetch_indexed_platform_page(label, domain, search_query, per_source)
+        return _fetch_indexed_platform_page(label, domain, search_query, per_source, offset)
 
     search_query = query if not domain else "%s site:%s" % (query, domain)
     if surface == "shorts":
@@ -652,7 +656,10 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             fallback_pending = set(fallback_futures)
             fallback_deadline = time.monotonic() + 2.0
             try:
-                while fallback_pending and len(videos) < min(8, limit):
+                # Collect the full short deadline rather than stopping after
+                # the first platform supplies eight clips. Otherwise one fast
+                # provider can monopolize Shorts instead of keeping it mixed.
+                while fallback_pending and time.monotonic() < fallback_deadline:
                     remaining = fallback_deadline - time.monotonic()
                     if remaining <= 0:
                         break
