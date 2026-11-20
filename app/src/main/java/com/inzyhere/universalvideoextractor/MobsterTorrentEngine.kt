@@ -15,6 +15,7 @@ import org.libtorrent4j.SessionParams
 import org.libtorrent4j.Sha1Hash
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
@@ -26,6 +27,7 @@ import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
 import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -40,6 +42,8 @@ data class MobsterTorrentSnapshot(
     val totalBytes: Long,
     val downloadBytesPerSecond: Int,
     val uploadBytesPerSecond: Int,
+    val connectedPeers: Int,
+    val connectedSeeds: Int,
     val paused: Boolean,
     val seeding: Boolean,
     val savePath: String
@@ -58,6 +62,7 @@ object MobsterTorrentEngine {
     private const val KEY_PAUSED = "paused_torrents"
     private const val KEY_SEQUENTIAL = "sequential_torrents"
     private const val RESUME_SUFFIX = ".resume"
+    private const val TORRENT_FILE_PREFIX = "torrent-file:"
     private const val RESUME_INTERVAL_SECONDS = 45L
     private const val NETWORK_POLICY_POLL_SECONDS = 5L
     private const val SHUTDOWN_RESUME_TIMEOUT_SECONDS = 3L
@@ -199,6 +204,62 @@ object MobsterTorrentEngine {
         return id
     }
 
+    /**
+     * Import a .torrent descriptor through Android's document picker.
+     * The descriptor is copied into app-private storage so process-death
+     * recovery never depends on a temporary content:// grant.
+     */
+    fun addTorrentFile(context: Context, uri: Uri, sequentialDownload: Boolean = false): String {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > 10 * 1024 * 1024) {
+                    throw IllegalArgumentException("Torrent descriptor is larger than 10 MB.")
+                }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        } ?: throw IllegalArgumentException("Could not open the selected .torrent file.")
+        val parsed = runCatching { TorrentInfo(bytes) }
+            .getOrElse { throw IllegalArgumentException("The selected file is not a valid .torrent descriptor.", it) }
+        if (!parsed.isValid || parsed.numFiles() <= 0) {
+            throw IllegalArgumentException("The selected .torrent descriptor contains no downloadable files.")
+        }
+        val id = parsed.infoHashes().getBest().toHex().lowercase()
+        if (id.isBlank() || id.all { it == '0' }) {
+            throw IllegalArgumentException("The .torrent descriptor has no usable info hash.")
+        }
+        val app = context.applicationContext
+        val descriptor = File(torrentDirectory(app), "$id.torrent")
+        writeAtomically(descriptor, bytes)
+        ensureService(app)
+        startEngine(app)
+        commands.execute {
+            ensureStarted(app)
+            if (magnets.containsKey(id)) return@execute
+            val flags = if (sequentialDownload) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
+            magnets[id] = TORRENT_FILE_PREFIX + descriptor.absolutePath
+            if (sequentialDownload) sequentialIds.add(id) else sequentialIds.remove(id)
+            persistTasks(app)
+            runCatching {
+                session?.download(TorrentInfo(descriptor), torrentDirectory(app), null, null, null, flags)
+            }.onFailure { error ->
+                magnets.remove(id)
+                sequentialIds.remove(id)
+                descriptor.delete()
+                persistTasks(app)
+                android.util.Log.e("MobsterTorrent", "Unable to add torrent file $id", error)
+            }
+            refreshSnapshots()
+        }
+        return id
+    }
+
     fun pause(id: String) {
         commands.execute {
             handles[id]?.takeIf { it.isValid() }?.let {
@@ -294,7 +355,10 @@ object MobsterTorrentEngine {
                 runCatching { session?.remove(handle) }
             }
             pausedIds.remove(id)
-            magnets.remove(id)
+            val source = magnets.remove(id)
+            if (source?.startsWith(TORRENT_FILE_PREFIX) == true) {
+                File(source.removePrefix(TORRENT_FILE_PREFIX)).delete()
+            }
             sequentialIds.remove(id)
             appContext?.let(::persistTasks)
             resumeFile(id).delete()
@@ -345,8 +409,15 @@ object MobsterTorrentEngine {
                 val restored = restoreTorrent(manager, id, saveDir)
                 if (!restored) {
                     val flags = if (sequentialIds.contains(id)) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
-                    runCatching { manager.download(magnet, saveDir, flags) }
-                        .onFailure { android.util.Log.e("MobsterTorrent", "Unable to restore $id", it) }
+                    runCatching {
+                        if (magnet.startsWith(TORRENT_FILE_PREFIX)) {
+                            val descriptor = File(magnet.removePrefix(TORRENT_FILE_PREFIX))
+                            if (!descriptor.isFile) throw IllegalStateException("Saved .torrent descriptor is missing.")
+                            manager.download(TorrentInfo(descriptor), saveDir, null, null, null, flags)
+                        } else {
+                            manager.download(magnet, saveDir, flags)
+                        }
+                    }.onFailure { android.util.Log.e("MobsterTorrent", "Unable to restore $id", it) }
                 }
             }
         }
@@ -528,6 +599,8 @@ object MobsterTorrentEngine {
                     totalBytes = status.totalWanted(),
                     downloadBytesPerSecond = status.downloadRate(),
                     uploadBytesPerSecond = status.uploadRate(),
+                    connectedPeers = status.numPeers(),
+                    connectedSeeds = status.numSeeds(),
                     paused = pausedIds.contains(id),
                     seeding = status.isSeeding(),
                     savePath = handle.savePath()
