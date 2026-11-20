@@ -121,6 +121,34 @@ Actual host-side provider implementations were found:
 
 The provider also requires preferences, HTTP-client, sign-info and message-broker services. This is the clearest extraction-engine integration seam, but it is coupled to VidMate's host context, HTTP manager, config, storage and JS/WebView runtime.
 
+## Additional embedded service route and host clues
+
+The DEX string tables also contain the following legacy/service route and host strings:
+
+- `http://xapi.apk.vidmate.net/dns_list` — DNS-list bootstrap URL.
+- `/api/entry/reco/home`, `/api/entry/reco/videos`, `/api/entry/reco/detail` — recommendation/feed route family.
+- `/api/search/all` — unified search route.
+- `/hometab` — home tab configuration route.
+- `/api/timedtext` — timed-text/subtitle route.
+- `/ytbvideo/detail` and `/ytbvideo/playlist` — YouTube detail/playlist route strings.
+- `http://127.0.0.1:9003?type=decrypt&path=` — local helper/decryption service string found in the DEX; its live role is not established by static strings alone.
+- Legacy share domains include `sharevideo1.com`, `sharevideo2.com`, `sharevideo3.com`, `sharemovie1.com`, `sharemusic1.com`, and `sharetv1.com`.
+
+Some of these may be historical or environment-specific. They are evidence of embedded client routing, not proof that the remote hosts still resolve or accept requests. Do not build Mobster against them without verifying DNS, TLS, request shape, authentication and current server responses.
+
+## Reproducibility checks
+
+The analysis artifacts were re-hashed after extraction:
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| Original APK | 35,305,241 | `a08ebbd2a2a8188ffd2b9232665cbda6ff26311e719c2408319ec5219053815b` |
+| Decoded plugin ZIP | 35,098,639 | `24f6f998e6d987634f92ffc878744946d6cef6d4f46788c7b01298c1bc2f5534` |
+| Extractor JAR | 957,886 | `c21292dabcd2ca17decaee3c6497fefadda6a3f9802ba2e0e7b9dd1a112c8ed1` |
+| Extractor API DEX | 1,170,064 | `31e37a2def4a2d53edc591752c7df69ca541a1f812ffe72c54490c4d5f72b00c` |
+
+Both original APK and decoded plugin ZIP passed ZIP integrity checks.
+
 ## Download engine
 
 Identified components:
