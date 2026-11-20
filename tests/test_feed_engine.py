@@ -388,6 +388,18 @@ class SearchSourceTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["thumbnail"], "https://cdn.example/reel-cover.jpg")
 
+    def test_missing_indexed_posters_are_enriched_without_touching_native_results(self):
+        rows = [
+            {"url": "https://vimeo.com/123456", "_indexed_result": True, "thumbnail": ""},
+            {"url": "https://www.youtube.com/watch?v=abcdefghijk", "_indexed_result": False, "thumbnail": ""},
+        ]
+        with patch.object(feed_bridge, "_fetch_open_graph_thumbnail",
+                          return_value="https://cdn.example/vimeo-cover.jpg") as fetch:
+            result = feed_bridge._enrich_missing_thumbnails(rows)
+        self.assertEqual(result[0]["thumbnail"], "https://cdn.example/vimeo-cover.jpg")
+        self.assertEqual(result[1]["thumbnail"], "")
+        fetch.assert_called_once_with("https://vimeo.com/123456")
+
     def test_open_graph_parser_extracts_social_preview_image(self):
         parser = feed_bridge._OpenGraphImageParser()
         parser.feed('<meta property="og:image" content="https://cdn.example/vimeo-cover.jpg">')
