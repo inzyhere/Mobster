@@ -206,7 +206,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     }
                 }
                 val merged = (if (append) videos + incoming else incoming).distinctBy { it.url }
-                val addedCount = merged.size - videos.size
+                val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = json.optBoolean("has_more", false)
                 if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 12) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
