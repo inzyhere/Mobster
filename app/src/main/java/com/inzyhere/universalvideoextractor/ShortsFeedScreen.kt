@@ -20,6 +20,8 @@ import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -405,6 +407,7 @@ private fun ShortVideoPage(
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    var muted by remember(video.url) { mutableStateOf(false) }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
     val likeBurstScale by animateFloatAsState(
         targetValue = if (showLikeBurst) 1.18f else .55f,
@@ -434,7 +437,7 @@ private fun ShortVideoPage(
                 })
             }
         ) {
-            ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, shouldPrepare, onEnded)
+            ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, shouldPrepare, muted, onEnded)
         }
         if (showLikeBurst || likeBurstAlpha > 0f) {
             Icon(
@@ -459,6 +462,12 @@ private fun ShortVideoPage(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            ShortActionButton(
+                if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                if (muted) "Unmute" else "Mute",
+                selected = muted,
+                selectedColor = Color(0xFFFFB454)
+            ) { muted = !muted }
             ShortActionButton(Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF4F79)) {
                 liked = !liked
                 if (liked) disliked = false
@@ -510,7 +519,7 @@ private fun ShortActionButton(
 }
 
 @Composable
-private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit) {
+private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActive: Boolean, shouldPrepare: Boolean, muted: Boolean, onEnded: () -> Unit) {
     val context = LocalContext.current
     val pageUrl = video.url
     val thumbnail = video.thumbnail
@@ -659,6 +668,9 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 player.removeListener(listener)
                 player.release()
             }
+        }
+        LaunchedEffect(player, muted) {
+            player.volume = if (muted) 0f else 1f
         }
         LaunchedEffect(player, isActive) {
             if (isActive) {
