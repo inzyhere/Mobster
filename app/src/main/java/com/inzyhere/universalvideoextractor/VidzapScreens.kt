@@ -49,8 +49,10 @@ fun DownloadsScreen() {
     val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
     val activeNetwork = connectivity.activeNetwork
     val capabilities = activeNetwork?.let(connectivity::getNetworkCapabilities)
-    val hasValidatedInternet = capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
-        capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    val hasValidatedInternet = capabilities?.let {
+        it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    } == true
     val wifiOnlyEnabled = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
         .getBoolean("downloads_wifi_only", false)
     val isUnmetered = capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
