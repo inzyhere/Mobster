@@ -23,6 +23,13 @@ def _tokens(value):
             if t not in STOP]
 
 
+def _safe_int(value, default=0):
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def rank_candidates(videos, profile=None, surface="home"):
     """Rank candidates using available local implicit feedback and exploration.
 
@@ -63,16 +70,16 @@ def rank_candidates(videos, profile=None, surface="home"):
                 positive += 3.2
             if any(creator_tokens & channel_tokens for channel_tokens in youtube_liked_channels):
                 positive += 2.0
-        positive += max(-5, min(8, int(creator_affinity.get(creator, 0))))
-        positive += max(-5, min(8, int(topic_affinity.get(topic, 0))))
-        positive += sum(max(-3, min(4, int(weight))) for name, weight in topic_affinity.items()
+        positive += max(-5, min(8, _safe_int(creator_affinity.get(creator, 0))))
+        positive += max(-5, min(8, _safe_int(topic_affinity.get(topic, 0))))
+        positive += sum(max(-3, min(4, _safe_int(weight))) for name, weight in topic_affinity.items()
                         if set(_tokens(name)) & title_tokens)
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
                        for t in title_tokens)
         novelty = 0.0 if item.get("url") in seen_urls else 0.65
         freshness = 0.0
         try:
-            views = max(0, int(item.get("view_count") or 0))
+            views = max(0, _safe_int(item.get("view_count")))
             popularity = min(0.8, math.log1p(views) / 40.0)
         except (TypeError, ValueError):
             popularity = 0.0
@@ -86,7 +93,7 @@ def rank_candidates(videos, profile=None, surface="home"):
                 pass
         # Exploration prevents a narrow title-match loop for new users.
         exploration = 0.35 / (1.0 + positive)
-        surface_bias = 0.2 if surface == "shorts" and 0 < int(item.get("duration") or 0) <= 180 else 0.0
+        surface_bias = 0.2 if surface == "shorts" and 0 < _safe_int(item.get("duration")) <= 180 else 0.0
         score = positive - negative + novelty + freshness + popularity + exploration + surface_bias
         scored.append((score, index, item))
 
