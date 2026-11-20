@@ -63,7 +63,7 @@ class MobsterTorrentTransferJobService : JobService() {
         monitorTask = monitor.scheduleWithFixedDelay({
             // Give the serialized engine command queue time to restore task
             // metadata before deciding that an empty queue means completion.
-            if (!MobsterTorrentEngine.hasRunnableTransfers() &&
+            if (MobsterTorrentEngine.hasRunnableTransfers() == false &&
                 finishing.compareAndSet(false, true)
             ) {
                 monitorTask?.cancel(false)
