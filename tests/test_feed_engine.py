@@ -480,6 +480,35 @@ class VideoRouteValidationTests(unittest.TestCase):
 
 
 class PlaybackResolverSafetyTests(unittest.TestCase):
+
+    def test_vimeo_401_returns_actionable_authorization_guidance(self):
+        page_url = "https://vimeo.com/1231818556"
+        class FakeYdl:
+            def __init__(self, options): self.options = options
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def extract_info(self, url, download=False):
+                raise Exception("ERROR: [vimeo] 1231818556: HTTP Error 401: Unauthorized")
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", side_effect=lambda options: FakeYdl(options)):
+            result = json.loads(feed_bridge.resolve_playback_url(page_url))
+        self.assertFalse(result["ok"])
+        self.assertIn("Vimeo denied access", result["error"])
+        self.assertIn("privacy hash", result["error"])
+
+    def test_resolver_supplies_source_referer_when_browser_context_is_absent(self):
+        page_url = "https://vimeo.com/1231818556"
+        captured = {}
+        class FakeYdl:
+            def __init__(self, options): captured.update(options)
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def extract_info(self, url, download=False):
+                return {"formats": [{"url": "https://cdn.example/video.mp4",
+                    "vcodec": "h264", "acodec": "aac", "height": 720}]}
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", side_effect=lambda options: FakeYdl(options)):
+            result = json.loads(feed_bridge.resolve_playback_url(page_url))
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["http_headers"]["Referer"], page_url)
     def test_resolver_never_returns_the_source_webpage_as_a_media_stream(self):
         page_url = "https://www.youtube.com/@creator"
         class FakeYdl:
