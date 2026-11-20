@@ -11,6 +11,54 @@ import yt_dlp
 from yt_dlp import YoutubeDL
 
 
+_EXTRACTOR_CLASSES = None
+_EXTRACTOR_INVENTORY_LOCK = threading.Lock()
+
+
+def _extractor_classes():
+    """Load yt-dlp's actual supported extractor registry once per process."""
+    global _EXTRACTOR_CLASSES
+    if _EXTRACTOR_CLASSES is None:
+        with _EXTRACTOR_INVENTORY_LOCK:
+            if _EXTRACTOR_CLASSES is None:
+                try:
+                    from yt_dlp.extractor import gen_extractor_classes
+                    _EXTRACTOR_CLASSES = tuple(gen_extractor_classes())
+                except Exception:
+                    _EXTRACTOR_CLASSES = tuple()
+    return _EXTRACTOR_CLASSES
+
+
+def _locate_extractor(url):
+    """Match a URL against the bundled yt-dlp extractor registry, excluding Generic."""
+    matched = []
+    classes = _extractor_classes()
+    for extractor in classes:
+        try:
+            key = str(extractor.ie_key())
+            if key.lower() == "generic" or not extractor.suitable(url):
+                continue
+            matched.append({
+                "key": key,
+                "name": str(getattr(extractor, "IE_NAME", "") or key),
+                "description": str(getattr(extractor, "IE_DESC", "") or "")[:160],
+            })
+        except Exception:
+            continue
+    primary = matched[0] if matched else None
+    return {
+        "supported_extractor_count": sum(
+            1 for extractor in classes
+            if str(getattr(extractor, "IE_NAME", "") or "").lower() != "generic"
+        ),
+        "matched_extractor_count": len(matched),
+        "matched_extractors": matched[:8],
+        "primary_extractor": primary,
+        "generic_fallback_available": True,
+        "matched": bool(matched),
+    }
+
+
 class DiagnosticLogger:
     def __init__(self):
         self.messages = []
@@ -271,6 +319,14 @@ def _probe_direct_media(url, headers=None):
 def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_json=None):
     url = (url or "").strip()
     platform_profile = _platform_profile(url, source_package, source_kind)
+    source_locator = _locate_extractor(url) if url.startswith(("https://", "http://")) else {
+        "supported_extractor_count": len(_extractor_classes()),
+        "matched_extractor_count": 0,
+        "matched_extractors": [],
+        "primary_extractor": None,
+        "generic_fallback_available": True,
+        "matched": False,
+    }
 
     if not url.startswith(("https://", "http://")):
         return json.dumps({
@@ -279,6 +335,7 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
             "diagnostics": "The supplied text is not an HTTP or HTTPS URL.",
             "yt_dlp_version": yt_dlp.version.__version__,
             "platform_profile": platform_profile,
+            "source_locator": source_locator,
         })
 
     logger = DiagnosticLogger()
@@ -288,6 +345,7 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
         if direct:
             direct["yt_dlp_version"] = yt_dlp.version.__version__
             direct["platform_profile"] = platform_profile
+            direct["source_locator"] = source_locator
             return json.dumps(direct)
 
         options = {
@@ -462,6 +520,7 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
             "default_format_id": default_candidate.get("format_id") if default_candidate else "",
             "yt_dlp_version": yt_dlp.version.__version__,
             "platform_profile": platform_profile,
+            "source_locator": source_locator,
         })
     except Exception as exc:
         try:
@@ -497,6 +556,7 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
             "host": host,
             "yt_dlp_version": yt_dlp.version.__version__,
             "platform_profile": platform_profile,
+            "source_locator": source_locator,
         })
 
 
