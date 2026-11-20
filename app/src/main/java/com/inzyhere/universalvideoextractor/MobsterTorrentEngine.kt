@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.SessionManager
+import org.libtorrent4j.SessionParams
+import org.libtorrent4j.Sha1Hash
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.alerts.AddTorrentAlert
@@ -15,6 +17,7 @@ import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
 import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -108,6 +111,7 @@ object MobsterTorrentEngine {
             session?.download(magnetUri, saveDir, flags)
             magnets[id] = magnetUri
             persistTasks(app)
+            persistSessionState()
         }
         return id
     }
@@ -138,18 +142,23 @@ object MobsterTorrentEngine {
             pausedIds.remove(id)
             magnets.remove(id)
             appContext?.let(::persistTasks)
+            persistSessionState()
             refreshSnapshots()
         }
     }
 
     private fun ensureStarted(context: Context) {
         if (session?.isRunning == true) return
+        val saveDir = File(context.filesDir, "torrents").apply { mkdirs() }
+        val stateFile = File(saveDir, "session.state")
+        val restoredParams = if (stateFile.isFile) {
+            runCatching { SessionParams(stateFile) }.getOrNull()
+        } else null
         val manager = SessionManager()
         manager.addListener(alerts)
-        manager.start()
+        manager.start(restoredParams ?: SessionParams())
         session = manager
 
-        val saveDir = File(context.filesDir, "torrents").apply { mkdirs() }
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getStringSet(KEY_TASKS, emptySet()).orEmpty().toList()
         stored.forEach { encoded ->
@@ -158,15 +167,50 @@ object MobsterTorrentEngine {
                 val id = encoded.substring(0, separator)
                 val magnet = encoded.substring(separator + 1)
                 magnets[id] = magnet
-                runCatching { manager.download(magnet, saveDir, torrent_flags_t()) }
+                val restored = runCatching { manager.find(Sha1Hash.parseHex(id)) }.getOrNull()
+                if (restored != null && restored.isValid()) {
+                    handles[id] = restored
+                } else {
+                    runCatching { manager.download(magnet, saveDir, torrent_flags_t()) }
+                }
             }
         }
         if (!tickerStarted) {
             tickerStarted = true
-            ticker.scheduleAtFixedRate({ refreshSnapshots() }, 1, 1, TimeUnit.SECONDS)
+            ticker.scheduleAtFixedRate({ refreshSnapshots(); persistSessionState() }, 2, 15, TimeUnit.SECONDS)
         }
     }
 
+    /** Persist libtorrent's bencoded session/resume state with an atomic replace. */
+    private fun persistSessionState() {
+        val manager = session ?: return
+        val context = appContext ?: return
+        val bytes = runCatching { manager.saveState() }.getOrNull() ?: return
+        if (bytes.isEmpty()) return
+        val directory = File(context.filesDir, "torrents").apply { mkdirs() }
+        val target = File(directory, "session.state")
+        val temporary = File(directory, "session.state.tmp")
+        runCatching {
+            FileOutputStream(temporary).use { stream ->
+                stream.write(bytes)
+                stream.fd.sync()
+            }
+            if (target.exists() && !target.delete()) throw IllegalStateException("Unable to replace torrent state")
+            if (!temporary.renameTo(target)) throw IllegalStateException("Unable to commit torrent state")
+        }
+    }
+
+    fun stopEngine() {
+        commands.execute {
+            persistSessionState()
+            session?.let { runCatching { it.stop() } }
+            session = null
+            handles.clear()
+            pausedIds.clear()
+            tickerStarted = false
+            refreshSnapshots()
+        }
+    }
     private fun persistTasks(context: Context) {
         val values = magnets.entries.map { (id, magnet) -> "$id\t$magnet" }.toSet()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
