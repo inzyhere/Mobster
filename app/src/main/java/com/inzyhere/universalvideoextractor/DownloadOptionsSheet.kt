@@ -47,7 +47,7 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-private data class SheetDownloadFormat(val id: String, val label: String)
+private data class SheetDownloadFormat(val id: String, val label: String, val audioOnly: Boolean)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,6 +65,7 @@ fun DownloadOptionsSheet(
     var analyzing by remember(url, headersJson) { mutableStateOf(true) }
     var queueing by remember(url, headersJson) { mutableStateOf(false) }
     var startDelayHours by remember(url, headersJson) { mutableStateOf(0) }
+    var audioOutputFormat by remember(url, headersJson) { mutableStateOf("original") }
 
     LaunchedEffect(url, headersJson) {
         analyzing = true
@@ -89,7 +90,7 @@ fun DownloadOptionsSheet(
                     val size = item.optLong("filesize", 0L).takeIf { it > 0L }
                         ?.let { " · " + String.format("%.1f MB", it / 1048576.0) }.orEmpty()
                     val kind = if (item.optBoolean("separate", false)) " · merged audio" else ""
-                    add(SheetDownloadFormat(id, "$resolution · $ext$kind$size"))
+                    add(SheetDownloadFormat(id, "$resolution · $ext$kind$size", resolution.startsWith("Audio only", ignoreCase = true)))
                 }
             }
             formats = found
@@ -148,6 +149,15 @@ fun DownloadOptionsSheet(
                         }
                     }
                 }
+                if (formats.any { it.id in selected && it.audioOnly }) {
+                    Text("Audio output", style = MaterialTheme.typography.titleSmall)
+                    listOf("original" to "Keep source format", "mp3" to "Convert to MP3").forEach { (value, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { audioOutputFormat = value }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = audioOutputFormat == value, onClick = { audioOutputFormat = value })
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
                 Text("Start time", style = MaterialTheme.typography.titleSmall)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     listOf(0 to "Start now", 1 to "In 1 hour", 6 to "In 6 hours", 24 to "Tomorrow").forEach { (hours, label) ->
@@ -177,6 +187,9 @@ fun DownloadOptionsSheet(
                                 .putString(DownloadWorker.KEY_FORMAT, formatId)
                                 .putString(DownloadWorker.KEY_TITLE, jobTitle)
                                 .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                            if (formats.firstOrNull { it.id == formatId }?.audioOnly == true) {
+                                input.putString(DownloadWorker.KEY_AUDIO_CONVERSION, audioOutputFormat)
+                            }
                             headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
                             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                                 .setConstraints(DownloadWorker.networkConstraints(context))

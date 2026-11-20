@@ -39,7 +39,8 @@ object DownloadTaskManager {
             DownloadWorker.KEY_FORMAT,
             DownloadWorker.KEY_TITLE,
             DownloadWorker.KEY_JOB_DIR,
-            DownloadWorker.KEY_HEADERS_FILE
+            DownloadWorker.KEY_HEADERS_FILE,
+            DownloadWorker.KEY_AUDIO_CONVERSION
         ).forEach { key -> data.getString(key)?.let { json.put(key, it) } }
         context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
             .edit().putString(workId.toString(), json.toString()).apply()
@@ -57,7 +58,8 @@ object DownloadTaskManager {
                 DownloadWorker.KEY_FORMAT,
                 DownloadWorker.KEY_TITLE,
                 DownloadWorker.KEY_JOB_DIR,
-                DownloadWorker.KEY_HEADERS_FILE
+                DownloadWorker.KEY_HEADERS_FILE,
+                DownloadWorker.KEY_AUDIO_CONVERSION
             ).forEach { key ->
                 if (json.has(key)) putString(key, json.optString(key).takeIf(String::isNotEmpty))
             }
@@ -105,6 +107,7 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
             .putString(DownloadWorker.KEY_JOB_DIR, dir)
             .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
+            .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
             .build()
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(DownloadWorker.networkConstraints(context))
