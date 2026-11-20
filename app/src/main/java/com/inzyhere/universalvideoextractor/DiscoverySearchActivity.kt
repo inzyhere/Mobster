@@ -109,7 +109,8 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    var query by remember { mutableStateOf(initialQuery) }
+    val defaultQuery = initialQuery.ifBlank { "popular videos" }
+    var query by remember { mutableStateOf(defaultQuery) }
     var selectedTab by remember { mutableStateOf("All") }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
@@ -148,13 +149,30 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false) {
         val clean = term.trim()
         if (clean.isBlank() || loading) return
-        val parsed = runCatching { Uri.parse(clean) }.getOrNull()
-        val isUrl = parsed != null &&
+        val candidateAddress = if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
+            clean
+        } else {
+            "https://$clean"
+        }
+        val parsed = runCatching { Uri.parse(candidateAddress) }.getOrNull()
+        val host = parsed?.host.orEmpty().lowercase().removePrefix("www.")
+        val validDomain = Regex("^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$")
+            .matches(host)
+        val webAddress = parsed != null &&
             (parsed.scheme.equals("http", true) || parsed.scheme.equals("https", true)) &&
-            !parsed.host.isNullOrBlank()
-        if (isUrl) {
+            validDomain && !clean.any { it.isWhitespace() }
+        val isWebsiteHome = webAddress &&
+            parsed?.encodedPath.orEmpty().trim('/').isEmpty() &&
+            parsed?.query == null && parsed?.fragment == null
+        if (isWebsiteHome) {
+            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                putExtra(BrowserActivity.EXTRA_START_URL, candidateAddress)
+            })
+            return
+        }
+        if (webAddress) {
             context.startActivity(Intent(context, SearchActivity::class.java).apply {
-                putExtra(SearchActivity.EXTRA_ANALYZE_URL, clean)
+                putExtra(SearchActivity.EXTRA_ANALYZE_URL, candidateAddress)
             })
             return
         }
@@ -207,8 +225,29 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                     results = (if (append) results + found else found).distinctBy { it.url }
                     page = if (append) page + 1 else 0
                     hasMore = json.optBoolean("has_more", false) && found.isNotEmpty()
+                    val sourceArray = json.optJSONArray("sources") ?: JSONArray()
+                    val sourceNames = buildList {
+                        for (index in 0 until sourceArray.length()) {
+                            sourceArray.optString(index).takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
+                    val providerErrors = json.optJSONArray("provider_errors") ?: JSONArray()
+                    val unavailable = buildList {
+                        for (index in 0 until minOf(providerErrors.length(), 3)) {
+                            providerErrors.optString(index).takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
                     status = if (results.isEmpty()) "No results found. Try a different phrase."
-                        else "${results.size} results · ${json.optJSONArray("sources")?.length() ?: 1} sources"
+                        else buildString {
+                            append("${results.size} results · ")
+                            append(sourceNames.size)
+                            append(if (sourceNames.size == 1) " source" else " sources")
+                            if (sourceNames.isNotEmpty()) append(" · ").append(sourceNames.joinToString(", "))
+                            if (unavailable.isNotEmpty()) {
+                                append(" · Some platforms unavailable: ")
+                                append(unavailable.joinToString(" · "))
+                            }
+                        }
                 }
             } catch (error: Exception) {
                 status = "Search failed. Check your connection and try again."
@@ -230,7 +269,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
     }
 
     LaunchedEffect(initialQuery) {
-        if (initialQuery.isNotBlank()) runSearch(initialQuery)
+        runSearch(defaultQuery)
     }
 
     BackHandler(onBack = onBack)
