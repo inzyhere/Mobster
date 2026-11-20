@@ -47,6 +47,106 @@ class YouTubeAccessClassificationTests(unittest.TestCase):
 
 
 
+
+class SegmentedDownloadTests(unittest.TestCase):
+    def test_parallel_ranges_assemble_exact_file(self):
+        payload = b"mobster-range-test"
+        class FakeRequestException(Exception):
+            pass
+        class FakeResponse:
+            def __init__(self, start, end, probe=False):
+                self.status_code = 206
+                self.data = payload[start:end + 1]
+                self.headers = {
+                    "Content-Range": f"bytes {start}-{end}/{len(payload)}",
+                    "ETag": '"stable-v1"',
+                }
+                if probe:
+                    self.headers["Content-Disposition"] = 'attachment; filename="video.mp4"'
+            def close(self):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def iter_content(self, chunk_size):
+                if self.data:
+                    yield self.data
+
+        class FakeRequests:
+            RequestException = FakeRequestException
+            @staticmethod
+            def get(_url, headers, **_kwargs):
+                value = headers["Range"]
+                if value == "bytes=0-0":
+                    return FakeResponse(0, 0, probe=True)
+                start, end = map(int, value.removeprefix("bytes=").split("-"))
+                return FakeResponse(start, end)
+
+        with tempfile.TemporaryDirectory() as directory:
+            progress = os.path.join(directory, "progress.json")
+            control = os.path.join(directory, "control")
+            with patch.object(ytdlp_bridge, "requests", FakeRequests):
+                output = ytdlp_bridge._try_segmented_http_download(
+                    "https://cdn.example.test/video.mp4", directory, progress, control
+                )
+            with open(output, "rb") as downloaded:
+                self.assertEqual(downloaded.read(), payload)
+
+    def test_interrupted_segment_retries_from_saved_offset(self):
+        payload = b"mobster-retry-test"
+        class FakeRequestException(Exception):
+            pass
+        class FakeResponse:
+            def __init__(self, start, end, probe=False, fail_after=None):
+                self.status_code = 206
+                self.data = payload[start:end + 1]
+                self.fail_after = fail_after
+                self.headers = {
+                    "Content-Range": f"bytes {start}-{end}/{len(payload)}",
+                    "ETag": '"stable-v1"',
+                }
+                if probe:
+                    self.headers["Content-Disposition"] = 'attachment; filename="video.mp4"'
+            def close(self):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def iter_content(self, chunk_size):
+                if self.fail_after is not None:
+                    yield self.data[:self.fail_after]
+                    raise FakeRequestException("simulated network loss")
+                if self.data:
+                    yield self.data
+
+        calls = []
+        class FakeRequests:
+            RequestException = FakeRequestException
+            @staticmethod
+            def get(_url, headers, **_kwargs):
+                value = headers["Range"]
+                calls.append(value)
+                if value == "bytes=0-0":
+                    return FakeResponse(0, 0, probe=True)
+                start, end = map(int, value.removeprefix("bytes=").split("-"))
+                if value == "bytes=0-8":
+                    return FakeResponse(start, end, fail_after=3)
+                return FakeResponse(start, end)
+
+        with tempfile.TemporaryDirectory() as directory:
+            progress = os.path.join(directory, "progress.json")
+            control = os.path.join(directory, "control")
+            with patch.object(ytdlp_bridge, "requests", FakeRequests):
+                output = ytdlp_bridge._try_segmented_http_download(
+                    "https://cdn.example.test/video.mp4", directory, progress, control
+                )
+            with open(output, "rb") as downloaded:
+                self.assertEqual(downloaded.read(), payload)
+        self.assertIn("bytes=3-8", calls)
+
+
 class MultiConnectionRangeParsingTests(unittest.TestCase):
     def test_parses_content_range_header(self):
         self.assertEqual(
