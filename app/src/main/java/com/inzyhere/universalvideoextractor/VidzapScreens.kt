@@ -75,6 +75,33 @@ fun DownloadsScreen() {
         )
     }
     val visibleJobs = jobs.filterNot { hiddenIds.contains(it.id.toString()) }
+    var knownDownloadStates by remember { mutableStateOf<Map<String, WorkInfo.State>>(emptyMap()) }
+    var downloadStatesInitialized by remember { mutableStateOf(false) }
+    LaunchedEffect(jobs) {
+        if (!downloadStatesInitialized) {
+            knownDownloadStates = jobs.associate { it.id.toString() to it.state }
+            downloadStatesInitialized = true
+        } else {
+            jobs.forEach { work ->
+                val key = work.id.toString()
+                val previous = knownDownloadStates[key]
+                if (previous != null && previous != work.state) {
+                    val result = work.outputData.getString("status").orEmpty()
+                    val title = DownloadTaskManager.dataFor(work, context)
+                        .getString(DownloadWorker.KEY_TITLE).orEmpty()
+                    when {
+                        work.state == WorkInfo.State.SUCCEEDED && result == "completed" ->
+                            Toast.makeText(context, "Download complete · ${title.ifBlank { "Your video is ready" }}", Toast.LENGTH_SHORT).show()
+                        work.state == WorkInfo.State.FAILED ->
+                            Toast.makeText(context, "Download failed · ${title.ifBlank { "Check the download details" }}", Toast.LENGTH_LONG).show()
+                        work.state == WorkInfo.State.CANCELLED ->
+                            Toast.makeText(context, "Download cancelled", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            knownDownloadStates = jobs.associate { it.id.toString() to it.state }
+        }
+    }
     val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
     val activeNetwork = connectivity.activeNetwork
     val capabilities = activeNetwork?.let(connectivity::getNetworkCapabilities)
