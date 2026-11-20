@@ -348,6 +348,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "shorts")
                         })
                     }
                 )
