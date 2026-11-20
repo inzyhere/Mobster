@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import android.app.Activity
 import android.content.Context
 import androidx.credentials.CredentialManager
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -39,7 +40,18 @@ object MobsterFirebaseAuth {
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(googleOption)
             .build()
-        val result = credentialManager.getCredential(activity, request)
+        // Some Play Services builds retain a stale Credential Manager account
+        // re-auth state after the app's Firebase session is signed out. Clear
+        // that provider state and retry once for this specific failure.
+        val result = try {
+            credentialManager.getCredential(activity, request)
+        } catch (error: Exception) {
+            if (!error.toString().contains("Account reauth failed", ignoreCase = true)) throw error
+            runCatching {
+                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+            }
+            credentialManager.getCredential(activity, request)
+        }
         val credential = result.credential
         if (credential !is CustomCredential ||
             credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -253,8 +265,15 @@ object MobsterFirebaseAuth {
             }
     }
 
-    fun signOut() {
+    suspend fun signOut(context: Context) {
         auth.signOut()
+        // Firebase sign-out alone does not clear Google's cached credential
+        // selection state. Clear both sessions so the next account selection
+        // does not enter a stale AccountReauth flow.
+        runCatching {
+            CredentialManager.create(context)
+                .clearCredentialState(ClearCredentialStateRequest())
+        }
     }
 
     private fun stableId(value: String): String {
