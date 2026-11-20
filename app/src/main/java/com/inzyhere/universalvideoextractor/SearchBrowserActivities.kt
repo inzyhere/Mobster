@@ -232,13 +232,14 @@ class SearchActivity : ComponentActivity() {
                         resolvedUrl = ""
                         status = if (candidates.size > 1) "Checking page and detected player source…" else "Analyzing link…"
                         var lastError = "The source did not expose downloadable formats."
+                        val baseRequestHeaders = requestHeaders
                         try {
                             for (candidate in candidates) {
                                 // Reuse only this page's on-device WebView session.
                                 // Cookies remain in memory here and are encrypted by
                                 // MediaRequestHeaders if a user queues a download.
                                 val candidateHeaders = runCatching {
-                                    val merged = JSONObject(requestHeaders.ifBlank { "{}" })
+                                    val merged = JSONObject(baseRequestHeaders.ifBlank { "{}" })
                                     val browserCookie = CookieManager.getInstance().getCookie(candidate).orEmpty()
                                     if (browserCookie.isNotBlank() && !merged.has("Cookie") && !merged.has("cookie")) {
                                         merged.put("Cookie", browserCookie)
