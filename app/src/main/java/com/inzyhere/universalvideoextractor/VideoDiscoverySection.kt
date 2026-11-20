@@ -109,6 +109,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     var message by remember { mutableStateOf("Loading your feed…") }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var refreshing by remember { mutableStateOf(false) }
+    var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
@@ -410,11 +411,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
                     })
                 },
-                onDownload = {
-                    context.startActivity(Intent(context, SearchActivity::class.java).apply {
-                        putExtra(SearchActivity.EXTRA_ANALYZE_URL, video.url)
-                    })
-                },
+                onDownload = { downloadTarget = video },
                 onOpen = {
                     context.startActivity(Intent(context, BrowserActivity::class.java).apply {
                         putExtra(BrowserActivity.EXTRA_START_URL, video.url)
@@ -452,6 +449,13 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         }
     }
     PullRefreshIndicator(refreshing, pullRefreshState, Modifier.align(Alignment.TopCenter))
+    }
+    downloadTarget?.let { video ->
+        DownloadOptionsSheet(
+            url = video.url,
+            mediaTitle = video.title,
+            onDismiss = { downloadTarget = null }
+        )
     }
 }
 
