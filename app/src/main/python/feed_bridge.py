@@ -147,7 +147,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # dividing 24 results across providers that often return nothing.
         search_sources = [("ytsearch", "YouTube", None)] * 4
     elif generic_shorts:
-        search_sources = [("ytsearch", "YouTube", None)] * 6
+        search_sources = [("ytsearch", "YouTube", None)] * 3
     per_source = max(
         limit if generic_home else (12 if surface in ("shorts", "music") else 8),
         limit // max(1, len(search_sources))
@@ -181,7 +181,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             surface, effective_offset, per_source
         )] = (label, domain, prefix)
     pending = set(futures)
-    deadline = time.monotonic() + (8.0 if surface in ("home", "search") else 5.5)
+    deadline = time.monotonic() + (8.0 if surface in ("home", "search") else 3.5)
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
@@ -258,7 +258,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 for fallback_query in fallback_queries
             }
             fallback_pending = set(fallback_futures)
-            fallback_deadline = time.monotonic() + 3.5
+            fallback_deadline = time.monotonic() + 1.5
             try:
                 while fallback_pending and len(videos) < min(8, limit):
                     remaining = fallback_deadline - time.monotonic()
