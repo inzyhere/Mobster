@@ -56,3 +56,9 @@ A VidMate-compatible extractor bridge would need, at minimum, implementations fo
 
 ## Current evidence boundary
 Static APK analysis has identified VidMate's client models, service operation names, host dependencies and several call paths. It has not recovered the server-side recommendation algorithm, proven that VidMate endpoints remain live, recovered the complete torrent engine, or validated a transplanted component at runtime. The Mobster work should proceed through compatible interfaces and independently implemented behaviour unless and until a component's reuse rights, dependency closure and runtime operation are all verified.
+
+## Cronet feasibility check (current AndroidX API research)
+
+Mobster currently declares Media3 1.6.1 and does not declare `media3-datasource-cronet` or a Cronet engine provider. AndroidX publishes a separate `androidx.media3:media3-datasource-cronet` artifact; its current `CronetDataSource.Factory` requires an instantiated `org.chromium.net.CronetEngine` and an `Executor`. The current API documentation says not to use Cronet when a suitable engine is unavailable; use `DefaultHttpDataSource` in that case. The old fallback-factory constructor path is deprecated/removed in current Media3 docs.
+
+This means adding only the Media3 Cronet adapter is insufficient. Mobster must choose between a bundled Cronet provider (larger APK/native payload) and a Play-services/provider-dependent engine (smaller app but not guaranteed on every device). Because Mobster prioritizes a lightweight APK, keep the existing DefaultHttpDataSource path as the baseline and prototype Cronet behind a runtime-availability check before making it a production dependency. Do not bump the entire Media3 stack solely for this experiment; first compile-test the adapter against the project's pinned 1.6.1 version and measure APK size.
