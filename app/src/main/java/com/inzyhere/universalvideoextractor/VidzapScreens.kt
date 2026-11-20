@@ -752,7 +752,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                                 color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    TextButton(onClick = {
+                    TextButton(enabled = plugin.enabled || plugin.valid, onClick = {
                         accountScope.launch {
                             try {
                                 withContext(Dispatchers.IO) {
