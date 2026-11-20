@@ -44,6 +44,19 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val jobDir = File(inputData.getString(KEY_JOB_DIR) ?: File(root, id.toString()).absolutePath).apply { mkdirs() }
         val headersFile = inputData.getString(KEY_HEADERS_FILE)?.let(::File)
         val headersJson = runCatching { MediaRequestHeaders.readPersisted(headersFile) }.getOrDefault("{}")
+        val downloadPreferences = applicationContext.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
+        val wifiOnlyNow = downloadPreferences.getBoolean("downloads_wifi_only", false)
+        val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val activeNetwork = connectivity.activeNetwork
+        val networkCapabilities = activeNetwork?.let(connectivity::getNetworkCapabilities)
+        val isUnmeteredNow = networkCapabilities?.hasCapability(
+            android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED
+        ) == true
+        if (wifiOnlyNow && !isUnmeteredNow) {
+            setProgress(jobProgress(0, "Waiting for unmetered Wi-Fi"))
+            publishDownloadStatus(0, "Waiting for unmetered Wi-Fi")
+            return Result.retry()
+        }
         var removeHeadersAfterFinish = false
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
