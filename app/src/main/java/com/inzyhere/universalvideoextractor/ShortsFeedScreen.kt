@@ -6,6 +6,7 @@ import android.os.Environment
 import android.widget.Toast
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebSettings
 import android.webkit.CookieManager
 import android.webkit.WebViewClient
 import androidx.compose.animation.animateColorAsState
@@ -460,6 +461,15 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     var failure by remember(pageUrl) { mutableStateOf("") }
     var useWebFallback by remember(pageUrl) { mutableStateOf(false) }
     val fallbackWebView = remember(pageUrl) { mutableStateOf<WebView?>(null) }
+    val resolverHeadersJson = remember(pageUrl) {
+        JSONObject().apply {
+            put("referer", pageUrl)
+            put("user-agent", runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+            CookieManager.getInstance().getCookie(pageUrl)?.takeIf { it.isNotBlank() }?.let {
+                put("cookie", it)
+            }
+        }.toString()
+    }
     LaunchedEffect(pageUrl, shouldPrepare) {
         if (!shouldPrepare || stream.isNotBlank() || videoTrack.isNotBlank()) return@LaunchedEffect
         try {
@@ -467,7 +477,8 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 ensureVidzapPython(context)
                 Python.getInstance().getModule("feed_bridge").callAttr(
                     "resolve_playback_url", pageUrl,
-                    context.applicationInfo.nativeLibraryDir + "/libqjs.so"
+                    context.applicationInfo.nativeLibraryDir + "/libqjs.so",
+                    resolverHeadersJson
                 ).toString()
             }
             val result = JSONObject(raw)
