@@ -412,6 +412,9 @@ object MobsterTorrentEngine {
         sequentialIds.addAll(preferences.getStringSet(KEY_SEQUENTIAL, emptySet()).orEmpty())
         val stored = preferences.getStringSet(KEY_TASKS, emptySet()).orEmpty().toList()
         mutableHasSavedTasks.value = stored.isNotEmpty()
+        // Rebuild the in-memory registry from durable preferences on every
+        // session start; stopEngine deliberately keeps UI pause state alive.
+        magnets.clear()
         val invalidSavedTasks = mutableSetOf<String>()
         stored.forEach { encoded ->
             val separator = encoded.indexOf('\t')
