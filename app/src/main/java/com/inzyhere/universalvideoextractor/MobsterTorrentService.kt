@@ -36,6 +36,13 @@ class MobsterTorrentService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @androidx.annotation.RequiresApi(35)
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        MobsterTorrentEngine.stopEngine()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         MobsterTorrentEngine.stopEngine()
         super.onDestroy()
