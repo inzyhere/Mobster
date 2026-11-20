@@ -84,7 +84,7 @@ fun DownloadsScreen() {
     } == true
     val wifiOnlyEnabled = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
         .getBoolean("downloads_wifi_only", false)
-    val isWifi = capabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+    val isWifi = MobsterNetworkPolicy.hasValidatedWifi(context)
     val queuedReason = when {
         !hasValidatedInternet -> "No validated internet connection detected. Check mobile data and app data access."
         wifiOnlyEnabled && !isWifi -> "Wi-Fi-only is enabled, so downloads are waiting for Wi-Fi. Turn it off to use 5G."
