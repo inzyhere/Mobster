@@ -812,3 +812,19 @@ class VidMateRankerTrainingPipelineTests(unittest.TestCase):
             self.assertIn("shorts", model["weights"])
             self.assertGreater(model["training"]["evaluation"]["home"]["comparisons"], 0)
             self.assertGreater(model["training"]["evaluation"]["shorts"]["comparisons"], 0)
+
+    def test_negative_history_is_not_counted_as_positive_interest_overlap(self):
+        item = {
+            "url": "https://example.com/cooking",
+            "title": "Cooking recipes for beginners",
+            "uploader": "Kitchen Daily",
+            "platform": "Facebook",
+        }
+        features = recommendation_engine._feature_vector(
+            item,
+            {"disliked_titles": ["Cooking recipes"]},
+            "home",
+            "",
+        )
+        self.assertEqual(features["history_overlap"], 0.0)
+        self.assertGreater(features["negative_history_overlap"], 0.0)
