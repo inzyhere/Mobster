@@ -111,7 +111,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     page = max(0, int(page or 0))
     if surface == "music":
         search_sources = MUSIC_PLATFORM_SEARCHES
-    elif surface == "videos":
+    elif surface in ("videos", "home"):
         search_sources = VIDEO_PLATFORM_SEARCHES
     else:
         search_sources = PLATFORM_SEARCHES
