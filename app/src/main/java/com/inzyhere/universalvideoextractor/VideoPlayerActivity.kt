@@ -514,21 +514,33 @@ internal fun ResolvedMediaPlayer(
 
     val resolved = streamUrl.isNotBlank() || (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank())
     if (!resolved) {
-        Column(
-            modifier.fillMaxSize().padding(18.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
+        Box(
+            modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
+            contentAlignment = Alignment.Center
         ) {
+            if (thumbnailUrl.isNotBlank()) {
+                coil.compose.AsyncImage(
+                    model = thumbnailUrl,
+                    contentDescription = mediaTitle,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                )
+            }
             if (error.isBlank()) {
                 androidx.compose.material3.CircularProgressIndicator()
             } else {
-                Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(onClick = {
-                    error = ""
-                    resolveAttempt += 1
-                }) {
-                    Text("Retry video extraction")
+                Column(
+                    Modifier.fillMaxWidth().padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(error, color = androidx.compose.ui.graphics.Color.White)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(onClick = {
+                        error = ""
+                        resolveAttempt += 1
+                    }) {
+                        Text("Retry video extraction")
+                    }
                 }
             }
         }
