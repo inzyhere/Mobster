@@ -211,10 +211,12 @@ def _is_video_page_url(label, domain, candidate):
                 (len(segments) == 2 and segments[0] == "shorts" and bool(segments[1])) or
                 (host == "youtu.be" and len(segments) == 1))
     if domain == "facebook.com":
-        return (path == "/watch" and bool(query.get("v"))) or any(
-            len(segments) >= count and segments[0] == prefix
-            for prefix, count in (("reel", 2), ("videos", 2))
-        ) or (len(segments) >= 2 and segments[0] == "watch")
+        return (host == "fb.watch" and len(segments) >= 1) or (
+            (path == "/watch" and bool(query.get("v"))) or any(
+                len(segments) >= count and segments[0] == prefix
+                for prefix, count in (("reel", 2), ("videos", 2))
+            ) or (len(segments) >= 2 and segments[0] == "watch")
+        )
     if domain == "instagram.com":
         return len(segments) >= 2 and segments[0] in ("reel", "tv")
     if domain == "tiktok.com":
@@ -222,13 +224,17 @@ def _is_video_page_url(label, domain, candidate):
     if domain == "vimeo.com":
         return bool(segments) and segments[-1].isdigit()
     if domain == "dailymotion.com":
-        return len(segments) >= 2 and segments[0] == "video"
+        return (host == "dai.ly" and len(segments) == 1) or (
+            len(segments) >= 2 and segments[0] == "video"
+        )
     if domain == "reddit.com":
         return len(segments) >= 3 and segments[0] in ("r", "user") and segments[1] and segments[2] == "comments"
     if domain == "x.com":
         return "status" in segments and segments[-1].isdigit()
     if domain == "rumble.com":
-        return len(segments) >= 2 and segments[0] in ("v", "embed")
+        return (len(segments) >= 1 and
+                (segments[0] in ("v", "embed") and len(segments) >= 2 or
+                 (segments[0].startswith("v") and len(segments[0]) > 1)))
     if domain == "twitch.tv":
         return (len(segments) >= 2 and segments[0] == "videos" and segments[1].isdigit()) or (
             len(segments) >= 2 and segments[0] == "clip"
