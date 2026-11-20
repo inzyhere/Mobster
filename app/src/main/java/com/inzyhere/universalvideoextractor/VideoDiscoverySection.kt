@@ -219,7 +219,16 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         (!append || addedCount > 0 || canRotateDiscovery)
                     videos = merged
                     page = requestedPage
-                    prefs.edit().putString("last_query", search)
+                    val durableItems = org.json.JSONArray().apply {
+                        merged.takeLast(400).forEach { item ->
+                            put(JSONObject().put("id", item.id).put("title", item.title)
+                                .put("url", item.url).put("thumbnail", item.thumbnail)
+                                .put("uploader", item.uploader).put("duration", item.duration)
+                                .put("platform", item.platform))
+                        }
+                    }
+                    prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
+                        .putString("feed_items", durableItems.toString())
                         .putString(cacheKey, raw).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     val sourceCounts = json.optJSONObject("source_counts")
                     val sourceSummary = buildList {
@@ -273,7 +282,36 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         }
     }
 
-    LaunchedEffect(Unit) { load(feedQuery, 0, false) }
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("mobster_discovery", 0)
+        val restored = withContext(Dispatchers.IO) {
+            runCatching {
+                val array = org.json.JSONArray(prefs.getString("feed_items", "[]"))
+                buildList {
+                    for (i in 0 until array.length()) {
+                        val item = array.optJSONObject(i) ?: continue
+                        val url = item.optString("url")
+                        if (url.startsWith("https://") || url.startsWith("http://")) add(
+                            FeedVideo(item.optString("id", url), item.optString("title", "Video"),
+                                url, item.optString("thumbnail"), item.optString("uploader"),
+                                item.optInt("duration"), item.optString("platform", "Video"))
+                        )
+                    }
+                }
+            }.getOrElse { emptyList() }
+        }
+        val savedQuery = prefs.getString("last_query", "popular videos") ?: "popular videos"
+        val savedPage = prefs.getInt("last_page", -1)
+        if (restored.isNotEmpty() && savedPage >= 0) {
+            videos = restored.distinctBy { it.url }
+            feedQuery = savedQuery
+            page = savedPage
+            message = "Restored your feed · finding new videos…"
+        }
+        loading = false
+        load(savedQuery, if (restored.isNotEmpty() && savedPage >= 0) savedPage + 1 else 0,
+            restored.isNotEmpty() && savedPage >= 0)
+    }
 
     LaunchedEffect(query) {
         val term = query.trim()
