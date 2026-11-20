@@ -844,6 +844,15 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
         request_headers = _safe_context_headers(headers_json)
+        # Vimeo and several other providers reject extraction requests that
+        # arrive without the originating page context. Preserve any browser
+        # supplied values, but provide a conservative source-page fallback.
+        parsed_page = urlparse(page_url)
+        if parsed_page.scheme in ("http", "https"):
+            request_headers.setdefault("Referer", page_url)
+            request_headers.setdefault("User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
@@ -913,5 +922,24 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                            "error": "This source did not expose a compatible stream."})
     except Exception as exc:
+        detail = str(exc)
+        lowered = detail.lower()
+        host = (urlparse(page_url).hostname or "").lower()
+        if "vimeo.com" in host and ("http error 401" in lowered or "unauthorized" in lowered):
+            detail = (
+                "Vimeo denied access to this video (401 Unauthorized). "
+                "It may be private, password-protected, restricted to a team/domain, "
+                "or require a signed-in Vimeo session. Open the original Vimeo link "
+                "in Mobster Browser and sign in if you have permission, then retry "
+                "from the browser's detected-media controls. Unlisted links must "
+                "include their full URL and privacy hash. Mobster cannot unlock "
+                "videos your Vimeo account cannot access."
+            )
+        elif "http error 401" in lowered or "unauthorized" in lowered:
+            detail = (
+                "The source rejected Mobster's request (401 Unauthorized). "
+                "Open the original link in Mobster Browser, sign in if you have "
+                "permission, and retry using detected-media controls."
+            )
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
-                           "error": str(exc)[:240]})
+                           "error": detail[:600]})
