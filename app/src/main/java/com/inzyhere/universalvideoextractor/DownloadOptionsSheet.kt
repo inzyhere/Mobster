@@ -151,7 +151,14 @@ fun DownloadOptionsSheet(
                 }
                 if (formats.any { it.id in selected && it.audioOnly }) {
                     Text("Audio output", style = MaterialTheme.typography.titleSmall)
-                    listOf("original" to "Keep source format", "mp3" to "Convert to MP3").forEach { (value, label) ->
+                    listOf(
+                        "original" to "Keep source format",
+                        "mp3" to "Convert to MP3",
+                        "m4a" to "Convert to M4A (AAC)",
+                        "flac" to "Convert to FLAC",
+                        "wav" to "Convert to WAV",
+                        "ogg" to "Convert to OGG (Vorbis)"
+                    ).forEach { (value, label) ->
                         Row(Modifier.fillMaxWidth().clickable { audioOutputFormat = value }, verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = audioOutputFormat == value, onClick = { audioOutputFormat = value })
                             Text(label, style = MaterialTheme.typography.bodyMedium)
