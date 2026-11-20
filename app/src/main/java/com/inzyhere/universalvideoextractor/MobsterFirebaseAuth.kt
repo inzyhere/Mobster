@@ -14,6 +14,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
 import java.security.MessageDigest
 
 /**
@@ -80,6 +81,39 @@ object MobsterFirebaseAuth {
             SetOptions.merge()
         ).await()
 
+        // Import this device's bounded event history when the user first connects
+        // or returns. Chunk writes to stay below Firestore's 500-write batch limit.
+        val eventJson = context.getSharedPreferences("mobster_engagement", Context.MODE_PRIVATE)
+            .getString("events", "[]") ?: "[]"
+        val events = JSONArray(eventJson)
+        val historyRows = mutableListOf<Pair<String, Map<String, Any>>>()
+        val syncTypes = setOf("watch_start", "watch_duration", "watch_complete", "replay", "search", "like", "dislike", "save", "unsave")
+        for (index in 0 until events.length()) {
+            val event = events.optJSONObject(index) ?: continue
+            val type = event.optString("type")
+            if (type !in syncTypes) continue
+            val url = event.optString("url")
+            val at = event.optLong("at")
+            val id = stableId("$type|$url|$at|$index")
+            historyRows += id to mapOf(
+                "type" to type,
+                "url" to url,
+                "title" to event.optString("title"),
+                "creator" to event.optString("creator"),
+                "platform" to event.optString("platform"),
+                "topic" to event.optString("topic"),
+                "value" to event.optLong("value"),
+                "at" to at
+            )
+        }
+        historyRows.chunked(400).forEach { chunk ->
+            val historyBatch = db.batch()
+            chunk.forEach { (id, data) ->
+                historyBatch.set(userRef.collection("history").document(id), data, SetOptions.merge())
+            }
+            historyBatch.commit().await()
+        }
+
         // Mirror Watch Later entries into a UID-scoped collection. IDs are stable
         // hashes of URLs, so re-syncing updates rather than duplicating videos.
         val savedCollection = userRef.collection("savedVideos")
@@ -100,6 +134,36 @@ object MobsterFirebaseAuth {
             ), SetOptions.merge())
         }
         if (existing.documents.isNotEmpty() || localSaved.isNotEmpty()) batch.commit().await()
+    }
+
+    fun syncEngagementEvent(
+        context: Context,
+        type: String,
+        url: String,
+        title: String,
+        creator: String,
+        platform: String,
+        topic: String,
+        value: Long,
+        at: Long
+    ) {
+        if (type !in setOf("watch_start", "watch_duration", "watch_complete", "replay", "search", "like", "dislike", "save", "unsave")) return
+        val user = auth.currentUser ?: return
+        val data = mapOf(
+            "type" to type,
+            "url" to url,
+            "title" to title,
+            "creator" to creator,
+            "platform" to platform,
+            "topic" to topic,
+            "value" to value,
+            "at" to at
+        )
+        runCatching {
+            FirebaseFirestore.getInstance().collection("users").document(user.uid)
+                .collection("history").document(stableId("$type|$url|$at"))
+                .set(data, SetOptions.merge())
+        }
     }
 
     fun signOut() {
