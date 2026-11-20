@@ -43,7 +43,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (!root.exists()) root.mkdirs()
         val jobDir = File(inputData.getString(KEY_JOB_DIR) ?: File(root, id.toString()).absolutePath).apply { mkdirs() }
         val headersFile = inputData.getString(KEY_HEADERS_FILE)?.let(::File)
-        val headersJson = runCatching { headersFile?.takeIf { it.isFile }?.readText() ?: "{}" }.getOrDefault("{}")
+        val headersJson = runCatching { MediaRequestHeaders.readPersisted(headersFile) }.getOrDefault("{}")
         var removeHeadersAfterFinish = false
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
@@ -206,7 +206,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             postFailureNotification(title, reason)
             return Result.failure(jobResult("failed", lastPercent).putString("error", reason).build())
         } finally {
-            if (removeHeadersAfterFinish) headersFile?.delete()
+            if (removeHeadersAfterFinish) MediaRequestHeaders.deletePersisted(headersFile)
         }
     }
 
