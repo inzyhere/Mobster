@@ -6,6 +6,7 @@ import android.content.Intent
 import android.app.Activity
 import androidx.activity.result.IntentSenderRequest
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.RevokeAccessRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import android.widget.Toast
@@ -509,6 +510,26 @@ private fun YouTubeAccountSection() {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                OutlinedButton(
+                    onClick = {
+                        loading = true
+                        val revokeRequest = RevokeAccessRequest.builder()
+                            .setScopes(listOf(Scope(YouTubeAccountClient.READ_ONLY_SCOPE)))
+                            .build()
+                        Identity.getAuthorizationClient(context).revokeAccess(revokeRequest)
+                            .addOnSuccessListener {
+                                snapshot = null
+                                errorMessage = null
+                                loading = false
+                            }
+                            .addOnFailureListener { error ->
+                                loading = false
+                                errorMessage = error.localizedMessage ?: "Could not disconnect YouTube."
+                            }
+                    },
+                    enabled = !loading,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Disconnect YouTube account") }
             } ?: Text(
                 "Connect with Google's YouTube read-only permission to view your channel, playlists, subscriptions and liked videos. Mobster does not store your Google password or OAuth access token.",
                 style = MaterialTheme.typography.bodySmall,
