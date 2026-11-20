@@ -45,15 +45,17 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val headersFile = inputData.getString(KEY_HEADERS_FILE)?.let(::File)
         val headersJson = runCatching { headersFile?.takeIf { it.isFile }?.readText() ?: "{}" }.getOrDefault("{}")
         var removeHeadersAfterFinish = false
+        var acquiredPermit = false
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
         // Preserve commands written while this work item is waiting in WorkManager's queue.
 
         createChannel()
-        setForeground(foregroundInfo(title, 0, "Waiting for a download slot"))
-        setProgress(jobProgress(0, "Waiting for a download slot"))
-        DownloadConcurrency.permits.acquire()
         try {
+            setForeground(foregroundInfo(title, 0, "Waiting for a download slot"))
+            setProgress(jobProgress(0, "Waiting for a download slot"))
+            DownloadConcurrency.permits.acquire()
+            acquiredPermit = true
             // Honour a command sent while this job was waiting for a free slot.
             val queuedCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (queuedCommand == "cancel") {
@@ -173,16 +175,20 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 postPausedNotification(title, savedPercent)
                 return Result.success(jobResult("paused", savedPercent).build())
             }
-            updateNotification(title, 0, "Download failed")
-            return if (runAttemptCount < 3) {
-                Result.retry()
-            } else {
-                // Keep the non-sensitive allowlisted request context for a
-                // user-initiated retry from the Downloads screen.
-                Result.failure(jobResult("failed", 0).putString("error", e.message ?: "Download failed").build())
+            val reason = (e.message ?: e.javaClass.simpleName.ifBlank { "Unknown download error" })
+                .replace("\n", " ").replace("\r", " ").take(700)
+            runCatching { File(jobDir, "last_error.txt").writeText(reason) }
+            if (runAttemptCount < 3) {
+                updateNotification(title, 0, "Retrying · $reason")
+                return Result.retry()
             }
+            // WorkManager removes its foreground notification when a worker
+            // returns failure. Post a separate terminal notification so users
+            // can see the actual reason instead of a disappearing download.
+            postFailureNotification(title, reason)
+            return Result.failure(jobResult("failed", 0).putString("error", reason).build())
         } finally {
-            DownloadConcurrency.permits.release()
+            if (acquiredPermit) DownloadConcurrency.permits.release()
             if (removeHeadersAfterFinish) headersFile?.delete()
         }
     }
@@ -217,6 +223,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             manager.createNotificationChannel(
                 NotificationChannel(completedChannelId, "Mobster download complete", NotificationManager.IMPORTANCE_DEFAULT)
             )
+            manager.createNotificationChannel(
+                NotificationChannel(failedChannelId, "Mobster download errors", NotificationManager.IMPORTANCE_DEFAULT)
+            )
         }
     }
 
@@ -236,6 +245,23 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .build()
         applicationContext.getSystemService(NotificationManager::class.java)
             .notify(completedId, completed)
+    }
+
+    private fun postFailureNotification(title: String, reason: String) {
+        // Keep terminal failures separate from WorkManager's foreground ID.
+        val failedId = notificationId xor 0x40000000
+        val failed = NotificationCompat.Builder(applicationContext, failedChannelId)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle("$title · Download failed")
+            .setContentText(reason)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(reason))
+            .setOnlyAlertOnce(false)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setProgress(0, 0, false)
+            .build()
+        applicationContext.getSystemService(NotificationManager::class.java)
+            .notify(failedId, failed)
     }
 
     private fun notification(title: String, percent: Int, message: String) =
@@ -415,6 +441,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"; const val KEY_AUDIO_CONVERSION = "audio_conversion"
         const val TAG = "vidzap-download"
         private const val completedChannelId = "mobster_downloads_completed"
+        private const val failedChannelId = "mobster_downloads_failed"
         fun networkConstraints(context: Context) = androidx.work.Constraints.Builder()
             .setRequiredNetworkType(
                 if (context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
