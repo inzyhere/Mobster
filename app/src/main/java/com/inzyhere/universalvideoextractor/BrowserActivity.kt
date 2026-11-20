@@ -217,7 +217,7 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                             val host = mediaUri?.host.orEmpty().lowercase()
                             val path = mediaUri?.encodedPath.orEmpty().lowercase()
                             val query = mediaUri?.encodedQuery.orEmpty().lowercase()
-                            val mediaExtension = Regex("""\\.(?:m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg)(?:$|/)""")
+                            val mediaExtension = Regex("""\.(?:m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg)(?:$|/)""")
                                 .containsMatchIn(path)
                             val mimeQuery = Regex("""(?:^|&)mime=(?:audio|video)(?:%2f|/)""")
                                 .containsMatchIn(query)
