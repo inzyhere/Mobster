@@ -156,6 +156,22 @@ class DiscoveryFanoutTests(unittest.TestCase):
 
 
 class SearchSourceTests(unittest.TestCase):
+    def test_video_platform_sources_do_not_use_removed_google_video_search(self):
+        prefixes = {prefix for prefix, _, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES}
+        self.assertNotIn("gvsearch", prefixes)
+        self.assertEqual(sum(prefix == "websearch" for prefix, _, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES), 7)
+
+    def test_public_search_parser_keeps_only_requested_platform_links(self):
+        html = """
+          <a class="result__a" href="https://www.instagram.com/reel/abc/">Public reel</a>
+          <a href="https://www.youtube.com/watch?v=wrong">Wrong platform</a>
+          <a href="https://www.instagram.com/reel/abc/">Duplicate</a>
+        """
+        rows = feed_bridge._parse_public_search_results(html, "Instagram", "instagram.com", 8)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["webpage_url"], "https://www.instagram.com/reel/abc/")
+        self.assertEqual(rows[0]["title"], "Public reel")
+
     def test_video_search_excludes_music_only_source(self):
         labels = {label for _, label, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES}
         self.assertNotIn("SoundCloud", labels)
