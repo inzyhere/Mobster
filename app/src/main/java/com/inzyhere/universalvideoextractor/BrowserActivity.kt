@@ -212,12 +212,18 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                             }
                         }
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
-                            val raw = request?.url?.toString().orEmpty()
-                            val lower = raw.lowercase()
-                            val candidate = lower.contains(".m3u8") || lower.contains(".mp4") ||
-                                lower.contains(".webm") || lower.contains(".mpd") ||
-                                lower.contains(".mp3") || lower.contains(".m4a") ||
-                                lower.contains(".aac") || lower.contains(".ogg")
+                            val mediaUri = request?.url
+                            val raw = mediaUri?.toString().orEmpty()
+                            val host = mediaUri?.host.orEmpty().lowercase()
+                            val path = mediaUri?.encodedPath.orEmpty().lowercase()
+                            val query = mediaUri?.encodedQuery.orEmpty().lowercase()
+                            val mediaExtension = Regex("""\\.(?:m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg)(?:$|/)""")
+                                .containsMatchIn(path)
+                            val mimeQuery = Regex("""(?:^|&)mime=(?:audio|video)(?:%2f|/)""")
+                                .containsMatchIn(query)
+                            // YouTube media URLs are commonly extensionless /videoplayback endpoints.
+                            val youtubeMedia = host.endsWith(".googlevideo.com") && path.startsWith("/videoplayback")
+                            val candidate = mediaExtension || mimeQuery || youtubeMedia
                             if (candidate && (raw.startsWith("https://") || raw.startsWith("http://"))) {
                                 val requestHeaders = request?.requestHeaders.orEmpty()
                                 val webView = view ?: return null
@@ -225,8 +231,10 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                                     val pageUrl = webView.url ?: currentUrl.value
                                     val headersWithCookies = requestHeaders.toMutableMap()
                                     if (headersWithCookies.keys.none { it.equals("cookie", ignoreCase = true) }) {
-                                        val cookie = android.webkit.CookieManager.getInstance()
-                                            .getCookie(pageUrl).orEmpty()
+                                        val cookieManager = android.webkit.CookieManager.getInstance()
+                                        val mediaCookie = cookieManager.getCookie(raw).orEmpty()
+                                        val pageCookie = cookieManager.getCookie(pageUrl).orEmpty()
+                                        val cookie = mediaCookie.ifBlank { pageCookie }
                                         if (cookie.isNotBlank()) headersWithCookies["Cookie"] = cookie
                                     }
                                     detectedHeaders.value = MediaRequestHeaders.fromMap(
