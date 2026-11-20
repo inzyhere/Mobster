@@ -497,7 +497,7 @@ object MobsterTorrentEngine {
             capabilities == null ||
                 !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
                 !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
-                !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                !capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
         } else false
 
         if (meteredOrOffline && !sessionPausedForNetworkPolicy) {
