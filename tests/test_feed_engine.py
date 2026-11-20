@@ -230,6 +230,53 @@ class ProviderHealthTests(unittest.TestCase):
         ))
 
 
+    def test_indexed_provider_receives_requested_page_offset(self):
+        with patch.object(feed_bridge, "_fetch_indexed_platform_page", return_value=[]) as indexed:
+            feed_bridge._fetch_platform_page(
+                "websearch", "Instagram", "instagram.com", "creator reels",
+                "shorts", 16, 8
+            )
+        indexed.assert_called_once_with("Instagram", "instagram.com",
+                                        "creator reels short video", 8, 16)
+
+    def test_shorts_refill_does_not_stop_after_one_provider_has_eight_results(self):
+        hosts = {
+            "YouTube": "www.youtube.com", "Facebook": "www.facebook.com",
+            "Instagram": "www.instagram.com", "TikTok": "www.tiktok.com",
+            "Vimeo": "vimeo.com", "Dailymotion": "www.dailymotion.com",
+            "Reddit": "www.reddit.com", "X": "www.x.com",
+            "Rumble": "rumble.com", "Twitch": "www.twitch.tv",
+        }
+        refill_queries = {"viral short videos", "trending reels", "popular creator clips"}
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            if query in refill_queries:
+                if label == "YouTube":
+                    return [{
+                        "id": "youtube-refill-%d" % i,
+                        "webpage_url": "https://www.youtube.com/watch?v=youtube-refill-%d" % i,
+                        "title": "YouTube short", "duration": 25, "extractor_key": "Youtube",
+                    } for i in range(8)]
+                paths = {
+                    "Facebook": "/watch/clip", "Instagram": "/reel/clip/",
+                    "TikTok": "/@creator/video/123", "Vimeo": "/123456",
+                    "Dailymotion": "/video/clip", "Reddit": "/comments/clip",
+                    "X": "/creator/status/123", "Rumble": "/v/clip",
+                    "Twitch": "/videos/123",
+                }
+                return [{
+                    "id": label + "-clip",
+                    "webpage_url": "https://" + hosts[label] + paths[label],
+                    "title": label + " short", "duration": 25, "extractor_key": label,
+                }]
+            return []
+
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos(
+                "popular short videos reels shorts", 24, 0, "{}", "shorts"
+            ))
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertTrue(set(hosts).issubset(set(result["sources"])))
+
 class PublicSearchFallbackTests(unittest.TestCase):
     def test_youtube_relative_watch_links_are_normalized(self):
         html = '<html><a href="/watch?v=abcdefghijk">Public video result</a></html>'
