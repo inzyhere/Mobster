@@ -703,7 +703,7 @@ def _download_single_format(url, format_id, output_dir, suffix, progress_path=No
             path = ydl.prepare_filename(info)
     except yt_dlp.utils.DownloadError as exc:
         state, message = _classify_access_error(str(exc), "")
-        if state == "rate_limited":
+        if state != "unknown":
             raise RuntimeError(message) from exc
         raise
     if not os.path.isfile(path):
@@ -997,7 +997,9 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
         if "VIDZAP_CANCEL_REQUESTED" in str(exc):
             return json.dumps({"ok": True, "cancelled": True})
         state, message = _classify_access_error(str(exc), "")
-        if state == "rate_limited":
+        if state != "unknown":
+            # Do not let WorkManager blindly retry verification, login, DRM,
+            # unavailable or rate-limit responses as if they were network drops.
             raise RuntimeError(message) from exc
         raise
     if not os.path.isfile(path):
