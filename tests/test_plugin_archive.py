@@ -148,6 +148,60 @@ class PluginArchiveValidationTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(target))
         self.assertFalse(os.path.exists(os.path.join(plugin_dir, "example.zip")))
 
+    def test_version_comparison_normalizes_missing_components(self):
+        self.assertEqual(ytdlp_bridge._version_tuple("2026.1"), (2026, 1, 0, 0))
+        self.assertEqual(ytdlp_bridge._version_tuple("2026.1.0"), (2026, 1, 0, 0))
+        self.assertEqual(
+            ytdlp_bridge._version_tuple("2026.1"),
+            ytdlp_bridge._version_tuple("2026.1.0.0")
+        )
+
+    def test_plugin_inventory_reports_pending_restart_state(self):
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+        ])
+        plugin_dir = os.path.join(self.temp_dir.name, "installed")
+        os.makedirs(plugin_dir)
+        with open(os.path.join(plugin_dir, "example.zip"), "wb") as destination:
+            with open(self.archive_path, "rb") as source:
+                destination.write(source.read())
+        with open(_plugin_restart_marker(plugin_dir), "w", encoding="utf-8") as stream:
+            json.dump({"action": "install", "plugin": "example.zip"}, stream)
+        inventory = json.loads(ytdlp_bridge.plugin_inventory(plugin_dir))
+        self.assertTrue(inventory["restart_required"])
+        self.assertEqual(inventory["pending_change"]["action"], "install")
+        self.assertEqual(inventory["enabled"][0]["name"], "example.zip")
+
+    def test_failed_disable_marker_rolls_archive_back_to_enabled(self):
+        plugin_dir = os.path.join(self.temp_dir.name, "installed")
+        os.makedirs(plugin_dir)
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+        ])
+        target = os.path.join(plugin_dir, "example.zip")
+        with open(self.archive_path, "rb") as source, open(target, "wb") as destination:
+            destination.write(source.read())
+        with mock.patch.object(ytdlp_bridge, "_mark_plugin_restart_required", side_effect=OSError("marker failure")):
+            with self.assertRaisesRegex(OSError, "marker failure"):
+                set_plugin_enabled("example.zip", False, plugin_dir)
+        self.assertTrue(os.path.isfile(target))
+        self.assertFalse(os.path.exists(os.path.join(plugin_dir, "disabled", "example.zip")))
+
+    def test_failed_remove_marker_restores_archive(self):
+        plugin_dir = os.path.join(self.temp_dir.name, "installed")
+        os.makedirs(plugin_dir)
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+        ])
+        target = os.path.join(plugin_dir, "example.zip")
+        with open(self.archive_path, "rb") as source, open(target, "wb") as destination:
+            destination.write(source.read())
+        with mock.patch.object(ytdlp_bridge, "_mark_plugin_restart_required", side_effect=OSError("marker failure")):
+            with self.assertRaisesRegex(OSError, "marker failure"):
+                remove_plugin_archive("example.zip", plugin_dir)
+        self.assertTrue(os.path.isfile(target))
+        self.assertFalse(os.path.exists(target + ".removing"))
+
 
 if __name__ == "__main__":
     unittest.main()
