@@ -28,7 +28,7 @@ Required:
 Optional:
 - `name`, `version`, `author`, `license`: short strings.
 - `min_ytdlp_version`, `max_ytdlp_version`: numeric version strings. If either is supplied, Mobster checks the installed yt-dlp version and refuses installation if the range does not match or cannot be verified.
-- `capabilities`: a list of up to 32 short strings for informational display.
+- `capabilities`: a list of up to 32 short strings as descriptive metadata.
 
 Legacy yt-dlp plugin ZIPs without a manifest remain supported. They do not receive a manifest-based version compatibility guarantee.
 
