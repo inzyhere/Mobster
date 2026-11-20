@@ -15,6 +15,11 @@ This plan is based on static inspection of the supplied VidMate 6.0302 APK/plugi
 - FFmpeg Kit maintained 8.1.9
 - No Tencent Shadow modules are currently declared in the app Gradle configuration or manifest.
 
+## Shadow framework version/compatibility note
+
+The official Tencent/Shadow GitHub releases page currently marks 2.3.0 as the latest release. The repository documents support for plugin Activities/services, cross-process plugin services, custom themes, host access and native `.so` loading. The release notes include fixes for AGP 8.9.0 compatibility, while Mobster currently declares AGP 9.4.0. Therefore, 2.3.0 is a candidate for an isolated compatibility spike, not a dependency we can assume will build or run unchanged with Mobster's toolchain. Pin and build a minimal sample-host/sample-plugin before changing the production app.
+
+Official references: https://github.com/Tencent/Shadow and https://github.com/Tencent/Shadow/releases
 ## What can be integrated at which boundary
 
 ### A. Player
