@@ -146,8 +146,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (subtitleUris.isNotEmpty()) result.putString("subtitle_uris", subtitleUris.joinToString("\n"))
             return Result.success(result.build())
         } catch (e: kotlinx.coroutines.CancellationException) {
-            removeHeadersAfterFinish = true
-            runCatching { controlFile.writeText("cancel") }
+            // Keep request headers and partial transfer files so an interrupted
+            // task can be resumed from its persisted metadata.
             throw e
         } catch (e: Exception) {
             val controlCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
@@ -239,7 +239,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 "Cancel",
-                WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
+                actionPendingIntent(DownloadActionReceiver.ACTION_CANCEL)
             )
             .build()
 
@@ -375,8 +375,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"
         const val TAG = "vidzap-download"
         private const val completedChannelId = "mobster_downloads_completed"
-        fun networkConstraints() = androidx.work.Constraints.Builder()
-            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+        fun networkConstraints(context: Context) = androidx.work.Constraints.Builder()
+            .setRequiredNetworkType(
+                if (context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
+                    .getBoolean("downloads_wifi_only", false))
+                    androidx.work.NetworkType.UNMETERED
+                else androidx.work.NetworkType.CONNECTED
+            )
             .build()
         fun uniqueName(jobDirectoryName: String) = "mobster-download-$jobDirectoryName"
     }

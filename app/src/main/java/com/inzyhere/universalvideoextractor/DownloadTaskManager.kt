@@ -86,7 +86,7 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
             .build()
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setConstraints(DownloadWorker.networkConstraints())
+            .setConstraints(DownloadWorker.networkConstraints(context))
             .setInputData(requestData)
             .addTag(DownloadWorker.TAG)
             .build()

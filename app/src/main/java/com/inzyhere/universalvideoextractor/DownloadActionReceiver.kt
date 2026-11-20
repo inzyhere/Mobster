@@ -41,7 +41,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
                         intent.getStringExtra(DownloadWorker.KEY_HEADERS_FILE))
                     .build()
                 val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                    .setConstraints(DownloadWorker.networkConstraints())
+                    .setConstraints(DownloadWorker.networkConstraints(context))
                     .setInputData(data)
                     .addTag(DownloadWorker.TAG)
                     .build()

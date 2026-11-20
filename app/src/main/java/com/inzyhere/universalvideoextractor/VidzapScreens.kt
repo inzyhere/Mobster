@@ -219,6 +219,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
+    var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
     var autoDetect by remember {
         mutableStateOf(
             prefs.getBoolean("auto_detect", false) &&
@@ -294,6 +295,20 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         }
 
         SettingsGroup("DOWNLOADS") {
+            SettingsPreferenceRow(
+                "Download on Wi-Fi only",
+                if (wifiOnlyDownloads) "Queued downloads wait for an unmetered connection" else "Downloads may use mobile data",
+                trailing = {
+                    Switch(checked = wifiOnlyDownloads, onCheckedChange = { enabled ->
+                        wifiOnlyDownloads = enabled
+                        prefs.edit().putBoolean("downloads_wifi_only", enabled).apply()
+                    })
+                },
+                onClick = {
+                    wifiOnlyDownloads = !wifiOnlyDownloads
+                    prefs.edit().putBoolean("downloads_wifi_only", wifiOnlyDownloads).apply()
+                }
+            )
             ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
                 TextField(
                     value = quality, onValueChange = {}, readOnly = true,

@@ -165,7 +165,7 @@ fun DownloadOptionsSheet(
                                 .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
                             headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
                             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                                .setConstraints(DownloadWorker.networkConstraints())
+                                .setConstraints(DownloadWorker.networkConstraints(context))
                                 .setInputData(input.build())
                                 .addTag(DownloadWorker.TAG)
                                 .build()
