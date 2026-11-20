@@ -1,9 +1,7 @@
-"""Unit tests for yt-dlp extractor matching without network or yt-dlp install."""
-import importlib
-import sys
-import types
+"""Unit tests for the pure yt-dlp extractor locator."""
 import unittest
-from unittest.mock import patch
+
+from extractor_locator import locate_extractor
 
 
 class _FakeVimeo:
@@ -43,31 +41,11 @@ class _FakeGeneric:
 
 
 class ExtractorLocatorTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        fake_yt_dlp = types.ModuleType("yt_dlp")
-        fake_yt_dlp.version = types.SimpleNamespace(__version__="test")
-        fake_yt_dlp.YoutubeDL = object
-        fake_yt_dlp.utils = types.SimpleNamespace(DownloadError=Exception)
-        fake_extractors = types.ModuleType("yt_dlp.extractor")
-        fake_extractors.gen_extractor_classes = lambda: [
-            _FakeVimeo, _FakeYouTube, _FakeGeneric
-        ]
-        fake_yt_dlp.extractor = fake_extractors
-        cls.modules = {
-            "yt_dlp": fake_yt_dlp,
-            "yt_dlp.extractor": fake_extractors,
-            "requests": types.ModuleType("requests"),
-        }
-        with patch.dict(sys.modules, cls.modules):
-            cls.bridge = importlib.import_module("ytdlp_bridge")
-
-    @classmethod
-    def tearDownClass(cls):
-        sys.modules.pop("ytdlp_bridge", None)
+    def setUp(self):
+        self.extractors = [_FakeVimeo, _FakeYouTube, _FakeGeneric]
 
     def test_locates_specific_site_extractor_and_excludes_generic(self):
-        result = self.bridge._locate_extractor("https://vimeo.com/123456")
+        result = locate_extractor("https://vimeo.com/123456", self.extractors)
         self.assertEqual(result["supported_extractor_count"], 2)
         self.assertEqual(result["matched_extractor_count"], 1)
         self.assertEqual(result["primary_extractor"]["key"], "Vimeo")
@@ -75,12 +53,31 @@ class ExtractorLocatorTests(unittest.TestCase):
         self.assertTrue(result["generic_fallback_available"])
 
     def test_unknown_site_uses_generic_fallback_without_false_match(self):
-        result = self.bridge._locate_extractor("https://unknown.example/video")
+        result = locate_extractor("https://unknown.example/video", self.extractors)
         self.assertEqual(result["supported_extractor_count"], 2)
         self.assertEqual(result["matched_extractor_count"], 0)
         self.assertIsNone(result["primary_extractor"])
         self.assertFalse(result["matched"])
         self.assertTrue(result["generic_fallback_available"])
+
+    def test_bad_extractor_does_not_break_other_matches(self):
+        class BrokenExtractor:
+            IE_NAME = "broken"
+
+            @classmethod
+            def ie_key(cls):
+                raise RuntimeError("broken plugin")
+
+            @classmethod
+            def suitable(cls, url):
+                return True
+
+        result = locate_extractor(
+            "https://vimeo.com/123456",
+            [BrokenExtractor, _FakeVimeo, _FakeGeneric],
+        )
+        self.assertEqual(result["matched_extractor_count"], 1)
+        self.assertEqual(result["primary_extractor"]["key"], "Vimeo")
 
 
 if __name__ == "__main__":
