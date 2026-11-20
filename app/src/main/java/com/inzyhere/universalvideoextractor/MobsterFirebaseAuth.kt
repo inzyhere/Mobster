@@ -7,6 +7,7 @@ import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -36,21 +37,36 @@ object MobsterFirebaseAuth {
         // first-time users who have no previously authorized credential on this device.
         // GetGoogleIdOption(filterByAuthorizedAccounts=false) can still return
         // NoCredentialException on fresh devices before showing an account picker.
-        val googleOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleOption)
+        val signInRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId).build())
             .build()
-        // Some Play Services builds retain a stale Credential Manager account
-        // re-auth state after the app's Firebase session is signed out. Clear
-        // that provider state and retry once for this specific failure.
+        // A subset of Play Services versions can fail the dedicated Sign in
+        // with Google flow with status 16 ("Account reauth failed"). Clear the
+        // stale provider state, retry once, then use the standard Google ID
+        // option with account filtering disabled as a compatibility fallback.
         val result = try {
-            credentialManager.getCredential(activity, request)
-        } catch (error: Exception) {
-            if (!error.toString().contains("Account reauth failed", ignoreCase = true)) throw error
+            credentialManager.getCredential(activity, signInRequest)
+        } catch (firstError: Exception) {
+            val isReauthFailure = firstError.toString().contains("Account reauth failed", ignoreCase = true) ||
+                firstError.toString().contains("status code: 16", ignoreCase = true) ||
+                firstError.toString().contains("error code 16", ignoreCase = true)
+            if (!isReauthFailure) throw firstError
             runCatching {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             }
-            credentialManager.getCredential(activity, request)
+            try {
+                credentialManager.getCredential(activity, signInRequest)
+            } catch (_: Exception) {
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setServerClientId(serverClientId)
+                    .setFilterByAuthorizedAccounts(false)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                credentialManager.getCredential(activity, fallbackRequest)
+            }
         }
         val credential = result.credential
         if (credential !is CustomCredential ||
