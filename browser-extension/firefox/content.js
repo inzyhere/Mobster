@@ -50,7 +50,7 @@
     scannedRoots.add(root);
     // Observe open shadow roots as well as the document. A document-level
     // observer does not receive mutations inside an existing shadow tree.
-    if (root !== document && !observedRoots.has(root)) {
+    if (root !== document && root.host && !observedRoots.has(root)) {
       observedRoots.add(root);
       try { domObserver.observe(root, { childList: true, subtree: true }); } catch (_error) {}
     }
