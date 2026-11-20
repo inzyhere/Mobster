@@ -398,7 +398,9 @@ object MobsterTorrentEngine {
             val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE)
                 as? android.net.ConnectivityManager
             val network = connectivity?.activeNetwork
-            val capabilities = network?.let(connectivity::getNetworkCapabilities)
+            val capabilities = if (connectivity != null && network != null) {
+                connectivity.getNetworkCapabilities(network)
+            } else null
             capabilities == null ||
                 !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
                 !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
