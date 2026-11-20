@@ -1,0 +1,66 @@
+"""Security and lifecycle tests for optional yt-dlp plugin archives."""
+import os
+import tempfile
+import unittest
+import zipfile
+
+try:
+    from ytdlp_bridge import _inspect_plugin_archive
+except ImportError:
+    _inspect_plugin_archive = None
+
+
+@unittest.skipIf(_inspect_plugin_archive is None, "yt-dlp runtime is unavailable")
+class PluginArchiveValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.archive_path = os.path.join(self.temp_dir.name, "plugin.zip")
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def write_archive(self, entries):
+        with zipfile.ZipFile(self.archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, data in entries:
+                archive.writestr(name, data)
+
+    def test_accepts_valid_extractor_plugin(self):
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+        ])
+        result = _inspect_plugin_archive(self.archive_path)
+        self.assertEqual(result["entries"], 1)
+        self.assertGreater(result["uncompressed_bytes"], 0)
+
+    def test_rejects_path_traversal(self):
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/../../escape.py", "bad"),
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+        ])
+        with self.assertRaisesRegex(ValueError, "unsafe file path"):
+            _inspect_plugin_archive(self.archive_path)
+
+    def test_rejects_duplicate_case_conflicting_paths(self):
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+            ("YT_DLP_PLUGINS/extractor/EXAMPLE.py", "class OtherIE: pass"),
+        ])
+        with self.assertRaisesRegex(ValueError, "duplicate or case-conflicting"):
+            _inspect_plugin_archive(self.archive_path)
+
+    def test_rejects_compiled_or_native_payloads(self):
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+            ("yt_dlp_plugins/extractor/payload.pyc", b"compiled"),
+        ])
+        with self.assertRaisesRegex(ValueError, "compiled bytecode"):
+            _inspect_plugin_archive(self.archive_path)
+
+    def test_rejects_archive_without_plugin_module(self):
+        self.write_archive([("README.txt", "not a plugin")])
+        with self.assertRaisesRegex(ValueError, "must contain"):
+            _inspect_plugin_archive(self.archive_path)
+
+
+if __name__ == "__main__":
+    unittest.main()
