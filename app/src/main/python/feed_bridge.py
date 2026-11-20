@@ -286,6 +286,7 @@ def _parse_public_search_results(html, label, domain, limit):
             "title": title or (label + " video"),
             "extractor_key": label,
             "thumbnail": thumbnail,
+            "_indexed_result": True,
             "duration": 0,
         })
         if len(rows) >= limit:
@@ -361,7 +362,7 @@ def _fetch_open_graph_thumbnail(page_url):
 
 def _enrich_missing_thumbnails(items, maximum=12):
     """Resolve missing public poster metadata concurrently without holding up the whole feed."""
-    targets = [item for item in items if not item.get("thumbnail")][:maximum]
+    targets = [item for item in items if item.get("_indexed_result") and not item.get("thumbnail")][:maximum]
     if not targets:
         return items
     pool = ThreadPoolExecutor(max_workers=min(8, len(targets)))
