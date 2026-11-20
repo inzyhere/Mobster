@@ -582,6 +582,11 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
 
 
 
+def _candidate_was_seen(url, request_seen, persistent_seen):
+    """Apply the same cross-session deduplication rule on every feed page."""
+    return bool(url) and (url in request_seen or url in persistent_seen)
+
+
 def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     """Build one mixed feed from YouTube plus Google-indexed public video pages on other platforms."""
     query = (query or "").strip() or "popular videos"
@@ -719,7 +724,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                         host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
                         if domain and host_platform != label:
                             continue
-                        if url in seen or (page > 0 and url in seen_urls):
+                        if _candidate_was_seen(url, seen, seen_urls):
                             continue
                         seen.add(url)
                         extractor = entry.get("extractor_key") or entry.get("extractor") or label
@@ -826,7 +831,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                     "view_count": int(entry.get("view_count") or 0),
                                     "platform": detected_platform,
                                 }
-                                if _is_short_candidate(item) and url not in seen and url not in seen_urls:
+                                if _is_short_candidate(item) and not _candidate_was_seen(url, seen, seen_urls):
                                     videos.append(item)
                                     seen.add(url)
                         except Exception as exc:
