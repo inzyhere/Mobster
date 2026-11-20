@@ -221,8 +221,33 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     page = requestedPage
                     prefs.edit().putString("last_query", search)
                         .putString(cacheKey, raw).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
-                    message = if (videos.isEmpty()) "No matching videos found. Pull to retry."
-                        else "Videos from multiple video sources"
+                    val sourceCounts = json.optJSONObject("source_counts")
+                    val sourceSummary = buildList {
+                        if (sourceCounts != null) {
+                            val keys = sourceCounts.keys()
+                            while (keys.hasNext()) {
+                                val platformName = keys.next()
+                                val count = sourceCounts.optInt(platformName)
+                                if (count > 0) add("$platformName $count")
+                            }
+                        }
+                    }
+                    val providerErrors = json.optJSONArray("provider_errors")
+                    val failedSourceCount = providerErrors?.length() ?: 0
+                    message = if (videos.isEmpty()) {
+                        "No matching videos found. Pull to retry."
+                    } else {
+                        buildString {
+                            append("${videos.size} videos")
+                            if (sourceSummary.isNotEmpty()) {
+                                append(" · ").append(sourceSummary.joinToString(" · "))
+                            }
+                            if (failedSourceCount > 0) {
+                                append(" · ").append(failedSourceCount)
+                                append(if (failedSourceCount == 1) " source temporarily unavailable" else " sources temporarily unavailable")
+                            }
+                        }
+                    }
                     if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 4) {
                         hasMore = false
                         message = "You've reached the currently available public results. Pull to refresh."
@@ -280,13 +305,28 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         val value = term.trim()
         if (value.isBlank()) return
         suggestions = emptyList()
-        val isAddress = value.startsWith("https://", true) ||
-            value.startsWith("http://", true) ||
-            (value.contains(".") && !value.contains(" ") &&
-                android.util.Patterns.WEB_URL.matcher(value).matches())
-        if (isAddress) {
+        val candidateAddress = if (value.startsWith("http://", true) || value.startsWith("https://", true)) {
+            value
+        } else {
+            "https://$value"
+        }
+        val parsed = runCatching { Uri.parse(candidateAddress) }.getOrNull()
+        val host = parsed?.host.orEmpty().lowercase().removePrefix("www.")
+        val validDomain = Regex("^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$")
+            .matches(host)
+        val isAddress = parsed != null &&
+            (parsed.scheme.equals("https", true) || parsed.scheme.equals("http", true)) &&
+            validDomain && !value.any { it.isWhitespace() }
+        val isWebsiteHome = isAddress &&
+            parsed?.encodedPath.orEmpty().trim('/').isEmpty() &&
+            parsed?.query == null && parsed?.fragment == null
+        if (isWebsiteHome) {
+            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                putExtra(BrowserActivity.EXTRA_START_URL, candidateAddress)
+            })
+        } else if (isAddress) {
             context.startActivity(Intent(context, SearchActivity::class.java).apply {
-                putExtra(SearchActivity.EXTRA_ANALYZE_URL, value)
+                putExtra(SearchActivity.EXTRA_ANALYZE_URL, candidateAddress)
             })
         } else {
             context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
