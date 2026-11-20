@@ -110,7 +110,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
             }
             if (!json.optBoolean("ok", true)) throw IllegalStateException(json.optString("error", "Download failed"))
-            val source = if (json.optBoolean("needs_merge", false)) {
+            var source = if (json.optBoolean("needs_merge", false)) {
                 val video = File(json.getString("video_path"))
                 val audio = File(json.getString("audio_path"))
                 setProgress(jobProgress(99, "Merging audio and video with FFmpeg"))
@@ -194,6 +194,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_TITLE, inputData.getString(KEY_TITLE))
         .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
+        .putString(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
         .build()
 
     private fun jobResult(status: String, percent: Int): Data.Builder = Data.Builder()
