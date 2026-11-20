@@ -28,6 +28,16 @@ The event log is bounded. Repeated visibility callbacks are deduplicated only wi
 
 This is Mobster's own learned model. It is not labelled as VidMate's private algorithm.
 
+The runtime also applies short-term impression decay, creator fatigue from repeated exposures/rejections, and light creator/topic rotation within each feed. These independent controls reduce feed repetition without permanently banning a creator or dropping candidates. Positive creator affinity softens the fatigue penalty for channels the user repeatedly chooses. Positive and negative topic histories are represented separately so a dislike cannot accidentally become a positive interest match.
+
+## Existing open-source reference evaluated
+
+The Flow Android client publishes a mature local recommendation system called FlowNeuro, with interest vectors, topic/category clustering, channel memory, impression tracking, co-watch signals, exploration and Shorts-specific ranking. Its source is GPL-3.0 and carries an explicit attribution requirement:
+- https://github.com/Flow-Tube/Flow
+- https://github.com/Flow-Tube/Flow/blob/main/License
+
+Mobster's repository does not declare an open-source licence. The FlowNeuro source was therefore not copied or transplanted into Mobster. Its high-level engineering concepts were evaluated, and compatible behaviours (feedback learning, exposure decay, creator fatigue, topic rotation and distinct Shorts ranking) are implemented independently in Mobster's own code. A future decision to adopt GPL code would require an explicit licensing decision for Mobster and compliance with GPL-3.0.
+
 ### 2. Distil VidMate's observed order
 
 The same module exposes:
