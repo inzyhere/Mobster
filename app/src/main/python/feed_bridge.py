@@ -1008,6 +1008,23 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         detail = str(exc)
         lowered = detail.lower()
         host = (urlparse(page_url).hostname or "").lower()
+        if any(term in lowered for term in (
+            "confirm you're not a bot", "confirm you’re not a bot",
+            "confirm you are not a bot", "verify you're human",
+            "verify you are human", "automated queries", "unusual traffic",
+            "complete the captcha", "captcha required", "not a robot"
+        )):
+            detail = (
+                "YouTube is asking for anti-bot verification, not simply a Google sign-in. "
+                "Open this video in the official YouTube app or browser, complete any "
+                "verification there, then retry. Mobster cannot bypass the challenge."
+            )
+        elif any(term in lowered for term in ("po token", "potoken", "proof of origin")):
+            detail = (
+                "YouTube requires a Proof-of-Origin token for this playback request. "
+                "Mobster does not have a valid token provider for this session. "
+                "Try the official YouTube app/browser or another public source."
+            )
         if "vimeo.com" in host and ("http error 401" in lowered or "unauthorized" in lowered):
             detail = (
                 "Vimeo denied access to this video (401 Unauthorized). "
