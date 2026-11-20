@@ -569,6 +569,14 @@ def rank_candidates(videos, profile=None, surface="home"):
                  - repeat_penalty - creator_fatigue - topic_fatigue)
         scored.append((score, index, item))
 
+    # Prefer genuinely fresh candidates over recently exposed items whenever
+    # the provider returned enough alternatives. Keep a controlled fallback so
+    # small or exhausted result pools do not produce an empty feed.
+    recently_exposed = set(exposure_state["urls"])
+    fresh_scored = [row for row in scored if row[2].get("url") not in recently_exposed]
+    if len(fresh_scored) >= min(5, len(scored)):
+        scored = fresh_scored
+
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
     ranked, platform_counts, creator_counts, topic_counts = [], Counter(), Counter(), Counter()
     while remaining:
