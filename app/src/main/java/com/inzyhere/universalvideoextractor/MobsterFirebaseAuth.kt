@@ -117,23 +117,37 @@ object MobsterFirebaseAuth {
         // Mirror Watch Later entries into a UID-scoped collection. IDs are stable
         // hashes of URLs, so re-syncing updates rather than duplicating videos.
         val savedCollection = userRef.collection("savedVideos")
-        val localSaved = FeedEngagement.savedEntries(context)
-        val localIds = localSaved.map { stableId(it.url) }.toSet()
         val existing = savedCollection.get().await()
-        val batch = db.batch()
-        existing.documents.filter { it.id !in localIds }.forEach { batch.delete(it.reference) }
-        localSaved.forEach { entry ->
-            val id = stableId(entry.url)
-            batch.set(savedCollection.document(id), mapOf(
-                "url" to entry.url,
-                "title" to entry.title,
-                "creator" to entry.uploader,
-                "platform" to entry.platform,
-                "savedAt" to entry.watchedAt,
-                "updatedAt" to FieldValue.serverTimestamp()
-            ), SetOptions.merge())
+        // Pull cloud entries first, then merge local entries. Never clear a cloud
+        // library just because a newly signed-in device has an empty local cache.
+        existing.documents.forEach { document ->
+            val data = document.data ?: return@forEach
+            val url = data["url"] as? String ?: return@forEach
+            FeedEngagement.importSavedFromCloud(
+                context,
+                url,
+                data["title"] as? String ?: "Video",
+                data["creator"] as? String ?: "",
+                data["platform"] as? String ?: "Video",
+                data["savedAt"] as? Long ?: 0L
+            )
         }
-        if (existing.documents.isNotEmpty() || localSaved.isNotEmpty()) batch.commit().await()
+        val localSaved = FeedEngagement.savedEntries(context)
+        localSaved.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { entry ->
+                val id = stableId(entry.url)
+                batch.set(savedCollection.document(id), mapOf(
+                    "url" to entry.url,
+                    "title" to entry.title,
+                    "creator" to entry.uploader,
+                    "platform" to entry.platform,
+                    "savedAt" to entry.watchedAt,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ), SetOptions.merge())
+            }
+            batch.commit().await()
+        }
     }
 
     fun syncEngagementEvent(
@@ -160,9 +174,12 @@ object MobsterFirebaseAuth {
             "at" to at
         )
         runCatching {
-            FirebaseFirestore.getInstance().collection("users").document(user.uid)
-                .collection("history").document(stableId("$type|$url|$at"))
+            val userRef = FirebaseFirestore.getInstance().collection("users").document(user.uid)
+            userRef.collection("history").document(stableId("$type|$url|$at"))
                 .set(data, SetOptions.merge())
+            if (type == "unsave") {
+                userRef.collection("savedVideos").document(stableId(url)).delete()
+            }
         }
     }
 
