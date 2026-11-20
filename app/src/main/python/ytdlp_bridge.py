@@ -921,6 +921,11 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
             return None
         etag = probe.headers.get("ETag", "")
         modified = probe.headers.get("Last-Modified", "")
+        # Without a stable representation validator, parallel workers cannot
+        # prove that every segment belongs to the same remote object. Let
+        # yt-dlp's ordinary downloader handle these servers instead.
+        if not (etag or modified):
+            return None
         disposition = probe.headers.get("Content-Disposition", "")
         name_match = re.search(r'filename\*?=(?:UTF-8\'\')?["\']?([^"\';]+)', disposition, re.I)
         filename = unquote(name_match.group(1)) if name_match else (os.path.basename(parsed.path) or "Vidzap_download" + ext)
@@ -950,10 +955,13 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
     except Exception:
         old = None
     if old != manifest:
-        for i in range(count):
-            part = os.path.join(output_dir, "range_%d.part" % i)
-            if os.path.exists(part):
-                os.remove(part)
+        # Remove every fragment, including indexes left by an older manifest
+        # that used a larger connection count.
+        for name in os.listdir(output_dir):
+            if re.fullmatch(r"range_\\d+\\.part", name):
+                part = os.path.join(output_dir, name)
+                if os.path.isfile(part):
+                    os.remove(part)
         # Commit the resume identity atomically. A process death during a
         # direct write must not leave truncated JSON that causes valid partial
         # segments to be discarded on the next retry.
@@ -972,13 +980,8 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
         part = os.path.join(output_dir, "range_%d.part" % i)
         if os.path.isfile(part):
             completed[i] = min(os.path.getsize(part), end - start + 1)
-    # Resume only when the remote object has a stable validator.
-    if not (etag or modified):
-        completed = [0] * count
-        for i in range(count):
-            part = os.path.join(output_dir, "range_%d.part" % i)
-            if os.path.exists(part):
-                os.remove(part)
+    # The probe above guarantees a validator, so existing fragments can
+    # only be resumed under the same ETag or Last-Modified identity.
     last_sample_at = time.monotonic()
     last_sample_bytes = sum(completed)
 
@@ -1049,8 +1052,10 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                         raise _RangeUnsupported("The remote file validator changed or disappeared during the multi-connection download.")
                     response_bytes_expected = range_end - range_start + 1
                     content_length = response.headers.get("Content-Length")
-                    if content_length and content_length.isdigit() and int(content_length) != response_bytes_expected:
-                        raise _RangeUnsupported("The server's Content-Length disagrees with Content-Range.")
+                    if content_length is not None:
+                        normalized_length = str(content_length).strip()
+                        if not normalized_length.isdigit() or int(normalized_length) != response_bytes_expected:
+                            raise _RangeUnsupported("The server's Content-Length disagrees with Content-Range.")
                     received_bytes = 0
                     try:
                         with open(part, "ab" if offset else "wb") as output:
