@@ -34,6 +34,7 @@ class DiagnosticLogger:
             r"\1?[query redacted]",
             message
         )
+        message = re.sub(r"(?im)^(\\s*cookie\\s*:\\s*).*$", r"\\1[redacted]", message)
         self.messages.append(level.upper() + ": " + message)
         self.messages = self.messages[-12:]
 
