@@ -699,7 +699,7 @@ private fun FeedVideoCard(
                     requestHeadersJson = headers,
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                     thumbnailUrl = video.thumbnail,
-                    autoplayMuted = true,
+                    autoplayMuted = false,
                     uploader = video.uploader,
                     platform = video.platform,
                     recommendationSurface = "home",
