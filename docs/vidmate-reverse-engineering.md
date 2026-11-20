@@ -270,3 +270,75 @@ The `VideoTask` model is substantially richer than a simple URL/progress record:
 - The task's update method copies all relevant transfer, format, split-stream, part-list, merge, analysis and state fields from a worker snapshot into the manager-owned task.
 
 **Mobster parity gap to close:** a single WorkManager request per output file is serviceable, but it does not yet provide VidMate's full task-state model. The next independent improvement should be a durable domain-level download record that distinguishes resolving, queued, waiting-for-Wi-Fi, downloading, merging, retryable-failure, paused, completed and cancelled states; records per-segment progress/validators; and retains audio/video/subtitle child-artifact metadata. WorkManager should execute that state machine, not be the state machine itself.
+
+## Focused trace: actual range downloader and browser request chain
+
+This section is based on the recovered 6.0302 plugin's JADX Java output, with the critical request/response path cross-checked against the recovered Kotlin coroutine decompilation. JADX contains known control-flow/decompilation errors, so details below are limited to code paths visible in the model and request-worker code.
+
+### VidMate range-download pipeline
+
+The app-facing worker is not the DownloadService coordinator itself. The trace identifies a distinct coroutine process chain:
+
+1. aavT.aaab is the per-download pipeline coordinator. It owns the MTVideoTask, builds an ordered list of processing stages, and starts them through a process/pipeline runner.
+2. For the ordinary download path, it schedules a preparation stage (aavW.aaak), the download-resource stage (aavW.aaad), and follow-up stages for metadata/captions and post-processing. Separate paths are used when the item is already a playable M3U8 resource.
+3. aavW.aaad (recovered Kotlin debug name: DownloadResProcess) constructs/updates VideoTask.DownloadingPartList, chooses concurrency and starts asynchronous work for each unfinished part.
+4. aavW.aaaj is the per-part HTTP transfer worker. It builds a request context from VideoItem metadata, including resolved URL, referrer, user-agent, optional POST body, identity encoding, timeout values, check type and additional request headers.
+5. The worker supplies a byte-range object when HTTP range is enabled and the part has a valid start/end window. It accepts HTTP 200 or 206; other statuses enter typed failure handling.
+6. It reads response bytes in a loop, writes through a random-access file abstraction under a per-output lock, and updates the part's current position. The part model stores current position, start, end, optional per-part URL/path/type and last DownloadException.
+7. The manager chooses range mode only when getEnableHttpRange() is enabled, expected aggregate size is positive, and the probe/model indicates range capability. A thread_count override is honored; otherwise it derives a default from network/device conditions and stores the chosen count on the VideoItem.
+8. A special one-thread case may expand to the number of pre-existing parts when per-part URL/path/type metadata requires it. This is not simply a fixed number of HTTP connections.
+9. Part failures are typed. Unknown-host, connect, socket-timeout and socket errors map to retryable network errors; 401/403 map to access failures; HTTP 416 resets cached video/audio size/length metadata; storage-full and generic file I/O errors have separate codes.
+10. Retry policy is delegated to a retry-policy object and bounded by task-level retry counters/refresh identifiers. The code does not treat every failure as an infinite network retry.
+
+The important distinction from Mobster's current direct-file implementation is that VidMate's range parts are first-class task objects. Their progress offsets and part-specific URLs/paths are persisted with the Parcelable task snapshot. Its pipeline also separates preparation, transfer, captions and merge stages. Mobster currently persists a JSON manifest plus part files for direct media, while yt-dlp owns fragment recovery for adaptive formats; it does not yet expose a single domain record that models all child artifacts and processing stages.
+
+### Mobster range downloader audit
+
+Current Mobster implementation was inspected in app/src/main/python/ytdlp_bridge.py and DownloadWorker.kt:
+
+- Ordinary direct media uses a byte-zero probe and requires a valid 206 Content-Range: bytes 0-0/total before entering segmented mode.
+- It forces Accept-Encoding: identity, scales concurrency between two and four workers based on file size, and persists URL/size/ETag/Last-Modified/part-count in an atomic JSON manifest.
+- Each part resumes from its existing file length, sends a Range request and If-Range validator, checks 206, identity content encoding, numeric Content-Range, expected start/end bounds and remote total size, and retries interrupted requests up to four attempts.
+- If the remote file identity/size changes or the server stops honouring range semantics, Mobster deletes the segmented fragments and falls back to yt-dlp's ordinary downloader instead of concatenating incompatible bytes.
+- Assembly is written to a temporary file and only renamed to the final output after the final byte count equals the probed total.
+- yt-dlp handles non-direct formats with continued downloads, five retries, five fragment retries, three file-access retries and three concurrent fragment downloads.
+- The Kotlin worker preserves the job directory and encrypted browser-cookie file across WorkManager retry/pause, and only removes request context on terminal completion/cancellation/failure.
+
+Verified gaps / follow-up work:
+
+1. Mobster's range manifest records remote validators and part sizes, but its task UI still receives only aggregate progress. It does not persist an explicit per-part state/error/validator snapshot in the app's durable task model.
+2. Range segments are not explicitly fsync'd at each checkpoint. A process kill can leave the last write buffered; the next run uses the actual file length and requests the remainder. A targeted process-kill test is needed before deciding whether forced fsync is worth the flash-write cost.
+3. The downloader only resumes partial segments when a stable ETag or Last-Modified validator exists. Without either, it correctly discards partial bytes and restarts rather than risking mixed representations.
+4. The range implementation has no dedicated automated HTTP fixture tests in the current test tree for ignored Range, mismatched Content-Range, changed ETag, truncated response, 416, process death and resume. Add these before changing transfer semantics.
+5. The existing Kotlin retry ceiling is separate from the Python segment retry ceiling. Tests should verify the combined retry budget and ensure typed access/verification failures remain terminal rather than consuming the network retry budget.
+
+No downloader implementation was changed in this trace-only commit. The current range path already has several important safety checks; a code change should follow focused fixture tests, not replace those checks with a speculative clone of an obfuscated implementation.
+
+### Browser-to-extractor lifecycle (additional source trace)
+
+The recovered PageBrowserJS WebViewClient confirms a layered lifecycle:
+
+- The browser owns a WebView and a custom WebViewClient/WebChromeClient pair, plus a JavaScript prompt bridge. onJsPrompt forwards prompt messages to a bridge handler with the WebView, current page URL and prompt arguments.
+- onPageStarted resets/updates navigation state, records the start timestamp and current page URL, resets page-specific extraction state, and notifies page observers.
+- onPageFinished updates browser/page state, calls the page observer, runs page-finished processing, injects the browser's page-check JavaScript, and invokes multiple page/extraction lifecycle hooks.
+- The browser has a separate JavaScript injection/evaluation path; a page-resume callback is invoked when the WebView resumes.
+- Both legacy string and modern WebResourceRequest overloads of shouldInterceptRequest are implemented. The modern overload routes requests through a browser resource/interception service and can wrap HTML responses before returning them to WebView.
+- shouldOverrideUrlLoading records main-frame navigation and gives a login/interception layer first refusal before normal WebView handling.
+- The browser's onReceivedError path records network failures and informs page observers. Renderer-process death is explicitly handled by resetting/recreating the Shadow WebView rather than treating it as an ordinary page error.
+- VideoGetInfoClient is a distinct extraction client; it is not itself the WebView. The browser/page bridge and the extraction client communicate through page/extractor models and the host service boundary documented above.
+
+Mobster's current BrowserActivity has the right basic separation—WebView callbacks detect candidate media, then SearchActivity/VideoPlayerActivity receives a URL and a filtered request-context snapshot—but it is not a full equivalent of VidMate's JS prompt bridge or page-script lifecycle. Its current onPageFinished query only inspects DOM video elements, while shouldInterceptRequest detects likely media requests. This is a simpler, deliberately constrained implementation. Next safe improvements are lifecycle-scoped candidate deduplication, MIME/response validation, redirect-aware request context, and explicit renderer-process recovery. Do not forward arbitrary WebView headers or attempt to capture traffic outside Mobster's own WebView.
+
+### Current Mobster recovery audit: torrent and playback
+
+The current feature branch was re-read in MobsterTorrentEngine.kt, DownloadTaskManager.kt and MobsterPlaybackService.kt:
+
+- Torrent tasks are persisted as info-hash + magnet/descriptor path, with paused and sequential ID sets. Descriptor files are copied into app-private storage.
+- Fast-resume blobs are written from libtorrent's SAVE_RESUME_DATA alert, restored through read_resume_data_ex, and rejected/deleted if invalid. When no valid resume blob exists, the magnet or saved descriptor is re-added so libtorrent can recheck existing payload data.
+- The ADD_TORRENT alert handler checks that the task still exists, disables AUTO_MANAGED, and explicitly reapplies the persisted paused/resumed state. This avoids a late metadata alert resurrecting a removed task or auto-managed queue state overriding user pause.
+- Session state and resume blobs are checkpointed periodically and on explicit pause/shutdown paths. Android 14+ uses the user-initiated data-transfer job lifecycle; older versions use the foreground service.
+- One caveat remains: the engine's restoreServiceIfNeeded deliberately leaves saved transfers visible for explicit user resume on Android 14+ when no UIDT job is active. This is a platform lifecycle choice, not proof of automatic background restart.
+- Playback uses one Media3 ExoPlayer owned by MobsterPlaybackService, exposes a MediaSession, stores playback speed and a hashed-key position checkpoint, and checkpoints every three seconds/on state transitions/task removal.
+- The player service persists position, not a complete durable playback request (resolved source, headers, queue and active item). The Activity currently resolves the source again and calls the service binder. Therefore the current implementation can recover position when the same item is reopened, but it does not independently reconstruct an interrupted media session after process death with no Activity/client.
+
+Verified implementation priority: preserve the current torrent restore path; add tests for resume-alert timing, paused-task restoration, invalid resume blobs, missing descriptor recovery and process kill. For playback, introduce a non-secret playback descriptor/queue record and a secure request-context reference only if product requirements explicitly call for automatic process-death re-open. Do not persist signed media URLs or browser cookies in plaintext preferences.
