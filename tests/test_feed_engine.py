@@ -13,6 +13,29 @@ sys.modules.setdefault("yt_dlp", types.SimpleNamespace(YoutubeDL=object))
 import feed_bridge
 import recommendation_engine
 import train_vidmate_ranker
+import ytdlp_bridge
+
+
+class YouTubeAccessClassificationTests(unittest.TestCase):
+    def test_bot_verification_is_not_reported_as_sign_in_required(self):
+        state, message = ytdlp_bridge._classify_access_error(
+            "Sign in to confirm you're not a bot", ""
+        )
+        self.assertEqual(state, "verification_required")
+        self.assertIn("not a normal sign-in error", message.lower())
+
+    def test_proof_of_origin_token_is_a_verification_requirement(self):
+        state, message = ytdlp_bridge._classify_access_error(
+            "Missing PO Token for youtube", ""
+        )
+        self.assertEqual(state, "verification_required")
+        self.assertIn("Proof-of-Origin", message)
+
+    def test_real_private_video_login_requirement_remains_authentication_error(self):
+        state, _ = ytdlp_bridge._classify_access_error(
+            "This is a private video; login required", ""
+        )
+        self.assertEqual(state, "authentication_required")
 
 
 class ShortsFilteringTests(unittest.TestCase):
