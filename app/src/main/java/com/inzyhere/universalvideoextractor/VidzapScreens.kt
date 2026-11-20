@@ -97,7 +97,7 @@ fun DownloadsScreen() {
             val jobData = when {
                 work.progress.getString(DownloadWorker.KEY_URL) != null -> work.progress
                 work.outputData.getString(DownloadWorker.KEY_URL) != null -> work.outputData
-                else -> work.inputData
+                else -> Data.EMPTY
             }
             val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
             val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
