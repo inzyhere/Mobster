@@ -139,7 +139,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             return if (runAttemptCount < 3) {
                 Result.retry()
             } else {
-                removeHeadersAfterFinish = true
+                // Keep the non-sensitive allowlisted request context for a
+                // user-initiated retry from the Downloads screen.
                 Result.failure(jobResult("failed", 0).putString("error", e.message ?: "Download failed").build())
             }
         } finally {
