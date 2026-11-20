@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
@@ -149,6 +150,43 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                         }
                     }
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val target = request?.url?.toString().orEmpty()
+                            if (target.startsWith("http://", ignoreCase = true) ||
+                                target.startsWith("https://", ignoreCase = true)) return false
+
+                            // Instagram's web player can redirect its Play button to an
+                            // Android intent:// applink. WebView cannot navigate that scheme.
+                            // Hand the intent to Android; if no app can handle it, stay in
+                            // Mobster and open the canonical public Reel URL instead.
+                            if (target.startsWith("intent:", ignoreCase = true)) {
+                                val parsed = runCatching {
+                                    Intent.parseUri(target, Intent.URI_INTENT_SCHEME)
+                                }.getOrNull()
+                                val fallback = parsed?.getStringExtra("browser_fallback_url")
+                                    ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                                    ?: instagramWebFallback(target)
+                                val launchable = parsed?.apply {
+                                    addCategory(Intent.CATEGORY_BROWSABLE)
+                                    component = null
+                                    selector = null
+                                }
+                                val openedExternally = runCatching {
+                                    if (launchable != null && launchable.resolveActivity(context.packageManager) != null) {
+                                        context.startActivity(launchable)
+                                        true
+                                    } else false
+                                }.getOrDefault(false)
+                                if (!openedExternally && !fallback.isNullOrBlank()) {
+                                    address.value = fallback
+                                    view?.loadUrl(fallback)
+                                }
+                                return true
+                            }
+
+                            // Never let unsupported schemes such as intent:// reach WebView.
+                            return true
+                        }
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             detectedMedia.value = ""
                             detectedHeaders.value = ""
@@ -239,4 +277,11 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
             webViewState.value = null
         }
     }
+}
+
+private fun instagramWebFallback(intentUrl: String): String? {
+    val decoded = runCatching { Uri.decode(intentUrl) }.getOrDefault(intentUrl)
+    val reelId = Regex("""/reel/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+        .find(decoded)?.groupValues?.getOrNull(1)
+    return reelId?.let { "https://www.instagram.com/reel/$it/" }
 }
