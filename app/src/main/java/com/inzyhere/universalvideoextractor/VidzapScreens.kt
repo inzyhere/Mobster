@@ -36,6 +36,7 @@ fun DownloadsScreen() {
     val context = LocalContext.current
     val workManager = remember { WorkManager.getInstance(context) }
     val torrentDownloads by MobsterTorrentEngine.downloads.collectAsState()
+    val hasSavedTorrentTasks by MobsterTorrentEngine.hasSavedTasks.collectAsState()
     var showAddTorrent by remember { mutableStateOf(false) }
     var magnetDraft by remember { mutableStateOf("") }
     var sequentialTorrent by remember { mutableStateOf(false) }
@@ -128,7 +129,16 @@ fun DownloadsScreen() {
             Button(onClick = { showAddTorrent = true }) { Text("Add magnet") }
         }
         if (torrentDownloads.isEmpty()) {
-            Text("No torrent transfers. Add a magnet link to start a peer-to-peer download.")
+            if (hasSavedTorrentTasks) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Saved torrent transfers are ready to resume.")
+                    Button(onClick = { MobsterTorrentEngine.ensureService(context) }) {
+                        Text("Resume torrent transfers")
+                    }
+                }
+            } else {
+                Text("No torrent transfers. Add a magnet link to start a peer-to-peer download.")
+            }
         } else {
             torrentDownloads.forEach { torrent ->
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
