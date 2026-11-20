@@ -254,7 +254,7 @@ def _classify_access_error(error_text, diagnostic_text):
         "captcha required", "not a robot"
     )):
         return ("verification_required",
-                "YouTube is asking for an anti-bot verification. This is not a normal sign-in error. Open the video in the official YouTube app or browser, complete any verification there, then retry. Mobster cannot bypass YouTube's challenge.")
+                "YouTube is asking for anti-bot verification. This is not a normal sign-in error. Open the video in Mobster's built-in browser; if YouTube permits verification in that session, complete it there and retry. Mobster cannot import the official YouTube app's private cookies or bypass the challenge.")
     if any(term in text for term in (
         "po token", "potoken", "proof of origin"
     )):
