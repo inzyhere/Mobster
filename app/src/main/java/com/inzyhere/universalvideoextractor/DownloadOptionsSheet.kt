@@ -1,7 +1,11 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.os.Environment
+import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,6 +48,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.text.SimpleDateFormat
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -65,7 +73,46 @@ fun DownloadOptionsSheet(
     var analyzing by remember(url, headersJson) { mutableStateOf(true) }
     var queueing by remember(url, headersJson) { mutableStateOf(false) }
     var startDelayHours by remember(url, headersJson) { mutableStateOf(0) }
+    var scheduledAtMillis by remember(url, headersJson) { mutableStateOf<Long?>(null) }
     var audioOutputFormat by remember(url, headersJson) { mutableStateOf("original") }
+
+    fun chooseExactSchedule() {
+        val now = Calendar.getInstance()
+        DatePickerDialog(
+            context,
+            { _, year, month, day ->
+                val selectedDate = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, year)
+                    set(Calendar.MONTH, month)
+                    set(Calendar.DAY_OF_MONTH, day)
+                }
+                val defaultTime = Calendar.getInstance()
+                TimePickerDialog(
+                    context,
+                    { _, hour, minute ->
+                        selectedDate.set(Calendar.HOUR_OF_DAY, hour)
+                        selectedDate.set(Calendar.MINUTE, minute)
+                        selectedDate.set(Calendar.SECOND, 0)
+                        selectedDate.set(Calendar.MILLISECOND, 0)
+                        val selectedTime = selectedDate.timeInMillis
+                        if (selectedTime <= System.currentTimeMillis()) {
+                            Toast.makeText(context, "Choose a future time", Toast.LENGTH_SHORT).show()
+                        } else {
+                            scheduledAtMillis = selectedTime
+                        }
+                    },
+                    defaultTime.get(Calendar.HOUR_OF_DAY),
+                    defaultTime.get(Calendar.MINUTE),
+                    DateFormat.is24HourFormat(context)
+                ).show()
+            },
+            now.get(Calendar.YEAR),
+            now.get(Calendar.MONTH),
+            now.get(Calendar.DAY_OF_MONTH)
+        ).apply {
+            datePicker.minDate = System.currentTimeMillis()
+        }.show()
+    }
 
     LaunchedEffect(url, headersJson) {
         analyzing = true
@@ -169,11 +216,42 @@ fun DownloadOptionsSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     listOf(0 to "Start now", 1 to "In 1 hour", 6 to "In 6 hours", 24 to "Tomorrow").forEach { (hours, label) ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { startDelayHours = hours },
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                startDelayHours = hours
+                                scheduledAtMillis = null
+                            },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = startDelayHours == hours, onClick = { startDelayHours = hours })
+                            RadioButton(
+                                selected = scheduledAtMillis == null && startDelayHours == hours,
+                                onClick = {
+                                    startDelayHours = hours
+                                    scheduledAtMillis = null
+                                }
+                            )
                             Text(label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { chooseExactSchedule() },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = scheduledAtMillis != null,
+                            onClick = { chooseExactSchedule() }
+                        )
+                        Column(Modifier.padding(vertical = 6.dp)) {
+                            Text(
+                                scheduledAtMillis?.let {
+                                    "Custom · " + SimpleDateFormat("EEE, d MMM · h:mm a", Locale.getDefault()).format(Date(it))
+                                } ?: "Choose date and time",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                "Android may defer background work to respect battery and network limits.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -200,7 +278,11 @@ fun DownloadOptionsSheet(
                             headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
                             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                                 .setConstraints(DownloadWorker.networkConstraints(context))
-                                .setInitialDelay(startDelayHours.toLong(), TimeUnit.HOURS)
+                                .setInitialDelay(
+                                    scheduledAtMillis?.let { (it - System.currentTimeMillis()).coerceAtLeast(0L) }
+                                        ?: TimeUnit.HOURS.toMillis(startDelayHours.toLong()),
+                                    TimeUnit.MILLISECONDS
+                                )
                                 .setInputData(input.build())
                                 .addTag(DownloadWorker.TAG)
                                 .build()
