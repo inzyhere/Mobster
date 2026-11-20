@@ -615,14 +615,14 @@ private fun ResolvedMediaPlayer(
                                                     attrs.screenBrightness = next
                                                     window.attributes = attrs
                                                 }
-                                                gestureMessage = "Brightness \${(next * 100).roundToInt()}%"
+                                                gestureMessage = "Brightness ${(next * 100).roundToInt()}%"
                                             } else {
                                                 val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                                                 val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                                                 val next = (startVolume - (totalY / size.height * maxVolume))
                                                     .roundToInt().coerceIn(0, maxVolume)
                                                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                                gestureMessage = "Volume \${next * 100 / maxVolume}%"
+                                                gestureMessage = "Volume ${next * 100 / maxVolume}%"
                                             }
                                         }
                                         change.consume()
@@ -661,12 +661,12 @@ private fun ResolvedMediaPlayer(
                     ) {
                         Box {
                             TextButton(onClick = { speedMenuExpanded = true }) {
-                                Text("\${"%.2f".format(player.playbackParameters.speed).trimEnd('0').trimEnd('.')}×")
+                                Text("${"%.2f".format(player.playbackParameters.speed).trimEnd('0').trimEnd('.')}×")
                             }
                             DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { speedMenuExpanded = false }) {
                                 listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f).forEach { rate ->
                                     DropdownMenuItem(
-                                        text = { Text("\${rate}×") },
+                                        text = { Text("${rate}×") },
                                         onClick = {
                                             player.setPlaybackSpeed(rate)
                                             speedMenuExpanded = false
