@@ -6,6 +6,8 @@
 
 ## Features
 
+- **Home discovery:** public/indexed video discovery with cross-platform source labels, cached-feed fallback, and pagination.
+- **Home playback and downloads:** direct Play action plus an in-place download-options sheet, so choosing a format does not take the user away from the feed.
 - **URL extraction:** Analyze supported page or media URLs with the bundled yt-dlp engine.
 - **Format selection:** Inspect available formats before starting a download.
 - **Firefox Android extension:** The companion WebExtension observes active HTML video playback and eligible media-resource URLs in the current tab. The user explicitly taps the extension to send the page/stream candidate to Mobster for analysis.
@@ -61,7 +63,9 @@ The feature branch adds two discovery surfaces:
 - **Home feed:** searches public, indexable video results across the configured search providers, interleaves and de-duplicates candidates, and supports topic searches, refresh, and page-based loading as the list approaches its end.
 - **Shorts:** a vertical, mixed-source feed that filters for short-form URLs and videos up to three minutes where duration is known. It has its own pagination and an optional auto-advance setting.
 - **Loading states:** Home and Shorts show skeleton placeholders while the first batch is loading; later pages show an in-feed loading indicator.
-- **Playback and download handoff:** feed items can be opened in Mobster's player or sent to the existing URL analyzer for available download formats. A result appearing in a feed does not guarantee that it can be played or downloaded.
+- **One-tap playback:** tap a feed card's central Play icon (or thumbnail) to open the Mobster player and start resolving playback. Playback remains source-dependent; a search result is not proof that its stream is playable.
+- **Inline download options:** tap a feed card's Download icon to open the quality/format selector as a bottom sheet over Home. Mobster analyzes the page in place, lets the user choose an available format, queues the download with WorkManager, and dismisses the sheet after queueing. The Home feed stays underneath; the feed download action no longer navigates to the separate analyzer Activity.
+- **Back behavior:** Back from a non-Home tab returns to Home. Back while already on Home backgrounds the task instead of finishing the main Activity.
 - **Local preference signals:** the app records feed impressions, swipe-away events, search terms, playback starts, native-player watch duration/completion, replay actions, likes, dislikes, saves, and "Not interested" actions. Creator and topic affinity are derived when those fields are available.
 - **On-device ranking:** a small deterministic ranking baseline uses title-token matches, available creator/topic affinity, explicit feedback, novelty, freshness when supplied, and platform diversity. It is not a trained recommendation model and is not equivalent to YouTube, Instagram, or TikTok's ranking systems.
 
@@ -157,7 +161,7 @@ The Android app is built with Gradle. The CI workflow is at [`.github/workflows/
 
 ## Firebase account and administrator setup
 
-The Android app uses Google Credential Manager for Firebase Authentication. Firestore rules must be deployed before account sync can work. User documents are scoped to the authenticated UID; client writes cannot assign the `admin`, `role`, or `isAdmin` fields.
+The Android app currently uses the Google Play Services sign-in account chooser to obtain a Google ID token for Firebase Authentication. This is distinct from a device passkey or biometric screen-lock prompt. Firestore rules must be deployed before account sync can work. User documents are scoped to the authenticated UID; client writes cannot assign the `admin`, `role`, or `isAdmin` fields.
 
 The optional administrator bootstrap is a Firebase callable Cloud Function in `functions/index.js`. Its server-side allowlist is configured to `mr.inzyhere@gmail.com`. It grants the Firebase custom claim `admin: true` only when the caller has a verified Google email matching that address. No admin password or service-account key is stored in the APK or repository.
 
