@@ -382,8 +382,6 @@ private fun YouTubeCustomPlayer(
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
     var muted by remember(videoId) { mutableStateOf(false) }
     var captionsEnabled by remember(videoId) { mutableStateOf(false) }
-    var seeking by remember(videoId) { mutableStateOf(false) }
-    var seekDraftMs by remember(videoId) { mutableStateOf(0f) }
 
     LaunchedEffect(webView) {
         while (true) {
@@ -397,7 +395,7 @@ private fun YouTubeCustomPlayer(
                     if (values != null && values.length() >= 2) {
                         val position = (values.optDouble(0, 0.0) * 1000.0).toLong().coerceAtLeast(0L)
                         val duration = (values.optDouble(1, 0.0) * 1000.0).toLong().coerceAtLeast(0L)
-                        if (!seeking) currentPositionMs = position
+                        currentPositionMs = position
                         totalDurationMs = duration
                     }
                 }
@@ -431,7 +429,6 @@ private fun YouTubeCustomPlayer(
                         }
 
                         @android.webkit.JavascriptInterface
-                        @android.webkit.JavascriptInterface
                         fun onCaptionsChanged(enabled: Boolean) {
                             context.mainExecutor.execute { captionsEnabled = enabled }
                         }
@@ -454,7 +451,6 @@ private fun YouTubeCustomPlayer(
                               events:{
                                 onReady:function(){window.mobsterReady=true;},
                                 onStateChange:function(event){MobsterBridge.onPlayerStateChanged(event.data);},
-                                onPlaybackRateChange:function(event){MobsterBridge.onPlaybackRateChanged(event.data);},
                                 onError:function(event){
                                   var box=document.getElementById('player-error');
                                   if(box){box.textContent='YouTube cannot play this video here (error '+event.data+'). Try opening the original video in YouTube.';box.style.display='block';}
@@ -504,7 +500,6 @@ private fun YouTubeCustomPlayer(
                             } catch(e) {}
                             return 'unavailable';
                           }
-                          function mobsterSetPlaybackRate(rate){if(mobsterPlayer)mobsterPlayer.setPlaybackRate(rate);}
                           var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';
                           document.head.appendChild(tag);
                         </script></body></html>
