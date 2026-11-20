@@ -90,7 +90,7 @@ fun DownloadsScreen() {
         it.state == WorkInfo.State.RUNNING &&
             it.progress.getString("status") != "Waiting for a download slot"
     }
-    val queuedCount = jobs.count {
+    val queuedCount = visibleJobs.count {
         it.state == WorkInfo.State.ENQUEUED ||
             (it.state == WorkInfo.State.RUNNING && it.progress.getString("status") == "Waiting for a download slot")
     }
@@ -105,7 +105,7 @@ fun DownloadsScreen() {
             ) { Text("Pause all") }
             OutlinedButton(
                 onClick = { DownloadTaskManager.resumeAll(context, visibleJobs) },
-                enabled = jobs.any {
+                enabled = visibleJobs.any {
                     (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
                         (it.state == WorkInfo.State.ENQUEUED &&
                             runCatching { File(DownloadTaskManager.dataFor(it, context).getString(DownloadWorker.KEY_JOB_DIR) ?: "", "control").readText().trim() }.getOrNull() == "pause")
@@ -116,7 +116,7 @@ fun DownloadsScreen() {
                 enabled = jobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
             ) { Text("Cancel all") }
         }
-        Text("Transfers survive app restarts through WorkManager. Pause keeps partial files; retry reuses the same task folder when the source supports resume.")
+        Text("Transfers survive app restarts. Removing a task here only hides its history entry; saved files and partial data are left untouched.")
         if (visibleJobs.isEmpty()) Text("No background downloads yet.")
         visibleJobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
             val jobData = DownloadTaskManager.dataFor(work, context)
