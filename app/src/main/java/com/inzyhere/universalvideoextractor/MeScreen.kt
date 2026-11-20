@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.functions.FirebaseFunctions
@@ -121,7 +122,12 @@ fun MeScreen(
                                             preferences.edit().putString("display_name", displayName).apply()
                                             Toast.makeText(context, "Mobster account connected.", Toast.LENGTH_SHORT).show()
                                         } catch (error: Exception) {
-                                            Toast.makeText(context, error.localizedMessage ?: "Google sign-in failed.", Toast.LENGTH_LONG).show()
+                                            val message = if (error is NoCredentialException) {
+                                                "No Google account is available on this device. Add one in Android Settings, then try again."
+                                            } else {
+                                                error.localizedMessage ?: "Google sign-in failed. Please try again."
+                                            }
+                                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                                         } finally {
                                             signingIn = false
                                         }
