@@ -45,9 +45,16 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     .putString(DownloadWorker.KEY_JOB_DIR, jobDir)
                     .putString(DownloadWorker.KEY_HEADERS_FILE,
                         intent.getStringExtra(DownloadWorker.KEY_HEADERS_FILE))
+                    .putString(DownloadWorker.KEY_AUDIO_CONVERSION,
+                        intent.getStringExtra(DownloadWorker.KEY_AUDIO_CONVERSION))
+                    .putLong(DownloadWorker.KEY_SCHEDULED_AT,
+                        intent.getLongExtra(DownloadWorker.KEY_SCHEDULED_AT, 0L))
                     .build()
+                val scheduledAt = data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
+                val remainingDelay = (scheduledAt - System.currentTimeMillis()).coerceAtLeast(0L)
                 val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                     .setConstraints(DownloadWorker.networkConstraints(context))
+                    .setInitialDelay(remainingDelay, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .setInputData(data)
                     .addTag(DownloadWorker.TAG)
                     .build()
