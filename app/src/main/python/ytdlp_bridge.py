@@ -1043,21 +1043,42 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                     response_validator = response.headers.get("ETag") or response.headers.get("Last-Modified")
                     if validator and response_validator and response_validator != validator:
                         raise _RangeUnsupported("The remote file changed during the multi-connection download.")
-                    with open(part, "ab" if offset else "wb") as output:
-                        for data in response.iter_content(chunk_size=256 * 1024):
-                            if not data:
-                                continue
-                            if os.path.isfile(control_path):
-                                with open(control_path, "r", encoding="utf-8") as control:
-                                    command = control.read().strip().lower()
-                                if command == "pause":
-                                    raise RuntimeError("VIDZAP_PAUSE_REQUESTED")
-                                if command == "cancel":
-                                    raise RuntimeError("VIDZAP_CANCEL_REQUESTED")
-                            output.write(data)
-                            with lock:
-                                completed[index] += len(data)
-                            write_progress()
+                    response_bytes_expected = range_end - range_start + 1
+                    content_length = response.headers.get("Content-Length")
+                    if content_length and content_length.isdigit() and int(content_length) != response_bytes_expected:
+                        raise _RangeUnsupported("The server's Content-Length disagrees with Content-Range.")
+                    received_bytes = 0
+                    try:
+                        with open(part, "ab" if offset else "wb") as output:
+                            for data in response.iter_content(chunk_size=256 * 1024):
+                                if not data:
+                                    continue
+                                if received_bytes + len(data) > response_bytes_expected:
+                                    raise _RangeUnsupported("A range response contained more bytes than declared.")
+                                if os.path.isfile(control_path):
+                                    with open(control_path, "r", encoding="utf-8") as control:
+                                        command = control.read().strip().lower()
+                                    if command == "pause":
+                                        raise RuntimeError("VIDZAP_PAUSE_REQUESTED")
+                                    if command == "cancel":
+                                        raise RuntimeError("VIDZAP_CANCEL_REQUESTED")
+                                output.write(data)
+                                received_bytes += len(data)
+                                with lock:
+                                    completed[index] += len(data)
+                                write_progress()
+                    except _RangeUnsupported:
+                        # Do not retain bytes from a response whose framing is invalid.
+                        with open(part, "r+b") as output:
+                            output.truncate(offset)
+                        with lock:
+                            completed[index] = offset
+                        write_progress()
+                        raise
+                    if received_bytes != response_bytes_expected:
+                        # A truncated transport response is resumable: the next
+                        # request starts at the exact number of bytes persisted.
+                        pass
                 if os.path.getsize(part) == expected:
                     return
                 if os.path.getsize(part) > expected:
