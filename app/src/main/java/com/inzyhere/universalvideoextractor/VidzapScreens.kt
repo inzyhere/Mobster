@@ -35,6 +35,11 @@ import com.google.firebase.auth.FirebaseAuth
 fun DownloadsScreen() {
     val context = LocalContext.current
     val workManager = remember { WorkManager.getInstance(context) }
+    val torrentDownloads by MobsterTorrentEngine.downloads.collectAsState()
+    var showAddTorrent by remember { mutableStateOf(false) }
+    var magnetDraft by remember { mutableStateOf("") }
+    var sequentialTorrent by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { MobsterTorrentEngine.startEngine(context) }
     val jobs by produceState(initialValue = emptyList<WorkInfo>(), workManager) {
         while (true) {
             value = withContext(Dispatchers.IO) { workManager.getWorkInfosByTag(DownloadWorker.TAG).get() }
@@ -115,6 +120,82 @@ fun DownloadsScreen() {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("BitTorrent", style = MaterialTheme.typography.titleLarge)
+                Text("Native multi-peer transfers", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(onClick = { showAddTorrent = true }) { Text("Add magnet") }
+        }
+        if (torrentDownloads.isEmpty()) {
+            Text("No torrent transfers. Add a magnet link to start a peer-to-peer download.")
+        } else {
+            torrentDownloads.forEach { torrent ->
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text(torrent.name, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (torrent.seeding) "Seeding" else if (torrent.paused) "Paused" else "Downloading · ${formatTorrentRate(torrent.downloadBytesPerSecond)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LinearProgressIndicator(progress = { torrent.progress }, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            "${(torrent.progress * 100).toInt()}% · ${formatTorrentBytes(torrent.downloadedBytes)} / ${formatTorrentBytes(torrent.totalBytes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (torrent.paused) Button(onClick = { MobsterTorrentEngine.resume(torrent.id) }) { Text("Resume") }
+                            else OutlinedButton(onClick = { MobsterTorrentEngine.pause(torrent.id) }) { Text("Pause") }
+                            TextButton(onClick = { MobsterTorrentEngine.remove(torrent.id) }) { Text("Remove task") }
+                        }
+                    }
+                }
+            }
+        }
+        if (showAddTorrent) {
+            AlertDialog(
+                onDismissRequest = { showAddTorrent = false },
+                title = { Text("Add BitTorrent magnet") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = magnetDraft,
+                            onValueChange = { magnetDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Magnet link") },
+                            placeholder = { Text("magnet:?xt=urn:btih:...") },
+                            minLines = 2
+                        )
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Checkbox(checked = sequentialTorrent, onCheckedChange = { sequentialTorrent = it })
+                            Text("Sequential download (useful for previewing media)")
+                        }
+                        Text("Files are stored in Mobster's app-private torrent folder. Removing a task does not delete downloaded files.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = magnetDraft.trim().startsWith("magnet:?"),
+                        onClick = {
+                            runCatching {
+                                MobsterTorrentEngine.addMagnet(context, magnetDraft.trim(), sequentialTorrent)
+                            }.onSuccess {
+                                magnetDraft = ""
+                                sequentialTorrent = false
+                                showAddTorrent = false
+                            }.onFailure {
+                                Toast.makeText(context, it.message ?: "Invalid magnet link", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    ) { Text("Start torrent") }
+                },
+                dismissButton = { TextButton(onClick = { showAddTorrent = false }) { Text("Cancel") } }
+            )
+        }
         Text("$activeCount active · $queuedCount queued · up to 3 simultaneous downloads",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (queuedCount > 0) {
@@ -639,3 +720,19 @@ fun AboutScreen() {
         Text("Version 0.5.1 · FFmpeg stream merging", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+
+private fun formatTorrentBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val units = listOf("B", "KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = 0
+    while (value >= 1024.0 && unit < units.lastIndex) {
+        value /= 1024.0
+        unit++
+    }
+    return String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
+}
+
+private fun formatTorrentRate(bytesPerSecond: Int): String =
+    formatTorrentBytes(bytesPerSecond.toLong()) + "/s"
