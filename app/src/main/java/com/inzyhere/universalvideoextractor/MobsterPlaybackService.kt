@@ -85,6 +85,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 650,
                 1_500
             )
+            .setTargetBufferBytes(32 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         player = ExoPlayer.Builder(this)
