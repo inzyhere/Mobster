@@ -163,11 +163,19 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     for source_index, (prefix, label, domain) in enumerate(search_sources):
         effective_query = query
         effective_offset = offset
-        if generic_home or generic_shorts:
-            lanes = shorts_lanes if generic_shorts else home_lanes
-            lane_index = (rotation_epoch + source_index * 5) % len(lanes)
-            effective_query = lanes[lane_index]
-            effective_offset = offset
+        if generic_home:
+            # Three pages rotate through all 12 topic lanes before advancing
+            # the per-lane offset, so a sparse provider cannot strand Home at
+            # its first eight results.
+            lane_index = (rotation_epoch + (page % 3) * 4 + source_index * 3) % len(home_lanes)
+            effective_query = home_lanes[lane_index]
+            effective_offset = (page // 3) * per_source
+        elif generic_shorts:
+            # Two pages cover all Shorts lanes; subsequent cycles paginate
+            # deeper within those lanes rather than repeating the first batch.
+            lane_index = (rotation_epoch + (page % 2) * 6 + source_index * 5) % len(shorts_lanes)
+            effective_query = shorts_lanes[lane_index]
+            effective_offset = (page // 2) * per_source
         futures[pool.submit(
             _fetch_platform_page, prefix, label, domain, effective_query,
             surface, effective_offset, per_source
@@ -319,7 +327,11 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     return json.dumps({
         "ok": True, "query": query, "videos": mixed[:limit],
         "sources": sorted(set(item["platform"] for item in mixed)),
-        "has_more": bool(source_has_more),
+        "has_more": bool(
+            source_has_more
+            or (generic_home and page % 3 < 2)
+            or (generic_shorts and page % 2 == 0)
+        ),
     })
 
 
