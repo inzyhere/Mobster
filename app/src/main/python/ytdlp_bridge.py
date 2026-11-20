@@ -225,6 +225,8 @@ def plugin_inventory(plugin_dir):
                 item["valid"] = True
                 manifest = item["validation"].get("manifest")
                 item["compatible"] = manifest is None or manifest.get("compatible", True)
+                if manifest and manifest.get("compatibility_error"):
+                    item["compatibility_error"] = manifest["compatibility_error"]
             except Exception as error:
                 item["validation_error"] = str(error)[:240]
             target.append(item)
@@ -318,8 +320,14 @@ def set_plugin_enabled(plugin_name, enabled, plugin_dir):
     if not os.path.isfile(source):
         raise ValueError("Plugin archive was not found.")
     with _PLUGIN_LIFECYCLE_LOCK:
+        if os.path.exists(target):
+            raise ValueError("A plugin archive with this name already exists in the destination.")
         os.replace(source, target)
-        _mark_plugin_restart_required(plugin_dir, "enable" if enabled else "disable", name)
+        try:
+            _mark_plugin_restart_required(plugin_dir, "enable" if enabled else "disable", name)
+        except Exception:
+            os.replace(target, source)
+            raise
     return json.dumps({"ok": True, "name": name, "enabled": bool(enabled), "restart_required": True})
 
 
