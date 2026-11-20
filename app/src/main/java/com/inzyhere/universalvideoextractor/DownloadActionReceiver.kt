@@ -23,6 +23,12 @@ class DownloadActionReceiver : BroadcastReceiver() {
             }
             ACTION_CANCEL -> {
                 runCatching { jobFolder.mkdirs(); controlFile.writeText("cancel") }
+                // A notification cancel can interrupt WorkManager before its
+                // worker observes the cancel marker. Delete encrypted cookies
+                // immediately so cancelled jobs never retain browser sessions.
+                intent.getStringExtra(DownloadWorker.KEY_HEADERS_FILE)?.let { headerPath ->
+                    MediaRequestHeaders.deletePersisted(File(headerPath))
+                }
                 WorkManager.getInstance(context).cancelUniqueWork(uniqueName)
                 NotificationManagerCompat.from(context).cancel(pausedNotificationId(jobDir))
             }
