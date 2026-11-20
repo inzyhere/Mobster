@@ -948,7 +948,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             "cachedir": False,
             # A short-form feed should start quickly on mobile networks; 720p
             # is sufficient for portrait playback and avoids slow huge variants.
-            "format": "best[height<=720]/bestvideo[height<=720]+bestaudio/bestvideo+bestaudio/best",
+            # Prefer broadly hardware-decodable AVC at up to 1080p. The old
+            # final bestvideo+bestaudio fallback could silently select 4K VP9/HEVC
+            # after the 720p selectors failed, which MediaCodec often cannot decode.
+            "format": "best[height<=1080][vcodec^=avc1]/best[height<=1080]/bestvideo[height<=1080]+bestaudio/best",
             "socket_timeout": 10,
             "retries": 1,
             "extractor_retries": 1,
