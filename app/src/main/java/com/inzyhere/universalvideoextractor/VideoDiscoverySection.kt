@@ -157,6 +157,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             }
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
+                if (append) hasMore = false
                 if (videos.isEmpty()) message = json.optString("error", "Couldn't load the feed.")
             } else {
                 val array = json.optJSONArray("videos")
