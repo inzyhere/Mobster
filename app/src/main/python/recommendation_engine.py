@@ -141,6 +141,40 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
     return features
 
 
+def _recent_exposure_state(profile, surface, now_ms=None, window_hours=6):
+    """Summarise recent impressions/rejections for repetition and fatigue control."""
+    now_ms = now_ms or int(time.time() * 1000)
+    window_ms = max(1, int(window_hours * 60 * 60 * 1000))
+    urls, creators, topics, creator_rejections = Counter(), Counter(), Counter(), Counter()
+    for event in (profile.get("feedback_events", []) or [])[-500:]:
+        if not isinstance(event, dict) or str(event.get("surface") or "home") != surface:
+            continue
+        at = _safe_int(event.get("at"))
+        if at and at < 10_000_000_000:
+            at *= 1000
+        if not at or now_ms - at > window_ms or at > now_ms + 60_000:
+            continue
+        kind = str(event.get("type") or "")
+        url = str(event.get("url") or "")
+        creator = _normalise_name(event.get("creator") or "")
+        if kind == "impression":
+            if url:
+                urls[url] += 1
+            if creator:
+                creators[creator] += 1
+            for token in _tokens(event.get("topic") or event.get("query") or event.get("title")):
+                topics[token] += 1
+        elif kind in ("swipe_away", "dislike", "not_interested"):
+            if creator:
+                creator_rejections[creator] += 1
+    return {
+        "urls": urls,
+        "creators": creators,
+        "topics": topics,
+        "creator_rejections": creator_rejections,
+    }
+
+
 def _event_examples(profile, surface, now_ms=None):
     """Collapse noisy playback ticks into one weakly-labelled example per video."""
     now_ms = now_ms or int(time.time() * 1000)
@@ -446,6 +480,7 @@ def rank_candidates(videos, profile=None, surface="home"):
     blocked_urls = set(profile.get("blocked_urls", []) or [])
     query = str(profile.get("active_query") or "")
     now = datetime.now(timezone.utc)
+    exposure_state = _recent_exposure_state(profile, surface)
 
     reference = profile.get("reference_ranker") or {}
     reference_weights = {}
@@ -493,23 +528,56 @@ def rank_candidates(videos, profile=None, surface="home"):
         freshness = features.get("freshness", 0.0) * 0.35
         exploration = 0.35 / (1.0 + max(0.0, positive))
         surface_bias = 0.2 if surface == "shorts" and 0 < _safe_int(item.get("duration")) <= 180 else 0.0
+
+        # Repetition suppression decays over six hours. Channel fatigue is
+        # softened for creators the user has repeatedly chosen, while topic
+        # fatigue nudges the feed away from a single narrow subject.
+        recent_url_count = exposure_state["urls"].get(url, 0)
+        repeat_penalty = min(0.75, 0.32 * math.log1p(recent_url_count))
+        creator_key = _normalise_name(creator)
+        creator_exposure = exposure_state["creators"].get(creator_key, 0)
+        creator_rejections = exposure_state["creator_rejections"].get(creator_key, 0)
+        affinity_strength = max(0.0, _safe_float(creator_affinity.get(creator, 0)))
+        creator_fatigue = min(0.5, creator_exposure * 0.055 + creator_rejections * 0.16)
+        creator_fatigue /= (1.0 + affinity_strength / 4.0)
+        topic_tokens = _tokens(topic) or list(title_tokens)
+        topic_pressure = sum(exposure_state["topics"].get(token, 0) for token in topic_tokens)
+        topic_fatigue = min(0.35, topic_pressure * 0.025)
+
         # Keep the observed-signal baseline useful on cold start; pairwise and
         # reference weights gradually become more influential as examples grow.
         learned_scale = 0.55 if examples else 0.35
         score = (positive - negative + novelty + freshness + popularity
-                 + exploration + surface_bias + learned_score * learned_scale)
+                 + exploration + surface_bias + learned_score * learned_scale
+                 - repeat_penalty - creator_fatigue - topic_fatigue)
         scored.append((score, index, item))
 
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
-    ranked, platform_counts = [], Counter()
+    ranked, platform_counts, creator_counts, topic_counts = [], Counter(), Counter(), Counter()
     while remaining:
         best_position, best_value = 0, float("-inf")
         for position, (score, _, item) in enumerate(remaining[:12]):
             platform = item.get("platform", "Web video")
-            adjusted = score - platform_counts[platform] * 0.55
+            creator_key = _normalise_name(item.get("uploader") or "")
+            topic_key = _normalise_name(item.get("category") or item.get("topic") or "")
+            creator_affinity_score = max(
+                0.0, _safe_float(creator_affinity.get(str(item.get("uploader") or ""), 0))
+            )
+            creator_repeat_penalty = creator_counts[creator_key] * (
+                0.22 / (1.0 + creator_affinity_score / 4.0)
+            ) if creator_key else 0.0
+            topic_repeat_penalty = topic_counts[topic_key] * 0.12 if topic_key else 0.0
+            adjusted = (score - platform_counts[platform] * 0.55
+                        - creator_repeat_penalty - topic_repeat_penalty)
             if adjusted > best_value:
                 best_position, best_value = position, adjusted
         _, _, chosen = remaining.pop(best_position)
         ranked.append(chosen)
         platform_counts[chosen.get("platform", "Web video")] += 1
+        chosen_creator = _normalise_name(chosen.get("uploader") or "")
+        chosen_topic = _normalise_name(chosen.get("category") or chosen.get("topic") or "")
+        if chosen_creator:
+            creator_counts[chosen_creator] += 1
+        if chosen_topic:
+            topic_counts[chosen_topic] += 1
     return ranked
