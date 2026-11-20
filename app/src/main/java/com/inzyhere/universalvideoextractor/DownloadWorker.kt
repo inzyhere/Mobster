@@ -48,14 +48,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val headersJson = runCatching { MediaRequestHeaders.readPersisted(headersFile) }.getOrDefault("{}")
         val downloadPreferences = applicationContext.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
         val wifiOnlyNow = downloadPreferences.getBoolean("downloads_wifi_only", false)
-        val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        val activeNetwork = connectivity.activeNetwork
-        val networkCapabilities = activeNetwork?.let(connectivity::getNetworkCapabilities)
-        val isWifiNow = networkCapabilities?.hasTransport(
-            android.net.NetworkCapabilities.TRANSPORT_WIFI
-        ) == true
+        val isWifiNow = MobsterNetworkPolicy.hasValidatedWifi(applicationContext)
         if (wifiOnlyNow && !isWifiNow) {
-            setProgress(jobProgress(0, "Waiting for unmetered Wi-Fi"))
+            setProgress(jobProgress(0, "Waiting for Wi-Fi"))
             return Result.retry()
         }
         var removeHeadersAfterFinish = false
