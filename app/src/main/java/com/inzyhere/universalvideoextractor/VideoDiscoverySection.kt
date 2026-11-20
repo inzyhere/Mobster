@@ -105,6 +105,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     var feedQuery by remember { mutableStateOf("popular videos") }
     var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
     var loading by remember { mutableStateOf(true) }
+    // A newer refresh/search invalidates older in-flight results so slow providers
+    // cannot overwrite the feed the user most recently requested.
+    var requestGeneration by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(0) }
     var hasMore by remember { mutableStateOf(true) }
     val listState = rememberLazyListState()
@@ -116,6 +119,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
+        val requestId = if (append) requestGeneration else ++requestGeneration
         val prefs = context.getSharedPreferences("mobster_discovery", 0)
         val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
         // Render the last successful page immediately, then revalidate it from the network.
@@ -148,6 +152,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 }.onFailure { android.util.Log.w("MobsterFeed", "Ignoring invalid feed cache", it) }
             }
         }
+        if (requestId != requestGeneration) return
         loading = true
         message = if (videos.isEmpty()) "Finding videos across platforms…" else "Updating your feed…"
         try {
@@ -158,6 +163,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 Python.getInstance().getModule("feed_bridge")
                     .callAttr("search_videos", search, 24, requestedPage, profile.toString(), "home").toString()
             }
+            if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
                 if (append) hasMore = false
@@ -200,7 +206,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             if (videos.isEmpty()) message = "Feed unavailable. Check your connection and refresh."
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
         } finally {
-            loading = false
+            if (requestId == requestGeneration) loading = false
         }
     }
 
@@ -278,7 +284,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             .distinctUntilChanged()
             .collect { lastVisible ->
                 val total = listState.layoutInfo.totalItemsCount
-                if (!loading && hasMore && videos.isNotEmpty() && total > 0 && lastVisible >= total - 4) {
+                if (!loading && hasMore && videos.isNotEmpty() && total > 0 && lastVisible >= total - 6) {
                     load(feedQuery, page + 1, true)
                 }
             }
