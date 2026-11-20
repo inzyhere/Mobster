@@ -149,7 +149,7 @@ fun MeScreen(
                     }
                     Text(
                         if (signedInUser == null)
-                            "Sign in with Google to sync your Mobster profile, Watch Later library and recommendation signals across devices."
+                            "New to Mobster? Continue with Google creates your account automatically. Returning users are signed in to the same account. Your Watch Later library and profile then sync across devices."
                         else
                             "Your Mobster profile and saved videos are linked to this Google account. YouTube access is a separate optional connection.",
                         style = MaterialTheme.typography.bodySmall,
