@@ -42,6 +42,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.ui.PlayerView
@@ -585,7 +586,10 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     .setTargetBufferBytes(12 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
-                ExoPlayer.Builder(context).setLoadControl(loadControl).build()
+                val renderersFactory = DefaultRenderersFactory(context)
+                    .setEnableDecoderFallback(true)
+                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                ExoPlayer.Builder(context, renderersFactory).setLoadControl(loadControl).build()
             }
                 .onFailure { android.util.Log.e("MobsterShorts", "Could not create Shorts player", it) }
                 .getOrNull()
