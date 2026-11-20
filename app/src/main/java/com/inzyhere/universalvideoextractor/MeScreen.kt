@@ -426,6 +426,11 @@ private fun YouTubeAccountSection() {
             errorMessage?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
+            Text(
+                "YouTube does not provide Mobster access to its private Watch Later or personal watch/search history APIs. The Watch Later and history sections below are Mobster's own library; YouTube playlists, subscriptions and liked videos are loaded separately when connected.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             snapshot?.let { account ->
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text(account.channelTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
