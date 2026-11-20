@@ -129,6 +129,13 @@ object MobsterTorrentEngine {
         ContextCompat.startForegroundService(context, intent)
     }
 
+    /** Restore saved transfers only when the user opens Downloads in the foreground. */
+    fun restoreServiceIfNeeded(context: Context) {
+        val hasSavedTasks = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_TASKS, emptySet()).orEmpty().isNotEmpty()
+        if (hasSavedTasks) ensureService(context)
+    }
+
     /** Called by MobsterTorrentService after it has entered the foreground. */
     fun startEngine(context: Context) {
         appContext = context.applicationContext
@@ -189,6 +196,10 @@ object MobsterTorrentEngine {
             appContext?.let(::persistTasks)
             resumeFile(id).delete()
             refreshSnapshots()
+            val app = appContext
+            if (magnets.isEmpty() && app != null) {
+                app.stopService(Intent(app, MobsterTorrentService::class.java))
+            }
         }
     }
 
