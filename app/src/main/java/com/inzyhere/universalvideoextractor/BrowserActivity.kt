@@ -109,7 +109,7 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { if (webViewState.value?.canGoBack() == true) webViewState.value?.goBack() }) {
                 Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
@@ -120,7 +120,7 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
             OutlinedTextField(
                 value = address.value, onValueChange = { address.value = it },
                 modifier = Modifier.weight(1f), singleLine = true,
-                shape = RoundedCornerShape(15.dp), placeholder = { Text("Search or enter address") },
+                shape = RoundedCornerShape(MobsterCorners.control), placeholder = { Text("Search or enter address") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { navigate(address.value) })
             )
