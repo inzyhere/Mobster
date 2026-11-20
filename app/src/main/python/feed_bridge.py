@@ -133,18 +133,29 @@ def _is_short_candidate(item):
 
 
 class _PublicSearchParser(HTMLParser):
-    """Collect ordinary result links from public search-engine HTML."""
+    """Collect video result links and any real preview image nested in the result."""
     def __init__(self):
         super().__init__()
         self.links = []
         self._href = None
         self._text = []
+        self._thumbnail = ""
 
     def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
         if tag == "a":
-            attrs = dict(attrs)
             self._href = attrs.get("href")
             self._text = []
+            self._thumbnail = ""
+        elif tag == "img" and self._href is not None and not self._thumbnail:
+            candidate = (attrs.get("data-src") or attrs.get("data-original") or
+                         attrs.get("data-lazy-src") or attrs.get("src") or "")
+            if not candidate and attrs.get("srcset"):
+                candidate = attrs["srcset"].split(",")[0].strip().split(" ")[0]
+            if candidate.startswith("//"):
+                candidate = "https:" + candidate
+            if candidate.startswith(("https://", "http://")):
+                self._thumbnail = candidate
 
     def handle_data(self, data):
         if self._href is not None:
@@ -152,9 +163,10 @@ class _PublicSearchParser(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag == "a" and self._href is not None:
-            self.links.append((self._href, " ".join(" ".join(self._text).split())))
+            self.links.append((self._href, " ".join(" ".join(self._text).split()), self._thumbnail))
             self._href = None
             self._text = []
+            self._thumbnail = []
 
 
 def _unwrap_search_url(candidate):
@@ -246,7 +258,7 @@ def _parse_public_search_results(html, label, domain, limit):
     parser = _PublicSearchParser()
     parser.feed(html or "")
     rows, seen = [], set()
-    for href, title in parser.links:
+    for href, title, thumbnail in parser.links:
         if not href:
             continue
         candidate = href
@@ -273,6 +285,7 @@ def _parse_public_search_results(html, label, domain, limit):
             "webpage_url": candidate,
             "title": title or (label + " video"),
             "extractor_key": label,
+            "thumbnail": thumbnail,
             "duration": 0,
         })
         if len(rows) >= limit:
@@ -289,6 +302,11 @@ def _parse_bing_rss_results(xml_text, label, domain, limit):
     for item in root.findall(".//item"):
         link = item.findtext("link") or ""
         title = item.findtext("title") or (label + " video")
+        image_node = item.find("{http://search.yahoo.com/mrss/}thumbnail")
+        thumbnail = (image_node.get("url") if image_node is not None else "") or ""
+        if not thumbnail:
+            enclosure = item.find("enclosure")
+            thumbnail = (enclosure.get("url") if enclosure is not None else "") or ""
         candidate = _unwrap_search_url(link)
         if not _is_video_page_url(label, domain, candidate):
             continue
@@ -301,6 +319,7 @@ def _parse_bing_rss_results(xml_text, label, domain, limit):
             "webpage_url": candidate,
             "title": title,
             "extractor_key": label,
+            "thumbnail": thumbnail,
             "duration": 0,
         })
         if len(rows) >= limit:
