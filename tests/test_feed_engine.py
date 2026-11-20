@@ -68,6 +68,27 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertGreater(len(calls), 1)
         self.assertTrue(result["has_more"])
 
+    def test_sparse_home_page_still_advertises_next_discovery_lane(self):
+        calls = []
+
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            calls.append((query, offset))
+            return [{
+                "id": "sparse-" + query.replace(" ", "-"),
+                "webpage_url": "https://www.youtube.com/watch?v=sparse-" + query.replace(" ", "-"),
+                "title": query,
+                "duration": 40,
+                "extractor_key": "Youtube",
+            }]
+
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos("popular videos", 24, 0, "{}", "home"))
+
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertGreater(len(result["videos"]), 0)
+        self.assertTrue(result["has_more"])
+        self.assertTrue(all(offset == 0 for _, offset in calls))
+
     def test_generic_shorts_uses_multiple_shorts_search_lanes(self):
         calls = []
 
