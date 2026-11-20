@@ -51,7 +51,26 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         createChannel()
         try {
-            setForeground(foregroundInfo(title, 0, "Preparing download"))
+            var foregroundStartBlocked = false
+            suspend fun publishDownloadStatus(percent: Int, message: String) {
+                if (!foregroundStartBlocked) {
+                    try {
+                        setForeground(foregroundInfo(title, percent, message))
+                    } catch (error: Exception) {
+                        val isBackgroundStartDenied = generateSequence(error) { it.cause }
+                            .any { it.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException" }
+                        if (!isBackgroundStartDenied) throw error
+                        foregroundStartBlocked = true
+                        android.util.Log.w(
+                            "MobsterDownload",
+                            "Android denied foreground-service promotion while app is backgrounded; continuing as a regular WorkManager job.",
+                            error
+                        )
+                    }
+                }
+                if (foregroundStartBlocked) updateNotification(title, percent, message)
+            }
+            publishDownloadStatus(0, "Preparing download")
             setProgress(jobProgress(0, "Preparing download"))
             // Honour a command sent while this job was waiting for a free slot.
             val queuedCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
@@ -63,8 +82,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 postPausedNotification(title, 0)
                 return Result.success(jobResult("paused", 0).build())
             }
-            setForeground(foregroundInfo(title, 0, "Preparing download"))
-            setProgress(jobProgress(0, "Preparing download"))
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
                 Python.getInstance().getModule("ytdlp_bridge")
@@ -94,7 +111,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val line = listOf("$percent%", byteSummary, speed).filter { it.isNotBlank() }.joinToString(" · ")
                     .ifBlank { status.ifBlank { "$percent% downloaded" } }
                 setProgress(jobProgress(percent, line))
-                setForeground(foregroundInfo(title, percent, line))
+                publishDownloadStatus(percent, line)
                 delay(800)
             }
             val json = JSONObject(downloader.await())
@@ -113,7 +130,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val video = File(json.getString("video_path"))
                 val audio = File(json.getString("audio_path"))
                 setProgress(jobProgress(99, "Merging audio and video with FFmpeg"))
-                setForeground(foregroundInfo(title, 99, "Merging audio and video"))
+                publishDownloadStatus(99, "Merging audio and video")
                 val outputExt = json.optString("output_ext", "mp4")
                 val merged = withContext(Dispatchers.IO) { mergeWithFfmpeg(video, audio, outputExt, controlFile) }
                 video.delete(); audio.delete()
@@ -122,7 +139,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val audioConversion = inputData.getString(KEY_AUDIO_CONVERSION)
             if (audioConversion == "mp3" && !source.extension.equals("mp3", true)) {
                 setProgress(jobProgress(98, "Converting audio to MP3"))
-                setForeground(foregroundInfo(title, 98, "Converting audio to MP3"))
+                publishDownloadStatus(98, "Converting audio to MP3")
                 source = withContext(Dispatchers.IO) { convertAudioToMp3(source, controlFile) }
             }
             // Subtitle sidecars are optional: a source may expose none, or its
