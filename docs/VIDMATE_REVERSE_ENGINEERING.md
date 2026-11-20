@@ -308,3 +308,21 @@ The torrent portion is more than a placeholder UI, but the APK's statically reco
 A scan of the decoded DEX and native libraries did not identify a recognizable libtorrent/jlibtorrent implementation or a dedicated `libtorrent.so`. That is **not** proof no torrent engine exists: it could be dynamically loaded, embedded under obfuscated names, or provided by another runtime component. The main APK does contain Binder service methods and tracker configuration, but the piece-selection, peer protocol, announce/DHT and socket implementation has not been recovered.
 
 **Mobster decision:** treat VidMate's torrent support as a service contract and state-model reference, not as a reusable torrent engine yet. Mobster needs a real, properly licensed BitTorrent implementation (or a separately verified runtime component) before claiming parity. Do not implement a fake torrent engine by merely copying the Parcelable models or UI actions.
+
+
+## Extractor host interface closure: exact adapter surface
+
+The extracted interface map makes the UtProvider integration requirement more concrete. A compatible host would need to implement or supply the following interface groups:
+
+- `UtProvider`: Android context; configuration center; environment provider; HTTP request provider; persistent storage; logging/recording; main host; language list; itag lookup; sign-info map; WebView proxy; JavaScript content and function execution; AES encode/decode helpers; extra-value lookup; message posting; and platform context.
+- `UtRequest`: one request method accepting an `Ask` object and returning `AskResult`. `Ask` carries URL, request method, headers, request body and an `isHomeYtbPage` flag; `AskResult` carries status code, headers, success flag and response body.
+- `Presist`: typed key/value storage for boolean, byte array, double, float, int, long, Parcelable and string values, plus import/clear/remove operations.
+- `UtSetting` / `PltConfigService`: namespaced JSON configuration reads and change listeners/callbacks.
+- `UtEnvHost`: JSON or string environment values and existence checks.
+- `UtWebViewProxy`: WebView creation and pre-destroy/post-create lifecycle hooks.
+- `UtParser`: synchronous `getVideoInfo(Detail)` returning `ParseResult`, asynchronous `callJsService(name, JsonElement)`, and asynchronous JS service manifest base-URL configuration.
+- `TokenManager`: sign-function retrieval and token-validity marking; `IMessageBroker`: named message posting.
+
+The key point is that the extractor's public parser method is small, but its host contract is not. The HTTP adapter must preserve method, headers, body, status, response headers and cancellation/error behaviour. The JS/WebView bridge and token/config services are first-class dependencies, not optional conveniences. A stub implementation that returns empty values may compile but will not prove that the extractor can resolve media.
+
+A sensible proof-of-concept therefore needs a dependency inventory and a test matrix for: plain public URL, redirect, cookie-authenticated public-to-user URL, DASH/HLS, split audio/video, missing JS/sign function, timeout/cancellation and parser error. Only the first two or three should be attempted in the initial thin slice; do not attempt a full VidMate activity/plugin transplant before the parser bridge is demonstrated.
