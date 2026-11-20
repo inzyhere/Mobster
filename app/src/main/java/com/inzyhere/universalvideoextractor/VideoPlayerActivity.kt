@@ -381,6 +381,8 @@ internal fun ResolvedMediaPlayer(
     mediaTitle: String,
     requestHeadersJson: String,
     modifier: Modifier = Modifier,
+    thumbnailUrl: String = "",
+    autoplayMuted: Boolean = false,
     onPlaybackStarted: () -> Unit,
     onMetadata: (String) -> Unit = {}
 ) {
@@ -419,6 +421,7 @@ internal fun ResolvedMediaPlayer(
         mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
     }
     var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
+    var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
     LaunchedEffect(pageUrl, requestHeadersJson, resolveAttempt) {
         streamUrl = ""
         videoTrackUrl = ""
@@ -558,6 +561,9 @@ internal fun ResolvedMediaPlayer(
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
         DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl, resolveAttempt) {
             val listener = object : Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    firstFrameRendered = true
+                }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) onPlaybackStarted()
                 }
@@ -569,6 +575,7 @@ internal fun ResolvedMediaPlayer(
                 override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
                     android.util.Log.e("MobsterPlayer", "Media3 playback failed: $pageUrl", playbackError)
                     playerFailure = playbackError.message ?: "This video format is not supported."
+                    firstFrameRendered = false
                     streamUrl = ""
                     videoTrackUrl = ""
                     audioTrackUrl = ""
@@ -629,6 +636,11 @@ internal fun ResolvedMediaPlayer(
             var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
             var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
             var isPlaying by remember(player) { mutableStateOf(player.isPlaying) }
+            var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
+            LaunchedEffect(player, pageUrl, autoplayMuted) {
+                muted = autoplayMuted
+                player.volume = if (autoplayMuted) 0f else 1f
+            }
             LaunchedEffect(player) {
                 while (true) {
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
@@ -700,6 +712,9 @@ internal fun ResolvedMediaPlayer(
                     factory = { ctx -> PlayerView(ctx).apply {
                         this.player = player
                         useController = false
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        setKeepContentOnPlayerReset(true)
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                     } },
                     update = {
@@ -707,6 +722,16 @@ internal fun ResolvedMediaPlayer(
                         it.useController = false
                     }
                 )
+
+                // Keep the poster visible until the first decoded frame arrives.
+                if (!firstFrameRendered && thumbnailUrl.isNotBlank()) {
+                    coil.compose.AsyncImage(
+                        model = thumbnailUrl,
+                        contentDescription = mediaTitle,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    )
+                }
 
                 // Double-tap hit area stays clear of the bottom controls. It is a
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
@@ -755,6 +780,13 @@ internal fun ResolvedMediaPlayer(
                                 style = MaterialTheme.typography.labelSmall
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = {
+                                    muted = !muted
+                                    player.volume = if (muted) 0f else 1f
+                                }) {
+                                    Text(if (muted) "Unmute" else "Mute",
+                                        color = androidx.compose.ui.graphics.Color.White)
+                                }
                                 TextButton(onClick = {
                                     player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
                                 }) { Text("−10", color = androidx.compose.ui.graphics.Color.White) }
