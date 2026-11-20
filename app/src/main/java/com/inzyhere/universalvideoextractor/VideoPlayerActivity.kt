@@ -373,11 +373,36 @@ private fun YouTubeCustomPlayer(
     var playing by remember(videoId) { mutableStateOf(false) }
     var speedMenuExpanded by remember(videoId) { mutableStateOf(false) }
     var playbackSpeed by remember(videoId) { mutableStateOf(1f) }
-    Column(modifier) {
+    var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
+    var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
+    var muted by remember(videoId) { mutableStateOf(false) }
+    var captionsEnabled by remember(videoId) { mutableStateOf(false) }
+    var seeking by remember(videoId) { mutableStateOf(false) }
+    var seekDraftMs by remember(videoId) { mutableStateOf(0f) }
+
+    LaunchedEffect(webView) {
+        while (true) {
+            val activeWebView = webView
+            if (activeWebView != null) {
+                activeWebView.evaluateJavascript("mobsterGetProgress()") { raw ->
+                    val values = runCatching { org.json.JSONArray(raw) }.getOrNull()
+                    if (values != null && values.length() >= 2) {
+                        val position = (values.optDouble(0, 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+                        val duration = (values.optDouble(1, 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+                        if (!seeking) currentPositionMs = position
+                        totalDurationMs = duration
+                    }
+                }
+            }
+            delay(400)
+        }
+    }
+
+    Box(modifier.fillMaxSize()) {
         AndroidView(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            factory = { context ->
-                WebView(context).apply {
+            modifier = Modifier.fillMaxSize(),
+            factory = { viewContext ->
+                WebView(viewContext).apply {
                     webView = this
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -406,32 +431,57 @@ private fun YouTubeCustomPlayer(
                     }, "MobsterBridge")
                     val html = """
                         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-                        <style>html,body,#player{margin:0;width:100%;height:100%;background:#000;overflow:hidden}
-                        #player-error{display:none;position:absolute;left:0;right:0;bottom:0;padding:12px;background:rgba(0,0,0,.88);color:#fff;font:14px sans-serif;z-index:10}</style></head>
+                        <style>
+                          html,body,#player{margin:0;width:100%;height:100%;background:#000;overflow:hidden}
+                          #player-error{display:none;position:absolute;left:0;right:0;bottom:0;padding:12px;
+                            background:rgba(0,0,0,.88);color:#fff;font:14px sans-serif;z-index:10}
+                        </style></head>
                         <body><div id="player"></div><div id="player-error"></div>
                         <script>
-                        var mobsterPlayer;
-                        function onYouTubeIframeAPIReady(){
-                          mobsterPlayer=new YT.Player('player',{
-                            width:'100%',height:'100%',videoId:'$videoId',
-                            playerVars:{playsinline:1,controls:1,disablekb:0,rel:0,enablejsapi:1,origin:'https://www.youtube-nocookie.com'},
-                            events:{
-                              onReady:function(){window.mobsterReady=true;},
-                              onStateChange:function(event){MobsterBridge.onPlayerStateChanged(event.data);},
-                              onPlaybackRateChange:function(event){MobsterBridge.onPlaybackRateChanged(event.data);},
-                              onError:function(event){
-                                var box=document.getElementById('player-error');
-                                if(box){box.textContent='YouTube cannot play this video here (error '+event.data+'). Try opening the original video in YouTube.';box.style.display='block';}
+                          var mobsterPlayer;
+                          function onYouTubeIframeAPIReady(){
+                            mobsterPlayer=new YT.Player('player',{
+                              width:'100%',height:'100%',videoId:'$videoId',
+                              playerVars:{playsinline:1,controls:0,disablekb:0,rel:0,enablejsapi:1,
+                                origin:'https://www.youtube-nocookie.com'},
+                              events:{
+                                onReady:function(){window.mobsterReady=true;},
+                                onStateChange:function(event){MobsterBridge.onPlayerStateChanged(event.data);},
+                                onPlaybackRateChange:function(event){MobsterBridge.onPlaybackRateChanged(event.data);},
+                                onError:function(event){
+                                  var box=document.getElementById('player-error');
+                                  if(box){box.textContent='YouTube cannot play this video here (error '+event.data+'). Try opening the original video in YouTube.';box.style.display='block';}
+                                }
                               }
-                            }
-                          });
-                        }
-                        function mobsterPlay(){if(mobsterPlayer)mobsterPlayer.playVideo();}
-                        function mobsterPause(){if(mobsterPlayer)mobsterPlayer.pauseVideo();}
-                        function mobsterReplay(){if(mobsterPlayer){mobsterPlayer.seekTo(0,true);mobsterPlayer.playVideo();}}
-                        function mobsterSetPlaybackRate(rate){if(mobsterPlayer){mobsterPlayer.setPlaybackRate(rate);}}
-                        var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';
-                        document.head.appendChild(tag);
+                            });
+                          }
+                          function mobsterPlay(){if(mobsterPlayer)mobsterPlayer.playVideo();}
+                          function mobsterPause(){if(mobsterPlayer)mobsterPlayer.pauseVideo();}
+                          function mobsterReplay(){if(mobsterPlayer){mobsterPlayer.seekTo(0,true);mobsterPlayer.playVideo();}}
+                          function mobsterSeek(seconds){if(mobsterPlayer)mobsterPlayer.seekTo(Math.max(0,seconds),true);}
+                          function mobsterSeekRelative(delta){if(mobsterPlayer)mobsterPlayer.seekTo(Math.max(0,mobsterPlayer.getCurrentTime()+delta),true);}
+                          function mobsterGetProgress(){
+                            if(!mobsterPlayer)return JSON.stringify([0,0]);
+                            return JSON.stringify([mobsterPlayer.getCurrentTime()||0,mobsterPlayer.getDuration()||0]);
+                          }
+                          function mobsterToggleMute(){
+                            if(!mobsterPlayer)return false;
+                            if(mobsterPlayer.isMuted())mobsterPlayer.unMute();else mobsterPlayer.mute();
+                            return mobsterPlayer.isMuted();
+                          }
+                          function mobsterToggleCaptions(){
+                            if(!mobsterPlayer)return 'unavailable';
+                            try {
+                              var tracks=mobsterPlayer.getOption('captions','tracklist')||[];
+                              var current=mobsterPlayer.getOption('captions','track');
+                              if(current&&current.languageCode){mobsterPlayer.setOption('captions','track',{});return 'off';}
+                              if(tracks.length){mobsterPlayer.loadModule('captions');mobsterPlayer.setOption('captions','track',tracks[0]);return 'on';}
+                            } catch(e) {}
+                            return 'unavailable';
+                          }
+                          function mobsterSetPlaybackRate(rate){if(mobsterPlayer)mobsterPlayer.setPlaybackRate(rate);}
+                          var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';
+                          document.head.appendChild(tag);
                         </script></body></html>
                     """.trimIndent()
                     loadDataWithBaseURL("https://www.youtube-nocookie.com", html, "text/html", "UTF-8", null)
@@ -439,60 +489,139 @@ private fun YouTubeCustomPlayer(
             },
             update = { webView = it }
         )
+
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = {
-                webView?.evaluateJavascript("mobsterReplay()", null)
-                FeedEngagement.record(context, "replay", "https://www.youtube.com/watch?v=$videoId", videoId)
-                onPlaybackStarted()
-                playing = true
-            }) { Icon(Icons.Outlined.Replay, contentDescription = "Replay") }
-            IconButton(onClick = {
-                if (playing) webView?.evaluateJavascript("mobsterPause()", null)
-                else {
-                    webView?.evaluateJavascript("mobsterPlay()", null)
-                    onPlaybackStarted()
+                webView?.evaluateJavascript("mobsterToggleMute()") { value ->
+                    muted = value.trim() == "true"
                 }
-                playing = !playing
             }) {
-                Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    contentDescription = if (playing) "Pause" else "Play",
-                    modifier = Modifier.size(30.dp))
+                Icon(
+                    if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                    contentDescription = if (muted) "Unmute" else "Mute",
+                    tint = androidx.compose.ui.graphics.Color.White
+                )
             }
-            IconButton(onClick = onToggleFullscreen) {
-                Icon(if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen")
+            IconButton(onClick = {
+                webView?.evaluateJavascript("mobsterToggleCaptions()") { value ->
+                    val result = runCatching {
+                        org.json.JSONTokener(value).nextValue() as? String
+                    }.getOrNull()
+                    if (result == "on") captionsEnabled = true
+                    else if (result == "off") captionsEnabled = false
+                    else Toast.makeText(context, "Captions aren't available for this video.", Toast.LENGTH_SHORT).show()
+                }
+            }) {
+                Icon(
+                    Icons.Outlined.ClosedCaption,
+                    contentDescription = if (captionsEnabled) "Turn captions off" else "Turn captions on",
+                    tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.White
+                )
             }
-            TextButton(onClick = {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId")))
-                }
-            }) { Text("Open in YouTube") }
-            Box {
-                TextButton(onClick = { speedMenuExpanded = true }) {
-                    Text("${playbackSpeed}×")
-                }
-                DropdownMenu(
-                    expanded = speedMenuExpanded,
-                    onDismissRequest = { speedMenuExpanded = false }
-                ) {
-                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { speed ->
-                        DropdownMenuItem(
-                            text = { Text(if (speed == 1f) "Normal" else "${speed}×") },
-                            onClick = {
-                                playbackSpeed = speed
-                                speedMenuExpanded = false
-                                webView?.evaluateJavascript("mobsterSetPlaybackRate(${speed})", null)
-                            }
+        }
+
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Slider(
+                value = if (seeking) seekDraftMs.coerceIn(0f, totalDurationMs.coerceAtLeast(1L).toFloat())
+                    else currentPositionMs.coerceIn(0L, totalDurationMs.coerceAtLeast(1L)).toFloat(),
+                onValueChange = {
+                    seekDraftMs = it
+                    seeking = true
+                },
+                onValueChangeFinished = {
+                    val target = seekDraftMs.coerceAtLeast(0f)
+                    webView?.evaluateJavascript("mobsterSeek(${target / 1000f})", null)
+                    currentPositionMs = target.toLong()
+                    seeking = false
+                },
+                valueRange = 0f..totalDurationMs.coerceAtLeast(1L).toFloat()
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "${formatPlayerTime(currentPositionMs)} / ${formatPlayerTime(totalDurationMs)}",
+                    color = androidx.compose.ui.graphics.Color.White,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        webView?.evaluateJavascript("mobsterSeekRelative(-10)", null)
+                    }) {
+                        Icon(Icons.Outlined.Replay10, contentDescription = "Back 10 seconds",
+                            tint = androidx.compose.ui.graphics.Color.White)
+                    }
+                    IconButton(onClick = {
+                        if (playing) webView?.evaluateJavascript("mobsterPause()", null)
+                        else {
+                            webView?.evaluateJavascript("mobsterPlay()", null)
+                            onPlaybackStarted()
+                        }
+                    }) {
+                        Icon(
+                            if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (playing) "Pause" else "Play",
+                            tint = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(28.dp)
                         )
+                    }
+                    IconButton(onClick = {
+                        webView?.evaluateJavascript("mobsterSeekRelative(10)", null)
+                    }) {
+                        Icon(Icons.Outlined.Forward10, contentDescription = "Forward 10 seconds",
+                            tint = androidx.compose.ui.graphics.Color.White)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        TextButton(onClick = { speedMenuExpanded = true }) {
+                            Text("${playbackSpeed}×", color = androidx.compose.ui.graphics.Color.White)
+                        }
+                        DropdownMenu(
+                            expanded = speedMenuExpanded,
+                            onDismissRequest = { speedMenuExpanded = false }
+                        ) {
+                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { speed ->
+                                DropdownMenuItem(
+                                    text = { Text(if (speed == 1f) "Normal" else "${speed}×") },
+                                    onClick = {
+                                        playbackSpeed = speed
+                                        speedMenuExpanded = false
+                                        webView?.evaluateJavascript("mobsterSetPlaybackRate(${speed})", null)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = onToggleFullscreen) {
+                        Icon(
+                            if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                            tint = androidx.compose.ui.graphics.Color.White
+                        )
+                    }
+                    TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW,
+                                Uri.parse("https://www.youtube.com/watch?v=$videoId")))
+                        }
+                    }) {
+                        Text("YouTube", color = androidx.compose.ui.graphics.Color.White)
                     }
                 }
             }
         }
     }
+
     DisposableEffect(videoId) {
         onDispose {
             webView?.apply { stopLoading(); loadUrl("about:blank"); destroy() }
@@ -500,7 +629,6 @@ private fun YouTubeCustomPlayer(
         }
     }
 }
-
 @OptIn(UnstableApi::class)
 @Composable
 internal fun ResolvedMediaPlayer(
