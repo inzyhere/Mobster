@@ -275,11 +275,12 @@ def fit_reference_model(sessions, epochs=5, learning_rate=0.04):
 
     Each session has: surface, query, candidates (metadata dicts), and
     reference_order (ordered candidate URLs as actually displayed by VidMate).
-    Only candidates present in both fields contribute training pairs.
+    Pairwise comparisons are created only within each captured session; ranks
+    from different sessions are never compared with one another.
     """
     by_surface = defaultdict(list)
     session_count = 0
-    pair_count = 0
+    now = datetime.now(timezone.utc)
     for session in sessions or []:
         if not isinstance(session, dict):
             continue
@@ -297,40 +298,34 @@ def fit_reference_model(sessions, epochs=5, learning_rate=0.04):
         for rank, url in enumerate(reference_order):
             item = by_url.get(str(url))
             if item is not None:
-                ranked.append((rank, item))
+                ranked.append((rank, _feature_vector(item, {}, surface, query, now)))
         if len(ranked) < 2:
             continue
-        now = datetime.now(timezone.utc)
-        for rank, item in ranked:
-            by_surface[surface].append((rank, _feature_vector(
-                item, {}, surface, query, now
-            )))
-        session_count += 1
-
-    model_weights = {}
-    for surface, rows in by_surface.items():
-        pairs = []
-        # Rank 0 is preferred over rank 1 etc. Generate bounded pair samples.
-        rows = rows[-400:]
-        for i, (rank_a, features_a) in enumerate(rows):
-            for rank_b, features_b in rows[i + 1:]:
+        session_pairs = []
+        for i, (rank_a, features_a) in enumerate(ranked):
+            for rank_b, features_b in ranked[i + 1:]:
                 if rank_a == rank_b:
                     continue
                 preferred, other = ((features_a, features_b) if rank_a < rank_b
                                     else (features_b, features_a))
-                pairs.append((preferred, other, 1.0))
+                session_pairs.append((preferred, other, 1.0))
+        if session_pairs:
+            by_surface[surface].extend(session_pairs[-1200:])
+            session_count += 1
+
+    model_weights = {}
+    pair_count = 0
+    for surface, pairs in by_surface.items():
         pairs = pairs[-5000:]
-        if not pairs:
-            continue
         weights = dict(BASE_WEIGHTS)
         for _ in range(max(1, min(8, int(epochs)))):
-            for preferred, other, weight in pairs:
+            for preferred, other, pair_weight in pairs:
                 difference = {
                     key: preferred.get(key, 0.0) - other.get(key, 0.0)
                     for key in (set(preferred) | set(other))
                 }
                 probability = _sigmoid(_dot(weights, difference))
-                gradient = learning_rate * weight * (1.0 - probability)
+                gradient = learning_rate * pair_weight * (1.0 - probability)
                 for key, value in difference.items():
                     weights[key] = max(-5.0, min(5.0,
                         weights.get(key, 0.0) + gradient * value
@@ -346,7 +341,6 @@ def fit_reference_model(sessions, epochs=5, learning_rate=0.04):
         "pairs": pair_count,
         "weights": model_weights,
     }
-
 
 def rank_candidates(videos, profile=None, surface="home"):
     """Rank candidates using local feedback plus optional VidMate reference weights.
