@@ -1023,6 +1023,37 @@ class RecommendationTests(unittest.TestCase):
         ranked = recommendation_engine.rank_candidates(rows, profile, "home")
         self.assertEqual(ranked[0]["url"], "https://www.tiktok.com/@creator/video/2")
 
+    def test_recently_exposed_candidates_are_suppressed_when_fresh_pool_is_large(self):
+        now = int(__import__("time").time() * 1000)
+        rows = [
+            {"url": "https://example.com/recent", "title": "Previously shown", "platform": "Web"},
+            *[
+                {"url": "https://example.com/fresh-%d" % index,
+                 "title": "Fresh candidate %d" % index, "platform": "Web"}
+                for index in range(5)
+            ],
+        ]
+        profile = {"feedback_events": [{
+            "type": "impression", "surface": "home",
+            "url": "https://example.com/recent", "at": now - 30_000,
+        }]}
+        ranked = recommendation_engine.rank_candidates(rows, profile, "home")
+        self.assertEqual(len(ranked), 5)
+        self.assertNotIn("https://example.com/recent", [item["url"] for item in ranked])
+
+    def test_recent_exposure_fallback_keeps_small_candidate_pools_usable(self):
+        now = int(__import__("time").time() * 1000)
+        rows = [
+            {"url": "https://example.com/recent", "title": "Previously shown", "platform": "Web"},
+            {"url": "https://example.com/only", "title": "Only alternative", "platform": "Web"},
+        ]
+        profile = {"feedback_events": [{
+            "type": "impression", "surface": "home",
+            "url": "https://example.com/recent", "at": now - 30_000,
+        }]}
+        ranked = recommendation_engine.rank_candidates(rows, profile, "home")
+        self.assertEqual(len(ranked), 2)
+
     def test_positive_history_influences_ranking(self):
         rows = [
             {"url": "https://example.com/cooking", "title": "Cooking recipes", "platform": "Web"},
