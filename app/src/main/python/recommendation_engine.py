@@ -160,6 +160,7 @@ def _event_examples(profile, surface, now_ms=None):
             },
             "positive": 0.0, "negative": 0.0, "max_watch": 0,
             "duration": 0, "at": 0, "position": -1,
+            "reaction": None, "saved": False,
         })
         item = row["item"]
         if event.get("title"):
@@ -177,16 +178,22 @@ def _event_examples(profile, surface, now_ms=None):
 
         kind = str(event.get("type") or "")
         if kind == "like":
-            row["positive"] += 3.0
+            row["reaction"] = "like"
+        elif kind == "unlike" and row["reaction"] == "like":
+            row["reaction"] = None
+        elif kind == "dislike":
+            row["reaction"] = "dislike"
+        elif kind == "undislike" and row["reaction"] == "dislike":
+            row["reaction"] = None
         elif kind == "save":
-            row["positive"] += 2.0
+            row["saved"] = True
+        elif kind == "unsave":
+            row["saved"] = False
         elif kind in ("watch_complete", "replay"):
             row["positive"] += 2.2
             row["max_watch"] = max(row["max_watch"], _safe_int(event.get("value")))
         elif kind == "watch_start":
             row["positive"] += 0.12
-        elif kind == "dislike":
-            row["negative"] += 3.0
         elif kind == "not_interested":
             row["negative"] += 4.0
         elif kind == "swipe_away":
@@ -198,6 +205,12 @@ def _event_examples(profile, surface, now_ms=None):
 
     examples = []
     for row in grouped.values():
+        if row["reaction"] == "like":
+            row["positive"] += 3.0
+        elif row["reaction"] == "dislike":
+            row["negative"] += 3.0
+        if row["saved"]:
+            row["positive"] += 2.0
         duration = row["duration"]
         watched = row["max_watch"]
         ratio = min(1.0, watched / float(duration)) if duration > 0 else 0.0
