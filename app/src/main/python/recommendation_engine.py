@@ -146,6 +146,7 @@ def _recent_exposure_state(profile, surface, now_ms=None, window_hours=6):
     now_ms = now_ms or int(time.time() * 1000)
     window_ms = max(1, int(window_hours * 60 * 60 * 1000))
     urls, creators, topics, creator_rejections = Counter(), Counter(), Counter(), Counter()
+    active_negative_feedback = {}
     for event in (profile.get("feedback_events", []) or [])[-500:]:
         if not isinstance(event, dict) or str(event.get("surface") or "home") != surface:
             continue
@@ -167,9 +168,18 @@ def _recent_exposure_state(profile, surface, now_ms=None, window_hours=6):
             # queries such as "popular videos" do not fatigue every candidate.
             for token in _tokens(event.get("title")):
                 topics[token] += 1
-        elif kind in ("swipe_away", "dislike", "not_interested"):
+        elif kind == "swipe_away":
             if creator:
                 creator_rejections[creator] += 1
+        elif kind in ("dislike", "not_interested") and url:
+            active_negative_feedback[(url, kind)] = creator
+        elif kind == "undislike" and url:
+            active_negative_feedback.pop((url, "dislike"), None)
+        elif kind == "undo_not_interested" and url:
+            active_negative_feedback.pop((url, "not_interested"), None)
+    for creator in active_negative_feedback.values():
+        if creator:
+            creator_rejections[creator] += 1
     return {
         "urls": urls,
         "creators": creators,
@@ -204,7 +214,7 @@ def _event_examples(profile, surface, now_ms=None):
             },
             "positive": 0.0, "negative": 0.0, "max_watch": 0,
             "duration": 0, "at": 0, "position": -1,
-            "reaction": None, "saved": False,
+            "reaction": None, "saved": False, "not_interested": False,
         })
         item = row["item"]
         if event.get("title"):
@@ -233,13 +243,15 @@ def _event_examples(profile, surface, now_ms=None):
             row["saved"] = True
         elif kind == "unsave":
             row["saved"] = False
+        elif kind == "not_interested":
+            row["not_interested"] = True
+        elif kind == "undo_not_interested":
+            row["not_interested"] = False
         elif kind in ("watch_complete", "replay"):
             row["positive"] += 2.2
             row["max_watch"] = max(row["max_watch"], _safe_int(event.get("value")))
         elif kind == "watch_start":
             row["positive"] += 0.12
-        elif kind == "not_interested":
-            row["negative"] += 4.0
         elif kind == "swipe_away":
             row["negative"] += 0.85
         elif kind == "watch_duration":
@@ -249,6 +261,8 @@ def _event_examples(profile, surface, now_ms=None):
 
     examples = []
     for row in grouped.values():
+        if row["not_interested"]:
+            row["negative"] += 4.0
         if row["reaction"] == "like":
             row["positive"] += 3.0
         elif row["reaction"] == "dislike":
