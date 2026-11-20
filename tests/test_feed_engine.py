@@ -316,6 +316,42 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertGreater(len(calls), 1)
         self.assertTrue(result["has_more"])
 
+    def test_partial_cross_platform_search_exposes_provider_failures_and_counts(self):
+        hosts = {
+            "YouTube": "www.youtube.com",
+            "Facebook": "www.facebook.com",
+            "Instagram": "www.instagram.com",
+            "TikTok": "www.tiktok.com",
+            "Vimeo": "vimeo.com",
+            "Dailymotion": "www.dailymotion.com",
+            "Reddit": "www.reddit.com",
+            "X": "www.x.com",
+            "Rumble": "rumble.com",
+            "Twitch": "www.twitch.tv",
+        }
+
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            if label == "Instagram":
+                raise RuntimeError("Instagram public index is rate-limited")
+            return [{
+                "id": label + "-" + str(index),
+                "webpage_url": "https://" + hosts[label] + "/clip/" + str(index),
+                "title": label + " clip " + str(index),
+                "duration": 45,
+                "extractor_key": label,
+            } for index in range(per_source)]
+
+        with patch.object(feed_bridge, "_provider_is_cooling_down", return_value=False), \
+             patch.object(feed_bridge, "_record_provider_result"), \
+             patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos("popular videos", 24, 0, "{}", "home"))
+
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertGreater(result["source_counts"].get("YouTube", 0), 0)
+        self.assertGreater(result["source_counts"].get("Facebook", 0), 0)
+        self.assertTrue(any("Instagram" in error for error in result["provider_errors"]))
+
+
     def test_generic_home_queries_multiple_video_platforms(self):
         called_platforms = []
 
