@@ -68,6 +68,39 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertGreater(len(calls), 1)
         self.assertTrue(result["has_more"])
 
+    def test_generic_home_queries_multiple_video_platforms(self):
+        called_platforms = []
+
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            called_platforms.append(label)
+            host = {
+                "YouTube": "www.youtube.com",
+                "Facebook": "www.facebook.com",
+                "Instagram": "www.instagram.com",
+                "TikTok": "www.tiktok.com",
+                "Vimeo": "vimeo.com",
+                "Dailymotion": "www.dailymotion.com",
+                "Reddit": "www.reddit.com",
+                "X": "www.x.com",
+            }[label]
+            return [{
+                "id": label + "-" + str(index),
+                "webpage_url": "https://" + host + "/video/" + str(index),
+                "title": label + " popular clip " + str(index),
+                "duration": 45,
+                "extractor_key": label,
+            } for index in range(per_source)]
+
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos("popular videos", 24, 0, "{}", "home"))
+
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertTrue({"YouTube", "Facebook", "Instagram", "TikTok"}.issubset(set(called_platforms)))
+        self.assertTrue({"Vimeo", "Dailymotion", "Reddit", "X"}.issubset(set(called_platforms)))
+        self.assertNotIn("SoundCloud", called_platforms)
+        self.assertGreaterEqual(len(result["videos"]), 24)
+        self.assertGreaterEqual(len(result["sources"]), 4)
+
     def test_sparse_home_page_still_advertises_next_discovery_lane(self):
         calls = []
 
