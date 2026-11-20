@@ -354,8 +354,10 @@ private fun ResolvedMediaPlayer(
         }
         val serviceIntent = Intent(appContext, MobsterPlaybackService::class.java)
         runCatching { appContext.startService(serviceIntent) }
+        val bindIntent = Intent(appContext, MobsterPlaybackService::class.java)
+            .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND)
         val bound = runCatching {
-            appContext.bindService(serviceIntent, connection, Context.BIND_AUTO_CREATE)
+            appContext.bindService(bindIntent, connection, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)
         onDispose {
             if (bound) runCatching { appContext.unbindService(connection) }

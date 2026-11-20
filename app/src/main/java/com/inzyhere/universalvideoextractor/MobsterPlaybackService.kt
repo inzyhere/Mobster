@@ -65,7 +65,7 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
-        mediaSession
+        mediaSession?.takeIf { controllerInfo.isTrusted || controllerInfo.packageName == packageName }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (!player.isPlaying) stopSelf()
