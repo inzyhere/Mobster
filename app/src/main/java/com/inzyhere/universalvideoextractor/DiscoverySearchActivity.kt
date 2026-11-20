@@ -446,12 +446,12 @@ private fun SearchResultCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(MobsterCorners.card),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm), horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
             Box(Modifier.size(width = 132.dp, height = 88.dp).background(
-                MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(11.dp)
+                MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.control)
             ).clickable(onClick = onPlay)) {
                 if (item.thumbnail.isNotBlank()) {
                     AsyncImage(model = item.thumbnail, contentDescription = item.title,
@@ -467,7 +467,7 @@ private fun SearchResultCard(
                     }
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
                 Text(item.title, style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.bodySmall,
@@ -475,11 +475,11 @@ private fun SearchResultCard(
                 Text(item.platform, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onPlay, modifier = Modifier.size(34.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPlay, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = "Play")
                     }
-                    IconButton(onClick = onDownload, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onDownload, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
                         Icon(Icons.Outlined.Download, contentDescription = "Download")
                     }
                 }
