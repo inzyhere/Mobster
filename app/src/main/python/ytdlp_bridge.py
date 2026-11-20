@@ -57,7 +57,11 @@ def _mark_plugin_restart_required(plugin_dir, action, plugin_name):
 
 def _version_tuple(value):
     parts = re.findall(r"\d+", str(value or ""))
-    return tuple(int(part) for part in parts[:4]) if parts else ()
+    if not parts:
+        return ()
+    # Normalize omitted patch/build components so 2026.1 and 2026.1.0
+    # compare as the same release rather than ordering by tuple length.
+    return tuple(int(part) for part in (parts[:4] + ["0"] * max(0, 4 - len(parts[:4]))))
 
 
 def _plugin_manifest(archive):
