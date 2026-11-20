@@ -7,8 +7,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.app.ActivityManager
 import android.os.Environment
-import android.widget.Toast
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.documentfile.provider.DocumentFile
@@ -52,10 +52,20 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         createChannel()
         try {
             var foregroundStartBlocked = false
+            var foregroundPublished = false
             suspend fun publishDownloadStatus(percent: Int, message: String) {
-                if (!foregroundStartBlocked) {
+                // Android 12+ may reject starting WorkManager's foreground service
+                // after the user has left the app. Promote only while Mobster is
+                // visibly in use; otherwise keep the durable WorkManager task and
+                // publish an ordinary progress notification.
+                if (!foregroundStartBlocked && !foregroundPublished && !isAppVisible()) {
+                    foregroundStartBlocked = true
+                    android.util.Log.i("MobsterDownload", "App is backgrounded; skipping foreground-service promotion.")
+                }
+                if (!foregroundStartBlocked && !foregroundPublished) {
                     try {
                         setForeground(foregroundInfo(title, percent, message))
+                        foregroundPublished = true
                     } catch (error: Exception) {
                         val isBackgroundStartDenied = generateSequence<Throwable>(error) { it.cause }
                             .any { cause ->
@@ -67,12 +77,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         foregroundStartBlocked = true
                         android.util.Log.w(
                             "MobsterDownload",
-                            "Android denied foreground-service promotion while app is backgrounded; continuing as a regular WorkManager job.",
+                            "Android denied foreground-service promotion; continuing as a regular WorkManager job.",
                             error
                         )
                     }
                 }
-                if (foregroundStartBlocked) updateNotification(title, percent, message)
+                if (foregroundStartBlocked || foregroundPublished) updateNotification(title, percent, message)
             }
             publishDownloadStatus(0, "Preparing download")
             setProgress(jobProgress(0, "Preparing download"))
@@ -106,12 +116,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     "${android.text.format.Formatter.formatShortFileSize(applicationContext, downloadedBytes)} / " +
                         android.text.format.Formatter.formatShortFileSize(applicationContext, totalBytes)
                 } else ""
-                if (!startToastShown && (percent > 0 || speed.isNotBlank())) {
-                    Toast.makeText(applicationContext,
-                        if (resumingExistingJob) "Download resumed" else "Downloading started",
-                        Toast.LENGTH_SHORT).show()
-                    startToastShown = true
-                }
+                // Worker callbacks run off the main thread. Use progress notifications
+                // and WorkInfo instead of Toasts for durable download status.
+                if (!startToastShown && (percent > 0 || speed.isNotBlank())) startToastShown = true
                 val line = listOf("$percent%", byteSummary, speed).filter { it.isNotBlank() }.joinToString(" · ")
                     .ifBlank { status.ifBlank { "$percent% downloaded" } }
                 setProgress(jobProgress(percent, line))
@@ -170,9 +177,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val uri = withContext(Dispatchers.IO) { publish(source) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
-            val completionText = if (subtitleUris.isEmpty()) "Download finished"
-                else "Download finished · " + subtitleUris.size + " subtitle file(s)"
-            Toast.makeText(applicationContext, completionText, Toast.LENGTH_SHORT).show()
             postCompletionNotification(title)
             removeHeadersAfterFinish = true
             val result = jobResult("completed", 100).putString("uri", uri.toString())
@@ -203,11 +207,18 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // WorkManager removes its foreground notification when a worker
             // returns failure. Post a separate terminal notification so users
             // can see the actual reason instead of a disappearing download.
+            val lastPercent = readProgress(progressFile).optInt("percent", 0).coerceIn(0, 99)
             postFailureNotification(title, reason)
-            return Result.failure(jobResult("failed", 0).putString("error", reason).build())
+            return Result.failure(jobResult("failed", lastPercent).putString("error", reason).build())
         } finally {
             if (removeHeadersAfterFinish) headersFile?.delete()
         }
+    }
+
+    private fun isAppVisible(): Boolean {
+        val process = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(process)
+        return process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
     }
 
     private fun jobProgress(percent: Int, status: String): Data = Data.Builder()
