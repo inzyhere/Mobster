@@ -83,6 +83,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import org.json.JSONObject
 
 private data class FeedVideo(
@@ -117,6 +118,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     var refreshing by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
+    var manuallyClosedVideo by remember { mutableStateOf("") }
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
@@ -291,6 +293,30 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         }
     }
 
+    // Select the Home card nearest the viewport centre. Only that card owns
+    // the shared player, so scrolling replaces the current source.
+    LaunchedEffect(listState, videos) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+            layout.visibleItemsInfo.mapNotNull { info ->
+                val video = videos.getOrNull(info.index - 4) ?: return@mapNotNull null
+                video to abs((info.offset + info.size / 2) - center)
+            }.minByOrNull { it.second }?.first
+        }.distinctUntilChanged().collect { candidate ->
+            if (candidate == null) {
+                if (activePlayer != null) {
+                    context.startService(Intent(context, MobsterPlaybackService::class.java)
+                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                    activePlayer = null
+                }
+            } else if (candidate.url != manuallyClosedVideo && activePlayer?.url != candidate.url) {
+                manuallyClosedVideo = ""
+                activePlayer = candidate
+            }
+        }
+    }
+
     LaunchedEffect(listState, videos, feedQuery) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
@@ -442,6 +468,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 isPlaying = activePlayer?.url == video.url,
                 onClosePlayer = {
                     context.startService(Intent(context, MobsterPlaybackService::class.java).setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                    manuallyClosedVideo = activePlayer?.url.orEmpty()
                     activePlayer = null
                 },
                 onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform, feedQuery) },
@@ -453,6 +480,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     rememberWatched(context, video.title)
                     // Reuse the player composable in a full-screen overlay. No
                     // separate Activity is launched, so Home remains underneath.
+                    manuallyClosedVideo = ""
                     activePlayer = video
                 },
                 onDownload = { downloadTarget = video },
