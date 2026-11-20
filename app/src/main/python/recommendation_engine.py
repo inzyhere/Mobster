@@ -36,6 +36,9 @@ def rank_candidates(videos, profile=None, surface="home"):
     liked = Counter(t for title in profile.get("liked_titles", []) for t in _tokens(title))
     disliked = Counter(t for title in profile.get("disliked_titles", []) for t in _tokens(title))
     skipped = Counter(t for title in profile.get("skipped_titles", []) for t in _tokens(title))
+    youtube_liked = Counter(t for title in profile.get("youtube_liked_titles", []) for t in _tokens(title))
+    youtube_subscribed = [set(_tokens(name)) for name in profile.get("youtube_subscribed_channels", [])]
+    youtube_liked_channels = [set(_tokens(name)) for name in profile.get("youtube_liked_channels", [])]
     creator_affinity = profile.get("creator_affinity", {}) or {}
     topic_affinity = profile.get("topic_affinity", {}) or {}
     seen_urls = set(profile.get("seen_urls", []))
@@ -52,6 +55,14 @@ def rank_candidates(videos, profile=None, surface="home"):
         topic = str(item.get("category") or item.get("topic") or "")
         positive = sum(watched[t] * 0.9 + searched[t] * 0.45 + liked[t] * 2.2
                        for t in title_tokens)
+        # YouTube account likes and subscriptions are explicit preference signals.
+        # Apply them to every platform rather than restricting recommendations to YouTube.
+        positive += sum(youtube_liked[t] * 2.6 for t in title_tokens)
+        if creator_tokens:
+            if any(creator_tokens & channel_tokens for channel_tokens in youtube_subscribed):
+                positive += 3.2
+            if any(creator_tokens & channel_tokens for channel_tokens in youtube_liked_channels):
+                positive += 2.0
         positive += max(-5, min(8, int(creator_affinity.get(creator, 0))))
         positive += max(-5, min(8, int(topic_affinity.get(topic, 0))))
         positive += sum(max(-3, min(4, int(weight))) for name, weight in topic_affinity.items()
