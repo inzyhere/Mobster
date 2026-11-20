@@ -399,9 +399,9 @@ private fun ShortVideoPage(
             showLikeBurst = false
         }
     }
-    Box(
-        Modifier.fillMaxSize().background(Color.Black)
-            .pointerInput(video.url, liked) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(
+            Modifier.fillMaxSize().pointerInput(video.url, liked) {
                 detectTapGestures(onDoubleTap = {
                     if (!liked) {
                         liked = true
@@ -412,8 +412,9 @@ private fun ShortVideoPage(
                     showLikeBurst = true
                 })
             }
-    ) {
-        ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, shouldPrepare, onEnded)
+        ) {
+            ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, shouldPrepare, onEnded)
+        }
         if (showLikeBurst || likeBurstAlpha > 0f) {
             Icon(
                 imageVector = Icons.Filled.Favorite,
