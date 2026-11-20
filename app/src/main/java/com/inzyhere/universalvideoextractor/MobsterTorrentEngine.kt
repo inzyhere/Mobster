@@ -487,18 +487,7 @@ object MobsterTorrentEngine {
         val manager = session ?: return
         val wifiOnly = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
             .getBoolean("downloads_wifi_only", false)
-        val meteredOrOffline = if (wifiOnly) {
-            val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE)
-                as? android.net.ConnectivityManager
-            val network = connectivity?.activeNetwork
-            val capabilities = if (connectivity != null && network != null) {
-                connectivity.getNetworkCapabilities(network)
-            } else null
-            capabilities == null ||
-                !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
-                !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
-                !capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
-        } else false
+        val meteredOrOffline = wifiOnly && !MobsterNetworkPolicy.hasValidatedWifi(context)
 
         if (meteredOrOffline && !sessionPausedForNetworkPolicy) {
             runCatching { manager.pause() }
