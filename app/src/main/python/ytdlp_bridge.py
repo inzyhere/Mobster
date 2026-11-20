@@ -875,7 +875,7 @@ def _parse_content_range(value):
 def _clear_segmented_http_state(output_dir):
     """Discard every byte-range fragment and its manifest before a single-stream fallback."""
     for name in os.listdir(output_dir):
-        if re.fullmatch(r"range_\\d+\\.part", name):
+        if re.fullmatch(r"range_\d+\.part", name):
             path = os.path.join(output_dir, name)
             if os.path.isfile(path):
                 os.remove(path)
