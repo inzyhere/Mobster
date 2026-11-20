@@ -167,7 +167,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 val profile = FeedEngagement.profile(context)
-                profile.put("seen_urls", org.json.JSONArray(videos.map { it.url }))
+                FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
                 Python.getInstance().getModule("feed_bridge")
                     .callAttr("search_videos", search, 24, requestedPage, profile.toString(), "home").toString()
             }
