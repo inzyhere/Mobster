@@ -61,6 +61,7 @@ import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 private data class PlaylistMediaEntry(val id: String, val url: String, val title: String, val durationSeconds: Int, val thumbnail: String)
 
@@ -84,6 +85,7 @@ class SearchActivity : ComponentActivity() {
                 var playlistQueueing by remember { mutableStateOf(false) }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
+                var scheduledAtMillis by remember { mutableStateOf<Long?>(null) }
                 var status by remember { mutableStateOf("Share a public video link from Chrome or another app, or paste a link here.") }
                 var sourceLocatorStatus by remember { mutableStateOf("") }
                 val shareDiagnostics = remember { intent.getStringExtra(EXTRA_SHARE_DIAGNOSTICS).orEmpty() }
@@ -113,18 +115,23 @@ class SearchActivity : ComponentActivity() {
                     if (selected.isBlank()) return
                     val jobDir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mobster_jobs/${UUID.randomUUID()}")
                     val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
+                    val plannedStartAt = scheduledAtMillis ?: 0L
                     val input = Data.Builder()
                         .putString(DownloadWorker.KEY_URL, resolvedUrl.ifBlank { link.trim() })
                         .putString(DownloadWorker.KEY_FORMAT, selected)
                         .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Mobster download" })
                         .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                        .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
                     headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
+                    val requestData = input.build()
+                    val initialDelay = (plannedStartAt - System.currentTimeMillis()).coerceAtLeast(0L)
                     val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                         .setConstraints(DownloadWorker.networkConstraints(this@SearchActivity))
-                        .setInputData(input.build())
+                        .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
+                        .setInputData(requestData)
                         .addTag(DownloadWorker.TAG)
                         .build()
-                    DownloadTaskManager.record(this@SearchActivity, request.id, input.build())
+                    DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
                     WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
                         "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
                     )
@@ -170,6 +177,8 @@ class SearchActivity : ComponentActivity() {
                                     }
                                 }.awaitAll().filterNotNull()
                             }
+                            val plannedStartAt = scheduledAtMillis ?: 0L
+                            val initialDelay = (plannedStartAt - System.currentTimeMillis()).coerceAtLeast(0L)
                             prepared.forEach { preparedItem ->
                                 val entry = preparedItem.first
                                 val formatId = preparedItem.second
@@ -184,13 +193,16 @@ class SearchActivity : ComponentActivity() {
                                     .putString(DownloadWorker.KEY_FORMAT, formatId)
                                     .putString(DownloadWorker.KEY_TITLE, extractedTitle.ifBlank { entry.title })
                                     .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                    .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
                                 headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
+                                val requestData = input.build()
                                 val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                                     .setConstraints(DownloadWorker.networkConstraints(this@SearchActivity))
-                                    .setInputData(input.build())
+                                    .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
+                                    .setInputData(requestData)
                                     .addTag(DownloadWorker.TAG)
                                     .build()
-                                DownloadTaskManager.record(this@SearchActivity, request.id, input.build())
+                                DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
                                 WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
                                     "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
                                 )
@@ -393,11 +405,13 @@ class SearchActivity : ComponentActivity() {
                             onValueChange = {
                                 link = it
                                 requestHeaders = ""
+                                scheduledAtMillis = null
                                 sourceLocatorStatus = ""
                                 playlistEntries = emptyList()
                                 selectedPlaylistUrls = emptySet()
                                 formats = emptyList()
                                 selected = ""
+                                scheduledAtMillis = null
                                 resolvedUrl = ""
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -441,6 +455,13 @@ class SearchActivity : ComponentActivity() {
                                 sourceLocatorStatus,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (playlistEntries.isNotEmpty() || formats.isNotEmpty()) {
+                            DownloadScheduleSelector(
+                                scheduledAtMillis = scheduledAtMillis,
+                                onScheduleChanged = { scheduledAtMillis = it },
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                         if (playlistEntries.isNotEmpty()) {
