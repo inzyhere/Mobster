@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 import re
 import shutil
@@ -930,7 +931,19 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
     count = min(4, max(2, (total + (8 * 1024 * 1024) - 1) // (8 * 1024 * 1024)))
     chunk = (total + count - 1) // count
     manifest_path = os.path.join(output_dir, "range_manifest.json")
-    manifest = {"url": url, "total": total, "etag": etag, "modified": modified, "count": count}
+    # Signed media URLs can contain expiring credentials in their query string.
+    # Keep only a one-way identity fingerprint in the durable resume manifest.
+    # A refreshed URL safely starts a new segmented transfer instead of leaking
+    # its token into a plaintext JSON file in the job directory.
+    url_fingerprint = hashlib.sha256(url.encode("utf-8")).hexdigest()
+    manifest = {
+        "version": 2,
+        "url_fingerprint": url_fingerprint,
+        "total": total,
+        "etag": etag,
+        "modified": modified,
+        "count": count,
+    }
     try:
         with open(manifest_path, "r", encoding="utf-8") as stream:
             old = json.load(stream)
