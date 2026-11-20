@@ -65,7 +65,7 @@ Mobster now declares `androidx.media3:media3-datasource-cronet:1.6.1` and `com.g
 
 Mobster now saves each torrent's libtorrent fast-resume data through `TorrentHandle.saveResumeData()` and `SaveResumeDataAlert`, serializes it with `AddTorrentParams.writeResumeDataBuf()`, and restores it through `libtorrent.read_resume_data_ex()` plus `SessionHandle.asyncAddTorrent()`. Session/DHT state is stored separately; it is not confused with per-torrent verified piece state. Pause and sequential-download preferences are persisted separately. Shutdown requests resume data and waits briefly for the async alerts before stopping the session. If a resume file is absent or invalid, Mobster re-adds the magnet so libtorrent can check existing files instead of trusting invalid resume metadata.
 
-The service is started from the visible Downloads screen and handles Android's `dataSync` foreground-service timeout by saving state and stopping. On Android versions enforcing the six-hour `dataSync` budget, this is a safe stop/resume boundary, not a promise of uninterrupted multi-day transfers. A user-initiated data transfer job is a separate lifecycle implementation and remains future work.
+The service is started from the visible Downloads screen and handles Android's `dataSync` foreground-service timeout by saving state and stopping. On Android 14+, Mobster now schedules a `JobScheduler` user-initiated data transfer job from the visible Add magnet / Resume action. It displays a job notification and lets Android manage long-running transfers without using the `dataSync` foreground-service six-hour budget. On Android 13 and older, the foreground-service path remains. UIDT jobs can still be stopped by system health/quota rules; the service saves fast-resume state and offers a visible Resume action.
 
 ## What cannot be recovered from the APK alone
 
@@ -78,6 +78,15 @@ The service is started from the visible Downloads screen and handles Android's `
 - Build the current branch and inspect the APK artifact after the fast-resume and Cronet changes.
 - Run a real public magnet transfer, pause/resume it, kill the process, relaunch, and verify that already-completed pieces are retained after fast-resume restoration.
 - Verify Cronet provider selection on a Google Play-enabled device and HTTP fallback on a device without a suitable provider.
-- Run public and legitimately authenticated test URLs for each provider Mobster claims to support; record provider-by-provider outcomes rather than generalizing from one success.
+- Run public and legitimately authenticated test URLs for each provider Mobster claims to support; browser cookies are now passed to the active extraction request and encrypted with Android Keystore when a queued transfer needs them. Record provider-by-provider outcomes rather than generalizing from one success.
 - Test Android 15+ dataSync timeout, verify resume data was written, and restart the transfer from a foreground user action.
 - Run the extractor integration against yt-dlp independently of VidMate; do not label the VidMate UtProvider port complete until its complete host interface is implemented and exercised on-device.
+
+
+## Authenticated browser extraction and cookie handling
+
+The browser's WebView cookie jar is now passed to the active extractor request through the existing request-header bridge. For downloads that must resume later, cookie material is stored in a separate AES-GCM encrypted file using a non-exportable Android Keystore key. WorkManager input data and plain-text request-header JSON contain no cookies. The worker decrypts cookies only when starting a transfer and removes encrypted cookie material on successful or terminal completion. If the Keystore key is unavailable or decryption fails, extraction falls back without cookies rather than exposing secrets.
+
+## Recommendation ranking hardening
+
+The local recommender consumes only observed signals: watched duration/completion, search queries, likes, dislikes, skips, saves, creator/topic affinity and the optional YouTube library profile. It reranks for platform diversity and handles malformed public metrics defensively. This is Mobster's own baseline, not VidMate's private model. Tests cover cross-platform YouTube interest signals, blocked URLs, positive history and malformed metadata.
