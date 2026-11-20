@@ -181,7 +181,8 @@ def configure_plugin_directory(plugin_dir, force_reload=False):
     global _CONFIGURED_PLUGIN_DIR, _EXTRACTOR_CLASSES, _PLUGIN_LOAD_ERROR
     plugin_dir = os.path.abspath(plugin_dir)
     os.makedirs(plugin_dir, exist_ok=True)
-    if not force_reload and _CONFIGURED_PLUGIN_DIR == plugin_dir:
+    if (not force_reload and _CONFIGURED_PLUGIN_DIR == plugin_dir and
+            _PLUGIN_LOAD_ERROR is None and not os.path.isfile(_plugin_restart_marker(plugin_dir))):
         return json.dumps({"ok": True, "plugin_directory": plugin_dir,
                            "runtime_configured": True, "load_error": None})
     from yt_dlp.globals import all_plugins_loaded, plugin_dirs
