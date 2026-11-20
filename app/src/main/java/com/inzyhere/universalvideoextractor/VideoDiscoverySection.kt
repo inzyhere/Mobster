@@ -126,6 +126,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         // A short TTL avoids treating cached discovery results as permanently fresh.
         run {
             val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
+            if (requestId != requestGeneration) return
             if (!cached.isNullOrBlank()) {
                 runCatching {
                     val cachedJson = JSONObject(cached)
@@ -203,7 +204,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 }
             }
         } catch (error: Exception) {
-            if (videos.isEmpty()) message = "Feed unavailable. Check your connection and refresh."
+            if (requestId == requestGeneration && videos.isEmpty()) {
+                message = "Feed unavailable. Check your connection and refresh."
+            }
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
         } finally {
             if (requestId == requestGeneration) loading = false
