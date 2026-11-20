@@ -291,10 +291,12 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         if (current != null && lastPage != pager.currentPage) {
             if (lastPage >= 0) videos.getOrNull(lastPage)?.let { previous ->
                 FeedEngagement.record(context, "swipe_away", previous.url, previous.title,
-                    previous.uploader, previous.platform)
+                    previous.uploader, previous.platform, duration = previous.duration.toLong(),
+                    surface = "shorts", position = lastPage)
             }
             FeedEngagement.record(context, "impression", current.url, current.title,
-                current.uploader, current.platform)
+                current.uploader, current.platform, duration = current.duration.toLong(),
+                surface = "shorts", position = pager.currentPage)
             lastPage = pager.currentPage
         }
         if (videos.isNotEmpty() && pager.currentPage >= videos.size - 4 && hasMore && !loading) {
@@ -324,15 +326,20 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     shouldPrepare = shouldPrepare,
                     onEnded = {
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
-                            video.uploader, video.platform, value = video.duration.toLong())
+                            video.uploader, video.platform, value = video.duration.toLong(),
+                            duration = video.duration.toLong(), surface = "shorts", position = index)
                         if (autoScroll && index < videos.lastIndex) {
                             scope.launch { pager.animateScrollToPage(index + 1) }
                         }
                     },
-                    onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform) },
-                    onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform) },
-                    onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform) },
-                    onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform) },
+                    onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
+                        surface = "shorts", duration = video.duration.toLong()) },
+                    onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
+                        surface = "shorts", duration = video.duration.toLong()) },
+                    onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform,
+                        surface = "shorts", duration = video.duration.toLong()) },
+                    onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
+                        duration = video.duration.toLong(), surface = "shorts") },
                     onDownload = { downloadShort(video) },
                     onOpen = {
                         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
@@ -569,7 +576,8 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     val second = player.currentPosition / 1000L
                     if (second >= lastRecordedSecond + 5L) {
                         FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
-                            video.uploader, video.platform, value = second)
+                            video.uploader, video.platform, value = second,
+                            duration = video.duration.toLong(), surface = "shorts")
                         lastRecordedSecond = second
                     }
                 }
@@ -586,7 +594,8 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                             pageUrl, video.title, thumbnail, video.uploader, video.platform
                         ))
                         FeedEngagement.record(context, "watch_start", pageUrl, video.title,
-                            video.uploader, video.platform)
+                            video.uploader, video.platform, duration = video.duration.toLong(),
+                            surface = "shorts")
                     }
                     if (playbackState == Player.STATE_ENDED) onEnded()
                 }
