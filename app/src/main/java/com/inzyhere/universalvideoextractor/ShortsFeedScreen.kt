@@ -133,6 +133,34 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
 
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
+        val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
+        val cacheKey = "shorts_page_$nextPage"
+        if (!append) {
+            val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
+            if (!cached.isNullOrBlank()) runCatching {
+                val cachedJson = JSONObject(cached)
+                if (cachedJson.optBoolean("ok") &&
+                    System.currentTimeMillis() - prefs.getLong(cacheKey + "_at", 0L) < 30 * 60 * 1000L) {
+                    val array = cachedJson.optJSONArray("videos")
+                    val restored = buildList {
+                        if (array != null) for (i in 0 until array.length()) {
+                            val item = array.optJSONObject(i) ?: continue
+                            val url = item.optString("url")
+                            if (url.startsWith("https://") || url.startsWith("http://")) {
+                                add(ShortFeedVideo(url, item.optString("title", "Short video"),
+                                    item.optString("thumbnail"), item.optString("uploader"),
+                                    item.optString("platform", "Video"), item.optInt("duration")))
+                            }
+                        }
+                    }
+                    if (restored.isNotEmpty()) {
+                        videos = restored.distinctBy { it.url }
+                        page = nextPage
+                        hasMore = cachedJson.optBoolean("has_more", true)
+                    }
+                }
+            }.onFailure { android.util.Log.w("MobsterShorts", "Ignoring invalid Shorts cache", it) }
+        }
         loading = true
         error = ""
         try {
@@ -145,7 +173,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             }
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                error = json.optString("error", "Short videos are temporarily unavailable.")
+                if (videos.isEmpty()) error = json.optString("error", "Short videos are temporarily unavailable.")
             } else {
                 val array = json.optJSONArray("videos")
                 val incoming = buildList {
@@ -168,10 +196,12 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 videos = (if (append) videos + incoming else incoming).distinctBy { it.url }
                 page = nextPage
                 hasMore = json.optBoolean("has_more", false) && incoming.isNotEmpty()
+                prefs.edit().putString(cacheKey, raw)
+                    .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                 if (videos.isEmpty()) error = "No short videos were returned by the available public sources."
             }
         } catch (t: Throwable) {
-            error = "Couldn't load short videos. Check your connection and retry."
+            if (videos.isEmpty()) error = "Couldn't load short videos. Check your connection and retry."
             android.util.Log.e("MobsterShorts", "Short feed failed", t)
         } finally {
             loading = false
