@@ -649,6 +649,20 @@ class RecommendationLearningTests(unittest.TestCase):
             list(reversed(candidates)), {"reference_ranker": model}, "home"
         )
         self.assertEqual(ranked[0]["url"], "https://example.com/space")
+        evaluation = recommendation_engine.evaluate_reference_model(
+            [{
+                "surface": "home",
+                "query": "popular videos",
+                "candidates": candidates,
+                "reference_order": [
+                    "https://example.com/space",
+                    "https://example.com/cooking",
+                ],
+            }],
+            model,
+        )
+        self.assertEqual(evaluation["comparisons"], 1)
+        self.assertEqual(evaluation["pairwise_accuracy"], 1.0)
 
     def test_reference_distillation_keeps_home_and_shorts_models_separate(self):
         candidates = [
