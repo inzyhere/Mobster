@@ -415,8 +415,6 @@ internal fun ResolvedMediaPlayer(
         mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
     }
     var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
-    var useWebFallback by remember(pageUrl) { mutableStateOf(false) }
-    var fallbackError by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl, requestHeadersJson, resolveAttempt) {
         streamUrl = ""
         videoTrackUrl = ""
@@ -481,76 +479,34 @@ internal fun ResolvedMediaPlayer(
                 }
             } else {
                 error = json.optString("error", "This source did not expose a playable stream.")
-                // Many social platforms expose a public page but restrict direct
-                // media extraction. Fall back to their own embedded web player.
-                useWebFallback = true
+                // Never load the source webpage as a substitute for a video stream.
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             android.util.Log.e("MobsterPlayer", "Playback URL resolution failed: $pageUrl", e)
             error = e.message ?: "Could not resolve this video."
-            useWebFallback = true
+            // Keep the failure visible; a webpage is not a playable video.
         }
     }
 
     val resolved = streamUrl.isNotBlank() || (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank())
     if (!resolved) {
-        if (useWebFallback) {
-            Box(modifier) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { viewContext ->
-                        WebView(viewContext).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            android.webkit.CookieManager.getInstance().setAcceptCookie(true)
-                            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            webChromeClient = WebChromeClient()
-                            webViewClient = object : WebViewClient() {
-                                override fun onReceivedError(
-                                    view: WebView?,
-                                    request: android.webkit.WebResourceRequest?,
-                                    loadError: android.webkit.WebResourceError?
-                                ) {
-                                    if (request?.isForMainFrame == true) {
-                                        fallbackError = loadError?.description?.toString()
-                                            ?: "This site refused to load inside Mobster."
-                                    }
-                                }
-                            }
-                            loadUrl(pageUrl, httpHeaders)
-                        }
-                    }
-                )
-                if (fallbackError.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-                    ) {
-                        Text(
-                            "Website player couldn't load: $fallbackError",
-                            Modifier.padding(14.dp),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-        } else {
-            Column(
-                modifier.fillMaxSize().padding(18.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (error.isBlank()) {
-                    androidx.compose.material3.CircularProgressIndicator()
-                } else {
-                    Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedButton(onClick = { useWebFallback = true }) {
-                        Text("Try embedded website player")
-                    }
+        Column(
+            modifier.fillMaxSize().padding(18.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (error.isBlank()) {
+                androidx.compose.material3.CircularProgressIndicator()
+            } else {
+                Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = {
+                    error = ""
+                    resolveAttempt += 1
+                }) {
+                    Text("Retry video extraction")
                 }
             }
         }
@@ -597,7 +553,7 @@ internal fun ResolvedMediaPlayer(
                     streamUrl = ""
                     videoTrackUrl = ""
                     audioTrackUrl = ""
-                    useWebFallback = true
+                    error = playerFailure
                 }
             }
             player.addListener(listener)
