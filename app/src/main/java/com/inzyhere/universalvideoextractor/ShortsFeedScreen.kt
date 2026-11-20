@@ -561,6 +561,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
             runCatching {
                 val loadControl = DefaultLoadControl.Builder()
                     .setBufferDurationsMs(4_000, 20_000, 500, 1_200)
+                    .setTargetBufferBytes(12 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
                 ExoPlayer.Builder(context).setLoadControl(loadControl).build()
