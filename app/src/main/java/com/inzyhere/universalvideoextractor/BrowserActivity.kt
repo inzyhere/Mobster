@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -87,6 +88,7 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
     val detectedHeaders = remember { mutableStateOf("") }
     val progress = remember { mutableStateOf(0) }
     val webViewState = remember { mutableStateOf<WebView?>(null) }
+    var webViewGeneration by remember { mutableStateOf(0) }
 
     fun navigate(raw: String) {
         val value = raw.trim()
@@ -129,6 +131,7 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                 modifier = Modifier.fillMaxWidth())
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
+        key(webViewGeneration) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -247,12 +250,28 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                             }
                             return null
                         }
+                        override fun onRenderProcessGone(
+                            view: WebView,
+                            detail: android.webkit.RenderProcessGoneDetail
+                        ): Boolean {
+                            // A renderer crash leaves this WebView unusable. Destroy it and
+                            // let Compose create a fresh instance at the last known page URL.
+                            view.stopLoading()
+                            view.destroy()
+                            webViewState.value = null
+                            detectedMedia.value = ""
+                            detectedHeaders.value = ""
+                            progress.value = 0
+                            webViewGeneration += 1
+                            return true
+                        }
                     }
-                    loadUrl(startUrl)
+                    loadUrl(currentUrl.value.ifBlank { startUrl })
                 }
             },
-            update = { if (it.url.isNullOrBlank()) it.loadUrl(startUrl) }
+            update = { if (it.url.isNullOrBlank()) it.loadUrl(currentUrl.value.ifBlank { startUrl }) }
         )
+        }
         if (detectedMedia.value.isNotBlank()) {
             Column(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
