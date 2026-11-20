@@ -167,6 +167,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 val profile = FeedEngagement.profile(context)
+                profile.put("seen_urls", org.json.JSONArray(videos.map { it.url }))
                 Python.getInstance().getModule("feed_bridge")
                     .callAttr("search_videos", "popular short videos reels shorts", 24, nextPage,
                         profile.toString(), "shorts").toString()
