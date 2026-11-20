@@ -828,3 +828,32 @@ class VidMateRankerTrainingPipelineTests(unittest.TestCase):
         )
         self.assertEqual(features["history_overlap"], 0.0)
         self.assertGreater(features["negative_history_overlap"], 0.0)
+
+    def test_recent_exposure_state_uses_only_recent_events_for_matching_surface(self):
+        now = int(__import__("time").time() * 1000)
+        profile = {
+            "feedback_events": [
+                {"type": "impression", "surface": "home",
+                 "url": "https://example.com/recent",
+                 "creator": "Orbital Lab", "topic": "space science",
+                 "at": now - 60_000},
+                {"type": "not_interested", "surface": "home",
+                 "url": "https://example.com/rejected",
+                 "creator": "Orbital Lab", "at": now - 30_000},
+                {"type": "impression", "surface": "home",
+                 "url": "https://example.com/old",
+                 "creator": "Old Channel", "topic": "old topic",
+                 "at": now - 8 * 60 * 60 * 1000},
+                {"type": "impression", "surface": "shorts",
+                 "url": "https://example.com/short",
+                 "creator": "Shorts Creator", "topic": "comedy",
+                 "at": now - 10_000},
+            ]
+        }
+        state = recommendation_engine._recent_exposure_state(profile, "home", now)
+        self.assertEqual(state["urls"]["https://example.com/recent"], 1)
+        self.assertNotIn("https://example.com/old", state["urls"])
+        self.assertNotIn("https://example.com/short", state["urls"])
+        self.assertEqual(state["creators"]["orbital_lab"], 1)
+        self.assertEqual(state["creator_rejections"]["orbital_lab"], 1)
+        self.assertGreater(state["topics"]["space"], 0)
