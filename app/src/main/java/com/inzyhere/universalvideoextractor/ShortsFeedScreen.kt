@@ -77,7 +77,9 @@ private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
 
 private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
     if (json == null) return emptyMap()
-    val allowed = setOf("user-agent", "referer", "origin", "accept", "accept-language", "cookie")
+    // Never forward browser cookies or account credentials into extractor/download jobs.
+    // Keep only the same non-auth request context used by the browser handoff.
+    val allowed = setOf("user-agent", "referer", "origin", "accept", "accept-language")
     val result = linkedMapOf<String, String>()
     val keys = json.keys()
     while (keys.hasNext()) {
@@ -342,11 +344,9 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         }
     }
     downloadTarget?.let { video ->
-        val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
         val headers = JSONObject().apply {
             put("referer", video.url)
             put("user-agent", runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
-            if (cookie.isNotBlank()) put("cookie", cookie)
         }.toString()
         DownloadOptionsSheet(
             url = video.url,
