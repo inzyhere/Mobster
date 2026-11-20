@@ -228,9 +228,6 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4102)
-        }
         val payload = SharePayloadInspector.inspect(this, intent, referrer)
         val sharedLinkIntent = createSharedLinkIntent(payload)
         importSharedMedia(payload)
@@ -244,8 +241,22 @@ class MainActivity : ComponentActivity() {
 private fun ExtractorApp(initialAnalyzeUrl: String? = null, clipboardUrl: String? = null) {
     val context = LocalContext.current
     var darkMode by remember { mutableStateOf(context.getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)) }
+    val setupPrefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
+    var showPermissionSetup by remember {
+        mutableStateOf(!setupPrefs.getBoolean("permission_setup_seen", false))
+    }
     VidzapTheme(darkMode) {
-        ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() }, initialAnalyzeUrl = initialAnalyzeUrl, clipboardUrl = clipboardUrl)
+        Box(Modifier.fillMaxSize()) {
+            ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() }, initialAnalyzeUrl = initialAnalyzeUrl, clipboardUrl = clipboardUrl)
+            if (showPermissionSetup) {
+                PermissionSetupWizard(
+                    onFinish = {
+                        setupPrefs.edit().putBoolean("permission_setup_seen", true).apply()
+                        showPermissionSetup = false
+                    }
+                )
+            }
+        }
     }
 }
 
