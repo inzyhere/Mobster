@@ -354,10 +354,10 @@ class PublicSearchFallbackTests(unittest.TestCase):
         with patch.object(feed_bridge, "_fetch_youtube_discovery",
                           return_value=[{"id": "abcdefghijk"}]) as fallback:
             rows = feed_bridge._fetch_platform_page(
-                "ytsearch", "YouTube", None, "popular videos", "home", 0, 8
+                "ytsearch", "YouTube", None, "popular videos", "home", 16, 8
             )
         self.assertEqual(rows[0]["id"], "abcdefghijk")
-        fallback.assert_called_once_with("popular videos", 8, 0)
+        fallback.assert_called_once_with("popular videos", 8, 16)
 
 
 class SearchSourceTests(unittest.TestCase):
