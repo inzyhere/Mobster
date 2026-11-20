@@ -12,6 +12,7 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -25,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import android.webkit.CookieManager
@@ -381,8 +384,48 @@ private fun ShortVideoPage(
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    var showLikeBurst by remember(video.url) { mutableStateOf(false) }
+    val likeBurstScale by animateFloatAsState(
+        targetValue = if (showLikeBurst) 1.18f else .55f,
+        label = "short-like-burst-scale"
+    )
+    val likeBurstAlpha by animateFloatAsState(
+        targetValue = if (showLikeBurst) 1f else 0f,
+        label = "short-like-burst-alpha"
+    )
+    LaunchedEffect(showLikeBurst) {
+        if (showLikeBurst) {
+            delay(720)
+            showLikeBurst = false
+        }
+    }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .pointerInput(video.url, liked) {
+                detectTapGestures(onDoubleTap = {
+                    if (!liked) {
+                        liked = true
+                        disliked = false
+                        onLike()
+                    }
+                    showLikeBurst = false
+                    showLikeBurst = true
+                })
+            }
+    ) {
         ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, shouldPrepare, onEnded)
+        if (showLikeBurst || likeBurstAlpha > 0f) {
+            Icon(
+                imageVector = Icons.Filled.Favorite,
+                contentDescription = "Liked",
+                tint = Color(0xFFFF315D).copy(alpha = likeBurstAlpha),
+                modifier = Modifier.align(Alignment.Center).size(112.dp).graphicsLayer {
+                    scaleX = likeBurstScale
+                    scaleY = likeBurstScale
+                    alpha = likeBurstAlpha
+                }
+            )
+        }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 82.dp, bottom = 34.dp)) {
             Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
