@@ -385,7 +385,10 @@ private fun YouTubeCustomPlayer(
             val activeWebView = webView
             if (activeWebView != null) {
                 activeWebView.evaluateJavascript("mobsterGetProgress()") { raw ->
-                    val values = runCatching { org.json.JSONArray(raw) }.getOrNull()
+                    val payload = runCatching {
+                        org.json.JSONTokener(raw).nextValue() as? String
+                    }.getOrNull()
+                    val values = payload?.let { runCatching { org.json.JSONArray(it) }.getOrNull() }
                     if (values != null && values.length() >= 2) {
                         val position = (values.optDouble(0, 0.0) * 1000.0).toLong().coerceAtLeast(0L)
                         val duration = (values.optDouble(1, 0.0) * 1000.0).toLong().coerceAtLeast(0L)
