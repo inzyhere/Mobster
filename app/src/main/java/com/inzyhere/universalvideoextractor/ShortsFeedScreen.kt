@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import android.webkit.WebSettings
+import android.webkit.CookieManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,9 +77,7 @@ private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
 
 private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
     if (json == null) return emptyMap()
-    // Never forward browser cookies or account credentials into extractor/download jobs.
-    // Keep only the same non-auth request context used by the browser handoff.
-    val allowed = setOf("user-agent", "referer", "origin", "accept", "accept-language")
+    val allowed = setOf("user-agent", "referer", "origin", "accept", "accept-language", "cookie")
     val result = linkedMapOf<String, String>()
     val keys = json.keys()
     while (keys.hasNext()) {
@@ -343,9 +342,11 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         }
     }
     downloadTarget?.let { video ->
+        val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
         val headers = JSONObject().apply {
             put("referer", video.url)
             put("user-agent", runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+            if (cookie.isNotBlank()) put("cookie", cookie)
         }.toString()
         DownloadOptionsSheet(
             url = video.url,
@@ -485,6 +486,9 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
         JSONObject().apply {
             put("referer", pageUrl)
             put("user-agent", runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+            CookieManager.getInstance().getCookie(pageUrl)?.takeIf { it.isNotBlank() }?.let {
+                put("cookie", it)
+            }
         }.toString()
     }
     LaunchedEffect(pageUrl, shouldPrepare) {
