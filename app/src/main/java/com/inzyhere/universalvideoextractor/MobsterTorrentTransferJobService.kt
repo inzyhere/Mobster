@@ -126,12 +126,16 @@ class MobsterTorrentTransferJobService : JobService() {
             return runCatching {
                 val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
                 if (scheduler.getPendingJob(JOB_ID) != null) return true
+                val wifiOnly = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
+                    .getBoolean("downloads_wifi_only", false)
                 val info = JobInfo.Builder(
                     JOB_ID,
                     ComponentName(context, MobsterTorrentTransferJobService::class.java)
                 )
                     .setUserInitiated(true)
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setRequiredNetworkType(
+                        if (wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
+                    )
                     .build()
                 scheduler.schedule(info) == JobScheduler.RESULT_SUCCESS
             }.getOrDefault(false)
