@@ -271,6 +271,21 @@ object MobsterTorrentEngine {
     fun hasRunnableTransfers(): Boolean? =
         if (!engineReady) null else magnets.keys.any { id -> !pausedIds.contains(id) }
 
+    /**
+     * Read the durable task registry for JobService.onStopJob(). The in-memory
+     * maps may be empty while the engine is shutting down or before restoration
+     * completes, so reschedule decisions must use persisted task identities.
+     */
+    fun hasPersistedRunnableTransfers(context: Context): Boolean {
+        val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val tasks = preferences.getStringSet(KEY_TASKS, emptySet()).orEmpty()
+        val paused = preferences.getStringSet(KEY_PAUSED, emptySet()).orEmpty()
+        return tasks.any { encoded ->
+            val separator = encoded.indexOf('\\t')
+            separator > 0 && encoded.substring(0, separator) !in paused
+        }
+    }
+
     /** Removes the task but intentionally leaves completed and partial payload files. */
     fun remove(id: String) {
         commands.execute {
