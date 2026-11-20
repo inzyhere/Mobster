@@ -154,6 +154,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_FORMAT, inputData.getString(KEY_FORMAT))
         .putString(KEY_TITLE, inputData.getString(KEY_TITLE))
         .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
+        .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         .build()
 
     private fun jobResult(status: String, percent: Int): Data.Builder = Data.Builder()
@@ -162,6 +163,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_FORMAT, inputData.getString(KEY_FORMAT))
         .putString(KEY_TITLE, inputData.getString(KEY_TITLE))
         .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
+        .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
 
     private fun readProgress(file: File): JSONObject = try {
         if (file.exists()) JSONObject(file.readText()) else JSONObject()
@@ -347,6 +349,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         fun networkConstraints() = androidx.work.Constraints.Builder()
             .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
             .build()
-        fun uniqueName(id: UUID) = "vidzap-download-$id"
+        fun uniqueName(jobDirectoryName: String) = "mobster-download-$jobDirectoryName"
     }
 }
