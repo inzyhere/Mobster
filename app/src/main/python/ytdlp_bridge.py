@@ -1040,9 +1040,13 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                     range_start, range_end, remote_total = parsed_range
                     if range_start != request_start or range_end > end or remote_total != total:
                         raise _RangeUnsupported("Server returned a mismatched byte range or changed file size.")
-                    response_validator = response.headers.get("ETag") or response.headers.get("Last-Modified")
-                    if validator and response_validator and response_validator != validator:
-                        raise _RangeUnsupported("The remote file changed during the multi-connection download.")
+                    # A range response must repeat the validator observed by the
+                    # probe. Missing validators are not proof that If-Range was
+                    # honoured, so fail closed rather than risk joining bytes from
+                    # two different representations.
+                    response_validator = response.headers.get("ETag") if etag else response.headers.get("Last-Modified")
+                    if validator and response_validator != validator:
+                        raise _RangeUnsupported("The remote file validator changed or disappeared during the multi-connection download.")
                     response_bytes_expected = range_end - range_start + 1
                     content_length = response.headers.get("Content-Length")
                     if content_length and content_length.isdigit() and int(content_length) != response_bytes_expected:
