@@ -567,7 +567,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         "has_more": bool(
             source_has_more
             or (generic_home and page % 3 < 2)
-            or (generic_shorts and page % 2 == 0)
+            or (generic_shorts and page % len(shorts_lanes) < len(shorts_lanes) - 1)
         ),
     })
 
