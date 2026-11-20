@@ -39,6 +39,21 @@ def _merge_container_for_formats(video, audio):
     return "mkv"
 
 
+def _plugin_restart_marker(plugin_dir):
+    return os.path.join(os.path.abspath(plugin_dir), ".mobster-plugin-restart.json")
+
+
+def _mark_plugin_restart_required(plugin_dir, action, plugin_name):
+    marker = _plugin_restart_marker(plugin_dir)
+    temporary = marker + ".tmp"
+    payload = {"action": str(action), "plugin": str(plugin_name), "created_at": int(time.time())}
+    with open(temporary, "w", encoding="utf-8") as stream:
+        json.dump(payload, stream, sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, marker)
+
+
 def _inspect_plugin_archive(archive_path):
     """Validate a user-selected yt-dlp plugin ZIP before enabling executable code."""
     if not os.path.isfile(archive_path):
@@ -115,6 +130,9 @@ def configure_plugin_directory(plugin_dir, force_reload=False):
     load_all_plugins()
     _CONFIGURED_PLUGIN_DIR = plugin_dir
     _EXTRACTOR_CLASSES = None
+    marker = _plugin_restart_marker(plugin_dir)
+    if os.path.isfile(marker):
+        os.remove(marker)
     return json.dumps({"ok": True, "plugin_directory": plugin_dir})
 
 
@@ -139,7 +157,8 @@ def plugin_inventory(plugin_dir):
         "ok": True, "enabled": enabled, "disabled": disabled,
         "loaded_extractor_plugins": loaded,
         "loaded_extractor_plugin_count": len(loaded),
-        "restart_required": bool(disabled),
+        "restart_required": os.path.isfile(_plugin_restart_marker(plugin_dir)),
+        "pending_change": (json.load(open(_plugin_restart_marker(plugin_dir), encoding="utf-8")) if os.path.isfile(_plugin_restart_marker(plugin_dir)) else None),
     })
 
 
@@ -163,6 +182,7 @@ def install_plugin_archive(source_path, plugin_dir, display_name=None):
             shutil.copyfile(source_path, temporary)
             _inspect_plugin_archive(temporary)
             os.replace(temporary, target)
+            _mark_plugin_restart_required(plugin_dir, "install", name)
         finally:
             if os.path.exists(temporary):
                 os.remove(temporary)
@@ -184,7 +204,9 @@ def set_plugin_enabled(plugin_name, enabled, plugin_dir):
     target = os.path.join(plugin_dir if enabled else disabled_dir, name)
     if not os.path.isfile(source):
         raise ValueError("Plugin archive was not found.")
-    os.replace(source, target)
+    with _PLUGIN_LIFECYCLE_LOCK:
+        os.replace(source, target)
+        _mark_plugin_restart_required(plugin_dir, "enable" if enabled else "disable", name)
     return json.dumps({"ok": True, "name": name, "enabled": bool(enabled), "restart_required": True})
 
 
@@ -201,6 +223,7 @@ def remove_plugin_archive(plugin_name, plugin_dir):
             removed = True
     if not removed:
         raise ValueError("Plugin archive was not found.")
+    _mark_plugin_restart_required(plugin_dir, "remove", name)
     return json.dumps({"ok": True, "name": name, "restart_required": True})
 
 
