@@ -114,6 +114,39 @@ object MobsterFirebaseAuth {
             historyBatch.commit().await()
         }
 
+        // Restore account watch history before merging this device's local entries.
+        val cloudWatchHistory = userRef.collection("history")
+            .whereEqualTo("type", "watch_history").get().await()
+        cloudWatchHistory.documents.forEach { document ->
+            val data = document.data ?: return@forEach
+            val url = data["url"] as? String ?: return@forEach
+            WatchHistoryStore.importFromCloud(context, WatchHistoryEntry(
+                url = url,
+                title = data["title"] as? String ?: "Video",
+                thumbnail = data["thumbnail"] as? String ?: "",
+                uploader = data["creator"] as? String ?: "",
+                platform = data["platform"] as? String ?: "Video",
+                watchedAt = (data["at"] as? Number)?.toLong() ?: 0L
+            ))
+        }
+        val localWatchHistory = WatchHistoryStore.all(context)
+        localWatchHistory.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { entry ->
+                val id = stableId("watch_history|" + entry.url)
+                batch.set(userRef.collection("history").document(id), mapOf(
+                    "type" to "watch_history",
+                    "url" to entry.url,
+                    "title" to entry.title,
+                    "thumbnail" to entry.thumbnail,
+                    "creator" to entry.uploader,
+                    "platform" to entry.platform,
+                    "at" to entry.watchedAt
+                ), SetOptions.merge())
+            }
+            batch.commit().await()
+        }
+
         // Mirror Watch Later entries into a UID-scoped collection. IDs are stable
         // hashes of URLs, so re-syncing updates rather than duplicating videos.
         val savedCollection = userRef.collection("savedVideos")
@@ -181,6 +214,43 @@ object MobsterFirebaseAuth {
                 userRef.collection("savedVideos").document(stableId(url)).delete()
             }
         }
+    }
+
+    fun syncWatchHistoryEntry(context: Context, entry: WatchHistoryEntry) {
+        val user = auth.currentUser ?: return
+        if (!entry.url.startsWith("https://") && !entry.url.startsWith("http://")) return
+        val data = mapOf(
+            "type" to "watch_history",
+            "url" to entry.url,
+            "title" to entry.title,
+            "thumbnail" to entry.thumbnail,
+            "creator" to entry.uploader,
+            "platform" to entry.platform,
+            "at" to entry.watchedAt
+        )
+        FirebaseFirestore.getInstance().collection("users").document(user.uid)
+            .collection("history").document(stableId("watch_history|" + entry.url))
+            .set(data, SetOptions.merge())
+    }
+
+    fun removeCloudWatchHistory(url: String) {
+        val user = auth.currentUser ?: return
+        FirebaseFirestore.getInstance().collection("users").document(user.uid)
+            .collection("history").document(stableId("watch_history|" + url)).delete()
+    }
+
+    fun clearCloudWatchHistory() {
+        val user = auth.currentUser ?: return
+        val collection = FirebaseFirestore.getInstance().collection("users").document(user.uid)
+            .collection("history")
+        collection.whereEqualTo("type", "watch_history").get()
+            .addOnSuccessListener { snapshot ->
+                snapshot.documents.chunked(400).forEach { chunk ->
+                    val batch = FirebaseFirestore.getInstance().batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit()
+                }
+            }
     }
 
     fun signOut() {
