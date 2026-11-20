@@ -166,7 +166,7 @@ class _PublicSearchParser(HTMLParser):
             self.links.append((self._href, " ".join(" ".join(self._text).split()), self._thumbnail))
             self._href = None
             self._text = []
-            self._thumbnail = []
+            self._thumbnail = ""
 
 
 def _unwrap_search_url(candidate):
@@ -326,6 +326,59 @@ def _parse_bing_rss_results(xml_text, label, domain, limit):
             break
     return rows
 
+
+class _OpenGraphImageParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.image = ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "meta" or self.image:
+            return
+        values = {str(k).lower(): str(v or "") for k, v in attrs}
+        key = (values.get("property") or values.get("name") or "").lower()
+        candidate = values.get("content", "").strip()
+        if key in ("og:image", "og:image:secure_url", "twitter:image", "twitter:image:src") and candidate.startswith(("https://", "http://")):
+            self.image = candidate
+
+
+def _fetch_open_graph_thumbnail(page_url):
+    """Best-effort poster lookup for indexed results whose search snippet has no image."""
+    try:
+        request = Request(page_url, headers={
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "en-US,en;q=0.8",
+        })
+        with urlopen(request, timeout=1.6) as response:
+            body = response.read(512 * 1024).decode("utf-8", "replace")
+        parser = _OpenGraphImageParser()
+        parser.feed(body)
+        return parser.image
+    except Exception:
+        return ""
+
+
+def _enrich_missing_thumbnails(items, maximum=12):
+    """Resolve missing public poster metadata concurrently without holding up the whole feed."""
+    targets = [item for item in items if not item.get("thumbnail")][:maximum]
+    if not targets:
+        return items
+    pool = ThreadPoolExecutor(max_workers=min(8, len(targets)))
+    futures = {pool.submit(_fetch_open_graph_thumbnail, item["url"]): item for item in targets}
+    try:
+        done, _pending = wait(set(futures), timeout=1.45)
+        for future in done:
+            item = futures[future]
+            try:
+                thumbnail = future.result()
+                if thumbnail:
+                    item["thumbnail"] = thumbnail
+            except Exception:
+                pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return items
 
 def _fetch_youtube_html_page(query, per_source):
     """Fallback discovery when yt-dlp's search endpoint is blocked or empty."""
@@ -776,6 +829,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 mixed.append(grouped[platform].pop(0))
 
     mixed = recommendation_engine.rank_candidates(mixed, profile, surface)
+    # Resolve public poster metadata concurrently when search indexes omit images.
+    mixed = _enrich_missing_thumbnails(mixed, maximum=min(16, limit))
 
     if not mixed:
         detail = " | ".join(errors[:3]) if errors else "No source returned a playable public video."
