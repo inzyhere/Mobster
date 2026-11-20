@@ -463,12 +463,8 @@ private fun ResolvedMediaPlayer(
                 }
             }
             player.addListener(listener)
-            fun mediaSourceFactory(headers: Map<String, String>): DefaultMediaSourceFactory {
-                val httpFactory = DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setDefaultRequestProperties(headers)
-                return DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
-            }
+            fun mediaSourceFactory(headers: Map<String, String>): DefaultMediaSourceFactory =
+                MediaPlaybackCache.mediaSourceFactory(context, headers)
             try {
                 if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
                     val videoFactory = mediaSourceFactory(videoHeaders)
