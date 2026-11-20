@@ -445,9 +445,11 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     icon = { Icon(Icons.Outlined.Home, null, modifier = Modifier.size(21.dp)) }, label = { Text("Home") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
                     icon = { Icon(Icons.Outlined.SmartDisplay, null, modifier = Modifier.size(21.dp)) }, label = { Text("Shorts") }, colors = navColors)
+                NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 },
+                    icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp)) }, label = { Text("Downloads") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 },
                     icon = { Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(21.dp)) }, label = { Text("Settings") }, colors = navColors)
-                NavigationBarItem(selected = activeTab == 5 || activeTab == 1 || activeTab == 3, onClick = { activeTab = 5 },
+                NavigationBarItem(selected = activeTab == 5 || activeTab == 1, onClick = { activeTab = 5 },
                     icon = { Icon(Icons.Outlined.PersonOutline, null, modifier = Modifier.size(21.dp)) }, label = { Text("Me") }, colors = navColors)
                 }
             }
