@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.input.pointer.awaitPointerEvent
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -588,6 +587,7 @@ private fun YouTubeCustomPlayer(
         }
     }
 }
+}
 @OptIn(UnstableApi::class)
 @Composable
 internal fun ResolvedMediaPlayer(
@@ -642,6 +642,7 @@ internal fun ResolvedMediaPlayer(
     }
     var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
+    var gestureMessage by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl, requestHeadersJson, resolveAttempt) {
         streamUrl = ""
         videoTrackUrl = ""
@@ -933,6 +934,9 @@ internal fun ResolvedMediaPlayer(
                 }
             }
             Box(modifier) {
+                if (gestureMessage.isNotBlank()) {
+                    Text(gestureMessage, Modifier.align(Alignment.Center).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 8.dp), color = androidx.compose.ui.graphics.Color.White)
+                }
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
                         .pointerInput(player) {
