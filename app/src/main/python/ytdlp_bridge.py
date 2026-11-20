@@ -30,34 +30,9 @@ def _extractor_classes():
 
 
 def _locate_extractor(url):
-    """Match a URL against the bundled yt-dlp extractor registry, excluding Generic."""
-    matched = []
-    classes = _extractor_classes()
-    for extractor in classes:
-        try:
-            key = str(extractor.ie_key())
-            if key.lower() == "generic" or not extractor.suitable(url):
-                continue
-            matched.append({
-                "key": key,
-                "name": str(getattr(extractor, "IE_NAME", "") or key),
-                "description": str(getattr(extractor, "IE_DESC", "") or "")[:160],
-            })
-        except Exception:
-            continue
-    primary = matched[0] if matched else None
-    return {
-        "supported_extractor_count": sum(
-            1 for extractor in classes
-            if str(getattr(extractor, "IE_NAME", "") or "").lower() != "generic"
-        ),
-        "matched_extractor_count": len(matched),
-        "matched_extractors": matched[:8],
-        "primary_extractor": primary,
-        "generic_fallback_available": True,
-        "matched": bool(matched),
-    }
-
+    """Match the URL against the bundled yt-dlp registry."""
+    from extractor_locator import locate_extractor
+    return locate_extractor(url, _extractor_classes())
 
 class DiagnosticLogger:
     def __init__(self):
