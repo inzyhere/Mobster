@@ -200,8 +200,11 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                                 val candidate = runCatching { org.json.JSONTokener(value).nextValue() as? String }.getOrNull().orEmpty()
                                 if (candidate.startsWith("https://") || candidate.startsWith("http://")) {
                                     detectedMedia.value = candidate
+                                    val cookie = url?.let {
+                                        android.webkit.CookieManager.getInstance().getCookie(it)
+                                    }.orEmpty()
                                     detectedHeaders.value = MediaRequestHeaders.fromMap(
-                                        emptyMap(),
+                                        if (cookie.isNotBlank()) mapOf("Cookie" to cookie) else emptyMap(),
                                         fallbackReferer = url,
                                         fallbackUserAgent = view?.settings?.userAgentString
                                     )
@@ -220,8 +223,14 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
                                 val webView = view ?: return null
                                 webView.post {
                                     val pageUrl = webView.url ?: currentUrl.value
+                                    val headersWithCookies = requestHeaders.toMutableMap()
+                                    if (headersWithCookies.keys.none { it.equals("cookie", ignoreCase = true) }) {
+                                        val cookie = android.webkit.CookieManager.getInstance()
+                                            .getCookie(pageUrl).orEmpty()
+                                        if (cookie.isNotBlank()) headersWithCookies["Cookie"] = cookie
+                                    }
                                     detectedHeaders.value = MediaRequestHeaders.fromMap(
-                                        requestHeaders,
+                                        headersWithCookies,
                                         fallbackReferer = pageUrl,
                                         fallbackUserAgent = webView.settings.userAgentString
                                     )
