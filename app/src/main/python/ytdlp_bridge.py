@@ -938,8 +938,15 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
             part = os.path.join(output_dir, "range_%d.part" % i)
             if os.path.exists(part):
                 os.remove(part)
-        with open(manifest_path, "w", encoding="utf-8") as stream:
+        # Commit the resume identity atomically. A process death during a
+        # direct write must not leave truncated JSON that causes valid partial
+        # segments to be discarded on the next retry.
+        temporary_manifest = manifest_path + ".tmp"
+        with open(temporary_manifest, "w", encoding="utf-8") as stream:
             json.dump(manifest, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_manifest, manifest_path)
     lock = threading.Lock()
     completed = [0] * count
     last_sample_at = time.monotonic()
