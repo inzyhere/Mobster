@@ -274,9 +274,21 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         "retries": 0,
         "extractor_retries": 0,
     }
-    with yt_dlp.YoutubeDL(options) as ydl:
-        result = ydl.extract_info(search_term, download=False)
-    return (result or {}).get("entries") or []
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            result = ydl.extract_info(search_term, download=False)
+        entries = (result or {}).get("entries") or []
+        if entries:
+            return entries
+    except Exception:
+        # YouTube's search endpoint can rate-limit yt-dlp independently of
+        # public watch pages. Fall back to indexed public results.
+        if domain is None and label == "YouTube":
+            return _fetch_indexed_platform_page("YouTube", "youtube.com", query, per_source)
+        raise
+    if domain is None and label == "YouTube":
+        return _fetch_indexed_platform_page("YouTube", "youtube.com", query, per_source)
+    return []
 
 
 def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
