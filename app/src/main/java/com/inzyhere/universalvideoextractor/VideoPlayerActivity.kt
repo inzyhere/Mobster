@@ -552,6 +552,21 @@ internal fun ResolvedMediaPlayer(
                 ) {
                     Text(error, color = androidx.compose.ui.graphics.Color.White)
                     Spacer(Modifier.height(12.dp))
+                    if (
+                        (error.contains("anti-bot verification", ignoreCase = true) ||
+                            error.contains("Proof-of-Origin token", ignoreCase = true)) &&
+                        (pageUrl.contains("youtube.com", ignoreCase = true) ||
+                            pageUrl.contains("youtu.be", ignoreCase = true))
+                    ) {
+                        OutlinedButton(onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl)))
+                            }
+                        }) {
+                            Text("Open original YouTube video")
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     OutlinedButton(onClick = {
                         error = ""
                         resolveAttempt += 1
