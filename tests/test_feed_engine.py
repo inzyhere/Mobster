@@ -49,6 +49,23 @@ class YouTubeAccessClassificationTests(unittest.TestCase):
 
 
 class SegmentedDownloadTests(unittest.TestCase):
+    def test_fallback_cleanup_removes_all_four_range_parts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for index in range(4):
+                with open(os.path.join(directory, "range_%d.part" % index), "wb") as stream:
+                    stream.write(b"partial")
+            with open(os.path.join(directory, "range_manifest.json"), "w") as stream:
+                stream.write("{}")
+            with open(os.path.join(directory, "keep-this.txt"), "w") as stream:
+                stream.write("unrelated")
+            ytdlp_bridge._clear_segmented_http_state(directory)
+            self.assertFalse(any(
+                os.path.exists(os.path.join(directory, "range_%d.part" % index))
+                for index in range(4)
+            ))
+            self.assertFalse(os.path.exists(os.path.join(directory, "range_manifest.json")))
+            self.assertTrue(os.path.exists(os.path.join(directory, "keep-this.txt")))
+
     def test_parallel_ranges_assemble_exact_file(self):
         payload = b"mobster-range-test"
         class FakeRequestException(Exception):
