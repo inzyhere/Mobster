@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import android.content.Context
 import android.content.Intent
 import android.os.Environment
+import android.view.MotionEvent
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,7 +30,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.awaitEachGesture
+import androidx.compose.ui.input.pointer.awaitFirstDown
+import androidx.compose.ui.input.pointer.awaitPointerEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import android.webkit.WebSettings
@@ -128,6 +132,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     }
     var error by remember { mutableStateOf("") }
     var downloadTarget by remember { mutableStateOf<ShortFeedVideo?>(null) }
+    var lastPage by remember { mutableIntStateOf(-1) }
 
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
@@ -257,37 +262,24 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(screenResumed) {
+        if (!screenResumed) return@LaunchedEffect
         val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
-        val restored = withContext(Dispatchers.IO) {
-            runCatching {
-                val array = JSONArray(prefs.getString("shorts_items", "[]"))
-                buildList {
-                    for (i in 0 until array.length()) {
-                        val item = array.optJSONObject(i) ?: continue
-                        val url = item.optString("url")
-                        val duration = item.optInt("duration")
-                        if ((url.startsWith("https://") || url.startsWith("http://")) &&
-                            isShortFeedCandidate(url, duration)) {
-                            add(ShortFeedVideo(url, item.optString("title", "Short video"),
-                                item.optString("thumbnail"), item.optString("uploader"),
-                                item.optString("platform", "Video"), duration))
-                        }
-                    }
-                }
-            }.getOrElse { emptyList() }
-        }
-        val savedPage = prefs.getInt("last_page", -1)
-        if (restored.isNotEmpty() && savedPage >= 0) {
-            videos = restored.distinctBy { it.url }
-            page = savedPage
-            error = "Restored your Shorts · finding more…"
-        }
+        // A fresh activity/resume starts a new discovery lane instead of
+        // replaying the same persisted 8–20 items from the previous session.
+        val freshPage = prefs.getInt("refresh_seed", 0) + 1
+        prefs.edit().putInt("refresh_seed", freshPage).apply()
+        requestGeneration += 1
+        videos = emptyList()
+        page = freshPage
+        hasMore = true
+        consecutiveEmptyPages = 0
+        lastPage = -1
+        error = "Finding fresh Shorts across platforms…"
         loading = false
-        load(if (restored.isNotEmpty() && savedPage >= 0) savedPage + 1 else 0,
-            restored.isNotEmpty() && savedPage >= 0)
+        scope.launch { runCatching { pager.scrollToPage(0) } }
+        load(freshPage, false)
     }
-    var lastPage by remember { mutableIntStateOf(-1) }
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading) {
         val current = videos.getOrNull(pager.currentPage)
         if (current != null && lastPage != pager.currentPage) {
@@ -427,15 +419,50 @@ private fun ShortVideoPage(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
             Modifier.fillMaxSize().pointerInput(video.url, liked) {
-                detectTapGestures(onDoubleTap = {
-                    if (!liked) {
-                        liked = true
-                        disliked = false
-                        onLike()
+                var lastTapTime = 0L
+                var lastTapX = 0f
+                var lastTapY = 0f
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    val downX = down.position.x
+                    val downY = down.position.y
+                    var moved = false
+                    var tapped = false
+                    while (!moved && !tapped) {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val dx = change.position.x - downX
+                        val dy = change.position.y - downY
+                        if (change.isConsumed || kotlin.math.sqrt(dx * dx + dy * dy) > viewConfiguration.touchSlop) {
+                            moved = true
+                        } else if (!change.pressed) {
+                            tapped = true
+                            val now = change.uptimeMillis
+                            val distanceX = downX - lastTapX
+                            val distanceY = downY - lastTapY
+                            val closeToPrevious = kotlin.math.sqrt(
+                                distanceX * distanceX + distanceY * distanceY
+                            ) < viewConfiguration.touchSlop * 2f
+                            if (lastTapTime > 0L && now - lastTapTime in 1L..300L && closeToPrevious) {
+                                if (!liked) {
+                                    liked = true
+                                    disliked = false
+                                    onLike()
+                                }
+                                showLikeBurst = false
+                                showLikeBurst = true
+                                lastTapTime = 0L
+                            } else {
+                                lastTapTime = now
+                                lastTapX = downX
+                                lastTapY = downY
+                            }
+                        }
                     }
-                    showLikeBurst = false
-                    showLikeBurst = true
-                })
+                }
             }
         ) {
             ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, shouldPrepare, muted, onEnded)
@@ -692,7 +719,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
         } else {
             Box(modifier) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    SwipeThroughPlayerView(ctx).apply {
                         this.player = player
                         useController = false
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -707,6 +734,13 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     }
 }
 
+
+private class SwipeThroughPlayerView(context: Context) : PlayerView(context) {
+    // PlayerView's native touch dispatch can swallow vertical drags from the
+    // surrounding Compose VerticalPager. The pager owns gestures; this view
+    // is video output only.
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean = false
+}
 
 @Composable
 private fun ShortsVideoLoader() {
