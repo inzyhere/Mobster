@@ -239,11 +239,13 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 }
             }
         } else if (videos.isNotEmpty()) {
-            VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 0) { index ->
+            VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { index ->
                 val video = videos[index]
+                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + 1
                 ShortVideoPage(
                     video = video,
                     isActive = index == pager.settledPage && screenResumed,
+                    shouldPrepare = shouldPrepare,
                     onEnded = {
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
                             video.uploader, video.platform, value = video.duration.toLong())
@@ -299,7 +301,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ShortVideoPage(
-    video: ShortFeedVideo, isActive: Boolean, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
+    video: ShortFeedVideo, isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
@@ -307,7 +309,7 @@ private fun ShortVideoPage(
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, onEnded)
+        ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, shouldPrepare, onEnded)
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 82.dp, bottom = 34.dp)) {
             Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
@@ -370,7 +372,7 @@ private fun ShortActionButton(
 }
 
 @Composable
-private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActive: Boolean, onEnded: () -> Unit) {
+private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit) {
     val context = LocalContext.current
     val pageUrl = video.url
     val thumbnail = video.thumbnail
@@ -378,8 +380,8 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     var videoTrack by remember(pageUrl) { mutableStateOf("") }
     var audioTrack by remember(pageUrl) { mutableStateOf("") }
     var failure by remember(pageUrl) { mutableStateOf("") }
-    LaunchedEffect(pageUrl, isActive) {
-        if (!isActive || stream.isNotBlank() || videoTrack.isNotBlank()) return@LaunchedEffect
+    LaunchedEffect(pageUrl, shouldPrepare) {
+        if (!shouldPrepare || stream.isNotBlank() || videoTrack.isNotBlank()) return@LaunchedEffect
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
@@ -401,7 +403,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
             failure = t.message ?: "Playback unavailable"
         }
     }
-    if (!isActive || (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank()))) {
+    if (!shouldPrepare || (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank()))) {
         Box(modifier, contentAlignment = Alignment.Center) {
             if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,
