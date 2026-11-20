@@ -167,3 +167,82 @@ The host declares storage, network, notification, wake-lock, overlay, package-in
 7. Run focused Python/Kotlin tests and Android CI, then perform real-device smoke tests for browser capture, extraction, downloads, merge, pause/resume and playback.
 
 This is interoperability-oriented analysis of application behaviour and architecture. It does not reproduce proprietary source in Mobster or attempt to decrypt DRM-protected streams.
+
+
+## Focused source trace: service lifecycle, native media tasks, torrent and Shorts
+
+This section records a second-pass inspection of the recovered plugin Java output. JADX names in this build are heavily obfuscated; where the source does not expose a behaviour, that uncertainty is called out rather than inferred.
+
+### DownloadService lifecycle
+
+Recovered class: `com.nemo.vidmate.download.service.DownloadService`.
+
+- Extends `CompactShadowService`, not Android's plain `Service`. This is part of the Shadow plugin runtime integration.
+- Creates a per-instance UUID and records bind/rebind lifecycle events.
+- Reads `filesDir/download_process` to distinguish the `main` and `remote` process roles.
+- In the `remote` process it instantiates a dedicated manager implementation; the bound Binder returned by `onBind` is that manager object.
+- Foreground notification work is action-driven: `ACTION_START_FOREGROUND` carries downloading/completed counts; `ACTION_STOP_FOREGROUND` removes the foreground presentation.
+- The `main` process returns service restart mode 2 (`START_NOT_STICKY`); the other process returns 1 (`START_STICKY`). This is a deliberate split, not one universal restart policy.
+- Teardown notifies the remote manager, removes foreground state and calls plugin lifecycle hooks.
+
+**Mobster implication:** keep the task coordinator independent from Android service lifetime. The service should be a thin lifecycle adapter; process restoration belongs to the durable task store and scheduler. Mobster's current torrent service/UIDT split already follows this separation in broad shape, but the native engine still needs device testing for stop/restart and process-kill recovery.
+
+### Native conversion and merge task
+
+Recovered class: `com.nemo.vidmate.download.service.CombinTask`.
+
+- One task instance gets a UUID token. A synchronized section around a shared native-library path serializes work.
+- It registers its listener by token before invoking the codec, then reports a result code/message and removes the listener entry.
+- Operation selector values route to distinct native operations: M4A-to-MP3, video-to-MP3, M3U8 merge, generic FFmpeg execution, and M4V+M4A-to-MP4 combination.
+- The M3U8 operation calls `VidmateCodec.getInstance().mergeM3U8(...)`; the other operations also call the same native codec facade.
+- Stop invalidates the task token, calls the native codec's stop operation when work has started, and waits briefly for native cancellation to settle.
+- The class exposes a callback for start/result and a configurable audio bitrate (default 128k).
+
+**Important dependency boundary:** this Java task wrapper is not the codec. The actual muxing/merge/conversion implementation is in the native `libvidmatecodec.so` library and related runtime dependencies. Porting the wrapper without the compatible native binary/API would not reproduce the feature. Mobster's FFmpeg-based merge/conversion remains the clean independent implementation unless a licence explicitly covers the native library and its ABI/dependencies.
+
+### BitTorrent evidence and limits
+
+Recovered package: `com.nemo.vidmate.download.bt.core`.
+
+- `Torrent` is a Parcelable task/model object, not the BitTorrent engine. It carries the associated VideoItem, ID, torrent descriptor path, download directory, selected file path/list, display name and state flags including sequential download, finished, paused and metadata-fetching.
+- Equality/hash identity is based on the torrent ID; ordering is by display name.
+- `TorrentMetaInfo` is a Parcelable metadata model constructed from a descriptor string and throws decode/I/O errors. It exposes file-list and metadata accessors; the companion `BencodeFileItem` models individual files.
+- The recovered package also includes state parceling and typed errors for decode, link fetch, insufficient free space and file-already-exists cases.
+- The recovered source package contains only these model/metadata/state classes and exceptions. The actual swarm/session engine implementation is not present in this recovered Java package; it may be native, delegated to another runtime/library, or represented in Smali/other modules. It would be inaccurate to claim that this source trace has revealed VidMate's complete torrent engine.
+
+**Mobster implication:** libtorrent4j is already a concrete native engine, whereas the recovered VidMate Java here mainly documents the app-facing task model. Compare state semantics and file-selection UX; do not replace a functioning libtorrent session with guesses based on the Parcelable model.
+
+### Persistent player service
+
+Recovered class: `com.nemo.vidmate.vplayer.watch.service.MainPlayer`.
+
+- Also extends `CompactShadowService` and is a bound service with a local Binder.
+- The Binder holds a `WeakReference<MainPlayer>`, avoiding a strong Binder-to-service retention cycle.
+- The service owns references to the player/queue-facing components, initializes them in `onCreate`, accepts play-queue/action intents in `onStartCommand`, and handles bind/unbind/rebind.
+- Lifecycle hooks include task removal, low-memory and trim-memory callbacks, plus explicit stop/close behaviour.
+- The service logs startup cost and queue-null cases; its startup path is not equivalent to merely creating an Activity-scoped player.
+
+**Mobster implication:** retain one playback owner (Media3 service/session) and make Activities/Compose screens clients. Audit queue restoration, audio focus, media-button routing, task removal, memory pressure and service recreation rather than introducing a second competing player service.
+
+### Shorts entry point (what the recovered class proves)
+
+Recovered class: `com.nemo.shorts.impl.entrance.ShortsActivity`.
+
+- It is a thin Activity entry point. It accepts a Parcelable `ShortsLaunchParams`, creates a Shorts fragment through a factory, and places it into a fragment container.
+- It registers a back callback, subscribes to a suspend-ball/event-bus update, and forwards those events to the fragment.
+- It saves/restores the launch parameters across Activity recreation and notifies the event-bus component on create/destroy.
+- It calls an earn-cash/video-detail timing component on entry.
+- This class does **not** reveal the recommendation algorithm, feed ranking, prefetch strategy, gesture implementation or media-player internals. Those live in the fragment and other Shorts modules and require separate call-graph tracing.
+
+**Mobster implication:** this Activity alone is not evidence of a recommendation engine. Continue tracing the fragment, adapter/pager, data repository, player holder, paging/prefetch and event models before drawing conclusions about VidMate's Shorts feed. Mobster's own recommendation_engine.py and feed_bridge.py remain independently implemented and should be evaluated with latency, cache-hit, first-frame and swipe-through metrics.
+
+### Second-pass confidence ledger
+
+| Area | What is directly verified | What remains unverified |
+|---|---|---|
+| Download service | Bound service, process-role split, action-based foreground notification lifecycle | Full coordinator internals and all process IPC semantics |
+| Codec pipeline | UUID task wrapper, operation dispatch, callback, cancellation; native codec dependency | Native ABI, codec internals, exact supported stream/container matrix |
+| BitTorrent | Parcelable task state, bencode metadata model, file/error models | Actual swarm engine, trackers/DHT, peer policy, piece scheduling and resume implementation |
+| Player | Bound persistent service, weak Binder reference, queue/action lifecycle hooks | Full player engine internals, buffering policy, SABR path and exact session integration |
+| Shorts | Activity-to-fragment launch and lifecycle/event wiring | Feed data source, ranking, paging, prefetch, gestures and playback internals |
+
