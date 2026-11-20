@@ -513,7 +513,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             ("websearch", "Twitch", "twitch.tv"),
         ]
     per_source = max(
-        8 if generic_home else (12 if surface in ("shorts", "music") else 8),
+        12 if surface == "music" else 8,
         (limit + max(1, len(search_sources)) - 1) // max(1, len(search_sources))
     )
     offset = page * per_source
@@ -551,7 +551,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             surface, effective_offset, per_source
         )] = (label, domain, prefix)
     pending = set(futures)
-    deadline = time.monotonic() + (8.0 if surface in ("home", "search") else (6.5 if surface == "shorts" else 3.5))
+    # Cold-start discovery is deliberately bounded; cached results render
+    # immediately while this request replenishes the next batch.
+    deadline = time.monotonic() + (5.0 if surface in ("home", "search") else (4.0 if surface == "shorts" else 3.5))
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
