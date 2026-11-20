@@ -121,8 +121,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             if (!cached.isNullOrBlank()) {
                 runCatching {
                     val cachedJson = JSONObject(cached)
-                    if (cachedJson.optBoolean("ok") &&
-                        System.currentTimeMillis() - prefs.getLong(cacheKey + "_at", 0L) < 30 * 60 * 1000L) {
+                    if (cachedJson.optBoolean("ok")) {
                         val cachedArray = cachedJson.optJSONArray("videos")
                         val cachedVideos = buildList {
                             if (cachedArray != null) for (i in 0 until cachedArray.length()) {
@@ -139,7 +138,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             videos = (if (append) videos + cachedVideos else cachedVideos).distinctBy { it.url }
                             page = requestedPage
                             hasMore = cachedJson.optBoolean("has_more", true)
-                            message = "Showing recent videos · updating feed…"
+                            message = "Showing saved videos · updating feed…"
                         }
                     }
                 }.onFailure { android.util.Log.w("MobsterFeed", "Ignoring invalid feed cache", it) }
@@ -177,14 +176,21 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         ))
                     }
                 }
-                val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
-                hasMore = json.optBoolean("has_more", false) && (!append || merged.size > videos.size)
-                videos = merged
-                page = requestedPage
-                prefs.edit().putString("last_query", search)
-                    .putString(cacheKey, raw).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
-                message = if (videos.isEmpty()) "No matching videos found. Try another topic."
-                    else "Videos from multiple video sources"
+                if (found.isEmpty() && videos.isNotEmpty()) {
+                    // Keep the last usable feed instead of replacing it with an
+                    // empty response during an upstream outage or search-engine block.
+                    message = "Showing saved videos · new results are temporarily unavailable"
+                    hasMore = false
+                } else {
+                    val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
+                    hasMore = json.optBoolean("has_more", false) && (!append || merged.size > videos.size)
+                    videos = merged
+                    page = requestedPage
+                    prefs.edit().putString("last_query", search)
+                        .putString(cacheKey, raw).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
+                    message = if (videos.isEmpty()) "No matching videos found. Try another topic."
+                        else "Videos from multiple video sources"
+                }
             }
         } catch (error: Exception) {
             if (videos.isEmpty()) message = "Feed unavailable. Check your connection and refresh."
