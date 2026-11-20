@@ -408,20 +408,38 @@ private fun YouTubeAccountSection() {
         }
     }
 
+    fun acceptYouTubeAuthorization(token: String?, grantedScopes: List<String>) {
+        val requiredScopes = setOf(
+            YouTubeAccountClient.READ_ONLY_SCOPE,
+            YouTubeAccountClient.PLAYLIST_WRITE_SCOPE
+        )
+        val missingScopes = requiredScopes - grantedScopes.toSet()
+        if (token.isNullOrBlank()) {
+            loading = false
+            errorMessage = "Google did not return a YouTube access token. Try connecting again."
+            return
+        }
+        if (missingScopes.isNotEmpty()) {
+            accessToken = null
+            snapshot = null
+            loading = false
+            val missingLabels = missingScopes.joinToString { scope ->
+                if (scope == YouTubeAccountClient.READ_ONLY_SCOPE) "YouTube read access" else "playlist editing access"
+            }
+            errorMessage = "Google did not grant $missingLabels. Mobster cannot continue until you approve the requested YouTube permissions. Reconnect and review the consent screen."
+            return
+        }
+        accessToken = token
+        refreshAccount(token)
+    }
+
     val authorizationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         try {
             val authorization = Identity.getAuthorizationClient(context)
                 .getAuthorizationResultFromIntent(requireNotNull(result.data) { "Google authorization returned no result." })
-            val token = authorization.accessToken
-            if (token.isNullOrBlank()) {
-                loading = false
-                errorMessage = "Google did not return YouTube access. Please try again."
-            } else {
-                accessToken = token
-                refreshAccount(token)
-            }
+            acceptYouTubeAuthorization(authorization.accessToken, authorization.grantedScopes)
         } catch (error: Exception) {
             loading = false
             errorMessage = error.localizedMessage ?: "YouTube authorization was not completed."
@@ -460,8 +478,7 @@ private fun YouTubeAccountSection() {
                         loading = false
                         errorMessage = "Google did not return a YouTube access token."
                     } else {
-                        accessToken = token
-                        refreshAccount(token)
+                        acceptYouTubeAuthorization(token, authorization.grantedScopes)
                     }
                 }
             }
