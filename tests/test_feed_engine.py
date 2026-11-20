@@ -46,6 +46,19 @@ class YouTubeAccessClassificationTests(unittest.TestCase):
 
 
 
+
+class MultiConnectionRangeParsingTests(unittest.TestCase):
+    def test_parses_content_range_header(self):
+        self.assertEqual(
+            ytdlp_bridge._parse_content_range("bytes 128-255/4096"),
+            (128, 255, 4096),
+        )
+
+    def test_rejects_malformed_content_range_header(self):
+        self.assertIsNone(ytdlp_bridge._parse_content_range("bytes */4096"))
+        self.assertIsNone(ytdlp_bridge._parse_content_range("bytes 0-99/*"))
+
+
 class AdaptivePlaybackSelectionTests(unittest.TestCase):
     def _resolve(self, info):
         class FakeYoutubeDL:
