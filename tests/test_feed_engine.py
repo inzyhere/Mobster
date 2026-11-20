@@ -587,3 +587,99 @@ class PlaybackResolverSafetyTests(unittest.TestCase):
             result = json.loads(feed_bridge.resolve_playback_url(page_url))
         self.assertFalse(result["ok"])
         self.assertIn("channel or playlist", result["error"])
+
+class RecommendationLearningTests(unittest.TestCase):
+    def test_feedback_model_learns_from_likes_and_not_interested_events(self):
+        now = int(__import__("time").time() * 1000)
+        profile = {
+            "feedback_events": [
+                {
+                    "type": "like", "surface": "home",
+                    "url": "https://example.com/space-liked",
+                    "title": "Space exploration launch explained",
+                    "creator": "Orbital Lab", "platform": "YouTube",
+                    "duration": 300, "at": now, "position": 2,
+                },
+                {
+                    "type": "watch_duration", "surface": "home",
+                    "url": "https://example.com/space-liked",
+                    "title": "Space exploration launch explained",
+                    "creator": "Orbital Lab", "platform": "YouTube",
+                    "duration": 300, "value": 240, "at": now + 1, "position": 2,
+                },
+                {
+                    "type": "not_interested", "surface": "home",
+                    "url": "https://example.com/cooking-rejected",
+                    "title": "Cooking recipes for beginners",
+                    "creator": "Kitchen Daily", "platform": "Facebook",
+                    "duration": 300, "at": now + 2, "position": 3,
+                },
+            ]
+        }
+        candidates = [
+            {"url": "https://example.com/cooking-next", "title": "Cooking recipes and baking",
+             "uploader": "Kitchen Daily", "platform": "Facebook", "duration": 240},
+            {"url": "https://example.com/space-next", "title": "Space launch from Orbital Lab",
+             "uploader": "Orbital Lab", "platform": "YouTube", "duration": 240},
+        ]
+        ranked = recommendation_engine.rank_candidates(candidates, profile, "home")
+        self.assertEqual(ranked[0]["url"], "https://example.com/space-next")
+
+    def test_reference_distillation_learns_vidmate_observed_order(self):
+        candidates = [
+            {"url": "https://example.com/space", "title": "Space exploration documentary",
+             "uploader": "Orbital Lab", "platform": "YouTube", "duration": 600},
+            {"url": "https://example.com/cooking", "title": "Cooking recipes tutorial",
+             "uploader": "Kitchen Daily", "platform": "Facebook", "duration": 600},
+        ]
+        model = recommendation_engine.fit_reference_model([{
+            "surface": "home",
+            "query": "popular videos",
+            "candidates": candidates,
+            "reference_order": [
+                "https://example.com/space",
+                "https://example.com/cooking",
+            ],
+        }])
+        self.assertEqual(model["source"], "vidmate_black_box_observations")
+        self.assertEqual(model["sessions"], 1)
+        self.assertEqual(model["pairs"], 1)
+        self.assertIn("home", model["weights"])
+        ranked = recommendation_engine.rank_candidates(
+            list(reversed(candidates)), {"reference_ranker": model}, "home"
+        )
+        self.assertEqual(ranked[0]["url"], "https://example.com/space")
+
+    def test_reference_distillation_keeps_home_and_shorts_models_separate(self):
+        candidates = [
+            {"url": "https://example.com/space", "title": "Space documentary",
+             "uploader": "Orbital Lab", "platform": "YouTube", "duration": 500},
+            {"url": "https://example.com/comedy", "title": "Comedy sketch",
+             "uploader": "Funny Studio", "platform": "TikTok", "duration": 30},
+        ]
+        model = recommendation_engine.fit_reference_model([
+            {
+                "surface": "home", "query": "popular videos",
+                "candidates": candidates,
+                "reference_order": ["https://example.com/space", "https://example.com/comedy"],
+            },
+            {
+                "surface": "shorts", "query": "popular shorts",
+                "candidates": candidates,
+                "reference_order": ["https://example.com/comedy", "https://example.com/space"],
+            },
+        ])
+        self.assertIn("home", model["weights"])
+        self.assertIn("shorts", model["weights"])
+        self.assertNotEqual(model["weights"]["home"], model["weights"]["shorts"])
+
+    def test_reference_trainer_ignores_incomplete_observation_sessions(self):
+        model = recommendation_engine.fit_reference_model([
+            {"surface": "home", "candidates": [], "reference_order": []},
+            {"surface": "shorts", "candidates": [
+                {"url": "https://example.com/only", "title": "One item"}
+            ], "reference_order": ["https://example.com/only"]},
+        ])
+        self.assertEqual(model["sessions"], 0)
+        self.assertEqual(model["pairs"], 0)
+        self.assertEqual(model["weights"], {})
