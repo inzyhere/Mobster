@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
+import android.widget.Toast
 import android.content.Intent
 import android.content.ComponentName
 import android.net.Uri
@@ -27,6 +28,8 @@ import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import com.google.firebase.auth.FirebaseAuth
 
 @Composable
 fun DownloadsScreen() {
@@ -263,6 +266,24 @@ private fun isMediaSessionAccessEnabled(context: android.content.Context): Boole
 fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
+    val accountScope = rememberCoroutineScope()
+    var mobsterUser by remember { mutableStateOf(MobsterFirebaseAuth.currentUser()) }
+    var accountBusy by remember { mutableStateOf(false) }
+    val mobsterSignInLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        accountScope.launch {
+            accountBusy = true
+            try {
+                mobsterUser = MobsterFirebaseAuth.completeGoogleSignIn(context, result.data)
+                Toast.makeText(context, "Mobster cloud sync connected.", Toast.LENGTH_SHORT).show()
+            } catch (error: Exception) {
+                Toast.makeText(context, error.localizedMessage ?: "Google sign-in failed.", Toast.LENGTH_LONG).show()
+            } finally {
+                accountBusy = false
+            }
+        }
+    }
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
@@ -330,6 +351,37 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
             Text("Make Mobster work the way you want.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        SettingsGroup("MOBSTER ACCOUNT · OPTIONAL") {
+            Text(
+                if (mobsterUser == null)
+                    "Use Mobster without signing in. Connect Google only if you want your Mobster library and activity synced to your account."
+                else
+                    "Cloud sync is enabled for your Mobster account. You can keep using Mobster if you sign out.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (mobsterUser == null) {
+                Button(
+                    onClick = { mobsterSignInLauncher.launch(MobsterFirebaseAuth.googleSignInIntent(context)) },
+                    enabled = !accountBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (accountBusy) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                    else Text("Continue with Google (optional)")
+                }
+            } else {
+                OutlinedButton(
+                    onClick = {
+                        FirebaseAuth.getInstance().signOut()
+                        mobsterUser = null
+                        Toast.makeText(context, "Signed out. Local library remains on this device.", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !accountBusy
+                ) { Text("Disconnect Mobster account") }
+            }
         }
 
         SettingsGroup("GENERAL") {
