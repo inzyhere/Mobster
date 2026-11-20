@@ -181,7 +181,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                if (consecutiveEmptyPages < 4) {
+                if (consecutiveEmptyPages < 12) {
                     consecutiveEmptyPages += 1
                     retryPage = nextPage + 1
                     hasMore = true
@@ -208,7 +208,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 val merged = (if (append) videos + incoming else incoming).distinctBy { it.url }
                 val addedCount = merged.size - videos.size
                 val canRotateDiscovery = json.optBoolean("has_more", false)
-                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 4) {
+                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 12) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
                     // Advance through the next topic/offset lanes automatically.
                     consecutiveEmptyPages += 1
@@ -219,7 +219,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     if (addedCount > 0) consecutiveEmptyPages = 0
                     videos = merged
                     page = nextPage
-                    hasMore = canRotateDiscovery && (addedCount > 0 || consecutiveEmptyPages < 4)
+                    hasMore = canRotateDiscovery && (addedCount > 0 || consecutiveEmptyPages < 12)
                     val durableItems = JSONArray().apply {
                         merged.takeLast(400).forEach { item ->
                             put(JSONObject().put("url", item.url).put("title", item.title)
@@ -232,7 +232,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         .putString(cacheKey, raw)
                         .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
-                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 4) {
+                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 12) {
                         hasMore = false
                         error = "You've reached the currently available public Shorts. Pull to refresh."
                         consecutiveEmptyPages = 0
