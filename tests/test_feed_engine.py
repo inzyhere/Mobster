@@ -860,6 +860,41 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertGreaterEqual(len(result["videos"]), 8)
         self.assertGreater(len(calls), 1)
 
+    def test_each_fresh_shorts_page_rotates_to_a_distinct_topic_lane(self):
+        first_calls = []
+        second_calls = []
+
+        def fake_fetch(target):
+            def capture(prefix, label, domain, query, surface, offset, per_source):
+                target.append((label, query))
+                return [{
+                    "id": "%s-%s" % (label, query),
+                    "webpage_url": "https://www.youtube.com/watch?v=%s-%s" % (
+                        label.lower(), query.replace(" ", "-")
+                    ),
+                    "title": query,
+                    "duration": 30,
+                    "extractor_key": "Youtube",
+                }]
+            return capture
+
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch(first_calls)):
+            first = json.loads(feed_bridge.search_videos(
+                "popular short videos reels shorts", 12, 1, "{}", "shorts"
+            ))
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch(second_calls)):
+            second = json.loads(feed_bridge.search_videos(
+                "popular short videos reels shorts", 12, 2, "{}", "shorts"
+            ))
+
+        self.assertTrue(first["ok"], first.get("error"))
+        self.assertTrue(second["ok"], second.get("error"))
+        self.assertNotEqual(first_calls, second_calls)
+        self.assertNotEqual(
+            {query for _label, query in first_calls},
+            {query for _label, query in second_calls}
+        )
+
     def test_sparse_shorts_refill_fans_out_across_video_platforms(self):
         hosts = {
             "YouTube": "www.youtube.com", "Facebook": "www.facebook.com",
