@@ -359,17 +359,49 @@ private fun YouTubeAccountSection() {
     val activity = context.findActivity()
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
+    var accessToken by remember { mutableStateOf<String?>(null) }
     var snapshot by remember { mutableStateOf<YouTubeAccountSnapshot?>(null) }
+    var selectedPlaylist by remember { mutableStateOf<YouTubePlaylistSummary?>(null) }
+    var playlistVideos by remember { mutableStateOf<List<YouTubePlaylistVideo>>(emptyList()) }
+    var videoIdDraft by remember { mutableStateOf("") }
+    var newPlaylistTitle by remember { mutableStateOf("") }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var playlistToDelete by remember { mutableStateOf<YouTubePlaylistSummary?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    fun loadYouTubeAccount(accessToken: String) {
+    fun refreshAccount(token: String) {
         scope.launch {
             loading = true
             errorMessage = null
             try {
-                snapshot = YouTubeAccountClient.loadAccount(accessToken)
+                snapshot = YouTubeAccountClient.loadAccount(token)
+                val selectedId = selectedPlaylist?.id
+                if (selectedId != null) {
+                    selectedPlaylist = snapshot?.playlists?.firstOrNull { it.id == selectedId }
+                    if (selectedPlaylist != null) {
+                        playlistVideos = YouTubeAccountClient.loadPlaylistVideos(token, selectedId)
+                    } else {
+                        playlistVideos = emptyList()
+                    }
+                }
             } catch (error: Exception) {
                 errorMessage = error.localizedMessage ?: "Unable to load YouTube account data."
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    fun selectPlaylist(playlist: YouTubePlaylistSummary) {
+        val token = accessToken ?: return
+        selectedPlaylist = playlist
+        scope.launch {
+            loading = true
+            errorMessage = null
+            try {
+                playlistVideos = YouTubeAccountClient.loadPlaylistVideos(token, playlist.id)
+            } catch (error: Exception) {
+                errorMessage = error.localizedMessage ?: "Unable to load this playlist."
             } finally {
                 loading = false
             }
@@ -384,9 +416,11 @@ private fun YouTubeAccountSection() {
                 .getAuthorizationResultFromIntent(requireNotNull(result.data) { "Google authorization returned no result." })
             val token = authorization.accessToken
             if (token.isNullOrBlank()) {
+                loading = false
                 errorMessage = "Google did not return YouTube access. Please try again."
             } else {
-                loadYouTubeAccount(token)
+                accessToken = token
+                refreshAccount(token)
             }
         } catch (error: Exception) {
             loading = false
@@ -403,7 +437,7 @@ private fun YouTubeAccountSection() {
         loading = true
         errorMessage = null
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(YouTubeAccountClient.READ_ONLY_SCOPE)))
+            .setRequestedScopes(listOf(Scope(YouTubeAccountClient.MANAGEMENT_SCOPE)))
             .build()
         Identity.getAuthorizationClient(host).authorize(request)
             .addOnSuccessListener { authorization ->
@@ -423,7 +457,8 @@ private fun YouTubeAccountSection() {
                         loading = false
                         errorMessage = "Google did not return a YouTube access token."
                     } else {
-                        loadYouTubeAccount(token)
+                        accessToken = token
+                        refreshAccount(token)
                     }
                 }
             }
@@ -445,7 +480,7 @@ private fun YouTubeAccountSection() {
                     Text("YouTube account", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
                         if (snapshot == null) "Separate from your Mobster Google login"
-                        else "Connected • Read-only access",
+                        else "Connected • Playlist management access",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -473,48 +508,142 @@ private fun YouTubeAccountSection() {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text("Your playlists (${account.playlists.size})", fontWeight = FontWeight.SemiBold)
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Your playlists (${account.playlists.size})", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = { showCreatePlaylist = true }, enabled = !loading) {
+                        Icon(Icons.Outlined.Add, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Create")
+                    }
+                }
                 if (account.playlists.isEmpty()) {
-                    Text("No accessible playlists were returned.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No playlists yet. Create one to get started.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    account.playlists.take(8).forEach { playlist ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.PlaylistPlay, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(playlist.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(playlist.videoCount.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                Text("Subscriptions (${account.subscriptions.size})", fontWeight = FontWeight.SemiBold)
-                if (account.subscriptions.isEmpty()) {
-                    Text("No subscriptions were returned.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    account.subscriptions.take(8).forEach { channel ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Subscriptions, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(channel.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                Text("Liked videos (${account.likedVideos.size})", fontWeight = FontWeight.SemiBold)
-                if (account.likedVideos.isEmpty()) {
-                    Text("No liked videos were returned.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    account.likedVideos.take(8).forEach { video ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.ThumbUp, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(video.channelTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    account.playlists.forEach { playlist ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = !loading) { selectPlaylist(playlist) },
+                            color = if (selectedPlaylist?.id == playlist.id) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.PlaylistPlay, null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(playlist.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                    Text("${playlist.videoCount} videos", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { playlistToDelete = playlist }, enabled = !loading) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete ${playlist.title}")
+                                }
                             }
                         }
                     }
                 }
+
+                selectedPlaylist?.let { playlist ->
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(playlist.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        IconButton(onClick = {
+                            selectedPlaylist = null
+                            playlistVideos = emptyList()
+                        }) { Icon(Icons.Outlined.Close, contentDescription = "Close playlist") }
+                    }
+                    OutlinedTextField(
+                        value = videoIdDraft,
+                        onValueChange = { videoIdDraft = it.take(300) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("YouTube video link or ID") },
+                        placeholder = { Text("Paste a YouTube URL or video ID") }
+                    )
+                    Button(
+                        onClick = {
+                            val token = accessToken ?: return@Button
+                            scope.launch {
+                                loading = true
+                                errorMessage = null
+                                try {
+                                    YouTubeAccountClient.addVideoToPlaylist(token, playlist.id, videoIdDraft)
+                                    videoIdDraft = ""
+                                    playlistVideos = YouTubeAccountClient.loadPlaylistVideos(token, playlist.id)
+                                    snapshot = YouTubeAccountClient.loadAccount(token)
+                                    selectedPlaylist = snapshot?.playlists?.firstOrNull { it.id == playlist.id }
+                                } catch (error: Exception) {
+                                    errorMessage = error.localizedMessage ?: "Could not add this video."
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        },
+                        enabled = !loading && videoIdDraft.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add video to playlist")
+                    }
+                    if (playlistVideos.isEmpty()) {
+                        Text(if (loading) "Loading playlist…" else "This playlist is empty.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        playlistVideos.forEach { video ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Outlined.PlayCircleOutline, null, tint = MaterialTheme.colorScheme.primary)
+                                Column(
+                                    Modifier.weight(1f).clickable {
+                                        context.startActivity(Intent(context, BrowserActivity::class.java)
+                                            .putExtra(BrowserActivity.EXTRA_START_URL, "https://www.youtube.com/watch?v=${video.videoId}"))
+                                    }
+                                ) {
+                                    Text(video.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                    Text(video.channelTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = {
+                                    val token = accessToken ?: return@IconButton
+                                    scope.launch {
+                                        loading = true
+                                        errorMessage = null
+                                        try {
+                                            YouTubeAccountClient.removeVideoFromPlaylist(token, video.playlistItemId)
+                                            playlistVideos = YouTubeAccountClient.loadPlaylistVideos(token, playlist.id)
+                                            snapshot = YouTubeAccountClient.loadAccount(token)
+                                            selectedPlaylist = snapshot?.playlists?.firstOrNull { it.id == playlist.id }
+                                        } catch (error: Exception) {
+                                            errorMessage = error.localizedMessage ?: "Could not remove this video."
+                                        } finally {
+                                            loading = false
+                                        }
+                                    }
+                                }, enabled = !loading) {
+                                    Icon(Icons.Outlined.RemoveCircleOutline, contentDescription = "Remove video")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text("Subscriptions (${account.subscriptions.size})", fontWeight = FontWeight.SemiBold)
+                account.subscriptions.take(8).forEach { channel ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Subscriptions, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(channel.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Text("Liked videos (${account.likedVideos.size})", fontWeight = FontWeight.SemiBold)
+                account.likedVideos.take(8).forEach { video ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.ThumbUp, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(video.channelTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
                 Text(
-                    "YouTube does not expose Watch Later or actual watch/search history through this API. Mobster keeps its own history separate.",
+                    "Watch Later and actual YouTube watch/search history are not exposed by the supported API. Mobster keeps its own history separate.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -522,11 +651,14 @@ private fun YouTubeAccountSection() {
                     onClick = {
                         loading = true
                         val revokeRequest = RevokeAccessRequest.builder()
-                            .setScopes(listOf(Scope(YouTubeAccountClient.READ_ONLY_SCOPE)))
+                            .setScopes(listOf(Scope(YouTubeAccountClient.MANAGEMENT_SCOPE)))
                             .build()
                         Identity.getAuthorizationClient(context).revokeAccess(revokeRequest)
                             .addOnSuccessListener {
+                                accessToken = null
                                 snapshot = null
+                                selectedPlaylist = null
+                                playlistVideos = emptyList()
                                 errorMessage = null
                                 loading = false
                             }
@@ -539,10 +671,85 @@ private fun YouTubeAccountSection() {
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Disconnect YouTube account") }
             } ?: Text(
-                "Connect with Google's YouTube read-only permission to view your channel, playlists, subscriptions and liked videos. Mobster does not store your Google password or OAuth access token.",
+                "Connect with Google's YouTube permission to view your channel, playlists, subscriptions and liked videos, and to manage your playlists. Mobster does not store your Google password or OAuth access token.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+
+    if (showCreatePlaylist) {
+        AlertDialog(
+            onDismissRequest = { showCreatePlaylist = false },
+            title = { Text("Create YouTube playlist") },
+            text = {
+                OutlinedTextField(
+                    value = newPlaylistTitle,
+                    onValueChange = { newPlaylistTitle = it.take(150) },
+                    singleLine = true,
+                    label = { Text("Playlist name") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newPlaylistTitle.isNotBlank() && !loading,
+                    onClick = {
+                        val token = accessToken ?: return@TextButton
+                        val title = newPlaylistTitle.trim()
+                        scope.launch {
+                            loading = true
+                            errorMessage = null
+                            try {
+                                val created = YouTubeAccountClient.createPlaylist(token, title)
+                                newPlaylistTitle = ""
+                                showCreatePlaylist = false
+                                refreshAccount(token)
+                                selectedPlaylist = created
+                                playlistVideos = emptyList()
+                            } catch (error: Exception) {
+                                errorMessage = error.localizedMessage ?: "Could not create playlist."
+                            } finally {
+                                loading = false
+                            }
+                        }
+                    }
+                ) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showCreatePlaylist = false }) { Text("Cancel") } }
+        )
+    }
+
+    playlistToDelete?.let { playlist ->
+        AlertDialog(
+            onDismissRequest = { playlistToDelete = null },
+            title = { Text("Delete playlist?") },
+            text = { Text("'${playlist.title}' will be deleted from your YouTube account. This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    enabled = !loading,
+                    onClick = {
+                        val token = accessToken ?: return@TextButton
+                        scope.launch {
+                            loading = true
+                            errorMessage = null
+                            try {
+                                YouTubeAccountClient.deletePlaylist(token, playlist.id)
+                                if (selectedPlaylist?.id == playlist.id) {
+                                    selectedPlaylist = null
+                                    playlistVideos = emptyList()
+                                }
+                                playlistToDelete = null
+                                snapshot = YouTubeAccountClient.loadAccount(token)
+                            } catch (error: Exception) {
+                                errorMessage = error.localizedMessage ?: "Could not delete playlist."
+                            } finally {
+                                loading = false
+                            }
+                        }
+                    }
+                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { playlistToDelete = null }) { Text("Cancel") } }
+        )
     }
 }
