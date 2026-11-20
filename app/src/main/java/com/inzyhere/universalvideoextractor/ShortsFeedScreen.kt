@@ -169,10 +169,12 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         if (array != null) for (i in 0 until array.length()) {
                             val item = array.optJSONObject(i) ?: continue
                             val url = item.optString("url")
-                            if (url.startsWith("https://") || url.startsWith("http://")) {
+                            val duration = item.optInt("duration")
+                            if ((url.startsWith("https://") || url.startsWith("http://")) &&
+                                isShortFeedCandidate(url, duration)) {
                                 add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                     item.optString("thumbnail"), item.optString("uploader"),
-                                    item.optString("platform", "Video"), item.optInt("duration")))
+                                    item.optString("platform", "Video"), duration))
                             }
                         }
                     }
