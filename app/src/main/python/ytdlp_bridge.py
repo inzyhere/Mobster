@@ -19,6 +19,7 @@ from yt_dlp import YoutubeDL
 _EXTRACTOR_CLASSES = None
 _EXTRACTOR_INVENTORY_LOCK = threading.Lock()
 _CONFIGURED_PLUGIN_DIR = None
+_PLUGIN_LIFECYCLE_LOCK = threading.RLock()
 
 
 def _merge_container_for_formats(video, audio):
@@ -39,11 +40,12 @@ def _merge_container_for_formats(video, audio):
 
 
 def _inspect_plugin_archive(archive_path):
-    """Validate a trusted-by-user yt-dlp plugin ZIP before making it executable."""
+    """Validate a user-selected yt-dlp plugin ZIP before enabling executable code."""
     if not os.path.isfile(archive_path):
         raise ValueError("Plugin archive was not found.")
-    if os.path.getsize(archive_path) > 25 * 1024 * 1024:
-        raise ValueError("Plugin archive exceeds the 25 MB limit.")
+    compressed_size = os.path.getsize(archive_path)
+    if compressed_size <= 0 or compressed_size > 25 * 1024 * 1024:
+        raise ValueError("Plugin archive must be between 1 byte and 25 MB.")
     try:
         with zipfile.ZipFile(archive_path) as archive:
             entries = archive.infolist()
@@ -51,17 +53,34 @@ def _inspect_plugin_archive(archive_path):
                 raise ValueError("Plugin archive must contain between 1 and 500 entries.")
             total_size = 0
             has_plugin_module = False
+            seen_paths = set()
             for entry in entries:
-                normalized = entry.filename.replace("\\", "/")
+                normalized = entry.filename.replace("\\\\", "/")
                 path = PurePosixPath(normalized)
-                if path.is_absolute() or ".." in path.parts or not path.parts:
+                folded = normalized.casefold()
+                if (path.is_absolute() or ".." in path.parts or not path.parts or
+                        "\\x00" in normalized or ":" in path.parts[0] or
+                        normalized.startswith("//")):
                     raise ValueError("Plugin archive contains an unsafe file path.")
+                if folded in seen_paths:
+                    raise ValueError("Plugin archive contains duplicate or case-conflicting paths.")
+                seen_paths.add(folded)
+                if entry.flag_bits & 0x1:
+                    raise ValueError("Encrypted ZIP entries are not supported.")
                 mode = entry.external_attr >> 16
                 if stat.S_ISLNK(mode):
                     raise ValueError("Plugin archive may not contain symbolic links.")
-                total_size += int(entry.file_size or 0)
+                if mode and not stat.S_ISREG(mode) and not entry.is_dir():
+                    raise ValueError("Plugin archive contains an unsupported special file.")
+                file_size = int(entry.file_size or 0)
+                compressed_entry_size = int(entry.compress_size or 0)
+                total_size += file_size
                 if total_size > 50 * 1024 * 1024:
                     raise ValueError("Plugin archive expands beyond the 50 MB limit.")
+                if file_size > 0 and compressed_entry_size == 0:
+                    raise ValueError("Plugin archive contains an invalid compressed entry.")
+                if compressed_entry_size > 0 and file_size / compressed_entry_size > 200:
+                    raise ValueError("Plugin archive contains an excessive compression ratio.")
                 if normalized.lower().endswith((".so", ".dll", ".dylib", ".pyd", ".pyc", ".class", ".jar")):
                     raise ValueError("Native binaries and compiled bytecode are not accepted as extractor plugins.")
                 if (normalized.startswith("yt_dlp_plugins/extractor/") or
@@ -74,7 +93,8 @@ def _inspect_plugin_archive(archive_path):
                 raise ValueError("Plugin archive failed its ZIP integrity check.")
     except zipfile.BadZipFile as exc:
         raise ValueError("Selected file is not a valid ZIP archive.") from exc
-    return {"entries": len(entries), "uncompressed_bytes": total_size}
+    return {"entries": len(entries), "uncompressed_bytes": total_size,
+            "compressed_bytes": compressed_size}
 
 
 def configure_plugin_directory(plugin_dir, force_reload=False):
@@ -124,9 +144,10 @@ def plugin_inventory(plugin_dir):
 
 
 def install_plugin_archive(source_path, plugin_dir, display_name=None):
+    """Install a validated archive atomically; activation occurs on next app startup."""
     plugin_dir = os.path.abspath(plugin_dir)
     os.makedirs(plugin_dir, exist_ok=True)
-    _inspect_plugin_archive(source_path)
+    archive_info = _inspect_plugin_archive(source_path)
     raw_name = display_name or os.path.basename(source_path)
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(str(raw_name))).strip("._")
     if not name:
@@ -136,13 +157,19 @@ def install_plugin_archive(source_path, plugin_dir, display_name=None):
     if len(name) > 100:
         name = name[:96] + ".zip"
     target = os.path.join(plugin_dir, name)
-    temporary = target + ".tmp"
-    shutil.copyfile(source_path, temporary)
-    os.replace(temporary, target)
-    configure_plugin_directory(plugin_dir, force_reload=True)
+    temporary = target + ".installing"
+    with _PLUGIN_LIFECYCLE_LOCK:
+        try:
+            shutil.copyfile(source_path, temporary)
+            _inspect_plugin_archive(temporary)
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.remove(temporary)
     return json.dumps({
-        "ok": True, "name": name, "restart_required": True,
-        "message": "Plugin installed. Restart Mobster to refresh every extractor cache."
+        "ok": True, "name": name, "archive": archive_info,
+        "restart_required": True, "activation": "next_start",
+        "message": "Plugin installed and validated. Restart Mobster to activate it."
     })
 
 
