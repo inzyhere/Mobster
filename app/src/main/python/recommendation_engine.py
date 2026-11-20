@@ -253,7 +253,9 @@ def _event_examples(profile, surface, now_ms=None):
         elif kind == "watch_start":
             row["positive"] += 0.12
         elif kind == "swipe_away":
-            row["negative"] += 0.85
+            # An early swipe is a meaningful negative preference signal. The
+            # duration ratio below softens it for clips the user mostly watched.
+            row["negative"] += 1.45
         elif kind == "watch_duration":
             # The player emits periodic seconds; the maximum is interpreted after
             # all events have been collapsed, not counted as hundreds of labels.
@@ -272,10 +274,12 @@ def _event_examples(profile, surface, now_ms=None):
         duration = row["duration"]
         watched = row["max_watch"]
         ratio = min(1.0, watched / float(duration)) if duration > 0 else 0.0
-        if watched >= 8 and ratio >= 0.65:
-            row["positive"] += 1.5
+        if watched >= 8 and ratio >= 0.80:
+            row["positive"] += 2.0
+        elif watched >= 8 and ratio >= 0.50:
+            row["positive"] += 1.0
         elif watched >= 8 and ratio >= 0.30:
-            row["positive"] += 0.55
+            row["positive"] += 0.35
         elif row["negative"] > 0 and ratio >= 0.65:
             # A long-consumed item should not be treated as a negative merely
             # because the user eventually swiped to the next clip.
