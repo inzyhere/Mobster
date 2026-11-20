@@ -958,6 +958,25 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                                "error": "This link points to a channel or playlist, not a single video."})
         formats = info.get("formats") or []
+        manifests = [
+            f for f in formats
+            if f.get("url") and f.get("url") != page_url and
+            ("m3u8" in str(f.get("protocol", "")).lower() or
+             "dash" in str(f.get("protocol", "")).lower())
+        ]
+        duration = info.get("duration") or 0
+        # Prefer adaptive manifests for long-form and live playback, while
+        # keeping short clips on direct progressive URLs for faster first frame.
+        prefer_adaptive = bool(info.get("is_live")) or duration > 120
+        if manifests and prefer_adaptive:
+            manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
+            manifest = manifests[0]
+            return json.dumps({
+                "ok": True, "url": manifest["url"], "video_url": "", "audio_url": "",
+                "title": info.get("title") or "", "description": info.get("description") or "",
+                "subtitles": _subtitle_tracks(info),
+                "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
+            })
         requested = info.get("requested_formats") or []
         if len(requested) >= 2:
             video = next((f for f in requested if f.get("vcodec") not in (None, "none")), None)
@@ -987,16 +1006,15 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
                                "subtitles": _subtitle_tracks(info),
                                "http_headers": _media_headers(candidates[0], info, request_headers), "mode": "combined"})
 
-        # Some extractors expose a single HLS/DASH manifest instead of a combined format.
-        manifests = [f for f in formats if f.get("url") and f.get("url") != page_url and
-                     ("m3u8" in str(f.get("protocol", "")) or "dash" in str(f.get("protocol", "")))]
         if manifests:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
-            return json.dumps({"ok": True, "url": manifests[0]["url"], "video_url": "",
-                               "audio_url": "", "title": info.get("title") or "", "description": info.get("description") or "",
-                               "subtitles": _subtitle_tracks(info),
-                               "http_headers": _media_headers(manifests[0], info, request_headers), "mode": "manifest"})
-
+            manifest = manifests[0]
+            return json.dumps({
+                "ok": True, "url": manifest["url"], "video_url": "", "audio_url": "",
+                "title": info.get("title") or "", "description": info.get("description") or "",
+                "subtitles": _subtitle_tracks(info),
+                "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
+            })
         if info.get("url") and info.get("url") != page_url:
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
