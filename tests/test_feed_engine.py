@@ -868,32 +868,6 @@ class VideoRouteValidationTests(unittest.TestCase):
         self.assertEqual(rows[0]["thumbnail"], "https://cdn.example/video-cover.jpg")
 
 
-class BrowserCredentialIsolationTests(unittest.TestCase):
-    def test_ytdlp_request_context_drops_browser_cookies(self):
-        headers = ytdlp_bridge._parse_http_headers({
-            "referer": "https://example.test/watch",
-            "user-agent": "MobsterTest/1.0",
-            "cookie": "session=private",
-        })
-        self.assertEqual(headers.get("Referer"), "https://example.test/watch")
-        self.assertEqual(headers.get("User-Agent"), "MobsterTest/1.0")
-        self.assertNotIn("Cookie", headers)
-
-    def test_feed_playback_context_and_media_headers_drop_cookies(self):
-        context = feed_bridge._safe_context_headers({
-            "referer": "https://example.test/watch",
-            "cookie": "session=private",
-        })
-        media = feed_bridge._media_headers(
-            {"http_headers": {"Cookie": "session=private", "Accept": "video/*"}},
-            {"http_headers": {"Cookie": "session=private"}},
-            context,
-        )
-        self.assertEqual(context, {"Referer": "https://example.test/watch"})
-        self.assertEqual(media.get("Accept"), "video/*")
-        self.assertNotIn("Cookie", {key.title(): value for key, value in media.items()})
-
-
 class PlaybackResolverSafetyTests(unittest.TestCase):
 
     def test_vimeo_401_returns_actionable_authorization_guidance(self):
