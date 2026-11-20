@@ -165,8 +165,9 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
             if (!cached.isNullOrBlank()) runCatching {
                 val cachedJson = JSONObject(cached)
-                if (cachedJson.optBoolean("ok") &&
-                    System.currentTimeMillis() - prefs.getLong(cacheKey + "_at", 0L) < 30 * 60 * 1000L) {
+                // Stale-while-revalidate: show the last known Shorts page immediately,
+                // then refresh it in the background instead of a blank loading screen.
+                if (cachedJson.optBoolean("ok")) {
                     val array = cachedJson.optJSONArray("videos")
                     val restored = buildList {
                         if (array != null) for (i in 0 until array.length()) {
