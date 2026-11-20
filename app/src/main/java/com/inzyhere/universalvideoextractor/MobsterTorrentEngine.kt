@@ -60,7 +60,7 @@ object MobsterTorrentEngine {
     private const val RESUME_SUFFIX = ".resume"
     private const val RESUME_INTERVAL_SECONDS = 45L
     private const val NETWORK_POLICY_POLL_SECONDS = 5L
-    private const val SHUTDOWN_RESUME_TIMEOUT_SECONDS = 7L
+    private const val SHUTDOWN_RESUME_TIMEOUT_SECONDS = 3L
 
     private val commands = Executors.newSingleThreadExecutor { r ->
         Thread(r, "mobster-torrent-commands").apply { isDaemon = true }
