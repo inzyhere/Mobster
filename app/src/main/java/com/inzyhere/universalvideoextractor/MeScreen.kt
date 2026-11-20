@@ -665,7 +665,7 @@ private fun YouTubeAccountSection() {
                     }
                 }
                 Text(
-                    "Watch Later and actual YouTube watch/search history are not exposed by the supported API. Mobster keeps its own history separate.",
+                    "Your YouTube likes and subscribed channels now tune recommendations in both Mobster Home and Shorts, including videos found on other platforms. This preference profile stays on this device; Google does not expose private YouTube watch/search history or Watch Later through the supported API.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
