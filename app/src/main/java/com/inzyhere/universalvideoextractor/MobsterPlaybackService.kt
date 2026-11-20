@@ -3,6 +3,9 @@ package com.inzyhere.universalvideoextractor
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import java.security.MessageDigest
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -23,6 +26,14 @@ class MobsterPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var activePlaybackKey: String? = null
     private val localBinder = LocalBinder()
+    private val preferences by lazy { getSharedPreferences("mobster_playback_state", MODE_PRIVATE) }
+    private val progressHandler = Handler(Looper.getMainLooper())
+    private val checkpoint = object : Runnable {
+        override fun run() {
+            persistPlaybackPosition()
+            progressHandler.postDelayed(this, 3_000L)
+        }
+    }
 
     inner class LocalBinder : Binder() {
         val player: ExoPlayer
@@ -30,8 +41,11 @@ class MobsterPlaybackService : MediaSessionService() {
 
         fun play(source: MediaSource, playbackKey: String) {
             if (activePlaybackKey == playbackKey) return
+            persistPlaybackPosition()
             activePlaybackKey = playbackKey
             player.setMediaSource(source)
+            val savedPosition = preferences.getLong(positionKey(playbackKey), 0L)
+            if (savedPosition > 0L) player.seekTo(savedPosition)
             player.prepare()
             player.playWhenReady = true
         }
@@ -60,20 +74,49 @@ class MobsterPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
         mediaSession = MediaSession.Builder(this, player).build()
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlayingNow: Boolean) {
+                isPlaying = isPlayingNow
+                persistPlaybackPosition()
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                persistPlaybackPosition()
+            }
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                persistPlaybackPosition()
+            }
+        })
+        progressHandler.post(checkpoint)
     }
 
     override fun onBind(intent: Intent?): IBinder {
-        return if (intent?.action == ACTION_LOCAL_BIND) localBinder else super.onBind(intent)
+        return if (intent?.action == ACTION_LOCAL_BIND) localBinder
+        else requireNotNull(super.onBind(intent)) { "MediaSessionService did not provide its session binder" }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession?.takeIf { controllerInfo.isTrusted || controllerInfo.packageName == packageName }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        persistPlaybackPosition()
         if (!player.isPlaying) stopSelf()
     }
 
+    private fun persistPlaybackPosition() {
+        if (!::player.isInitialized) return
+        val key = activePlaybackKey ?: return
+        preferences.edit().putLong(positionKey(key), player.currentPosition.coerceAtLeast(0L)).apply()
+    }
+
+    private fun positionKey(key: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+        return "position_" + digest.joinToString("") { "%02x".format(it) }
+    }
+
     override fun onDestroy() {
+        persistPlaybackPosition()
+        progressHandler.removeCallbacks(checkpoint)
+        isPlaying = false
         mediaSession?.run {
             player.release()
             release()
@@ -83,6 +126,8 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        @Volatile var isPlaying: Boolean = false
+            private set
         const val ACTION_LOCAL_BIND = "com.inzyhere.mobster.LOCAL_PLAYBACK_BIND"
     }
 }

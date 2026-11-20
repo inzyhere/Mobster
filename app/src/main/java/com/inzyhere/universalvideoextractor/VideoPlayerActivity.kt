@@ -2,7 +2,10 @@ package com.inzyhere.universalvideoextractor
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
+import android.os.Build
+import android.util.Rational
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,6 +13,7 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.view.View
 import android.net.Uri
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -18,6 +22,8 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -39,6 +45,9 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +65,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.consume
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -73,9 +84,22 @@ import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import org.json.JSONObject
 
 class VideoPlayerActivity : ComponentActivity() {
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && MobsterPlaybackService.isPlaying) {
+            runCatching {
+                enterPictureInPictureMode(
+                    PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+                )
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val url = intent.getStringExtra(EXTRA_PLAYER_URL).orEmpty()
@@ -459,6 +483,10 @@ private fun ResolvedMediaPlayer(
             }
         } else {
         LaunchedEffect(player) {
+            val audioOnlyPreference = context.getSharedPreferences("mobster_playback_state", 0)
+                .getBoolean("audio_only", false)
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnlyPreference).build()
             var lastRecordedSecond = 0L
             while (true) {
                 if (player.isPlaying) {
@@ -524,26 +552,156 @@ private fun ResolvedMediaPlayer(
             Box(modifier, contentAlignment = Alignment.Center) {
                 Text(playerFailure, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        } else Box(modifier) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx -> PlayerView(ctx).apply {
-                    this.player = player
-                    useController = true
-                    controllerAutoShow = true
-                    resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
-                } },
-                update = { it.player = player }
-            )
-            Surface(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = .82f)
-            ) {
-                IconButton(onClick = {
-                    TrackSelectionDialogBuilder(context, "Subtitles", player, C.TRACK_TYPE_TEXT).build().show()
-                }) {
-                    Text("CC", style = MaterialTheme.typography.labelLarge)
+        } else {
+            var controlsLocked by remember(pageUrl) { mutableStateOf(false) }
+            var speedMenuExpanded by remember { mutableStateOf(false) }
+            var audioOnly by remember(pageUrl) {
+                mutableStateOf(context.getSharedPreferences("mobster_playback_state", 0)
+                    .getBoolean("audio_only", false))
+            }
+            var gestureMessage by remember { mutableStateOf("") }
+            LaunchedEffect(gestureMessage) {
+                if (gestureMessage.isNotBlank()) {
+                    delay(1_100)
+                    gestureMessage = ""
+                }
+            }
+            Box(modifier) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize()
+                        .pointerInput(player, controlsLocked) {
+                            detectTapGestures(onDoubleTap = { point ->
+                                if (!controlsLocked) {
+                                    val forward = point.x >= size.width / 2f
+                                    val target = if (forward) player.currentPosition + 10_000L
+                                        else (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    player.seekTo(target)
+                                    gestureMessage = if (forward) "+10 seconds" else "−10 seconds"
+                                }
+                            })
+                        }
+                        .pointerInput(player, controlsLocked) {
+                            var startX = 0f
+                            var totalX = 0f
+                            var totalY = 0f
+                            var startVolume = 0
+                            var startBrightness = 0.5f
+                            detectDragGestures(
+                                onDragStart = { point ->
+                                    startX = point.x
+                                    totalX = 0f
+                                    totalY = 0f
+                                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                                    startVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                    startBrightness = (context as? Activity)?.window?.attributes?.screenBrightness
+                                        ?.takeIf { it >= 0f } ?: 0.5f
+                                },
+                                onDragEnd = {
+                                    if (!controlsLocked && abs(totalX) > abs(totalY) && abs(totalX) > 24f) {
+                                        val delta = (totalX / size.width * 120_000L).toLong()
+                                        player.seekTo((player.currentPosition + delta).coerceAtLeast(0L))
+                                        gestureMessage = if (delta >= 0) "Seek forward" else "Seek backward"
+                                    }
+                                },
+                                onDragCancel = {},
+                                onDrag = { change, amount ->
+                                    if (!controlsLocked) {
+                                        totalX += amount.x
+                                        totalY += amount.y
+                                        if (abs(totalY) > 12f && abs(totalY) > abs(totalX)) {
+                                            if (startX < size.width / 2f) {
+                                                val next = (startBrightness - totalY / size.height).coerceIn(0.02f, 1f)
+                                                (context as? Activity)?.window?.let { window ->
+                                                    val attrs = window.attributes
+                                                    attrs.screenBrightness = next
+                                                    window.attributes = attrs
+                                                }
+                                                gestureMessage = "Brightness \${(next * 100).roundToInt()}%"
+                                            } else {
+                                                val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                                                val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                                val next = (startVolume - (totalY / size.height * maxVolume))
+                                                    .roundToInt().coerceIn(0, maxVolume)
+                                                audio.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                                gestureMessage = "Volume \${next * 100 / maxVolume}%"
+                                            }
+                                        }
+                                        change.consume()
+                                    }
+                                }
+                            )
+                        },
+                    factory = { ctx -> PlayerView(ctx).apply {
+                        this.player = player
+                        useController = !controlsLocked
+                        controllerAutoShow = true
+                        resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    } },
+                    update = {
+                        it.player = player
+                        it.useController = !controlsLocked
+                    }
+                )
+
+                if (gestureMessage.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.Center),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = .88f)
+                    ) {
+                        Text(gestureMessage, Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                            style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+
+                if (!controlsLocked) {
+                    Row(
+                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(6.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            TextButton(onClick = { speedMenuExpanded = true }) {
+                                Text("\${"%.2f".format(player.playbackParameters.speed).trimEnd('0').trimEnd('.')}×")
+                            }
+                            DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { speedMenuExpanded = false }) {
+                                listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f).forEach { rate ->
+                                    DropdownMenuItem(
+                                        text = { Text("\${rate}×") },
+                                        onClick = {
+                                            player.setPlaybackSpeed(rate)
+                                            speedMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        TextButton(onClick = {
+                            audioOnly = !audioOnly
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build()
+                            context.getSharedPreferences("mobster_playback_state", 0).edit()
+                                .putBoolean("audio_only", audioOnly).apply()
+                        }) { Text(if (audioOnly) "Video on" else "Audio only") }
+                        TextButton(onClick = {
+                            TrackSelectionDialogBuilder(context, "Video quality", player, C.TRACK_TYPE_VIDEO).build().show()
+                        }) { Text("Video") }
+                        TextButton(onClick = {
+                            TrackSelectionDialogBuilder(context, "Audio track", player, C.TRACK_TYPE_AUDIO).build().show()
+                        }) { Text("Audio") }
+                        TextButton(onClick = {
+                            TrackSelectionDialogBuilder(context, "Subtitles", player, C.TRACK_TYPE_TEXT).build().show()
+                        }) { Text("CC") }
+                        TextButton(onClick = { controlsLocked = true }) { Text("Lock") }
+                    }
+                } else {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = .88f)
+                    ) {
+                        TextButton(onClick = { controlsLocked = false }) { Text("Unlock") }
+                    }
                 }
             }
         }
