@@ -262,9 +262,38 @@ class SegmentedDownloadTests(unittest.TestCase):
         self.assertIn((0, 8), requested)
         self.assertIn((2, 8), requested)
 
+    def test_parallel_ranges_fall_back_without_a_stable_validator(self):
+        class FakeRequestException(Exception):
+            pass
+
+        class FakeResponse:
+            status_code = 206
+            headers = {"Content-Range": "bytes 0-0/18"}
+
+            def close(self):
+                pass
+
+        class FakeRequests:
+            RequestException = FakeRequestException
+
+            @staticmethod
+            def get(_url, **_kwargs):
+                return FakeResponse()
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(ytdlp_bridge, "requests", FakeRequests):
+                result = ytdlp_bridge._try_segmented_http_download(
+                    "https://cdn.example.test/video.mp4",
+                    directory,
+                    os.path.join(directory, "progress.json"),
+                    os.path.join(directory, "control"),
+                )
+            self.assertIsNone(result)
+            self.assertFalse(os.path.exists(os.path.join(directory, "range_manifest.json")))
+
     def test_rejects_untrusted_range_responses(self):
         payload = b"0123456789abcdefgh"
-        scenarios = ("ignored_range", "range_start", "changed_total", "changed_etag", "missing_etag", "range_not_satisfiable")
+        scenarios = ("ignored_range", "range_start", "changed_total", "changed_etag", "missing_etag", "malformed_length", "range_not_satisfiable")
 
         for scenario in scenarios:
             with self.subTest(scenario=scenario):
@@ -290,6 +319,8 @@ class SegmentedDownloadTests(unittest.TestCase):
                             self.headers["ETag"] = '"stable-v2"'
                         elif scenario == "missing_etag":
                             self.headers.pop("ETag")
+                        elif scenario == "malformed_length":
+                            self.headers["Content-Length"] = "not-a-number"
                         elif scenario == "range_not_satisfiable":
                             self.status_code = 416
 
