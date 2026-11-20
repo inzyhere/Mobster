@@ -430,6 +430,29 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     } ?: "") }
     var accessibilityEnabled by remember { mutableStateOf(isMediaAccessibilityEnabled(context)) }
     var mediaSessionAccessEnabled by remember { mutableStateOf(isMediaSessionAccessEnabled(context)) }
+    var recommendationModelStatus by remember {
+        mutableStateOf(FeedEngagement.referenceRankerSummary(context))
+    }
+    val referenceModelPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val imported = runCatching {
+                val rawModel = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()?.use { it.readText() }
+                    ?: error("Could not read the selected model file.")
+                require(FeedEngagement.installReferenceRankerModel(context, rawModel)) {
+                    "This is not a supported Mobster recommendation model."
+                }
+                recommendationModelStatus = FeedEngagement.referenceRankerSummary(context)
+            }
+            imported.onSuccess {
+                Toast.makeText(context, "Recommendation model imported.", Toast.LENGTH_SHORT).show()
+            }.onFailure { error ->
+                Toast.makeText(context, error.localizedMessage ?: "Model import failed.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
@@ -519,6 +542,25 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             SettingsPreferenceRow("Language", "System default") { }
+        }
+
+        SettingsGroup("RECOMMENDATIONS · ADVANCED") {
+            Text(
+                "Mobster learns from your Home and Shorts activity. A reference model can be imported after it has been trained from real, ordered VidMate feed observations.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                recommendationModelStatus,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                onClick = { referenceModelPicker.launch(arrayOf("application/json", "text/json")) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Import calibrated recommendation model")
+            }
         }
 
         SettingsGroup("DOWNLOADS") {
