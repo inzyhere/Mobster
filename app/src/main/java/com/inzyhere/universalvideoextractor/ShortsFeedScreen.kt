@@ -95,6 +95,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     var requestGeneration by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(0) }
     var hasMore by remember { mutableStateOf(true) }
+    var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     var autoScroll by remember {
         mutableStateOf(context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
             .getBoolean("auto_scroll", false))
@@ -162,6 +163,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
+        if (!append) consecutiveEmptyPages = 0
+        var retryPage: Int? = null
         val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
         val cacheKey = "shorts_page_$nextPage"
         run {
@@ -226,12 +229,30 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         }
                     }
                 }
-                videos = (if (append) videos + incoming else incoming).distinctBy { it.url }
-                page = nextPage
-                hasMore = json.optBoolean("has_more", false) && incoming.isNotEmpty()
-                prefs.edit().putString(cacheKey, raw)
-                    .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
-                if (videos.isEmpty()) error = "No short videos were returned by the available public sources."
+                val merged = (if (append) videos + incoming else incoming).distinctBy { it.url }
+                val addedCount = merged.size - videos.size
+                val canRotateDiscovery = json.optBoolean("has_more", false)
+                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 4) {
+                    // An exhausted/duplicate Shorts lane is not the end of the feed.
+                    // Advance through the next topic/offset lanes automatically.
+                    consecutiveEmptyPages += 1
+                    retryPage = nextPage + 1
+                    hasMore = true
+                    error = if (videos.isEmpty()) "Finding more short videos…" else ""
+                } else {
+                    if (addedCount > 0) consecutiveEmptyPages = 0
+                    videos = merged
+                    page = nextPage
+                    hasMore = canRotateDiscovery && (addedCount > 0 || consecutiveEmptyPages < 4)
+                    prefs.edit().putString(cacheKey, raw)
+                        .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
+                    if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
+                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 4) {
+                        hasMore = false
+                        error = "You've reached the currently available public Shorts. Pull to refresh."
+                        consecutiveEmptyPages = 0
+                    }
+                }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -239,7 +260,15 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             if (requestId == requestGeneration && videos.isEmpty()) error = "Couldn't load short videos. Check your connection and retry."
             android.util.Log.e("MobsterShorts", "Short feed failed", t)
         } finally {
-            if (requestId == requestGeneration) loading = false
+            if (requestId == requestGeneration) {
+                loading = false
+                retryPage?.let { followingPage ->
+                    scope.launch {
+                        delay(220)
+                        if (requestId == requestGeneration && !loading) load(followingPage, true)
+                    }
+                }
+            }
         }
     }
 
