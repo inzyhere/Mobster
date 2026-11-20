@@ -432,3 +432,48 @@ class RecommendationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VideoRouteValidationTests(unittest.TestCase):
+    def test_rejects_channel_and_profile_pages_for_all_indexed_platforms(self):
+        invalid = [
+            ("YouTube", "youtube.com", "https://www.youtube.com/@creator"),
+            ("Facebook", "facebook.com", "https://www.facebook.com/creator"),
+            ("Instagram", "instagram.com", "https://www.instagram.com/creator/"),
+            ("TikTok", "tiktok.com", "https://www.tiktok.com/@creator"),
+            ("Vimeo", "vimeo.com", "https://vimeo.com/channels/staffpicks"),
+            ("Dailymotion", "dailymotion.com", "https://www.dailymotion.com/creator"),
+            ("Reddit", "reddit.com", "https://www.reddit.com/r/videos/"),
+            ("X", "x.com", "https://x.com/creator"),
+            ("Rumble", "rumble.com", "https://rumble.com/c/creator"),
+            ("Twitch", "twitch.tv", "https://www.twitch.tv/creator"),
+        ]
+        for label, domain, url in invalid:
+            with self.subTest(platform=label):
+                self.assertFalse(feed_bridge._is_video_page_url(label, domain, url))
+
+    def test_accepts_concrete_video_routes_for_all_indexed_platforms(self):
+        valid = [
+            ("YouTube", "youtube.com", "https://www.youtube.com/watch?v=abcdefghijk"),
+            ("Facebook", "facebook.com", "https://www.facebook.com/reel/123456"),
+            ("Instagram", "instagram.com", "https://www.instagram.com/reel/ABC123/"),
+            ("TikTok", "tiktok.com", "https://www.tiktok.com/@creator/video/123456"),
+            ("Vimeo", "vimeo.com", "https://vimeo.com/123456"),
+            ("Dailymotion", "dailymotion.com", "https://www.dailymotion.com/video/x123"),
+            ("Reddit", "reddit.com", "https://www.reddit.com/r/videos/comments/abc/title/"),
+            ("X", "x.com", "https://x.com/creator/status/123456"),
+            ("Rumble", "rumble.com", "https://rumble.com/v123456-title.html"),
+            ("Twitch", "twitch.tv", "https://www.twitch.tv/videos/123456"),
+        ]
+        for label, domain, url in valid:
+            with self.subTest(platform=label):
+                self.assertTrue(feed_bridge._is_video_page_url(label, domain, url))
+
+    def test_bing_rss_discards_channel_pages(self):
+        xml = """<rss><channel>
+          <item><title>Channel</title><link>https://www.youtube.com/@creator</link></item>
+          <item><title>Video</title><link>https://www.youtube.com/watch?v=abcdefghijk</link></item>
+        </channel></rss>"""
+        rows = feed_bridge._parse_bing_rss_results(xml, "YouTube", "youtube.com", 5)
+        self.assertEqual([row["webpage_url"] for row in rows],
+                         ["https://www.youtube.com/watch?v=abcdefghijk"])
