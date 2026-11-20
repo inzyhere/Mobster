@@ -70,7 +70,7 @@ def _inspect_plugin_archive(archive_path):
             has_plugin_module = False
             seen_paths = set()
             for entry in entries:
-                normalized = entry.filename.replace("\\\\", "/")
+                normalized = entry.filename.replace("\\", "/")
                 path = PurePosixPath(normalized)
                 folded = normalized.casefold()
                 if (path.is_absolute() or ".." in path.parts or not path.parts or
@@ -85,7 +85,8 @@ def _inspect_plugin_archive(archive_path):
                 mode = entry.external_attr >> 16
                 if stat.S_ISLNK(mode):
                     raise ValueError("Plugin archive may not contain symbolic links.")
-                if mode and not stat.S_ISREG(mode) and not entry.is_dir():
+                file_type = stat.S_IFMT(mode)
+                if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
                     raise ValueError("Plugin archive contains an unsupported special file.")
                 file_size = int(entry.file_size or 0)
                 compressed_entry_size = int(entry.compress_size or 0)
