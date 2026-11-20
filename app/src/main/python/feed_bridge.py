@@ -86,17 +86,46 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     end = offset + per_source
     videos, errors, source_has_more = [], [], False
     seen = set()
-
+    try:
+        profile = json.loads(profile_json or "{}")
+    except (TypeError, ValueError):
+        profile = {}
+    seen_urls = set(profile.get("seen_urls", []) or [])
+    generic_home = query.lower() in {"popular videos", "trending videos", "for you"}
+    generic_shorts = surface == "shorts" and query.lower() in {
+        "popular short videos reels shorts", "popular shorts", "trending shorts"
+    }
+    home_lanes = (
+        "music performances", "gaming highlights", "sports highlights",
+        "comedy clips", "technology videos", "movie trailers",
+        "dance videos", "viral creator videos", "documentary clips",
+        "food and travel videos", "live events", "animation videos",
+    )
+    shorts_lanes = (
+        "viral dance shorts", "funny comedy shorts", "gaming shorts",
+        "sports moments shorts", "music shorts", "creator reels",
+        "food shorts", "satisfying videos shorts", "pet videos shorts",
+        "movie scene shorts", "travel shorts", "tech shorts",
+    )
+    rotation_epoch = int(time.time() // 1800)
 
     # Return a useful first batch on a bounded deadline. The previous
     # executor context manager waited for every provider (up to 9 seconds),
     # so one slow Google-indexed source held the entire Home feed hostage.
     pool = ThreadPoolExecutor(max_workers=min(8, len(PLATFORM_SEARCHES)))
-    futures = {
-        pool.submit(_fetch_platform_page, prefix, label, domain, query,
-                    surface, offset, per_source): (label, domain, prefix)
-        for prefix, label, domain in PLATFORM_SEARCHES
-    }
+    futures = {}
+    for source_index, (prefix, label, domain) in enumerate(PLATFORM_SEARCHES):
+        effective_query = query
+        effective_offset = offset
+        if generic_home or generic_shorts:
+            lanes = shorts_lanes if generic_shorts else home_lanes
+            lane_index = (rotation_epoch + page * 3 + source_index * 5) % len(lanes)
+            effective_query = lanes[lane_index]
+            effective_offset = 0
+        futures[pool.submit(
+            _fetch_platform_page, prefix, label, domain, effective_query,
+            surface, effective_offset, per_source
+        )] = (label, domain, prefix)
     pending = set(futures)
     deadline = time.monotonic() + (8.0 if surface == "home" else 5.0)
     first_result_at = None
@@ -136,7 +165,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                         host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
                         if domain and host_platform != label:
                             continue
-                        if url in seen:
+                        if url in seen or (page > 0 and url in seen_urls):
                             continue
                         seen.add(url)
                         extractor = entry.get("extractor_key") or entry.get("extractor") or label
@@ -177,7 +206,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             with ThreadPoolExecutor(max_workers=3) as pool:
                 fallback_futures = {
                     pool.submit(_fetch_platform_page, "ytsearch", "YouTube", None,
-                                fallback_query, "shorts", offset, per_source): fallback_query
+                                fallback_query, "shorts", 0 if generic_shorts else offset, per_source): fallback_query
                     for fallback_query in fallback_queries
                 }
                 for future in as_completed(fallback_futures):
@@ -207,7 +236,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                 "platform": _platform_name(url,
                                     entry.get("extractor_key") or entry.get("extractor"), "YouTube"),
                             }
-                            if is_short(item) and url not in seen:
+                            if is_short(item) and url not in seen and not (page > 0 and url in seen_urls):
                                 videos.append(item)
                                 seen.add(url)
                         if len(videos) >= min(8, limit):
@@ -225,10 +254,6 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             if grouped[platform]:
                 mixed.append(grouped[platform].pop(0))
 
-    try:
-        profile = json.loads(profile_json or "{}")
-    except (TypeError, ValueError):
-        profile = {}
     mixed = recommendation_engine.rank_candidates(mixed, profile, surface)
 
     if not mixed:

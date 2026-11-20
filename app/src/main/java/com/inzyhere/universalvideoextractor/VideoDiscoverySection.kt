@@ -98,10 +98,9 @@ private data class FeedVideo(
 fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 0) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var query by remember {
-        mutableStateOf(context.getSharedPreferences("mobster_discovery", 0)
-            .getString("last_query", "popular videos") ?: "popular videos")
-    }
+    // Search input stays empty; discovery runs independently.
+    var query by remember { mutableStateOf("") }
+    var feedQuery by remember { mutableStateOf("popular videos") }
     var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
     var loading by remember { mutableStateOf(true) }
     var page by remember { mutableIntStateOf(0) }
@@ -154,7 +153,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 val profile = FeedEngagement.profile(context)
                 profile.put("seen_urls", org.json.JSONArray(videos.map { it.url }))
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", search, 24, requestedPage, profile.toString()).toString()
+                    .callAttr("search_videos", search, 24, requestedPage, profile.toString(), "home").toString()
             }
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
@@ -194,7 +193,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         }
     }
 
-    LaunchedEffect(Unit) { load(query, 0, false) }
+    LaunchedEffect(Unit) { load(feedQuery, 0, false) }
 
     LaunchedEffect(query) {
         val term = query.trim()
@@ -222,7 +221,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         })
     }
 
-    LaunchedEffect(listState, videos, query) {
+    LaunchedEffect(listState, videos, feedQuery) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
             videos.getOrNull(info.index - 4)
@@ -230,7 +229,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             val currentUrls = visible.map { it.url }.toSet()
             visible.forEach { video ->
                 FeedEngagement.record(context, "impression", video.url, video.title,
-                    video.uploader, video.platform, query)
+                    video.uploader, video.platform, feedQuery)
             }
             (previouslyVisible - currentUrls).forEach { url ->
                 videos.firstOrNull { it.url == url }?.let { departed ->
@@ -250,7 +249,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             .collect { lastVisible ->
                 val total = listState.layoutInfo.totalItemsCount
                 if (!loading && hasMore && videos.isNotEmpty() && total > 0 && lastVisible >= total - 4) {
-                    load(query, page + 1, true)
+                    load(feedQuery, page + 1, true)
                 }
             }
     }
@@ -262,7 +261,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 refreshing = true
                 page = 0
                 hasMore = true
-                load(query.ifBlank { "popular videos" }, 0, false)
+                feedQuery = if (query.isBlank()) "popular videos" else query
+                load(feedQuery, 0, false)
                 refreshing = false
             }
         }
@@ -344,6 +344,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                                 if (topic.isBlank()) "popular videos" else "$topic videos"
                             } else "$category videos"
                             query = term
+                            feedQuery = term
                             FeedEngagement.record(context, "search", "", term)
                             page = 0; hasMore = true
                             scope.launch { load(term, 0, false) }
