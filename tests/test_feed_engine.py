@@ -210,6 +210,60 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertTrue(any(query in refill_queries and label == "Twitch" for label, query in called))
 
 
+    def test_generic_home_does_not_report_end_after_one_topic_rotation(self):
+        hosts = {
+            "YouTube": "www.youtube.com", "Facebook": "www.facebook.com",
+            "Instagram": "www.instagram.com", "TikTok": "www.tiktok.com",
+            "Vimeo": "vimeo.com", "Dailymotion": "www.dailymotion.com",
+            "Reddit": "www.reddit.com", "X": "www.x.com",
+            "Rumble": "rumble.com", "Twitch": "www.twitch.tv",
+        }
+        paths = {
+            "YouTube": "/watch?v=home-rotation", "Facebook": "/watch/home-rotation",
+            "Instagram": "/reel/home-rotation/", "TikTok": "/@creator/video/1",
+            "Vimeo": "/123456", "Dailymotion": "/video/home-rotation",
+            "Reddit": "/comments/home-rotation", "X": "/creator/status/1",
+            "Rumble": "/v/home-rotation", "Twitch": "/videos/1",
+        }
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            return [{
+                "id": label + "-home-rotation",
+                "webpage_url": "https://" + hosts[label] + paths[label],
+                "title": label + " clip", "duration": 40, "extractor_key": label,
+            }]
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos("popular videos", 24, 2, "{}", "home"))
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertTrue(result["has_more"])
+
+    def test_generic_shorts_does_not_report_end_after_all_topic_lanes(self):
+        hosts = {
+            "YouTube": "www.youtube.com", "Facebook": "www.facebook.com",
+            "Instagram": "www.instagram.com", "TikTok": "www.tiktok.com",
+            "Vimeo": "vimeo.com", "Dailymotion": "www.dailymotion.com",
+            "Reddit": "www.reddit.com", "X": "www.x.com",
+            "Rumble": "rumble.com", "Twitch": "www.twitch.tv",
+        }
+        paths = {
+            "YouTube": "/watch?v=short-rotation", "Facebook": "/watch/short-rotation",
+            "Instagram": "/reel/short-rotation/", "TikTok": "/@creator/video/2",
+            "Vimeo": "/123457", "Dailymotion": "/video/short-rotation",
+            "Reddit": "/comments/short-rotation", "X": "/creator/status/2",
+            "Rumble": "/v/short-rotation", "Twitch": "/videos/2",
+        }
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            return [{
+                "id": label + "-short-rotation",
+                "webpage_url": "https://" + hosts[label] + paths[label],
+                "title": label + " short", "duration": 25, "extractor_key": label,
+            }]
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos(
+                "popular short videos reels shorts", 24, 11, "{}", "shorts"
+            ))
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertTrue(result["has_more"])
+
 class ProviderHealthTests(unittest.TestCase):
     def setUp(self):
         with feed_bridge._PROVIDER_LOCK:
