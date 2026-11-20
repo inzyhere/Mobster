@@ -103,8 +103,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         progressFile.absolutePath, controlFile.absolutePath,
                         applicationContext.applicationInfo.nativeLibraryDir + "/libqjs.so", headersJson).toString()
             }
-            var startToastShown = false
-            val resumingExistingJob = readProgress(progressFile).optInt("percent", 0) > 0
             while (!downloader.isCompleted) {
                 val progress = readProgress(progressFile)
                 val percent = progress.optInt("percent", 0).coerceIn(0, 100)
@@ -116,9 +114,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     "${android.text.format.Formatter.formatShortFileSize(applicationContext, downloadedBytes)} / " +
                         android.text.format.Formatter.formatShortFileSize(applicationContext, totalBytes)
                 } else ""
-                // Worker callbacks run off the main thread. Use progress notifications
-                // and WorkInfo instead of Toasts for durable download status.
-                if (!startToastShown && (percent > 0 || speed.isNotBlank())) startToastShown = true
                 val line = listOf("$percent%", byteSummary, speed).filter { it.isNotBlank() }.joinToString(" · ")
                     .ifBlank { status.ifBlank { "$percent% downloaded" } }
                 setProgress(jobProgress(percent, line))
