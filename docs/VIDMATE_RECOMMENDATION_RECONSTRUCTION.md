@@ -64,7 +64,14 @@ A capture session uses this schema:
   "reference_order": [
     "https://example.com/video-b",
     "https://example.com/video-a"
-  ]
+  ],
+  "profile": {
+    "watched_titles": ["space exploration"],
+    "searched_queries": ["rocket launch"],
+    "liked_titles": ["space documentary"],
+    "creator_affinity": {"Orbital Lab": 2},
+    "topic_affinity": {"science": 3}
+  }
 }
 ```
 
