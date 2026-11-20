@@ -35,6 +35,7 @@ class DiagnosticLogger:
             message
         )
         message = re.sub(r"(?im)^(\\s*cookie\\s*:\\s*).*$", r"\\1[redacted]", message)
+        message = re.sub(r"(?im)^(\\s*cookie\\s*:\\s*).*$", r"\\1[redacted]", message)
         self.messages.append(level.upper() + ": " + message)
         self.messages = self.messages[-12:]
 
@@ -50,7 +51,7 @@ def _js_runtime_options(qjs_path):
 
 
 def _parse_http_headers(headers_json):
-    """Accept only ordinary browser request context; never pass cookies or credentials."""
+    """Accept local browser request context; cookies are not logged or cloud-synced."""
     if not headers_json:
         return {}
     try:
@@ -65,6 +66,7 @@ def _parse_http_headers(headers_json):
         "origin": "Origin",
         "accept": "Accept",
         "accept-language": "Accept-Language",
+        "cookie": "Cookie",
     }
     headers = {}
     for key, value in raw.items():
