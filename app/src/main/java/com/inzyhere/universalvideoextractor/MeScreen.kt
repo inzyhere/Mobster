@@ -62,12 +62,11 @@ fun MeScreen(
                 } catch (error: Exception) {
                     val detail = error.toString()
                     val message = when {
-                        error is NoCredentialException ->
-                            "No Google account is available on this device. Add one in Android Settings, then try again."
                         detail.contains("Account reauth failed", ignoreCase = true) ||
                             detail.contains("status code: 16", ignoreCase = true) ||
-                            detail.contains("error code 16", ignoreCase = true) ->
-                            "Google couldn't refresh this account. Update Google Play services and the Google app, then retry."
+                            detail.contains("error code 16", ignoreCase = true) ||
+                            detail.contains("reauthentication was declined", ignoreCase = true) ->
+                            "Google sign-in was cancelled or couldn't refresh the account. Unlock the account in Android Settings, then retry."
                         else -> error.localizedMessage ?: "Google sign-in failed. Please try again."
                     }
                     Toast.makeText(context, message, Toast.LENGTH_LONG).show()
