@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from html.parser import HTMLParser
 import time
 from urllib.parse import urlparse, urlencode, urlunparse, parse_qs
+from xml.etree import ElementTree
 from urllib.request import Request, urlopen
 import yt_dlp
 import recommendation_engine
@@ -114,6 +115,27 @@ class _PublicSearchParser(HTMLParser):
             self._text = []
 
 
+def _unwrap_search_url(candidate):
+    """Unwrap common search-engine redirect URLs without trusting their host."""
+    parsed = urlparse(candidate)
+    query = parse_qs(parsed.query)
+    for key in ("uddg", "q", "url"):
+        target = query.get(key, [])
+        if target and target[0].startswith(("http://", "https://")):
+            return target[0]
+    # Bing RSS sometimes encodes the destination as base64 after a1.
+    encoded = query.get("u", [""])[0]
+    if encoded.startswith("a1"):
+        try:
+            import base64
+            decoded = base64.b64decode(encoded[2:] + "===").decode("utf-8", "ignore")
+            if decoded.startswith(("http://", "https://")):
+                return decoded
+        except Exception:
+            pass
+    return candidate
+
+
 def _parse_public_search_results(html, label, domain, limit):
     parser = _PublicSearchParser()
     parser.feed(html or "")
@@ -121,20 +143,38 @@ def _parse_public_search_results(html, label, domain, limit):
     for href, title in parser.links:
         if not href:
             continue
-        candidate = href
-        parsed = urlparse(candidate)
-        if parsed.hostname and ("duckduckgo.com" in parsed.hostname):
-            target = parse_qs(parsed.query).get("uddg", [])
-            if target:
-                candidate = target[0]
+        candidate = _unwrap_search_url(href)
         parsed = urlparse(candidate)
         host = (parsed.hostname or "").lower()
         if host.startswith("www."):
             host = host[4:]
-        if not parsed.scheme.startswith("http"):
+        if parsed.scheme not in ("http", "https"):
             continue
         if not (host == domain or host.endswith("." + domain)):
             continue
+        # Exclude platform landing pages and profile/search routes. Keep
+        # known public video/post URL shapes only.
+        path = parsed.path.lower()
+        valid_path = {
+            "youtube.com": ("/watch", "/shorts/"),
+            "youtu.be": ("/",),
+            "facebook.com": ("/watch", "/reel/", "/videos/", "/"),
+            "instagram.com": ("/reel/", "/p/", "/tv/"),
+            "tiktok.com": ("/video/",),
+            "vimeo.com": ("/",),
+            "dailymotion.com": ("/video/",),
+            "reddit.com": ("/comments/",),
+            "x.com": ("/",),
+        }.get(domain, ("/",))
+        if not any(path.startswith(prefix) for prefix in valid_path):
+            continue
+        if domain == "youtube.com" and not parse_qs(parsed.query).get("v") and not path.startswith("/shorts/"):
+            continue
+        if domain == "vimeo.com" and not path.strip("/").split("/")[-1].isdigit():
+            continue
+        if domain == "x.com" and "/status/" not in path:
+            continue
+        candidate = candidate.split("#", 1)[0]
         if candidate in seen:
             continue
         seen.add(candidate)
@@ -151,31 +191,66 @@ def _parse_public_search_results(html, label, domain, limit):
     return rows
 
 
+def _parse_bing_rss_results(xml_text, label, domain, limit):
+    rows, seen = [], set()
+    try:
+        root = ElementTree.fromstring(xml_text or "")
+    except (ElementTree.ParseError, ValueError):
+        return rows
+    for item in root.findall(".//item"):
+        link = item.findtext("link") or ""
+        title = item.findtext("title") or (label + " video")
+        candidate = _unwrap_search_url(link)
+        parsed = urlparse(candidate)
+        host = (parsed.hostname or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        if parsed.scheme not in ("http", "https") or not (host == domain or host.endswith("." + domain)):
+            continue
+        candidate = candidate.split("#", 1)[0]
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        rows.append({
+            "id": hashlib.sha256(candidate.encode("utf-8")).hexdigest()[:20],
+            "webpage_url": candidate,
+            "title": title,
+            "extractor_key": label,
+            "duration": 0,
+        })
+        if len(rows) >= limit:
+            break
+    return rows
+
+
 def _fetch_indexed_platform_page(label, domain, query, per_source):
-    """Find public posts/videos on a platform without relying on removed gvsearch."""
+    """Search public indexes with independent fallbacks; never require platform login."""
     search_query = "site:%s %s" % (domain, query)
     endpoints = (
-        "https://html.duckduckgo.com/html/?" + urlencode({"q": search_query}),
-        "https://www.google.com/search?" + urlencode({"tbm": "vid", "q": search_query}),
+        ("rss", "https://www.bing.com/search?" + urlencode({"format": "rss", "q": search_query})),
+        ("html", "https://html.duckduckgo.com/html/?" + urlencode({"q": search_query})),
+        ("html", "https://www.google.com/search?" + urlencode({"tbm": "vid", "q": search_query})),
     )
-    last_error = None
-    for endpoint in endpoints:
+    failures = []
+    for kind, endpoint in endpoints:
         try:
             request = Request(endpoint, headers={
-                "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
-                              "(KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36",
-                "Accept": "text/html,application/xhtml+xml",
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                              "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Accept": "application/rss+xml,application/xml,text/html;q=0.9,*/*;q=0.8",
                 "Accept-Language": "en-US,en;q=0.8",
             })
-            with urlopen(request, timeout=7) as response:
-                html = response.read(2 * 1024 * 1024).decode("utf-8", "replace")
-            results = _parse_public_search_results(html, label, domain, per_source)
+            with urlopen(request, timeout=4.5) as response:
+                body = response.read(2 * 1024 * 1024).decode("utf-8", "replace")
+            results = (_parse_bing_rss_results(body, label, domain, per_source)
+                       if kind == "rss"
+                       else _parse_public_search_results(body, label, domain, per_source))
             if results:
                 return results
         except Exception as exc:
-            last_error = exc
-    if last_error:
-        raise RuntimeError("public search failed: %s" % str(last_error)[:100])
+            failures.append(str(exc)[:90])
+    if failures:
+        raise RuntimeError("public indexes unavailable: " + "; ".join(failures[:2]))
     return []
 
 
