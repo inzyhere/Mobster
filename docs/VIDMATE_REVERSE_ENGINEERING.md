@@ -326,3 +326,8 @@ The extracted interface map makes the UtProvider integration requirement more co
 The key point is that the extractor's public parser method is small, but its host contract is not. The HTTP adapter must preserve method, headers, body, status, response headers and cancellation/error behaviour. The JS/WebView bridge and token/config services are first-class dependencies, not optional conveniences. A stub implementation that returns empty values may compile but will not prove that the extractor can resolve media.
 
 A sensible proof-of-concept therefore needs a dependency inventory and a test matrix for: plain public URL, redirect, cookie-authenticated public-to-user URL, DASH/HLS, split audio/video, missing JS/sign function, timeout/cancellation and parser error. Only the first two or three should be attempted in the initial thin slice; do not attempt a full VidMate activity/plugin transplant before the parser bridge is demonstrated.
+
+
+### Video-list response conversion
+
+A separate `VideoDataList.convert()` path builds `CardData` items from each feed entry, copies the entry's content type and video title into the card wrapper, stores the original data object, and returns a `RecoVideos` object carrying both the converted list and the original `hasMore` flag. This is a distinct conversion from the broader `CardListResponse.convert()` path, which handles heterogeneous cards and ad insertion. The client therefore has at least two response shapes: a mixed home-card response and a video-only paginated response. The exact server ranking remains opaque, but the pagination contract is preserved through conversion.
