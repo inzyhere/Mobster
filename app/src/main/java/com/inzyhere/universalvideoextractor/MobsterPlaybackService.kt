@@ -77,11 +77,13 @@ class MobsterPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val loadControl = DefaultLoadControl.Builder()
+            // Start rendering quickly on mobile networks while retaining
+            // enough headroom for ordinary bitrate variation.
             .setBufferDurationsMs(
-                15_000,
-                60_000,
-                1_500,
-                4_000
+                6_000,
+                30_000,
+                650,
+                1_500
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
