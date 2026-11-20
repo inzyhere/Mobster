@@ -178,6 +178,64 @@ def _unwrap_search_url(candidate):
     return candidate
 
 
+def _is_video_page_url(label, domain, candidate):
+    """Accept concrete public video/post routes only; reject channels and landing pages."""
+    try:
+        parsed = urlparse(candidate)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    allowed_hosts = {
+        "youtube.com": ("youtube.com", "youtu.be"),
+        "facebook.com": ("facebook.com", "fb.watch"),
+        "instagram.com": ("instagram.com",),
+        "tiktok.com": ("tiktok.com",),
+        "vimeo.com": ("vimeo.com",),
+        "dailymotion.com": ("dailymotion.com", "dai.ly"),
+        "reddit.com": ("reddit.com", "redd.it"),
+        "x.com": ("x.com", "twitter.com"),
+        "rumble.com": ("rumble.com",),
+        "twitch.tv": ("twitch.tv",),
+    }.get(domain, (domain,))
+    if not any(host == item or host.endswith("." + item) for item in allowed_hosts):
+        return False
+    path = parsed.path.rstrip("/").lower()
+    segments = [part for part in path.split("/") if part]
+    query = parse_qs(parsed.query)
+    if domain == "youtube.com":
+        return ((path == "/watch" and bool(query.get("v"))) or
+                (len(segments) == 2 and segments[0] == "shorts" and bool(segments[1])) or
+                (host == "youtu.be" and len(segments) == 1))
+    if domain == "facebook.com":
+        return (path == "/watch" and bool(query.get("v"))) or any(
+            len(segments) >= count and segments[0] == prefix
+            for prefix, count in (("reel", 2), ("videos", 2))
+        ) or (len(segments) >= 2 and segments[0] == "watch")
+    if domain == "instagram.com":
+        return len(segments) >= 2 and segments[0] in ("reel", "tv")
+    if domain == "tiktok.com":
+        return len(segments) >= 3 and segments[0].startswith("@") and segments[1] == "video" and segments[2].isdigit()
+    if domain == "vimeo.com":
+        return bool(segments) and segments[-1].isdigit()
+    if domain == "dailymotion.com":
+        return len(segments) >= 2 and segments[0] == "video"
+    if domain == "reddit.com":
+        return len(segments) >= 3 and segments[0] in ("r", "user") and segments[1] and segments[2] == "comments"
+    if domain == "x.com":
+        return "status" in segments and segments[-1].isdigit()
+    if domain == "rumble.com":
+        return len(segments) >= 2 and segments[0] in ("v", "embed")
+    if domain == "twitch.tv":
+        return (len(segments) >= 2 and segments[0] == "videos" and segments[1].isdigit()) or (
+            len(segments) >= 2 and segments[0] == "clip"
+        ) or (host == "clips.twitch.tv" and len(segments) == 1)
+    return False
+
+
 def _parse_public_search_results(html, label, domain, limit):
     parser = _PublicSearchParser()
     parser.feed(html or "")
@@ -197,29 +255,7 @@ def _parse_public_search_results(html, label, domain, limit):
             continue
         if not (host == domain or host.endswith("." + domain)):
             continue
-        # Exclude platform landing pages and profile/search routes. Keep
-        # known public video/post URL shapes only.
-        path = parsed.path.lower()
-        valid_path = {
-            "youtube.com": ("/watch", "/shorts/"),
-            "youtu.be": ("/",),
-            "facebook.com": ("/watch", "/reel/", "/videos/", "/"),
-            "instagram.com": ("/reel/", "/p/", "/tv/"),
-            "tiktok.com": ("/video/",),
-            "vimeo.com": ("/",),
-            "dailymotion.com": ("/video/",),
-            "reddit.com": ("/comments/",),
-            "x.com": ("/",),
-            "rumble.com": ("/v", "/embed/"),
-            "twitch.tv": ("/videos/", "/clip/"),
-        }.get(domain, ("/",))
-        if not any(path.startswith(prefix) for prefix in valid_path):
-            continue
-        if domain == "youtube.com" and not parse_qs(parsed.query).get("v") and not path.startswith("/shorts/"):
-            continue
-        if domain == "vimeo.com" and not path.strip("/").split("/")[-1].isdigit():
-            continue
-        if domain == "x.com" and "/status/" not in path:
+        if not _is_video_page_url(label, domain, candidate):
             continue
         candidate = candidate.split("#", 1)[0]
         if candidate in seen:
@@ -248,11 +284,7 @@ def _parse_bing_rss_results(xml_text, label, domain, limit):
         link = item.findtext("link") or ""
         title = item.findtext("title") or (label + " video")
         candidate = _unwrap_search_url(link)
-        parsed = urlparse(candidate)
-        host = (parsed.hostname or "").lower()
-        if host.startswith("www."):
-            host = host[4:]
-        if parsed.scheme not in ("http", "https") or not (host == domain or host.endswith("." + domain)):
+        if not _is_video_page_url(label, domain, candidate):
             continue
         candidate = candidate.split("#", 1)[0]
         if candidate in seen:
@@ -333,7 +365,7 @@ def _fetch_youtube_discovery(query, per_source, offset=0):
 
 
 def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
-    """Query public indexes concurrently so one slow search engine cannot starve a feed."""
+    """Query public indexes concurrently, returning concrete video routes only."""
     search_query = "site:%s %s" % (domain, query)
     # Search engines expose different page-offset parameters. Without these,
     # every indexed platform returned its first page forever, even while the
