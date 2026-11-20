@@ -156,6 +156,7 @@ def _event_examples(profile, surface, now_ms=None):
                 "platform": str(event.get("platform") or "Web video"),
                 "duration": max(0, _safe_int(event.get("duration"))),
                 "topic": str(event.get("query") or event.get("topic") or ""),
+                "context_query": str(event.get("query") or event.get("topic") or ""),
             },
             "positive": 0.0, "negative": 0.0, "max_watch": 0,
             "duration": 0, "at": 0, "position": -1,
@@ -374,7 +375,9 @@ def rank_candidates(videos, profile=None, surface="home"):
             reference_weights = all_weights.get(surface) or all_weights.get("home") or {}
     examples = []
     for item, label, weight in _event_examples(profile, surface):
-        features = _feature_vector(item, profile, surface, query, now)
+        features = _feature_vector(
+            item, profile, surface, str(item.get("context_query") or query), now
+        )
         examples.append((item, label, weight, features))
     learned_weights, _ = _train_pairwise(examples, reference_weights)
 
