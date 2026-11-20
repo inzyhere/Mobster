@@ -157,6 +157,16 @@ class MobsterPlaybackService : MediaSessionService() {
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
             return
         }
+        if (!storedDescriptor.startsWith("v1:")) {
+            // One-time migration of older plaintext descriptors to Keystore-backed ciphertext.
+            runCatching {
+                preferences.edit().putString(
+                    KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(descriptor)
+                ).apply()
+            }.onFailure {
+                android.util.Log.w("MobsterPlayback", "Unable to secure legacy playback descriptor", it)
+            }
+        }
         runCatching {
             val json = JSONObject(descriptor)
             fun headers(name: String): Map<String, String> {
