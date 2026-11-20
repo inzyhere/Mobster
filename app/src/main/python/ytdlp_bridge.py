@@ -20,6 +20,7 @@ _EXTRACTOR_CLASSES = None
 _EXTRACTOR_INVENTORY_LOCK = threading.Lock()
 _CONFIGURED_PLUGIN_DIR = None
 _PLUGIN_LIFECYCLE_LOCK = threading.RLock()
+_PLUGIN_LOAD_ERROR = None
 
 
 def _merge_container_for_formats(video, audio):
@@ -115,11 +116,12 @@ def _inspect_plugin_archive(archive_path):
 
 def configure_plugin_directory(plugin_dir, force_reload=False):
     """Register Mobster's app-private plugin directory with yt-dlp."""
-    global _CONFIGURED_PLUGIN_DIR, _EXTRACTOR_CLASSES
+    global _CONFIGURED_PLUGIN_DIR, _EXTRACTOR_CLASSES, _PLUGIN_LOAD_ERROR
     plugin_dir = os.path.abspath(plugin_dir)
     os.makedirs(plugin_dir, exist_ok=True)
     if not force_reload and _CONFIGURED_PLUGIN_DIR == plugin_dir:
-        return json.dumps({"ok": True, "plugin_directory": plugin_dir})
+        return json.dumps({"ok": True, "plugin_directory": plugin_dir,
+                           "runtime_configured": True, "load_error": None})
     from yt_dlp.globals import all_plugins_loaded, plugin_dirs
     from yt_dlp.plugins import load_all_plugins
     import yt_dlp.extractor  # registers yt-dlp's extractor plugin namespace
@@ -128,13 +130,19 @@ def configure_plugin_directory(plugin_dir, force_reload=False):
     if "default" not in plugin_dirs.value:
         plugin_dirs.value.append("default")
     all_plugins_loaded.value = False
-    load_all_plugins()
+    try:
+        load_all_plugins()
+        _PLUGIN_LOAD_ERROR = None
+    except Exception as error:
+        _PLUGIN_LOAD_ERROR = str(error)[:500]
+        raise
     _CONFIGURED_PLUGIN_DIR = plugin_dir
     _EXTRACTOR_CLASSES = None
     marker = _plugin_restart_marker(plugin_dir)
     if os.path.isfile(marker):
         os.remove(marker)
-    return json.dumps({"ok": True, "plugin_directory": plugin_dir})
+    return json.dumps({"ok": True, "plugin_directory": plugin_dir,
+                       "runtime_configured": True, "load_error": None})
 
 
 def plugin_inventory(plugin_dir):
@@ -178,6 +186,8 @@ def plugin_inventory(plugin_dir):
         "loaded_extractor_plugins": loaded,
         "loaded_extractor_plugin_count": len(loaded),
         "yt_dlp_version": yt_dlp_version,
+        "runtime_configured": _CONFIGURED_PLUGIN_DIR == plugin_dir and _PLUGIN_LOAD_ERROR is None,
+        "load_error": _PLUGIN_LOAD_ERROR,
         "restart_required": pending is not None,
         "pending_change": pending,
     })
