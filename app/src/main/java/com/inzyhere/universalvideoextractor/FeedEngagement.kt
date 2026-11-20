@@ -193,8 +193,26 @@ object FeedEngagement {
             .getString(REFERENCE_MODEL, null)?.let(::JSONObject)
     }.getOrNull()
 
+    fun referenceRankerSummary(context: Context): String {
+        val model = prefsModel(context)
+            ?: return "Using Mobster's on-device learner; no VidMate reference model is installed."
+        val weights = model.optJSONObject("weights") ?: return "Reference model file is invalid."
+        val surfaces = listOf("home", "shorts").filter {
+            (weights.optJSONObject(it)?.length() ?: 0) > 0
+        }
+        val training = model.optJSONObject("training")
+        val sessions = training?.optInt("valid_sessions", model.optInt("sessions")) 
+            ?: model.optInt("sessions")
+        val surfaceLabel = surfaces.joinToString(" and ") {
+            if (it == "home") "Home" else "Shorts"
+        }
+        return if (surfaces.isEmpty()) "Reference model has no supported feed weights."
+        else "Reference model installed for $surfaceLabel · $sessions captured sessions."
+    }
+
     /** Installs weights distilled from actual VidMate feed-order observations. */
     fun installReferenceRankerModel(context: Context, rawModel: String): Boolean {
+        if (rawModel.length > 512 * 1024) return false
         val model = runCatching { JSONObject(rawModel) }.getOrNull() ?: return false
         if (model.optInt("version") != 1) return false
         val weights = model.optJSONObject("weights") ?: return false
