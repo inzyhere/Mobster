@@ -412,6 +412,23 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                             MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                     }
                 }
+                if (results.isEmpty() && !loading) {
+                    item {
+                        Surface(
+                            onClick = { runSearch(query, selectedTab) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
+                            shape = RoundedCornerShape(MobsterCorners.card),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                                Text("No results found", style = MaterialTheme.typography.titleMedium)
+                                Text("Try another search or retry this one.", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Retry search", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
                 items(results, key = { it.url }) { item ->
                     SearchResultCard(item = item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
                 }
