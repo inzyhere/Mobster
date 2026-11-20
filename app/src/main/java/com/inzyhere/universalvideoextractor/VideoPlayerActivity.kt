@@ -702,6 +702,7 @@ internal fun ResolvedMediaPlayer(
         }
     }
     var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
+    var automaticRefreshAttempted by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
@@ -907,12 +908,34 @@ internal fun ResolvedMediaPlayer(
                 }
                 override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
                     android.util.Log.e("MobsterPlayer", "Media3 playback failed: $pageUrl", playbackError)
-                    playerFailure = playbackError.message ?: "This video format is not supported."
                     firstFrameRendered = false
-                    streamUrl = ""
-                    videoTrackUrl = ""
-                    audioTrackUrl = ""
-                    error = playerFailure
+                    val causes = generateSequence(playbackError as Throwable?) { it.cause }
+                        .take(12).toList()
+                    val recoverableNetworkFailure = causes.any { cause ->
+                        val name = cause.javaClass.simpleName
+                        name.contains("HttpDataSource", ignoreCase = true) ||
+                            name.contains("InvalidResponseCode", ignoreCase = true) ||
+                            name in setOf("UnknownHostException", "SocketTimeoutException",
+                                "ConnectException", "NoRouteToHostException")
+                    }
+                    if (recoverableNetworkFailure && !automaticRefreshAttempted) {
+                        // Signed media URLs and CDN tokens can expire while a feed
+                        // card remains open. Re-resolve the original page URL once;
+                        // never loop endlessly on a genuinely unsupported stream.
+                        automaticRefreshAttempted = true
+                        playerFailure = ""
+                        error = "Refreshing the stream…"
+                        streamUrl = ""
+                        videoTrackUrl = ""
+                        audioTrackUrl = ""
+                        resolveAttempt += 1
+                    } else {
+                        playerFailure = playbackError.message ?: "This video format is not supported."
+                        streamUrl = ""
+                        videoTrackUrl = ""
+                        audioTrackUrl = ""
+                        error = playerFailure
+                    }
                 }
             }
             player.addListener(listener)
