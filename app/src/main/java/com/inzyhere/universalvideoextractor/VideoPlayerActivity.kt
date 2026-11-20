@@ -30,6 +30,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.input.pointer.awaitEachGesture
+import androidx.compose.ui.input.pointer.awaitFirstDown
+import androidx.compose.ui.input.pointer.awaitPointerEvent
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -443,7 +448,7 @@ private fun YouTubeCustomPlayer(
                     val html = """
                         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
                         <style>
-                          html,body,#player{margin:0;width:100%;height:100%;background:#000;overflow:hidden}
+                          html,body,#player{margin:0;width:100%;height:100%;background:transparent;overflow:hidden}
                           #player-error{display:none;position:absolute;left:0;right:0;bottom:0;padding:12px;
                             background:rgba(0,0,0,.88);color:#fff;font:14px sans-serif;z-index:10}
                         </style></head>
@@ -519,6 +524,24 @@ private fun YouTubeCustomPlayer(
             update = { webView = it }
         )
 
+        Box(
+            Modifier.fillMaxSize().pointerInput(videoId, playing) {
+                detectTapGestures(
+                    onTap = {
+                        if (playing) webView?.evaluateJavascript("mobsterPause()", null)
+                        else {
+                            webView?.evaluateJavascript("mobsterPlay()", null)
+                            onPlaybackStarted()
+                        }
+                    },
+                    onDoubleTap = { point ->
+                        val delta = if (point.x >= size.width / 2f) 10 else -10
+                        webView?.evaluateJavascript("mobsterSeekRelative($delta)", null)
+                    }
+                )
+            }
+        )
+
         Row(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
@@ -531,7 +554,8 @@ private fun YouTubeCustomPlayer(
                 Icon(
                     if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
                     contentDescription = if (muted) "Unmute" else "Mute",
-                    tint = androidx.compose.ui.graphics.Color.White
+                    tint = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
             }
             IconButton(onClick = {
@@ -549,108 +573,22 @@ private fun YouTubeCustomPlayer(
                 Icon(
                     Icons.Outlined.ClosedCaption,
                     contentDescription = if (captionsEnabled) "Turn captions off" else "Turn captions on",
-                    tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.White
+                    tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f))
-                .padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs)
-        ) {
-            Slider(
-                value = if (seeking) seekDraftMs.coerceIn(0f, totalDurationMs.coerceAtLeast(1L).toFloat())
-                    else currentPositionMs.coerceIn(0L, totalDurationMs.coerceAtLeast(1L)).toFloat(),
-                onValueChange = {
-                    seekDraftMs = it
-                    seeking = true
-                },
-                onValueChangeFinished = {
-                    val target = seekDraftMs.coerceAtLeast(0f)
-                    webView?.evaluateJavascript("mobsterSeek(${target / 1000f})", null)
-                    currentPositionMs = target.toLong()
-                    seeking = false
-                },
-                valueRange = 0f..totalDurationMs.coerceAtLeast(1L).toFloat()
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    "${formatPlayerTime(currentPositionMs)} / ${formatPlayerTime(totalDurationMs)}",
-                    color = androidx.compose.ui.graphics.Color.White,
-                    style = MaterialTheme.typography.labelSmall
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = {
-                        webView?.evaluateJavascript("mobsterSeekRelative(-10)", null)
-                    }) {
-                        Icon(Icons.Outlined.Replay10, contentDescription = "Back 10 seconds",
-                            tint = androidx.compose.ui.graphics.Color.White)
-                    }
-                    IconButton(onClick = {
-                        if (playing) webView?.evaluateJavascript("mobsterPause()", null)
-                        else {
-                            webView?.evaluateJavascript("mobsterPlay()", null)
-                            onPlaybackStarted()
-                        }
-                    }) {
-                        Icon(
-                            if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = if (playing) "Pause" else "Play",
-                            tint = androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    IconButton(onClick = {
-                        webView?.evaluateJavascript("mobsterSeekRelative(10)", null)
-                    }) {
-                        Icon(Icons.Outlined.Forward10, contentDescription = "Forward 10 seconds",
-                            tint = androidx.compose.ui.graphics.Color.White)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        TextButton(onClick = { speedMenuExpanded = true }) {
-                            Text("${playbackSpeed}×", color = androidx.compose.ui.graphics.Color.White)
-                        }
-                        DropdownMenu(
-                            expanded = speedMenuExpanded,
-                            onDismissRequest = { speedMenuExpanded = false }
-                        ) {
-                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { speed ->
-                                DropdownMenuItem(
-                                    text = { Text(if (speed == 1f) "Normal" else "${speed}×") },
-                                    onClick = {
-                                        playbackSpeed = speed
-                                        speedMenuExpanded = false
-                                        webView?.evaluateJavascript("mobsterSetPlaybackRate(${speed})", null)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    IconButton(onClick = onToggleFullscreen) {
-                        Icon(
-                            if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                            tint = androidx.compose.ui.graphics.Color.White
-                        )
-                    }
-                    TextButton(onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW,
-                                Uri.parse("https://www.youtube.com/watch?v=$videoId")))
-                        }
-                    }) {
-                        Text("YouTube", color = androidx.compose.ui.graphics.Color.White)
-                    }
-                }
-            }
-        }
+        MobsterSlimSeekBar(
+            positionMs = currentPositionMs,
+            durationMs = totalDurationMs,
+            onSeek = { target ->
+                webView?.evaluateJavascript("mobsterSeek(${target / 1000f})", null)
+                currentPositionMs = target
+            },
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
 
     DisposableEffect(videoId) {
@@ -1023,7 +961,7 @@ internal fun ResolvedMediaPlayer(
             Box(modifier) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
-                        .pointerInput(player, controlsLocked) {
+                        .pointerInput(player) {
                             var startX = 0f
                             var totalX = 0f
                             var totalY = 0f
@@ -1040,7 +978,7 @@ internal fun ResolvedMediaPlayer(
                                         ?.takeIf { it >= 0f } ?: 0.5f
                                 },
                                 onDragEnd = {
-                                    if (!controlsLocked && abs(totalX) > abs(totalY) && abs(totalX) > 24f) {
+                                    if (abs(totalX) > abs(totalY) && abs(totalX) > 24f) {
                                         val delta = (totalX / size.width * 120_000L).toLong()
                                         player.seekTo((player.currentPosition + delta).coerceAtLeast(0L))
                                         gestureMessage = if (delta >= 0) "Seek forward" else "Seek backward"
@@ -1048,7 +986,7 @@ internal fun ResolvedMediaPlayer(
                                 },
                                 onDragCancel = {},
                                 onDrag = { change, amount ->
-                                    if (!controlsLocked) {
+                                    if (true) {
                                         totalX += amount.x
                                         totalY += amount.y
                                         if (abs(totalY) > 12f && abs(totalY) > abs(totalX)) {
@@ -1077,8 +1015,8 @@ internal fun ResolvedMediaPlayer(
                     factory = { ctx -> PlayerView(ctx).apply {
                         this.player = player
                         useController = false
-                        setShutterBackgroundColor(android.graphics.Color.BLACK)
-                        setBackgroundColor(android.graphics.Color.BLACK)
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         setKeepContentOnPlayerReset(true)
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                     } },
@@ -1125,143 +1063,99 @@ internal fun ResolvedMediaPlayer(
                     )
                 }
 
-                if (!controlsLocked) {
-                    Column(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
+                if (firstFrameRendered && !controlsLocked) {
+                    Row(
+                        Modifier.align(Alignment.TopEnd).padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Slider(
-                            value = if (totalDuration > 0L) currentPosition.coerceIn(0L, totalDuration).toFloat() else 0f,
-                            onValueChange = { currentPosition = it.toLong(); player.seekTo(it.toLong()) },
-                            valueRange = 0f..(totalDuration.coerceAtLeast(1L).toFloat())
-                        )
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                "${formatPlayerTime(currentPosition)} / ${formatPlayerTime(totalDuration)}",
-                                color = androidx.compose.ui.graphics.Color.White,
-                                style = MaterialTheme.typography.labelSmall
+                        IconButton(onClick = {
+                            muted = !muted
+                            player.volume = if (muted) 0f else 1f
+                        }) {
+                            Icon(
+                                if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                                contentDescription = if (muted) "Unmute" else "Mute",
+                                tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = {
-                                    muted = !muted
-                                    player.volume = if (muted) 0f else 1f
-                                }) {
-                                    Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                                        contentDescription = if (muted) "Unmute" else "Mute",
-                                        tint = androidx.compose.ui.graphics.Color.White)
-                                }
-                                IconButton(onClick = {
-                                    showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                                        gestureMessage = it
-                                    }
-                                }) {
-                                    Icon(Icons.Outlined.ClosedCaption, contentDescription = "Captions",
-                                        tint = androidx.compose.ui.graphics.Color.White)
-                                }
-                                TextButton(onClick = {
-                                    player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
-                                }) { Text("−10", color = androidx.compose.ui.graphics.Color.White) }
-                                TextButton(onClick = {
-                                    if (player.isPlaying) player.pause() else player.play()
-                                }) {
-                                    Text(if (isPlaying) "Ⅱ" else "▶", color = androidx.compose.ui.graphics.Color.White,
-                                        style = MaterialTheme.typography.titleLarge)
-                                }
-                                TextButton(onClick = {
-                                    val end = totalDuration.takeIf { it > 0L } ?: Long.MAX_VALUE
-                                    player.seekTo((player.currentPosition + 10_000L).coerceAtMost(end))
-                                }) { Text("+10", color = androidx.compose.ui.graphics.Color.White) }
-                                IconButton(onClick = onToggleFullscreen) {
-                                    Icon(if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                                        tint = androidx.compose.ui.graphics.Color.White)
-                                }
-                            }
                         }
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            TextButton(onClick = { speedMenuExpanded = true }) {
-                                Text("${player.playbackParameters.speed}×", color = androidx.compose.ui.graphics.Color.White)
+                        IconButton(onClick = {
+                            showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                gestureMessage = it
                             }
-                            Box {
-                                TextButton(onClick = { moreMenuExpanded = true }) {
-                                    Text("⋯", color = androidx.compose.ui.graphics.Color.White,
-                                        style = MaterialTheme.typography.headlineSmall)
-                                }
-                                DropdownMenu(
-                                    expanded = moreMenuExpanded,
-                                    onDismissRequest = { moreMenuExpanded = false }
-                                ) {
-                                    DropdownMenuItem(text = { Text("Subtitles") }, onClick = {
-                                        moreMenuExpanded = false
-                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                                            gestureMessage = it
-                                        }
-                                    })
-                                    DropdownMenuItem(text = { Text("Video quality") }, onClick = {
-                                        moreMenuExpanded = false
-                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality") {
-                                            gestureMessage = it
-                                        }
-                                    })
-                                    DropdownMenuItem(text = { Text("Audio track") }, onClick = {
-                                        moreMenuExpanded = false
-                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_AUDIO, "Audio track") {
-                                            gestureMessage = it
-                                        }
-                                    })
-                                    DropdownMenuItem(text = { Text(if (audioOnly) "Show video" else "Audio only") }, onClick = {
-                                        audioOnly = !audioOnly
-                                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build()
-                                        context.getSharedPreferences("mobster_playback_state", 0).edit()
-                                            .putBoolean("audio_only", audioOnly).apply()
-                                        playbackBinder?.setAudioOnly(audioOnly)
-                                        moreMenuExpanded = false
-                                    })
-                                    DropdownMenuItem(text = { Text("Picture in picture") }, onClick = {
-                                        moreMenuExpanded = false
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                            (context as? Activity)?.enterPictureInPictureMode(
-                                                PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
-                                            )
-                                        }
-                                    })
-                                    DropdownMenuItem(text = { Text("Lock controls") }, onClick = {
-                                        moreMenuExpanded = false
-                                        controlsLocked = true
-                                    })
-                                }
-                                DropdownMenu(
-                                    expanded = speedMenuExpanded,
-                                    onDismissRequest = { speedMenuExpanded = false }
-                                ) {
-                                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
-                                        DropdownMenuItem(text = { Text("${rate}×") }, onClick = {
-                                            player.setPlaybackSpeed(rate)
-                                            context.getSharedPreferences("mobster_playback_state", 0).edit()
-                                                .putFloat("playback_speed", rate).apply()
-                                            speedMenuExpanded = false
-                                        })
-                                    }
-                                }
-                            }
+                        }) {
+                            Icon(
+                                Icons.Outlined.ClosedCaption,
+                                contentDescription = "Subtitles",
+                                tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
-                } else {
-                    TextButton(
-                        onClick = { controlsLocked = false },
-                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
-                    ) { Text("Unlock", color = androidx.compose.ui.graphics.Color.White) }
+                    MobsterSlimSeekBar(
+                        positionMs = currentPosition,
+                        durationMs = totalDuration,
+                        onSeek = { target ->
+                            player.seekTo(target)
+                            currentPosition = target
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+        }
+        }
+    }
+}
+
+@Composable
+private fun MobsterSlimSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    Box(
+        modifier = modifier.height(18.dp).pointerInput(durationMs) {
+            if (durationMs > 0L) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    fun update(x: Float) {
+                        if (size.width > 0) {
+                            onSeek((x / size.width).coerceIn(0f, 1f).times(durationMs).toLong())
+                        }
+                    }
+                    update(down.position.x)
+                    down.consume()
+                    var change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                    while (change?.pressed == true) {
+                        update(change.position.x)
+                        change.consume()
+                        change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                    }
                 }
             }
         }
+    ) {
+        Box(
+            Modifier.align(Alignment.CenterStart).fillMaxWidth()
+                .height(1.dp)
+                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = .32f))
+        )
+        Box(
+            Modifier.align(Alignment.CenterStart).fillMaxWidth(progress)
+                .height(1.5.dp)
+                .background(androidx.compose.ui.graphics.Color.White)
+        )
+        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(8.dp)) {
+            Box(
+                Modifier.align(Alignment.CenterEnd).size(4.dp)
+                    .background(androidx.compose.ui.graphics.Color.White, CircleShape)
+            )
         }
     }
 }
