@@ -23,6 +23,30 @@ import ytdlp_bridge
 
 
 class ExtractorRegistryMatchingTests(unittest.TestCase):
+    def test_bundled_ytdlp_registry_matches_real_platform_url_fixtures(self):
+        classes = ytdlp_bridge._extractor_classes()
+        if not classes:
+            self.skipTest("yt-dlp extractor registry is unavailable in this test environment")
+        fixtures = {
+            "https://www.youtube.com/watch?v=BaW_jenozKc": ("Youtube", "Youtube"),
+            "https://www.instagram.com/p/C0DP5m1o5h1/": ("Instagram", "Instagram"),
+            "https://www.tiktok.com/@scout2015/video/6718335390845095173": ("TikTok", "TikTok"),
+            "https://www.facebook.com/watch/?v=1": ("Facebook", "Facebook"),
+            "https://vimeo.com/76979871": ("Vimeo", "Vimeo"),
+            "https://www.dailymotion.com/video/x7u5b8b": ("Dailymotion", "Dailymotion"),
+            "https://www.reddit.com/r/videos/comments/abc/test/": ("Reddit", "Reddit"),
+            "https://x.com/i/status/20": ("Twitter", "Twitter"),
+            "https://rumble.com/v1abc-test.html": ("Rumble", "Rumble"),
+            "https://www.twitch.tv/videos/123": ("Twitch", "Twitch"),
+        }
+        from extractor_locator import locate_extractor
+        for url, (expected_key, _label) in fixtures.items():
+            with self.subTest(url=url):
+                result = locate_extractor(url, classes)
+                keys = {item["key"].lower() for item in result["matched_extractors"]}
+                self.assertIn(expected_key.lower(), keys,
+                    "Bundled yt-dlp registry does not match this platform URL")
+
     def test_known_platform_urls_match_their_dedicated_extractors(self):
         class FakeExtractor:
             IE_NAME = "fake"
