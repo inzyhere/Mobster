@@ -2,7 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.content.Context
 import androidx.media3.database.StandaloneDatabaseProvider
-import androidx.media3.datasource.CacheDataSource
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
