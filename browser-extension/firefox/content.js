@@ -30,8 +30,10 @@
     try {
       const parsed = new URL(url);
       const pathAndQuery = parsed.pathname + parsed.search;
-      return mediaFilePattern.test(pathAndQuery) ||
-        /(?:[?&]mime=audio(?:%2f|\/)|[?&]mime=video(?:%2f|\/))/i.test(parsed.search);
+      const mimeQuery = /(?:[?&]mime=(?:audio|video)(?:%2f|\/))/i.test(parsed.search);
+      const youtubeMedia = parsed.hostname.toLowerCase().endsWith(".googlevideo.com") &&
+        parsed.pathname.toLowerCase().startsWith("/videoplayback");
+      return mediaFilePattern.test(pathAndQuery) || mimeQuery || youtubeMedia;
     } catch (_error) {
       return false;
     }
