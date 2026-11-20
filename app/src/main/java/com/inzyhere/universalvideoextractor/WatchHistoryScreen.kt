@@ -129,8 +129,8 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     val filtered = sourceEntries.filter {
         query.isBlank() || it.title.contains(query, true) || it.uploader.contains(query, true) || it.platform.contains(query, true)
     }
-    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
+        Row(Modifier.fillMaxWidth().padding(top = MobsterSpacing.lg, bottom = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(when (collection) { "liked" -> "Liked videos"; "saved" -> "Watch later"; else -> "History" },
                     style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -148,17 +148,17 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             FilterChip(selected = collection == "history", onClick = { collection = "history" }, label = { Text("History") })
             FilterChip(selected = collection == "liked", onClick = { collection = "liked" }, label = { Text("Liked") })
             FilterChip(selected = collection == "saved", onClick = { collection = "saved" }, label = { Text("Saved") })
         }
         OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, shape = RoundedCornerShape(16.dp), placeholder = { Text("Search watch history") },
+            singleLine = true, shape = RoundedCornerShape(MobsterCorners.control), placeholder = { Text("Search watch history") },
             leadingIcon = { Icon(Icons.Outlined.Search, null) })
         if (filtered.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxSize().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                     Icon(Icons.Outlined.History, null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     val emptyMessage = when (collection) {
                         "liked" -> "You haven't liked any videos yet"
@@ -171,11 +171,11 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                 }
             }
         } else {
-            LazyColumn(contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(contentPadding = PaddingValues(top = MobsterSpacing.sm, bottom = MobsterSpacing.xl), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                 val groups = filtered.groupBy { historyDayLabel(it.watchedAt) }
                 groups.forEach { (day, dayEntries) ->
                     item(key = "header-$day") {
-                        Text(day, Modifier.fillMaxWidth().padding(top = 7.dp, bottom = 2.dp),
+                        Text(day, Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs, bottom = MobsterSpacing.xxs),
                             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                     items(dayEntries, key = { it.url }) { entry ->
@@ -223,10 +223,10 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
 @Composable
 private fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit, removeLabel: String) {
     var expanded by remember(entry.url) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
         Surface(
             onClick = onPlay,
-            modifier = Modifier.size(width = 124.dp, height = 76.dp).clip(RoundedCornerShape(9.dp)),
+            modifier = Modifier.size(width = 124.dp, height = 76.dp).clip(RoundedCornerShape(MobsterCorners.control)),
             color = MaterialTheme.colorScheme.surfaceVariant
         ) {
             if (entry.thumbnail.isNotBlank()) AsyncImage(entry.thumbnail, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
