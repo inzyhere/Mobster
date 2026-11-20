@@ -67,15 +67,28 @@ object WatchHistoryStore {
     }
 
     fun record(context: Context, entry: WatchHistoryEntry) {
-        val updated = all(context).filterNot { it.url == entry.url }.toMutableList()
-        updated.add(0, entry.copy(watchedAt = System.currentTimeMillis()))
+        val saved = entry.copy(watchedAt = System.currentTimeMillis())
+        val updated = all(context).filterNot { it.url == saved.url }.toMutableList()
+        updated.add(0, saved)
         save(context, updated.take(MAX_ENTRIES))
+        MobsterFirebaseAuth.syncWatchHistoryEntry(context, saved)
     }
 
-    fun remove(context: Context, url: String) = save(context, all(context).filterNot { it.url == url })
+    fun importFromCloud(context: Context, entry: WatchHistoryEntry) {
+        if (!entry.url.startsWith("https://") && !entry.url.startsWith("http://")) return
+        val updated = all(context).filterNot { it.url == entry.url }.toMutableList()
+        updated.add(entry)
+        save(context, updated.sortedByDescending { it.watchedAt }.take(MAX_ENTRIES))
+    }
+
+    fun remove(context: Context, url: String) {
+        save(context, all(context).filterNot { it.url == url })
+        MobsterFirebaseAuth.removeCloudWatchHistory(url)
+    }
 
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
+        MobsterFirebaseAuth.clearCloudWatchHistory()
     }
 
     private fun save(context: Context, entries: List<WatchHistoryEntry>) {
