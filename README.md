@@ -12,6 +12,8 @@
 - **Format selection:** Inspect available formats before starting a download.
 - **Firefox Android extension:** The companion WebExtension observes active HTML video playback and eligible media-resource URLs in the current tab. The user explicitly taps the extension to send the page/stream candidate to Mobster for analysis.
 - **Background downloads:** Queue supported downloads through AndroidX WorkManager.
+- **Wi-Fi-only downloads:** Optionally hold queued downloads until Android reports an active Wi-Fi transport; changing the preference refreshes eligible queued jobs.
+- **BitTorrent:** Add magnet links or `.torrent` files, monitor peer/seed connections and transfer progress, pause/resume tasks, and optionally download sequentially for media preview.
 - **Media detection (best effort):** Accessibility-based observation plus an optional Android media-session listener. The latter can receive a media URI only when the source app publishes one in its playback metadata. A floating download bubble is shown only after Mobster identifies usable formats.
 - **Clipboard and sharing:** Detect copied links and accept media or links explicitly shared to Mobster through Android.
 - **Shared-file import:** Import a local media file when another app explicitly shares an accessible Android `content://` URI.
@@ -151,6 +153,13 @@ Never share passwords, session cookies, authorization headers, private media URL
 
 The Android app is built with Gradle. The CI workflow is at [`.github/workflows/android.yml`](.github/workflows/android.yml). The platform extraction design is documented in [`docs/platform-extraction.md`](docs/platform-extraction.md).
 
+
+## Playback and download controls
+
+- **Resolved media player:** Mobster uses Media3/ExoPlayer with an in-app control layer for seeking, playback speed, subtitles, available video/audio track selection, audio-only mode, picture-in-picture, and touch gestures for seeking, brightness, and volume. Available controls depend on the source's exposed tracks and stream format.
+- **YouTube playback:** YouTube URLs are routed to YouTube's official embedded IFrame player rather than relying on yt-dlp stream extraction for playback. The player offers speed selection and an **Open in YouTube** fallback. Embed restrictions, age/region/account requirements, and YouTube player errors can still prevent playback; this is not a private-stream extractor or a restriction bypass.
+- **Wi-Fi-only enforcement:** The setting checks Android's active network transport, not merely whether a connection is unmetered. A queued download waits/retries while Wi-Fi-only is enabled and the active connection is not Wi-Fi. Toggling the setting refreshes eligible queued downloads; Android WorkManager still controls when background work actually runs.
+- **Torrent transfers:** The Downloads screen exposes magnet and torrent-file entry, sequential mode, peer/seed counts, progress, pause/resume, and task removal. Removing a task does not automatically delete its downloaded data.
 
 ## Watch history and native playback
 
