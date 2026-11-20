@@ -479,10 +479,17 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         }
     }
     downloadTarget?.let { video ->
+        val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
+        val headers = JSONObject().apply {
+            put("referer", video.url)
+            put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+            if (cookie.isNotBlank()) put("cookie", cookie)
+        }.toString()
         DownloadOptionsSheet(
             url = video.url,
             mediaTitle = video.title,
-            onDismiss = { downloadTarget = null }
+            onDismiss = { downloadTarget = null },
+            headersJson = headers
         )
     }
 }
