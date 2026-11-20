@@ -39,7 +39,7 @@ fun DownloadsScreen() {
     var showAddTorrent by remember { mutableStateOf(false) }
     var magnetDraft by remember { mutableStateOf("") }
     var sequentialTorrent by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { MobsterTorrentEngine.startEngine(context) }
+    LaunchedEffect(Unit) { MobsterTorrentEngine.ensureService(context) }
     val jobs by produceState(initialValue = emptyList<WorkInfo>(), workManager) {
         while (true) {
             value = withContext(Dispatchers.IO) { workManager.getWorkInfosByTag(DownloadWorker.TAG).get() }
