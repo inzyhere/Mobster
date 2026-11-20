@@ -308,9 +308,9 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (videos.isEmpty() && loading) {
-            Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxSize().padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                 repeat(2) {
-                    Box(Modifier.fillMaxWidth().weight(1f).background(Color.DarkGray, RoundedCornerShape(18.dp))) {
+                    Box(Modifier.fillMaxWidth().weight(1f).background(Color.DarkGray, RoundedCornerShape(MobsterCorners.card))) {
                         Column(Modifier.align(Alignment.BottomStart).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.fillMaxWidth(.72f).height(13.dp).background(Color.Gray, RoundedCornerShape(8.dp)))
                             Box(Modifier.fillMaxWidth(.42f).height(10.dp).background(Color.Gray, RoundedCornerShape(8.dp)))
@@ -356,7 +356,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 )
             }
         } else {
-            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.align(Alignment.Center).padding(MobsterSpacing.xl), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(error.ifBlank { "Shorts unavailable" }, color = Color.White)
                 IconButton(onClick = { scope.launch { load(0, false) } }) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Retry", tint = Color.White)
@@ -365,7 +365,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         }
 
         Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Shorts", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -452,7 +452,7 @@ private fun ShortVideoPage(
                 }
             )
         }
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 82.dp, bottom = 34.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl)) {
             Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -460,7 +460,7 @@ private fun ShortVideoPage(
         }
         Column(
             Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             ShortActionButton(
@@ -575,7 +575,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             if (isActive && failure.isBlank()) ShortsVideoLoader()
-            else if (isActive) Text(failure, Modifier.padding(24.dp), color = Color.White)
+            else if (isActive) Text(failure, Modifier.padding(MobsterSpacing.xl), color = Color.White)
         }
     } else {
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
