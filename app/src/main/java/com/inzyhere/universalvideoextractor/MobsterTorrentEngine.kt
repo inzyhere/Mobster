@@ -361,7 +361,12 @@ object MobsterTorrentEngine {
             }
             sequentialIds.remove(id)
             appContext?.let(::persistTasks)
-            resumeFile(id).delete()
+            // Removal can be requested before the engine has initialized
+            // its application context. Do not let a missing context abort the
+            // remaining cleanup and leave the UI/service in a half-updated state.
+            appContext?.let { context ->
+                File(torrentDirectory(context), "$id$RESUME_SUFFIX").delete()
+            }
             refreshSnapshots()
             val app = appContext
             if (magnets.isEmpty() && app != null) {
@@ -407,26 +412,47 @@ object MobsterTorrentEngine {
         sequentialIds.addAll(preferences.getStringSet(KEY_SEQUENTIAL, emptySet()).orEmpty())
         val stored = preferences.getStringSet(KEY_TASKS, emptySet()).orEmpty().toList()
         mutableHasSavedTasks.value = stored.isNotEmpty()
+        val invalidSavedTasks = mutableSetOf<String>()
         stored.forEach { encoded ->
             val separator = encoded.indexOf('\t')
-            if (separator > 0 && separator < encoded.lastIndex) {
-                val id = encoded.substring(0, separator)
-                val magnet = encoded.substring(separator + 1)
-                magnets[id] = magnet
-                val restored = restoreTorrent(manager, id, saveDir)
-                if (!restored) {
-                    val flags = if (sequentialIds.contains(id)) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
-                    runCatching {
-                        if (magnet.startsWith(TORRENT_FILE_PREFIX)) {
-                            val descriptor = File(magnet.removePrefix(TORRENT_FILE_PREFIX))
-                            if (!descriptor.isFile) throw IllegalStateException("Saved .torrent descriptor is missing.")
-                            manager.download(TorrentInfo(descriptor), saveDir, null, null, null, flags)
-                        } else {
-                            manager.download(magnet, saveDir, flags)
+            if (separator <= 0 || separator >= encoded.lastIndex) {
+                android.util.Log.w("MobsterTorrent", "Ignoring malformed saved torrent task")
+                return@forEach
+            }
+            val id = encoded.substring(0, separator)
+            val source = encoded.substring(separator + 1)
+            if (!id.matches(Regex("[0-9a-f]{40}"))) {
+                android.util.Log.w("MobsterTorrent", "Ignoring saved torrent with invalid identity")
+                return@forEach
+            }
+            magnets[id] = source
+            val restored = restoreTorrent(manager, id, saveDir)
+            if (!restored) {
+                val flags = if (sequentialIds.contains(id)) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
+                val readded = runCatching {
+                    if (source.startsWith(TORRENT_FILE_PREFIX)) {
+                        val descriptor = File(source.removePrefix(TORRENT_FILE_PREFIX))
+                        if (!descriptor.isFile) throw IllegalStateException("Saved .torrent descriptor is missing.")
+                        manager.download(TorrentInfo(descriptor), saveDir, null, null, null, flags)
+                    } else {
+                        if (!source.startsWith("magnet:", ignoreCase = true)) {
+                            throw IllegalStateException("Saved magnet source is invalid.")
                         }
-                    }.onFailure { android.util.Log.e("MobsterTorrent", "Unable to restore $id", it) }
+                        manager.download(source, saveDir, flags)
+                    }
+                    true
+                }.onFailure { android.util.Log.e("MobsterTorrent", "Unable to restore $id", it) }.getOrDefault(false)
+                if (!readded) {
+                    magnets.remove(id)
+                    pausedIds.remove(id)
+                    sequentialIds.remove(id)
+                    resumeFile(id).delete()
+                    invalidSavedTasks.add(id)
                 }
             }
+        }
+        if (invalidSavedTasks.isNotEmpty() || stored.size != magnets.size) {
+            persistTasks(context)
         }
 
         applyNetworkPolicy()
