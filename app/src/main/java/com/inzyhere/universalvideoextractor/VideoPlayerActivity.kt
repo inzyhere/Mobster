@@ -604,6 +604,7 @@ internal fun ResolvedMediaPlayer(
         } else {
             var controlsLocked by remember(pageUrl) { mutableStateOf(false) }
             var speedMenuExpanded by remember { mutableStateOf(false) }
+            var moreMenuExpanded by remember { mutableStateOf(false) }
             var audioOnly by remember(pageUrl) {
                 mutableStateOf(context.getSharedPreferences("mobster_playback_state", 0)
                     .getBoolean("audio_only", false))
@@ -758,11 +759,62 @@ internal fun ResolvedMediaPlayer(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            TextButton(onClick = { speedMenuExpanded = true }) {
+                                Text("${player.playbackParameters.speed}×", color = androidx.compose.ui.graphics.Color.White)
+                            }
                             Box {
-                                TextButton(onClick = { speedMenuExpanded = true }) {
-                                    Text("${player.playbackParameters.speed}×", color = androidx.compose.ui.graphics.Color.White)
+                                TextButton(onClick = { moreMenuExpanded = true }) {
+                                    Text("⋯", color = androidx.compose.ui.graphics.Color.White,
+                                        style = MaterialTheme.typography.headlineSmall)
                                 }
-                                DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { speedMenuExpanded = false }) {
+                                DropdownMenu(
+                                    expanded = moreMenuExpanded,
+                                    onDismissRequest = { moreMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(text = { Text("Subtitles") }, onClick = {
+                                        moreMenuExpanded = false
+                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                            gestureMessage = it
+                                        }
+                                    })
+                                    DropdownMenuItem(text = { Text("Video quality") }, onClick = {
+                                        moreMenuExpanded = false
+                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality") {
+                                            gestureMessage = it
+                                        }
+                                    })
+                                    DropdownMenuItem(text = { Text("Audio track") }, onClick = {
+                                        moreMenuExpanded = false
+                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_AUDIO, "Audio track") {
+                                            gestureMessage = it
+                                        }
+                                    })
+                                    DropdownMenuItem(text = { Text(if (audioOnly) "Show video" else "Audio only") }, onClick = {
+                                        audioOnly = !audioOnly
+                                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build()
+                                        context.getSharedPreferences("mobster_playback_state", 0).edit()
+                                            .putBoolean("audio_only", audioOnly).apply()
+                                        playbackBinder?.setAudioOnly(audioOnly)
+                                        moreMenuExpanded = false
+                                    })
+                                    DropdownMenuItem(text = { Text("Picture in picture") }, onClick = {
+                                        moreMenuExpanded = false
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                            (context as? Activity)?.enterPictureInPictureMode(
+                                                PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+                                            )
+                                        }
+                                    })
+                                    DropdownMenuItem(text = { Text("Lock controls") }, onClick = {
+                                        moreMenuExpanded = false
+                                        controlsLocked = true
+                                    })
+                                }
+                                DropdownMenu(
+                                    expanded = speedMenuExpanded,
+                                    onDismissRequest = { speedMenuExpanded = false }
+                                ) {
                                     listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                                         DropdownMenuItem(text = { Text("${rate}×") }, onClick = {
                                             player.setPlaybackSpeed(rate)
@@ -773,37 +825,6 @@ internal fun ResolvedMediaPlayer(
                                     }
                                 }
                             }
-                            TextButton(onClick = {
-                                showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                                    gestureMessage = it
-                                }
-                            }) { Text("CC", color = androidx.compose.ui.graphics.Color.White) }
-                            TextButton(onClick = {
-                                showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality") {
-                                    gestureMessage = it
-                                }
-                            }) { Text("Quality", color = androidx.compose.ui.graphics.Color.White) }
-                            TextButton(onClick = {
-                                showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_AUDIO, "Audio track") {
-                                    gestureMessage = it
-                                }
-                            }) { Text("Audio", color = androidx.compose.ui.graphics.Color.White) }
-                            TextButton(onClick = {
-                                audioOnly = !audioOnly
-                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build()
-                                context.getSharedPreferences("mobster_playback_state", 0).edit()
-                                    .putBoolean("audio_only", audioOnly).apply()
-                                playbackBinder?.setAudioOnly(audioOnly)
-                            }) { Text(if (audioOnly) "Video" else "Audio only", color = androidx.compose.ui.graphics.Color.White) }
-                            TextButton(onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    (context as? Activity)?.enterPictureInPictureMode(
-                                        PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
-                                    )
-                                }
-                            }) { Text("PiP", color = androidx.compose.ui.graphics.Color.White) }
-                            TextButton(onClick = { controlsLocked = true }) { Text("Lock", color = androidx.compose.ui.graphics.Color.White) }
                         }
                     }
                 } else {
