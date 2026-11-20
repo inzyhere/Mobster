@@ -151,7 +151,11 @@ fun DownloadsScreen() {
             val jobData = DownloadTaskManager.dataFor(work, context)
             val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
             val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
-            val percent = if (paused) work.outputData.getInt("percent", 0) else work.progress.getInt("percent", 0)
+            val percent = when {
+                paused || work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.SUCCEEDED ->
+                    work.outputData.getInt("percent", work.progress.getInt("percent", 0))
+                else -> work.progress.getInt("percent", 0)
+            }.coerceIn(0, 100)
             val failed = work.state == WorkInfo.State.FAILED
             val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
             val status = when {
@@ -190,7 +194,27 @@ fun DownloadsScreen() {
                             }
                         }
                     }
-                    if (running || paused) LinearProgressIndicator(progress = { if (paused) percent / 100f else percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
+                    when {
+                        work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED ||
+                            (work.state == WorkInfo.State.RUNNING && percent == 0) ->
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        else -> LinearProgressIndicator(
+                            progress = { percent / 100f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Text(
+                        when {
+                            work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "completed" -> "100% complete"
+                            paused -> "$percent% downloaded · paused"
+                            failed -> "$percent% downloaded before failure"
+                            work.state == WorkInfo.State.CANCELLED || work.outputData.getString("status") == "cancelled" -> "$percent% · cancelled"
+                            work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED -> "Waiting to start"
+                            else -> "$percent% downloaded"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (running) TextButton(onClick = {
                             DownloadTaskManager.pause(context, work)
