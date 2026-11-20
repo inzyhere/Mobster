@@ -221,6 +221,29 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         })
     }
 
+    fun submitFeedSearch(term: String) {
+        val value = term.trim()
+        if (value.isBlank()) return
+        val isAddress = value.startsWith("https://", true) ||
+            value.startsWith("http://", true) ||
+            (value.contains(".") && !value.contains(" ") &&
+                android.util.Patterns.WEB_URL.matcher(value).matches())
+        if (isAddress) {
+            openWebSearch(value)
+            return
+        }
+        suggestions = emptyList()
+        query = value
+        feedQuery = value
+        page = 0
+        hasMore = true
+        FeedEngagement.record(context, "search", "", value)
+        scope.launch {
+            listState.animateScrollToItem(0)
+            load(value, 0, false)
+        }
+    }
+
     LaunchedEffect(listState, videos, feedQuery) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
@@ -293,17 +316,17 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 shape = RoundedCornerShape(17.dp),
-                placeholder = { Text("Search the web or enter an address") },
+                placeholder = { Text("Search videos or enter a web address") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     IconButton(enabled = !loading && query.isNotBlank(),
-                        onClick = { suggestions = emptyList(); FeedEngagement.record(context, "search", "", query.trim()); openWebSearch(query) }) {
+                        onClick = { submitFeedSearch(query) }) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
-                    if (query.isNotBlank()) { suggestions = emptyList(); FeedEngagement.record(context, "search", "", query.trim()); openWebSearch(query) }
+                    if (query.isNotBlank()) submitFeedSearch(query)
                 })
             )
             if (suggestions.isNotEmpty()) {
@@ -315,7 +338,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     Column {
                         suggestions.take(6).forEach { suggestion ->
                             Row(
-                                Modifier.fillMaxWidth().clickable { openWebSearch(suggestion) }
+                                Modifier.fillMaxWidth().clickable { submitFeedSearch(suggestion) }
                                     .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
