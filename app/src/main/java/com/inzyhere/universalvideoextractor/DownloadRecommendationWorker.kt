@@ -28,8 +28,8 @@ class DownloadRecommendationWorker(
 
     private data class Candidate(
         val url: String,
-        val title: String,
-        val platform: String,
+        var title: String,
+        var platform: String,
         var score: Int = 0,
         var lastEngagedAt: Long = 0L,
         var reason: String = ""
