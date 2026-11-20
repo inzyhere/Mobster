@@ -132,7 +132,7 @@ fun DownloadsScreen() {
             if (hasSavedTorrentTasks) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Saved torrent transfers are ready to resume.")
-                    Button(onClick = { MobsterTorrentEngine.ensureService(context) }) {
+                    Button(onClick = { MobsterTorrentEngine.resumeAll(context) }) {
                         Text("Resume torrent transfers")
                     }
                 }
@@ -156,7 +156,7 @@ fun DownloadsScreen() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (torrent.paused) Button(onClick = { MobsterTorrentEngine.resume(torrent.id) }) { Text("Resume") }
+                            if (torrent.paused) Button(onClick = { MobsterTorrentEngine.resume(context, torrent.id) }) { Text("Resume") }
                             else OutlinedButton(onClick = { MobsterTorrentEngine.pause(torrent.id) }) { Text("Pause") }
                             TextButton(onClick = { MobsterTorrentEngine.remove(torrent.id) }) { Text("Remove task") }
                         }
