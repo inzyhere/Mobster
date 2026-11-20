@@ -13,6 +13,13 @@ import javax.crypto.spec.GCMParameterSpec
 import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.chaquo.python.Python
 import java.security.MessageDigest
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -41,6 +48,7 @@ class MobsterPlaybackService : MediaSessionService() {
     private val localBinder = LocalBinder()
     private val preferences by lazy { getSharedPreferences("mobster_playback_state", MODE_PRIVATE) }
     private val progressHandler = Handler(Looper.getMainLooper())
+    private val restoreScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val checkpoint = object : Runnable {
         override fun run() {
             persistPlaybackPosition()
@@ -153,12 +161,10 @@ class MobsterPlaybackService : MediaSessionService() {
         val storedDescriptor = preferences.getString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, null) ?: return
         val descriptor = runCatching { decryptPlaybackDescriptor(storedDescriptor) }.getOrElse {
             android.util.Log.w("MobsterPlayback", "Saved playback credentials could not be decrypted", it)
-            preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
-                .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
+            clearSavedPlayback()
             return
         }
         if (!storedDescriptor.startsWith("v1:")) {
-            // One-time migration of older plaintext descriptors to Keystore-backed ciphertext.
             runCatching {
                 preferences.edit().putString(
                     KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(descriptor)
@@ -167,44 +173,114 @@ class MobsterPlaybackService : MediaSessionService() {
                 android.util.Log.w("MobsterPlayback", "Unable to secure legacy playback descriptor", it)
             }
         }
+        val savedPosition = preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L)
+        val wasPlaying = preferences.getBoolean(KEY_PLAY_WHEN_READY, false)
+        val json = runCatching { JSONObject(descriptor) }.getOrElse {
+            clearSavedPlayback()
+            return
+        }
+        val pageUrl = json.optString("page_url")
+        if (pageUrl.startsWith("https://") || pageUrl.startsWith("http://")) {
+            // CDN URLs are commonly signed and short-lived. Re-extract from the
+            // original page after process death instead of blindly replaying them.
+            restoreScope.launch {
+                try {
+                    val resolverHeaders = buildMap {
+                        put("Referer", pageUrl)
+                        put("User-Agent", android.webkit.WebSettings.getDefaultUserAgent(this@MobsterPlaybackService))
+                        val cookie = runCatching {
+                            android.webkit.CookieManager.getInstance().getCookie(pageUrl)
+                        }.getOrNull().orEmpty()
+                        if (cookie.isNotBlank()) put("Cookie", cookie)
+                    }
+                    val raw = withContext(Dispatchers.IO) {
+                        ensureVidzapPython(this@MobsterPlaybackService)
+                        Python.getInstance().getModule("feed_bridge").callAttr(
+                            "resolve_playback_url", pageUrl,
+                            applicationInfo.nativeLibraryDir + "/libqjs.so",
+                            JSONObject(resolverHeaders).toString()
+                        ).toString()
+                    }
+                    val fresh = JSONObject(raw)
+                    require(fresh.optBoolean("ok")) {
+                        fresh.optString("error", "The source could not provide a fresh stream.")
+                    }
+                    val source = createResolvedMediaSource(fresh)
+                    val freshDescriptor = JSONObject()
+                        .put("page_url", pageUrl)
+                        .put("stream_url", fresh.optString("url"))
+                        .put("headers", fresh.optJSONObject("http_headers") ?: JSONObject())
+                    if (fresh.optString("video_url").isNotBlank() && fresh.optString("audio_url").isNotBlank()) {
+                        freshDescriptor.put("video_url", fresh.optString("video_url"))
+                            .put("audio_url", fresh.optString("audio_url"))
+                            .put("video_headers", fresh.optJSONObject("video_headers") ?: JSONObject())
+                            .put("audio_headers", fresh.optJSONObject("audio_headers") ?: JSONObject())
+                    }
+                    preferences.edit().putString(
+                        KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(freshDescriptor.toString())
+                    ).apply()
+                    activePlaybackKey = key
+                    player.setMediaSource(source)
+                    player.seekTo(savedPosition)
+                    player.prepare()
+                    player.playWhenReady = wasPlaying
+                } catch (error: Exception) {
+                    android.util.Log.w("MobsterPlayback", "Fresh playback restoration failed", error)
+                    // Keep the encrypted source-page descriptor so a later user
+                    // retry can resolve again; don't discard recoverable history.
+                    player.stop()
+                }
+            }
+            return
+        }
+        // Backward compatibility for descriptors written before source-page
+        // restoration was introduced.
         runCatching {
-            val json = JSONObject(descriptor)
-            fun headers(name: String): Map<String, String> {
-                val obj = json.optJSONObject(name) ?: return emptyMap()
-                val result = linkedMapOf<String, String>()
-                val keys = obj.keys()
-                while (keys.hasNext()) {
-                    val header = keys.next()
-                    result[header] = obj.optString(header)
-                }
-                return result
-            }
-            val videoUrl = json.optString("video_url")
-            val audioUrl = json.optString("audio_url")
-            val source = if (videoUrl.isNotBlank() && audioUrl.isNotBlank()) {
-                val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"))
-                    .createMediaSource(MediaItem.fromUri(videoUrl))
-                val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"))
-                    .createMediaSource(MediaItem.fromUri(audioUrl))
-                MergingMediaSource(true, video, audio)
-            } else {
-                val url = json.optString("stream_url")
-                require(url.startsWith("https://") || url.startsWith("http://")) {
-                    "Saved playback URL is invalid"
-                }
-                MediaPlaybackCache.mediaSourceFactory(this, headers("headers"))
-                    .createMediaSource(MediaItem.fromUri(url))
-            }
+            val source = createResolvedMediaSource(json)
             activePlaybackKey = key
             player.setMediaSource(source)
-            player.seekTo(preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L))
+            player.seekTo(savedPosition)
             player.prepare()
-            player.playWhenReady = preferences.getBoolean(KEY_PLAY_WHEN_READY, false)
+            player.playWhenReady = wasPlaying
         }.onFailure {
             android.util.Log.w("MobsterPlayback", "Unable to restore previous playback source", it)
-            preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
-                .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
+            clearSavedPlayback()
         }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun createResolvedMediaSource(json: JSONObject): MediaSource {
+        fun headers(name: String): Map<String, String> {
+            val obj = json.optJSONObject(name) ?: return emptyMap()
+            val result = linkedMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val header = keys.next()
+                result[header] = obj.optString(header)
+            }
+            return result
+        }
+        val videoUrl = json.optString("video_url")
+        val audioUrl = json.optString("audio_url")
+        return if (videoUrl.isNotBlank() && audioUrl.isNotBlank()) {
+            val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"))
+                .createMediaSource(MediaItem.fromUri(videoUrl))
+            val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"))
+                .createMediaSource(MediaItem.fromUri(audioUrl))
+            MergingMediaSource(true, video, audio)
+        } else {
+            val url = json.optString("url").ifBlank { json.optString("stream_url") }
+            require(url.startsWith("https://") || url.startsWith("http://")) {
+                "Resolved playback URL is invalid"
+            }
+            MediaPlaybackCache.mediaSourceFactory(this, headers("http_headers").ifEmpty { headers("headers") })
+                .createMediaSource(MediaItem.fromUri(url))
+        }
+    }
+
+    private fun clearSavedPlayback() {
+        preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
+            .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -290,6 +366,7 @@ class MobsterPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         persistPlaybackPosition()
         progressHandler.removeCallbacks(checkpoint)
+        restoreScope.cancel()
         isPlaying = false
         mediaSession?.release()
         mediaSession = null
