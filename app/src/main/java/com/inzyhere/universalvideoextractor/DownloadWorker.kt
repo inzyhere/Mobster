@@ -49,10 +49,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         val activeNetwork = connectivity.activeNetwork
         val networkCapabilities = activeNetwork?.let(connectivity::getNetworkCapabilities)
-        val isUnmeteredNow = networkCapabilities?.hasCapability(
-            android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED
+        val isWifiNow = networkCapabilities?.hasTransport(
+            android.net.NetworkCapabilities.TRANSPORT_WIFI
         ) == true
-        if (wifiOnlyNow && !isUnmeteredNow) {
+        if (wifiOnlyNow && !isWifiNow) {
             setProgress(jobProgress(0, "Waiting for unmetered Wi-Fi"))
             return Result.retry()
         }
