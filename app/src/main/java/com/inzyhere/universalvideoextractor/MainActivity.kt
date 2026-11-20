@@ -423,6 +423,8 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                     icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp)) }, label = { Text("Downloads") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 },
                     icon = { Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(21.dp)) }, label = { Text("Settings") }, colors = navColors)
+                NavigationBarItem(selected = activeTab == 5, onClick = { activeTab = 5 },
+                    icon = { Icon(Icons.Outlined.PersonOutline, null, modifier = Modifier.size(21.dp)) }, label = { Text("Me") }, colors = navColors)
                 }
             }
         }
@@ -447,6 +449,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
+            5 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                MeScreen(onOpenHistory = { activeTab = 1 }, onOpenDownloads = { activeTab = 3 })
+            }
         }
     }
 }
