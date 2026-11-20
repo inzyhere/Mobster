@@ -11,6 +11,8 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import androidx.annotation.RequiresApi
 import java.util.concurrent.Executors
@@ -137,16 +139,22 @@ class MobsterTorrentTransferJobService : JobService() {
                 if (activeJob.get() || scheduler.getPendingJob(JOB_ID) != null) return true
                 val wifiOnly = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
                     .getBoolean("downloads_wifi_only", false)
-                val info = JobInfo.Builder(
+                val builder = JobInfo.Builder(
                     JOB_ID,
                     ComponentName(context, MobsterTorrentTransferJobService::class.java)
-                )
-                    .setUserInitiated(true)
-                    .setRequiredNetworkType(
-                        if (wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
-                    )
-                    .build()
-                scheduler.schedule(info) == JobScheduler.RESULT_SUCCESS
+                ).setUserInitiated(true)
+                if (wifiOnly) {
+                    // A metered Wi-Fi connection is still Wi-Fi; do not substitute
+                    // JobInfo.NETWORK_TYPE_UNMETERED for a transport requirement.
+                    val wifiRequest = NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build()
+                    builder.setRequiredNetwork(wifiRequest)
+                } else {
+                    builder.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                }
+                scheduler.schedule(builder.build()) == JobScheduler.RESULT_SUCCESS
             }.getOrDefault(false)
         }
 
