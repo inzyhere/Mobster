@@ -276,7 +276,10 @@ def install_plugin_archive(source_path, plugin_dir, display_name=None):
         name = name[:96] + ".zip"
     target = os.path.join(plugin_dir, name)
     temporary = target + ".installing"
+    disabled_target = os.path.join(plugin_dir, "disabled", name)
     with _PLUGIN_LIFECYCLE_LOCK:
+        if os.path.isfile(disabled_target):
+            raise ValueError("A disabled plugin with this name already exists. Enable or remove it before reinstalling.")
         try:
             shutil.copyfile(source_path, temporary)
             copied_info = _inspect_plugin_archive(temporary)
