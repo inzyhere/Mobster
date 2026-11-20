@@ -6,42 +6,67 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import org.json.JSONObject
 import java.io.File
 
 /**
- * WorkManager is the durable task database. This coordinator only translates
- * task-manager actions into cooperative worker commands and WorkManager state
- * transitions; it deliberately does not maintain a competing task database.
+ * WorkManager owns durable execution state. SharedPreferences stores only the
+ * small input snapshot which WorkInfo intentionally does not expose.
  */
 object DownloadTaskManager {
-    fun dataFor(work: WorkInfo): Data = when {
-        work.progress.getString(DownloadWorker.KEY_URL) != null -> work.progress
-        work.outputData.getString(DownloadWorker.KEY_URL) != null -> work.outputData
-        else -> work.inputData
+    private const val META_PREFS = "mobster_download_task_metadata"
+
+    fun record(context: Context, workId: java.util.UUID, data: Data) {
+        val json = JSONObject()
+        listOf(
+            DownloadWorker.KEY_URL,
+            DownloadWorker.KEY_FORMAT,
+            DownloadWorker.KEY_TITLE,
+            DownloadWorker.KEY_JOB_DIR,
+            DownloadWorker.KEY_HEADERS_FILE
+        ).forEach { key -> data.getString(key)?.let { json.put(key, it) } }
+        context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+            .edit().putString(workId.toString(), json.toString()).apply()
+    }
+
+    fun dataFor(work: WorkInfo, context: Context): Data {
+        if (work.progress.getString(DownloadWorker.KEY_URL) != null) return work.progress
+        if (work.outputData.getString(DownloadWorker.KEY_URL) != null) return work.outputData
+        val raw = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+            .getString(work.id.toString(), null) ?: return Data.EMPTY
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return Data.EMPTY
+        return Data.Builder().apply {
+            listOf(
+                DownloadWorker.KEY_URL,
+                DownloadWorker.KEY_FORMAT,
+                DownloadWorker.KEY_TITLE,
+                DownloadWorker.KEY_JOB_DIR,
+                DownloadWorker.KEY_HEADERS_FILE
+            ).forEach { key ->
+                if (json.has(key)) putString(key, json.optString(key).takeIf(String::isNotEmpty))
+            }
+        }.build()
     }
 
     fun pause(context: Context, work: WorkInfo) {
         if (work.state != WorkInfo.State.RUNNING && work.state != WorkInfo.State.ENQUEUED) return
-        val dir = dataFor(work).getString(DownloadWorker.KEY_JOB_DIR) ?: return
+        val dir = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR) ?: return
         runCatching { File(dir).mkdirs(); File(dir, "control").writeText("pause") }
     }
 
     fun cancel(context: Context, work: WorkInfo) {
-        val dir = dataFor(work).getString(DownloadWorker.KEY_JOB_DIR)
-        if (!dir.isNullOrBlank()) {
-            runCatching { File(dir).mkdirs(); File(dir, "control").writeText("cancel") }
+        val dir = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR)
+        if (!dir.isNullOrBlank()) runCatching {
+            File(dir).mkdirs()
+            File(dir, "control").writeText("cancel")
         }
-        if (work.state != WorkInfo.State.RUNNING) {
-            WorkManager.getInstance(context).cancelWorkById(work.id)
-        }
+        WorkManager.getInstance(context).cancelWorkById(work.id)
     }
 
     fun resume(context: Context, work: WorkInfo) {
-        val data = dataFor(work)
+        val data = dataFor(work, context)
         val dir = data.getString(DownloadWorker.KEY_JOB_DIR) ?: return
         val control = File(dir, "control")
-        // A queued worker may not have started yet. Clearing its pause marker
-        // resumes the existing durable WorkManager request without duplicating it.
         if (work.state == WorkInfo.State.ENQUEUED) {
             if (runCatching { control.readText().trim() }.getOrNull() == "pause") control.delete()
             return
@@ -53,17 +78,19 @@ object DownloadTaskManager {
             work.outputData.getString("status") == "cancelled"
         if (!paused && !retryable) return
         control.delete()
+        val requestData = Data.Builder()
+            .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
+            .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
+            .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
+            .putString(DownloadWorker.KEY_JOB_DIR, dir)
+            .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
+            .build()
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(DownloadWorker.networkConstraints())
-            .setInputData(Data.Builder()
-                .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
-                .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
-                .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
-                .putString(DownloadWorker.KEY_JOB_DIR, dir)
-                .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
-                .build())
+            .setInputData(requestData)
             .addTag(DownloadWorker.TAG)
             .build()
+        record(context, request.id, requestData)
         WorkManager.getInstance(context).enqueueUniqueWork(
             DownloadWorker.uniqueName(File(dir).name), ExistingWorkPolicy.REPLACE, request
         )
@@ -77,8 +104,10 @@ object DownloadTaskManager {
         works.filter {
             (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
                 (it.state == WorkInfo.State.ENQUEUED &&
-                    runCatching { File(dataFor(it).getString(DownloadWorker.KEY_JOB_DIR) ?: "", "control").readText().trim() }
-                        .getOrNull() == "pause")
+                    runCatching {
+                        val dir = dataFor(it, context).getString(DownloadWorker.KEY_JOB_DIR) ?: return@runCatching false
+                        File(dir, "control").readText().trim() == "pause"
+                    }.getOrDefault(false))
         }.forEach { resume(context, it) }
 
     fun cancelAll(context: Context, works: List<WorkInfo>) =

@@ -169,6 +169,7 @@ fun DownloadOptionsSheet(
                                 .setInputData(input.build())
                                 .addTag(DownloadWorker.TAG)
                                 .build()
+                            DownloadTaskManager.record(context, request.id, input.build())
                             manager.enqueueUniqueWork(
                                 "mobster-download-${jobDir.name}", ExistingWorkPolicy.KEEP, request
                             )

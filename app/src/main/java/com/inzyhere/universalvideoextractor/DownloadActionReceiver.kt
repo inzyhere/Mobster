@@ -45,6 +45,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     .setInputData(data)
                     .addTag(DownloadWorker.TAG)
                     .build()
+                DownloadTaskManager.record(context, request.id, data)
                 WorkManager.getInstance(context).enqueueUniqueWork(
                     uniqueName, ExistingWorkPolicy.REPLACE, request
                 )

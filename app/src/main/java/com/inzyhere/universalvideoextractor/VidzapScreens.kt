@@ -112,7 +112,7 @@ fun DownloadsScreen() {
         Text("Transfers survive app restarts through WorkManager. Pause keeps partial files; retry reuses the same task folder when the source supports resume.")
         if (jobs.isEmpty()) Text("No background downloads yet.")
         jobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
-            val jobData = DownloadTaskManager.dataFor(work)
+            val jobData = DownloadTaskManager.dataFor(work, context)
             val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
             val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
             val percent = if (paused) work.outputData.getInt("percent", 0) else work.progress.getInt("percent", 0)

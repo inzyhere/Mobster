@@ -119,6 +119,7 @@ class SearchActivity : ComponentActivity() {
                         .setInputData(input.build())
                         .addTag(DownloadWorker.TAG)
                         .build()
+                    DownloadTaskManager.record(this@SearchActivity, request.id, input.build())
                     WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
                         "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
                     )
@@ -184,6 +185,7 @@ class SearchActivity : ComponentActivity() {
                                     .setInputData(input.build())
                                     .addTag(DownloadWorker.TAG)
                                     .build()
+                                DownloadTaskManager.record(this@SearchActivity, request.id, input.build())
                                 WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
                                     "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
                                 )
