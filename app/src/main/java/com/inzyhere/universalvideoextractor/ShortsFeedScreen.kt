@@ -197,7 +197,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 val profile = FeedEngagement.profile(context)
                 profile.put("seen_urls", org.json.JSONArray(videos.map { it.url }))
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", "popular short videos reels shorts", 24, nextPage,
+                    .callAttr("search_videos", "popular short videos reels shorts", 12, nextPage,
                         profile.toString(), "shorts").toString()
             }
             val json = JSONObject(raw)
