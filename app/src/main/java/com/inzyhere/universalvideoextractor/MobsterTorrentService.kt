@@ -42,7 +42,7 @@ class MobsterTorrentService : Service() {
         MobsterTorrentEngine.startEngine(applicationContext)
         monitorTask?.cancel(false)
         monitorTask = monitor.scheduleWithFixedDelay({
-            if (!MobsterTorrentEngine.hasRunnableTransfers() &&
+            if (MobsterTorrentEngine.hasRunnableTransfers() == false &&
                 stopping.compareAndSet(false, true)
             ) {
                 MobsterTorrentEngine.stopEngine {
