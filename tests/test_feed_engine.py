@@ -45,6 +45,67 @@ class YouTubeAccessClassificationTests(unittest.TestCase):
 
 
 
+
+class AdaptivePlaybackSelectionTests(unittest.TestCase):
+    def _resolve(self, info):
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                self.options = options
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, _url, download=False):
+                return info
+
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", FakeYoutubeDL):
+            return json.loads(feed_bridge.resolve_playback_url("https://example.test/watch/1"))
+
+    def test_long_form_prefers_hls_manifest_over_progressive_file(self):
+        result = self._resolve({
+            "title": "Long video",
+            "duration": 300,
+            "formats": [
+                {"url": "https://cdn.example.test/video.mp4", "vcodec": "h264",
+                 "acodec": "aac", "height": 720, "tbr": 2500, "protocol": "https"},
+                {"url": "https://cdn.example.test/master.m3u8", "height": 720,
+                 "tbr": 2200, "protocol": "m3u8_native"},
+            ],
+        })
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "manifest")
+        self.assertTrue(result["url"].endswith("master.m3u8"))
+
+    def test_short_clip_keeps_progressive_url_for_fast_start(self):
+        result = self._resolve({
+            "title": "Short clip",
+            "duration": 25,
+            "formats": [
+                {"url": "https://cdn.example.test/clip.mp4", "vcodec": "h264",
+                 "acodec": "aac", "height": 720, "tbr": 1800, "protocol": "https"},
+                {"url": "https://cdn.example.test/clip.m3u8", "height": 720,
+                 "tbr": 1600, "protocol": "m3u8_native"},
+            ],
+        })
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "combined")
+        self.assertTrue(result["url"].endswith("clip.mp4"))
+
+    def test_live_playback_prefers_adaptive_manifest(self):
+        result = self._resolve({
+            "title": "Live stream",
+            "is_live": True,
+            "formats": [
+                {"url": "https://cdn.example.test/live.mp4", "vcodec": "h264",
+                 "acodec": "aac", "height": 720, "protocol": "https"},
+                {"url": "https://cdn.example.test/live.m3u8", "height": 720,
+                 "protocol": "m3u8_native"},
+            ],
+        })
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "manifest")
+
+
 class ExtractorPluginArchiveTests(unittest.TestCase):
     def test_accepts_a_standard_extractor_plugin_archive(self):
         with tempfile.TemporaryDirectory() as directory:
