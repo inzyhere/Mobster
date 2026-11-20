@@ -203,7 +203,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     }
                 }
                 val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
-                val addedCount = merged.size - videos.size
+                val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = search.trim().equals("popular videos", true) &&
                     json.optBoolean("has_more", false)
                 if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 12) {
