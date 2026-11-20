@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Bounded, on-device implicit/explicit feedback store. No account sync or telemetry upload. */
+/** Bounded local engagement store with opt-in account sync for meaningful activity. */
 object FeedEngagement {
     private const val PREFS = "mobster_engagement"
     private const val EVENTS = "events"
@@ -174,6 +174,16 @@ object FeedEngagement {
 
     fun savedEntries(context: Context): List<WatchHistoryEntry> = stateEntries(context, "saved")
     fun likedEntries(context: Context): List<WatchHistoryEntry> = stateEntries(context, "liked")
+
+    fun importSavedFromCloud(context: Context, url: String, title: String, creator: String,
+                              platform: String, savedAt: Long) {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return
+        val old = stateStore(context).optJSONObject(url) ?: JSONObject()
+        writeState(
+            context, url, title, creator, platform,
+            old.optBoolean("liked", false), old.optBoolean("disliked", false), true
+        )
+    }
 
     private fun stateEntries(context: Context, field: String): List<WatchHistoryEntry> {
         val all = stateStore(context)
