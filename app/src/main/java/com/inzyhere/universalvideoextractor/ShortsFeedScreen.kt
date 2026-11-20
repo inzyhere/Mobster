@@ -123,51 +123,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var error by remember { mutableStateOf("") }
-
-    fun downloadShort(video: ShortFeedVideo) {
-        scope.launch {
-            Toast.makeText(context, "Preparing download…", Toast.LENGTH_SHORT).show()
-            try {
-                val formatId = withContext(Dispatchers.IO) {
-                    ensureVidzapPython(context)
-                    val raw = Python.getInstance().getModule("ytdlp_bridge").callAttr(
-                        "analyze", video.url,
-                        context.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                        "", "shorts"
-                    ).toString()
-                    val result = JSONObject(raw)
-                    val formats = result.optJSONArray("formats")
-                    val preferred = result.optString("default_format_id")
-                    if (formats == null || formats.length() == 0) {
-                        throw IllegalStateException(result.optString("error", "No downloadable format is available."))
-                    }
-                    if (preferred.isNotBlank()) preferred else formats.optJSONObject(0)?.optString("format_id").orEmpty()
-                }
-                if (formatId.isBlank()) throw IllegalStateException("No downloadable quality was returned.")
-                val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                    "mobster_jobs/${UUID.randomUUID()}")
-                val input = Data.Builder()
-                    .putString(DownloadWorker.KEY_URL, video.url)
-                    .putString(DownloadWorker.KEY_FORMAT, formatId)
-                    .putString(DownloadWorker.KEY_TITLE, video.title.ifBlank { "Mobster Short" })
-                    .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
-                    .putLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
-                    .build()
-                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                    .setConstraints(DownloadWorker.networkConstraints(context))
-                    .setInputData(input)
-                    .addTag(DownloadWorker.TAG)
-                    .build()
-                DownloadTaskManager.record(context, request.id, input)
-                WorkManager.getInstance(context).enqueueUniqueWork(
-                    "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
-                )
-                Toast.makeText(context, "Download queued · progress will appear in notifications", Toast.LENGTH_LONG).show()
-            } catch (t: Throwable) {
-                Toast.makeText(context, "Couldn't start download: ${t.message ?: "unavailable"}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
+    var downloadTarget by remember { mutableStateOf<ShortFeedVideo?>(null) }
 
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
@@ -344,7 +300,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         surface = "shorts", duration = video.duration.toLong()) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
                         duration = video.duration.toLong(), surface = "shorts") },
-                    onDownload = { downloadShort(video) },
+                    onDownload = { downloadTarget = video },
                     onOpen = {
                         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
@@ -384,6 +340,20 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         if (loading && videos.isNotEmpty()) {
             LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth())
         }
+    }
+    downloadTarget?.let { video ->
+        val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
+        val headers = JSONObject().apply {
+            put("referer", video.url)
+            put("user-agent", runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+            if (cookie.isNotBlank()) put("cookie", cookie)
+        }.toString()
+        DownloadOptionsSheet(
+            url = video.url,
+            mediaTitle = video.title,
+            onDismiss = { downloadTarget = null },
+            headersJson = headers
+        )
     }
 }
 
