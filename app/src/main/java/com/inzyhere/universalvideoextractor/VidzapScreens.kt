@@ -38,6 +38,13 @@ fun DownloadsScreen() {
         }
     }
     var refresh by remember { mutableIntStateOf(0) }
+    var hiddenIds by remember {
+        mutableStateOf(
+            context.getSharedPreferences("mobster_download_history", Context.MODE_PRIVATE)
+                .getStringSet("hidden_work_ids", emptySet()).orEmpty().toSet()
+        )
+    }
+    val visibleJobs = jobs.filterNot { hiddenIds.contains(it.id.toString()) }
     val items by produceState(initialValue = emptyList<Pair<Uri, String>>(), refresh) {
         value = withContext(Dispatchers.IO) {
             val found = mutableListOf<Pair<Uri, String>>()
@@ -79,7 +86,7 @@ fun DownloadsScreen() {
             found
         }
     }
-    val activeCount = jobs.count {
+    val activeCount = visibleJobs.count {
         it.state == WorkInfo.State.RUNNING &&
             it.progress.getString("status") != "Waiting for a download slot"
     }
@@ -93,11 +100,11 @@ fun DownloadsScreen() {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
-                onClick = { DownloadTaskManager.pauseAll(context, jobs) },
-                enabled = jobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
+                onClick = { DownloadTaskManager.pauseAll(context, visibleJobs) },
+                enabled = visibleJobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
             ) { Text("Pause all") }
             OutlinedButton(
-                onClick = { DownloadTaskManager.resumeAll(context, jobs) },
+                onClick = { DownloadTaskManager.resumeAll(context, visibleJobs) },
                 enabled = jobs.any {
                     (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
                         (it.state == WorkInfo.State.ENQUEUED &&
@@ -105,13 +112,13 @@ fun DownloadsScreen() {
                 }
             ) { Text("Resume all") }
             TextButton(
-                onClick = { DownloadTaskManager.cancelAll(context, jobs) },
+                onClick = { DownloadTaskManager.cancelAll(context, visibleJobs) },
                 enabled = jobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
             ) { Text("Cancel all") }
         }
         Text("Transfers survive app restarts through WorkManager. Pause keeps partial files; retry reuses the same task folder when the source supports resume.")
-        if (jobs.isEmpty()) Text("No background downloads yet.")
-        jobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
+        if (visibleJobs.isEmpty()) Text("No background downloads yet.")
+        visibleJobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
             val jobData = DownloadTaskManager.dataFor(work, context)
             val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
             val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
@@ -162,6 +169,12 @@ fun DownloadsScreen() {
                             work.outputData.getString("status") == "cancelled") Button(onClick = {
                             DownloadTaskManager.resume(context, work)
                         }) { Text(if (paused) "Resume" else "Retry") }
+                        val terminal = work.state == WorkInfo.State.SUCCEEDED ||
+                            work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.CANCELLED
+                        if (terminal) TextButton(onClick = {
+                            DownloadTaskManager.hideFromHistory(context, work.id)
+                            hiddenIds = hiddenIds + work.id.toString()
+                        }) { Text("Remove from history") }
                     }
                 }
             }

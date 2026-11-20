@@ -15,6 +15,22 @@ import java.io.File
  */
 object DownloadTaskManager {
     private const val META_PREFS = "mobster_download_task_metadata"
+    private const val HISTORY_PREFS = "mobster_download_history"
+    private const val HIDDEN_IDS = "hidden_work_ids"
+
+    fun isHidden(context: Context, workId: java.util.UUID): Boolean =
+        context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
+            .getStringSet(HIDDEN_IDS, emptySet()).orEmpty().contains(workId.toString())
+
+    /** Hides a terminal task from the UI without deleting its output or partial files. */
+    fun hideFromHistory(context: Context, workId: java.util.UUID) {
+        val prefs = context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
+        val hidden = prefs.getStringSet(HIDDEN_IDS, emptySet()).orEmpty().toMutableSet()
+        hidden.add(workId.toString())
+        prefs.edit().putStringSet(HIDDEN_IDS, hidden).apply()
+        context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+            .edit().remove(workId.toString()).apply()
+    }
 
     fun record(context: Context, workId: java.util.UUID, data: Data) {
         val json = JSONObject()
