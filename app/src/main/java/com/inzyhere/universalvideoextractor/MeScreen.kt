@@ -74,8 +74,8 @@ fun MeScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = MobsterSpacing.lg, end = MobsterSpacing.lg, top = MobsterSpacing.xl, bottom = MobsterSpacing.xxl),
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
     ) {
         item {
             Text("Me", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -83,7 +83,7 @@ fun MeScreen(
             Text("Your library", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(48.dp)) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.Person, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(26.dp))
@@ -128,8 +128,8 @@ fun MeScreen(
         }
         if (saved.isEmpty()) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), shape = RoundedCornerShape(MobsterCorners.card)) {
+                    Column(Modifier.fillMaxWidth().padding(MobsterSpacing.lg), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Outlined.BookmarkBorder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(30.dp))
                         Spacer(Modifier.height(8.dp))
                         Text("Nothing saved yet", fontWeight = FontWeight.Medium)
@@ -143,10 +143,10 @@ fun MeScreen(
                     modifier = Modifier.fillMaxWidth().clickable {
                         context.startActivity(Intent(context, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_START_URL, entry.url))
                     },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(MobsterCorners.card),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.padding(MobsterSpacing.sm), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.size(48.dp)) {
                             Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.PlayArrow, null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
                         }
@@ -207,11 +207,11 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
 @Composable
 private fun LibraryAction(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable(onClick = onClick),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(16.dp)
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(MobsterSpacing.md), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
             Column(Modifier.weight(1f)) {
                 Text(title, fontWeight = FontWeight.Medium)
