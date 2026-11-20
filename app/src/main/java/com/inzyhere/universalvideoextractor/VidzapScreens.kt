@@ -94,7 +94,11 @@ fun DownloadsScreen() {
         Text("Transfers wait for a network connection and keep resumable partial files when the source supports HTTP range requests.")
         if (jobs.isEmpty()) Text("No background downloads yet.")
         jobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
-            val jobData = if (work.progress.getString(DownloadWorker.KEY_URL) != null) work.progress else work.outputData
+            val jobData = when {
+                work.progress.getString(DownloadWorker.KEY_URL) != null -> work.progress
+                work.outputData.getString(DownloadWorker.KEY_URL) != null -> work.outputData
+                else -> work.inputData
+            }
             val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
             val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
             val percent = if (paused) work.outputData.getInt("percent", 0) else work.progress.getInt("percent", 0)
@@ -132,9 +136,10 @@ fun DownloadsScreen() {
                                 .setConstraints(DownloadWorker.networkConstraints())
                                 .setInputData(Data.Builder().putString(DownloadWorker.KEY_URL, jobData.getString(DownloadWorker.KEY_URL))
                                     .putString(DownloadWorker.KEY_FORMAT, jobData.getString(DownloadWorker.KEY_FORMAT))
-                                    .putString(DownloadWorker.KEY_TITLE, name).putString(DownloadWorker.KEY_JOB_DIR, dir).build())
+                                    .putString(DownloadWorker.KEY_TITLE, name).putString(DownloadWorker.KEY_JOB_DIR, dir)
+                                    .putString(DownloadWorker.KEY_HEADERS_FILE, jobData.getString(DownloadWorker.KEY_HEADERS_FILE)).build())
                                 .addTag(DownloadWorker.TAG).build()
-                            workManager.enqueueUniqueWork("vidzap-download-${File(dir).name}", ExistingWorkPolicy.REPLACE, request)
+                            workManager.enqueueUniqueWork(DownloadWorker.uniqueName(File(dir).name), ExistingWorkPolicy.REPLACE, request)
                         }) { Text(if (paused) "Resume" else "Retry") }
                     }
                 }
