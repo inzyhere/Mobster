@@ -534,7 +534,9 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         } else {
             " · Runtime registry active"
         }
-        pluginStatus = "${rows.count { it.enabled }} enabled · ${rows.count { !it.enabled }} disabled · " +
+        pluginStatus = "yt-dlp " + json.optString("yt_dlp_version", "unknown") + " · " +
+            "${rows.count { it.enabled }} enabled · ${rows.count { !it.enabled }} disabled · " +
+            "${rows.count { it.valid }} valid archives · " +
             "${json.optInt("loaded_extractor_plugin_count")} custom extractor classes loaded" + pendingLabel
     }
     val pluginPicker = rememberLauncherForActivityResult(
@@ -740,10 +742,15 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                         Text(plugin.name, style = MaterialTheme.typography.bodyMedium)
                         Text(
                             (if (plugin.enabled) "Enabled" else "Disabled") +
-                                " · " + android.text.format.Formatter.formatShortFileSize(context, plugin.sizeBytes),
+                                " · " + android.text.format.Formatter.formatShortFileSize(context, plugin.sizeBytes) +
+                                if (plugin.valid) " · Archive valid" else " · Invalid archive",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (plugin.valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
                         )
+                        if (!plugin.valid && !plugin.validationError.isNullOrBlank()) {
+                            Text(plugin.validationError, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error)
+                        }
                     }
                     TextButton(onClick = {
                         accountScope.launch {
