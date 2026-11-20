@@ -22,6 +22,53 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class ExtractorRegistryMatchingTests(unittest.TestCase):
+    def test_known_platform_urls_match_their_dedicated_extractors(self):
+        class FakeExtractor:
+            IE_NAME = "fake"
+            @classmethod
+            def ie_key(cls):
+                return cls.IE_NAME
+            @classmethod
+            def suitable(cls, url):
+                return cls.domain in url
+
+        def extractor(name, domain):
+            return type(name, (FakeExtractor,), {"IE_NAME": name, "domain": domain})
+
+        registry = [
+            extractor("Youtube", "youtube.com"),
+            extractor("Instagram", "instagram.com"),
+            extractor("TikTok", "tiktok.com"),
+            extractor("Facebook", "facebook.com"),
+            extractor("Vimeo", "vimeo.com"),
+            extractor("Dailymotion", "dailymotion.com"),
+            extractor("Reddit", "reddit.com"),
+            extractor("Twitter", "x.com"),
+            extractor("Rumble", "rumble.com"),
+            extractor("Twitch", "twitch.tv"),
+        ]
+        cases = {
+            "https://www.youtube.com/watch?v=abc": "Youtube",
+            "https://www.instagram.com/reel/abc/": "Instagram",
+            "https://www.tiktok.com/@creator/video/123": "TikTok",
+            "https://www.facebook.com/watch/?v=123": "Facebook",
+            "https://vimeo.com/12345": "Vimeo",
+            "https://www.dailymotion.com/video/abc": "Dailymotion",
+            "https://www.reddit.com/r/videos/comments/abc/test/": "Reddit",
+            "https://x.com/user/status/123": "Twitter",
+            "https://rumble.com/vabc-test.html": "Rumble",
+            "https://www.twitch.tv/videos/123": "Twitch",
+        }
+        for url, expected in cases.items():
+            with self.subTest(url=url):
+                result = ytdlp_bridge._locate_extractor(url) if False else None
+                from extractor_locator import locate_extractor
+                match = locate_extractor(url, registry)
+                self.assertEqual(match["primary_extractor"]["key"], expected)
+                self.assertGreaterEqual(match["matched_extractor_count"], 1)
+
+
 class PlaylistPaginationTests(unittest.TestCase):
     def test_playlist_analysis_requests_the_requested_page(self):
         captured = {}
