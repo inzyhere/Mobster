@@ -22,6 +22,8 @@ VIDEO_PLATFORM_SEARCHES = [
     ("websearch", "Dailymotion", "dailymotion.com"),
     ("websearch", "Reddit", "reddit.com"),
     ("websearch", "X", "x.com"),
+    ("websearch", "Rumble", "rumble.com"),
+    ("websearch", "Twitch", "twitch.tv"),
 ]
 
 MUSIC_PLATFORM_SEARCHES = [
@@ -208,6 +210,8 @@ def _parse_public_search_results(html, label, domain, limit):
             "dailymotion.com": ("/video/",),
             "reddit.com": ("/comments/",),
             "x.com": ("/",),
+            "rumble.com": ("/v", "/embed/"),
+            "twitch.tv": ("/videos/", "/clip/"),
         }.get(domain, ("/",))
         if not any(path.startswith(prefix) for prefix in valid_path):
             continue
@@ -505,6 +509,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             ("websearch", "Dailymotion", "dailymotion.com"),
             ("websearch", "Reddit", "reddit.com"),
             ("websearch", "X", "x.com"),
+            ("websearch", "Rumble", "rumble.com"),
+            ("websearch", "Twitch", "twitch.tv"),
         ]
     per_source = max(
         8 if generic_home else (12 if surface in ("shorts", "music") else 8),
