@@ -6,8 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.CookieManager
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import java.net.HttpURLConnection
 import java.net.URL
 import androidx.compose.foundation.background
@@ -15,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -400,6 +399,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             Box(Modifier.animateItem()) {
             FeedVideoCard(
                 video = video,
+                isPlaying = activePlayer?.url == video.url,
+                onClosePlayer = { activePlayer = null },
                 onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform, feedQuery) },
                 onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform, feedQuery) },
                 onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform, feedQuery) },
@@ -450,34 +451,6 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     }
     PullRefreshIndicator(refreshing, pullRefreshState, Modifier.align(Alignment.TopCenter))
     }
-    activePlayer?.let { video ->
-        val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
-        val headers = JSONObject().apply {
-            put("referer", video.url)
-            put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
-            if (cookie.isNotBlank()) put("cookie", cookie)
-        }.toString()
-        Dialog(
-            onDismissRequest = { activePlayer = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                PlayerScreen(
-                    url = video.url,
-                    title = video.title,
-                    youtubeId = null,
-                    requestHeadersJson = headers,
-                    onBack = { activePlayer = null },
-                    onPlaybackStarted = {
-                        WatchHistoryStore.record(context, WatchHistoryEntry(
-                            url = video.url, title = video.title, thumbnail = video.thumbnail,
-                            uploader = video.uploader, platform = video.platform
-                        ))
-                    }
-                )
-            }
-        }
-    }
     downloadTarget?.let { video ->
         val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
         val headers = JSONObject().apply {
@@ -522,6 +495,8 @@ private fun fetchWebSuggestions(query: String): List<String> {
 @Composable
 private fun FeedVideoCard(
     video: FeedVideo,
+    isPlaying: Boolean,
+    onClosePlayer: () -> Unit,
     onPlay: () -> Unit,
     onLike: () -> Unit,
     onDislike: () -> Unit,
@@ -541,6 +516,36 @@ private fun FeedVideoCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column {
+            if (isPlaying) {
+                val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
+                val headers = JSONObject().apply {
+                    put("referer", video.url)
+                    put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+                    if (cookie.isNotBlank()) put("cookie", cookie)
+                }.toString()
+                ResolvedMediaPlayer(
+                    pageUrl = video.url,
+                    mediaTitle = video.title,
+                    requestHeadersJson = headers,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                    onPlaybackStarted = {
+                        WatchHistoryStore.record(context, WatchHistoryEntry(
+                            url = video.url, title = video.title, thumbnail = video.thumbnail,
+                            uploader = video.uploader, platform = video.platform
+                        ))
+                    }
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Playing in Home · ${video.platform}", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Close", Modifier.clickable(onClick = onClosePlayer).padding(8.dp),
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                }
+            } else {
             Box {
                 AsyncImage(
                     model = video.thumbnail.ifBlank { null },
@@ -576,6 +581,7 @@ private fun FeedVideoCard(
                     Icon(Icons.Outlined.PlayArrow, contentDescription = "Play",
                         tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(32.dp))
                 }
+            }
             }
             Row(
                 Modifier.fillMaxWidth().padding(start = 13.dp, end = 5.dp, top = 11.dp, bottom = 12.dp),
