@@ -389,7 +389,14 @@ object MobsterTorrentEngine {
 
         val manager = SessionManager()
         manager.addListener(alerts)
-        manager.start(restoredParams ?: SessionParams())
+        val sessionParams = restoredParams ?: SessionParams()
+        // Keep peer discovery useful without allowing a swarm to consume
+        // unbounded sockets and memory on a mobile device.
+        val settings = sessionParams.settings
+        settings.connectionsLimit(120)
+        settings.maxPeerlistSize(2_500)
+        sessionParams.settings = settings
+        manager.start(sessionParams)
         session = manager
         sessionPausedForNetworkPolicy = false
 
