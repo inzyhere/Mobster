@@ -4,8 +4,10 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Carries only ordinary page/request context into extraction and playback.
- * Cookies, authorization, proxy credentials and arbitrary headers are never forwarded.
+ * Carries sanitized page/request context into extraction and playback.
+ * Cookies may be forwarded only in-memory for the current browser extraction request;
+ * they are stripped from persisted download metadata and are never cloud-synced.
+ * Authorization, proxy credentials and arbitrary headers are never forwarded.
  */
 object MediaRequestHeaders {
     private val canonicalNames = mapOf(
@@ -13,7 +15,8 @@ object MediaRequestHeaders {
         "referer" to "Referer",
         "origin" to "Origin",
         "accept" to "Accept",
-        "accept-language" to "Accept-Language"
+        "accept-language" to "Accept-Language",
+        "cookie" to "Cookie"
     )
 
     fun fromMap(
@@ -49,6 +52,8 @@ object MediaRequestHeaders {
         val keys = parsed.keys()
         while (keys.hasNext()) {
             val key = keys.next()
+            // Never persist browser cookies in WorkManager input, job metadata or files.
+            if (key.equals("cookie", ignoreCase = true)) continue
             val value = parsed.optString(key, "")
             headers[key] = value
         }
