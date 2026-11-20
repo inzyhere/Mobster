@@ -966,10 +966,17 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertTrue(result["has_more"])
 
 class DiscoveryPaginationTruthTests(unittest.TestCase):
-    def test_timed_out_providers_do_not_claim_another_page(self):
-        # The timeout path is deliberately distinct from a provider returning
-        # a full page; uncertainty must not create endless empty pagination.
-        self.assertFalse(feed_bridge._has_more_after_provider_timeout(False, False))
+    def test_empty_generic_home_page_can_rotate(self):
+        self.assertTrue(feed_bridge._discovery_has_more(False, True))
+
+    def test_empty_generic_shorts_page_can_rotate(self):
+        self.assertTrue(feed_bridge._discovery_has_more(False, True))
+
+    def test_non_generic_timeout_does_not_claim_another_page(self):
+        self.assertFalse(feed_bridge._discovery_has_more(False, False))
+
+    def test_provider_page_signal_is_preserved(self):
+        self.assertTrue(feed_bridge._discovery_has_more(True, False))
 
 
 class ProviderHealthTests(unittest.TestCase):
