@@ -195,7 +195,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val reason = (e.message ?: e.javaClass.simpleName.ifBlank { "Unknown download error" })
                 .replace("\n", " ").replace("\r", " ").take(700)
             runCatching { File(jobDir, "last_error.txt").writeText(reason) }
-            if (runAttemptCount < 3) {
+            val nonRetryableAccessFailure = listOf(
+                "anti-bot verification", "proof-of-origin token",
+                "requires an account", "requires subscription",
+                "drm-protected", "unavailable for this request",
+                "rate-limiting requests", "denied this request"
+            ).any { marker -> reason.contains(marker, ignoreCase = true) }
+            if (runAttemptCount < 3 && !nonRetryableAccessFailure) {
                 updateNotification(title, 0, "Retrying · $reason")
                 return Result.retry()
             }
