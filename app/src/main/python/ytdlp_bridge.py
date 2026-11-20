@@ -695,10 +695,11 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
 
 
 
-def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30):
-    """Return a bounded, flat list of public playlist entries without downloading media."""
+def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
+    """Return one bounded playlist page without downloading its media."""
     try:
         limit = max(1, min(int(limit or 30), 50))
+        start = max(1, min(int(start or 1), 1_000_000))
         request_headers = _parse_http_headers(headers_json)
         options = {
             "quiet": True,
@@ -706,7 +707,8 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30):
             "skip_download": True,
             "extract_flat": "in_playlist",
             "noplaylist": False,
-            "playlistend": limit,
+            "playliststart": start,
+            "playlistend": start + limit - 1,
             "ignoreerrors": True,
             "socket_timeout": 18,
             "retries": 1,
@@ -723,6 +725,8 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30):
         if raw_entries is None:
             return json.dumps({"ok": True, "is_playlist": False, "entries": []})
 
+        raw_entries = list(raw_entries)
+        raw_page_count = len(raw_entries)
         entries = []
         for entry in raw_entries:
             if not isinstance(entry, dict):
@@ -767,12 +771,17 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30):
             playlist_count = 0
         if playlist_count == 0:
             playlist_count = len(entries)
+        next_start = start + raw_page_count
+        has_more = (next_start <= playlist_count) if playlist_count > 0 else (raw_page_count >= limit)
         return json.dumps({
             "ok": True,
             "is_playlist": True,
             "title": (info or {}).get("title") or "Playlist",
             "playlist_id": str((info or {}).get("id") or ""),
             "playlist_count": playlist_count,
+            "playlist_start": start,
+            "next_start": next_start,
+            "has_more": has_more,
             "entries": entries,
         })
     except Exception as exc:
