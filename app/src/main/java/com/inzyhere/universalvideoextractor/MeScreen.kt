@@ -30,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -48,40 +47,9 @@ fun MeScreen(
     var showEditName by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf(displayName) }
     var signedInUser by remember { mutableStateOf(MobsterFirebaseAuth.currentUser()) }
-    var signingIn by remember { mutableStateOf(false) }
     var isAdmin by remember { mutableStateOf(false) }
     var provisioningAdmin by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-
-    val googleSignInLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        scope.launch {
-            try {
-                // Google Play Services can return useful account data with a non-OK
-                // activity result. Always inspect the sign-in Intent; resultCode alone
-                // is not proof that the user cancelled the account picker.
-                val account = MobsterFirebaseAuth.completeGoogleSignIn(context, result.data)
-                signedInUser = account
-                displayName = account.displayName?.takeIf { it.isNotBlank() } ?: displayName
-                preferences.edit().putString("display_name", displayName).apply()
-                Toast.makeText(context, "Mobster account connected.", Toast.LENGTH_SHORT).show()
-            } catch (error: Exception) {
-                val detail = error.toString()
-                val message = when {
-                    detail.contains("Account reauth failed", ignoreCase = true) ||
-                        detail.contains("status code: 16", ignoreCase = true) ||
-                        detail.contains("error code 16", ignoreCase = true) ||
-                        detail.contains("reauthentication was declined", ignoreCase = true) ->
-                        "Google couldn't refresh this account. Unlock it in Android Settings, then retry."
-                    else -> error.localizedMessage ?: "Google sign-in failed. Please try again."
-                }
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-            } finally {
-                signingIn = false
-            }
-        }
-    }
 
     DisposableEffect(Unit) {
         val auth = FirebaseAuth.getInstance()
