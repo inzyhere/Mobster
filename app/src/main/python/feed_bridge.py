@@ -866,7 +866,15 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         for platform, items in grouped.items()
     }
     mixed = []
-    platform_order = list(ranked_groups)
+    # Provider futures complete in nondeterministic order. Keep the feed's
+    # configured source order stable so the first visible platform does not
+    # flip between refreshes merely because one network request won a race.
+    configured_platform_order = [label for _prefix, label, _domain in search_sources]
+    platform_priority = {label: index for index, label in enumerate(configured_platform_order)}
+    platform_order = sorted(
+        ranked_groups,
+        key=lambda platform: (platform_priority.get(platform, len(platform_priority)), platform),
+    )
     while any(ranked_groups.values()):
         for platform in platform_order:
             if ranked_groups[platform]:
