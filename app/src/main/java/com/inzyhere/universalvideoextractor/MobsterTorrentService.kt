@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -93,10 +94,18 @@ class MobsterTorrentService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        val pauseIntent = PendingIntent.getBroadcast(
+            this,
+            NOTIFICATION_ID,
+            Intent(this, MobsterTorrentActionReceiver::class.java)
+                .setAction(MobsterTorrentActionReceiver.ACTION_PAUSE_ALL),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return builder
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Mobster torrent transfers")
             .setContentText("Peer-to-peer transfers are running")
+            .addAction(android.R.drawable.ic_media_pause, "Pause transfers", pauseIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
