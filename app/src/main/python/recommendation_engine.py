@@ -162,7 +162,10 @@ def _recent_exposure_state(profile, surface, now_ms=None, window_hours=6):
                 urls[url] += 1
             if creator:
                 creators[creator] += 1
-            for token in _tokens(event.get("topic") or event.get("query") or event.get("title")):
+            # FeedEngagement currently stores the active search query in
+            # its topic slot. Use the actual video title here so generic
+            # queries such as "popular videos" do not fatigue every candidate.
+            for token in _tokens(event.get("title")):
                 topics[token] += 1
         elif kind in ("swipe_away", "dislike", "not_interested"):
             if creator:
