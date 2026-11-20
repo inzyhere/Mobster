@@ -151,7 +151,9 @@ class SearchActivity : ComponentActivity() {
                                                     requestHeaders
                                                 ).toString()
                                                 val result = JSONObject(raw)
-                                                val formatId = result.optString("default_format_id")
+                                                val preferredQuality = getSharedPreferences("vidzap_settings", 0)
+                                                    .getString("default_quality", "Best available") ?: "Best available"
+                                                val formatId = selectPlaylistFormatId(result, preferredQuality)
                                                 if (result.optBoolean("ok", true) && formatId.isNotBlank()) {
                                                     Triple(entry, formatId, result.optString("title", entry.title))
                                                 } else null
@@ -479,6 +481,30 @@ class SearchActivity : ComponentActivity() {
         const val EXTRA_SOURCE_KIND = "com.inzyhere.vidzap.SOURCE_KIND"
         const val EXTRA_SHARE_DIAGNOSTICS = "com.inzyhere.vidzap.SHARE_DIAGNOSTICS"
     }
+}
+
+private fun selectPlaylistFormatId(result: JSONObject, preferredQuality: String): String {
+    val fallback = result.optString("default_format_id")
+    val formats = result.optJSONArray("formats") ?: return fallback
+    val candidates = (0 until formats.length()).mapNotNull { index ->
+        formats.optJSONObject(index)?.takeIf { it.optString("format_id").isNotBlank() }
+    }
+    val preferred = when (preferredQuality) {
+        "Best available" -> null
+        "Audio only" -> candidates.firstOrNull {
+            it.optString("resolution").startsWith("Audio only", ignoreCase = true)
+        }
+        else -> {
+            val targetHeight = Regex("\\d+").find(preferredQuality)?.value?.toIntOrNull()
+            if (targetHeight == null) null else {
+                val videoFormats = candidates.filter { it.optInt("height", 0) > 0 }
+                videoFormats.filter { it.optInt("height") <= targetHeight }
+                    .maxByOrNull { it.optInt("height") }
+                    ?: videoFormats.minByOrNull { it.optInt("height") }
+            }
+        }
+    }
+    return preferred?.optString("format_id")?.takeIf { it.isNotBlank() } ?: fallback
 }
 
 private fun isProbablePlaylistUrl(value: String): Boolean {
