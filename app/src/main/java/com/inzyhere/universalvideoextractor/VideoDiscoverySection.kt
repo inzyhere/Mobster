@@ -599,6 +599,8 @@ private fun FeedVideoCard(
                     mediaTitle = video.title,
                     requestHeadersJson = headers,
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                    thumbnailUrl = video.thumbnail,
+                    autoplayMuted = true,
                     onPlaybackStarted = {
                         WatchHistoryStore.record(context, WatchHistoryEntry(
                             url = video.url, title = video.title, thumbnail = video.thumbnail,
