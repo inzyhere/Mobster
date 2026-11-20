@@ -113,8 +113,41 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
+        val prefs = context.getSharedPreferences("mobster_discovery", 0)
+        val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
+        // Render the last successful page immediately, then revalidate it from the network.
+        // A short TTL avoids treating cached discovery results as permanently fresh.
+        if (!append) {
+            val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
+            if (!cached.isNullOrBlank()) {
+                runCatching {
+                    val cachedJson = JSONObject(cached)
+                    if (cachedJson.optBoolean("ok") &&
+                        System.currentTimeMillis() - prefs.getLong(cacheKey + "_at", 0L) < 30 * 60 * 1000L) {
+                        val cachedArray = cachedJson.optJSONArray("videos")
+                        val cachedVideos = buildList {
+                            if (cachedArray != null) for (i in 0 until cachedArray.length()) {
+                                val item = cachedArray.optJSONObject(i) ?: continue
+                                val url = item.optString("url")
+                                if (url.startsWith("https://") || url.startsWith("http://")) add(
+                                    FeedVideo(item.optString("id", url), item.optString("title", "Video"),
+                                        url, item.optString("thumbnail"), item.optString("uploader"),
+                                        item.optInt("duration"), item.optString("platform", "Video"))
+                                )
+                            }
+                        }
+                        if (cachedVideos.isNotEmpty()) {
+                            videos = cachedVideos.distinctBy { it.url }
+                            page = requestedPage
+                            hasMore = cachedJson.optBoolean("has_more", true)
+                            message = "Showing recent videos · updating feed…"
+                        }
+                    }
+                }.onFailure { android.util.Log.w("MobsterFeed", "Ignoring invalid feed cache", it) }
+            }
+        }
         loading = true
-        message = "Finding videos across platforms…"
+        message = if (videos.isEmpty()) "Finding videos across platforms…" else "Updating your feed…"
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
@@ -125,7 +158,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             }
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                message = json.optString("error", "Couldn't load the feed.")
+                if (videos.isEmpty()) message = json.optString("error", "Couldn't load the feed.")
             } else {
                 val array = json.optJSONArray("videos")
                 val found = buildList {
@@ -148,13 +181,13 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 hasMore = json.optBoolean("has_more", false) && (!append || merged.size > videos.size)
                 videos = merged
                 page = requestedPage
-                context.getSharedPreferences("mobster_discovery", 0).edit()
-                    .putString("last_query", search).apply()
+                prefs.edit().putString("last_query", search)
+                    .putString(cacheKey, raw).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                 message = if (videos.isEmpty()) "No matching videos found. Try another topic."
                     else "Videos from multiple video sources"
             }
         } catch (error: Exception) {
-            message = "Feed unavailable. Check your connection and refresh."
+            if (videos.isEmpty()) message = "Feed unavailable. Check your connection and refresh."
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
         } finally {
             loading = false
