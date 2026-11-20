@@ -685,7 +685,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             # Rotate each platform through distinct short-form topics. Web
             # providers use public-index results; YouTube uses its own Shorts
             # search plus the HTML/index fallback when yt-dlp returns empty.
-            lane_index = (rotation_epoch + (page % len(shorts_lanes)) * 3
+            lane_index = (rotation_epoch + (page % len(shorts_lanes))
                           + source_index * 5) % len(shorts_lanes)
             effective_query = shorts_lanes[lane_index]
             effective_offset = (page // len(shorts_lanes)) * per_source
