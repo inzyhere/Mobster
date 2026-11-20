@@ -1,8 +1,12 @@
 import json
 import os
 import re
+import shutil
+import stat
 import threading
 import time
+import zipfile
+from pathlib import PurePosixPath
 import requests
 from urllib.parse import unquote
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +17,146 @@ from yt_dlp import YoutubeDL
 
 _EXTRACTOR_CLASSES = None
 _EXTRACTOR_INVENTORY_LOCK = threading.Lock()
+_CONFIGURED_PLUGIN_DIR = None
+
+
+def _inspect_plugin_archive(archive_path):
+    """Validate a trusted-by-user yt-dlp plugin ZIP before making it executable."""
+    if not os.path.isfile(archive_path):
+        raise ValueError("Plugin archive was not found.")
+    if os.path.getsize(archive_path) > 25 * 1024 * 1024:
+        raise ValueError("Plugin archive exceeds the 25 MB limit.")
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            entries = archive.infolist()
+            if not entries or len(entries) > 500:
+                raise ValueError("Plugin archive must contain between 1 and 500 entries.")
+            total_size = 0
+            has_plugin_module = False
+            for entry in entries:
+                normalized = entry.filename.replace("\\\\", "/")
+                path = PurePosixPath(normalized)
+                if path.is_absolute() or ".." in path.parts or not path.parts:
+                    raise ValueError("Plugin archive contains an unsafe file path.")
+                mode = entry.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise ValueError("Plugin archive may not contain symbolic links.")
+                total_size += int(entry.file_size or 0)
+                if total_size > 50 * 1024 * 1024:
+                    raise ValueError("Plugin archive expands beyond the 50 MB limit.")
+                if normalized.lower().endswith((".so", ".dll", ".dylib", ".pyd", ".pyc", ".class", ".jar")):
+                    raise ValueError("Native binaries and compiled bytecode are not accepted as extractor plugins.")
+                if (normalized.startswith("yt_dlp_plugins/extractor/") or
+                        normalized.startswith("yt_dlp_plugins/postprocessor/")) and normalized.endswith(".py"):
+                    has_plugin_module = True
+            if not has_plugin_module:
+                raise ValueError("ZIP must contain yt_dlp_plugins/extractor/*.py or yt_dlp_plugins/postprocessor/*.py.")
+            bad_entry = archive.testzip()
+            if bad_entry:
+                raise ValueError("Plugin archive failed its ZIP integrity check.")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Selected file is not a valid ZIP archive.") from exc
+    return {"entries": len(entries), "uncompressed_bytes": total_size}
+
+
+def configure_plugin_directory(plugin_dir, force_reload=False):
+    """Register Mobster's app-private plugin directory with yt-dlp."""
+    global _CONFIGURED_PLUGIN_DIR, _EXTRACTOR_CLASSES
+    plugin_dir = os.path.abspath(plugin_dir)
+    os.makedirs(plugin_dir, exist_ok=True)
+    if not force_reload and _CONFIGURED_PLUGIN_DIR == plugin_dir:
+        return json.dumps({"ok": True, "plugin_directory": plugin_dir})
+    from yt_dlp.globals import all_plugins_loaded, plugin_dirs
+    from yt_dlp.plugins import load_all_plugins
+    import yt_dlp.extractor  # registers yt-dlp's extractor plugin namespace
+    current = list(plugin_dirs.value or [])
+    plugin_dirs.value = [plugin_dir] + [item for item in current if item != plugin_dir]
+    if "default" not in plugin_dirs.value:
+        plugin_dirs.value.append("default")
+    all_plugins_loaded.value = False
+    load_all_plugins()
+    _CONFIGURED_PLUGIN_DIR = plugin_dir
+    _EXTRACTOR_CLASSES = None
+    return json.dumps({"ok": True, "plugin_directory": plugin_dir})
+
+
+def plugin_inventory(plugin_dir):
+    plugin_dir = os.path.abspath(plugin_dir)
+    os.makedirs(plugin_dir, exist_ok=True)
+    disabled_dir = os.path.join(plugin_dir, "disabled")
+    enabled, disabled = [], []
+    for directory, target in ((plugin_dir, enabled), (disabled_dir, disabled)):
+        if not os.path.isdir(directory):
+            continue
+        for name in sorted(os.listdir(directory)):
+            path = os.path.join(directory, name)
+            if os.path.isfile(path) and name.lower().endswith(".zip"):
+                target.append({"name": name, "size_bytes": os.path.getsize(path)})
+    try:
+        from yt_dlp.globals import plugin_ies
+        loaded = sorted(plugin_ies.value.keys())
+    except Exception:
+        loaded = []
+    return json.dumps({
+        "ok": True, "enabled": enabled, "disabled": disabled,
+        "loaded_extractor_plugins": loaded,
+        "loaded_extractor_plugin_count": len(loaded),
+        "restart_required": bool(disabled),
+    })
+
+
+def install_plugin_archive(source_path, plugin_dir, display_name=None):
+    plugin_dir = os.path.abspath(plugin_dir)
+    os.makedirs(plugin_dir, exist_ok=True)
+    _inspect_plugin_archive(source_path)
+    raw_name = display_name or os.path.basename(source_path)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(str(raw_name))).strip("._")
+    if not name:
+        raise ValueError("Plugin archive needs a valid file name.")
+    if not name.lower().endswith(".zip"):
+        name += ".zip"
+    if len(name) > 100:
+        name = name[:96] + ".zip"
+    target = os.path.join(plugin_dir, name)
+    temporary = target + ".tmp"
+    shutil.copyfile(source_path, temporary)
+    os.replace(temporary, target)
+    configure_plugin_directory(plugin_dir, force_reload=True)
+    return json.dumps({
+        "ok": True, "name": name, "restart_required": True,
+        "message": "Plugin installed. Restart Mobster to refresh every extractor cache."
+    })
+
+
+def set_plugin_enabled(plugin_name, enabled, plugin_dir):
+    plugin_dir = os.path.abspath(plugin_dir)
+    name = os.path.basename(str(plugin_name))
+    if not name.lower().endswith(".zip") or name != str(plugin_name):
+        raise ValueError("Invalid plugin archive name.")
+    disabled_dir = os.path.join(plugin_dir, "disabled")
+    os.makedirs(disabled_dir, exist_ok=True)
+    source = os.path.join(disabled_dir if enabled else plugin_dir, name)
+    target = os.path.join(plugin_dir if enabled else disabled_dir, name)
+    if not os.path.isfile(source):
+        raise ValueError("Plugin archive was not found.")
+    os.replace(source, target)
+    return json.dumps({"ok": True, "name": name, "enabled": bool(enabled), "restart_required": True})
+
+
+def remove_plugin_archive(plugin_name, plugin_dir):
+    plugin_dir = os.path.abspath(plugin_dir)
+    name = os.path.basename(str(plugin_name))
+    if not name.lower().endswith(".zip") or name != str(plugin_name):
+        raise ValueError("Invalid plugin archive name.")
+    removed = False
+    for directory in (plugin_dir, os.path.join(plugin_dir, "disabled")):
+        target = os.path.join(directory, name)
+        if os.path.isfile(target):
+            os.remove(target)
+            removed = True
+    if not removed:
+        raise ValueError("Plugin archive was not found.")
+    return json.dumps({"ok": True, "name": name, "restart_required": True})
 
 
 def _extractor_classes():
