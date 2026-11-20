@@ -3,6 +3,9 @@ import types
 import unittest
 from unittest.mock import patch
 import json
+import os
+import tempfile
+import zipfile
 
 sys.path.insert(0, "app/src/main/python")
 sys.path.insert(0, "tools")
@@ -39,6 +42,37 @@ class YouTubeAccessClassificationTests(unittest.TestCase):
             "This is a private video; login required", ""
         )
         self.assertEqual(state, "authentication_required")
+
+
+
+class ExtractorPluginArchiveTests(unittest.TestCase):
+    def test_accepts_a_standard_extractor_plugin_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = os.path.join(directory, "trusted-plugin.zip")
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr(
+                    "yt_dlp_plugins/extractor/example.py",
+                    "from yt_dlp.extractor.common import InfoExtractor\\n"
+                )
+            result = ytdlp_bridge._inspect_plugin_archive(archive_path)
+            self.assertEqual(result["entries"], 1)
+
+    def test_rejects_path_traversal_in_plugin_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = os.path.join(directory, "unsafe-plugin.zip")
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("../outside.py", "raise RuntimeError('bad')")
+                archive.writestr("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass")
+            with self.assertRaisesRegex(ValueError, "unsafe file path"):
+                ytdlp_bridge._inspect_plugin_archive(archive_path)
+
+    def test_rejects_zip_without_extractor_or_postprocessor_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = os.path.join(directory, "not-a-plugin.zip")
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("README.txt", "not a plugin")
+            with self.assertRaisesRegex(ValueError, "must contain"):
+                ytdlp_bridge._inspect_plugin_archive(archive_path)
 
 
 class ShortsFilteringTests(unittest.TestCase):
