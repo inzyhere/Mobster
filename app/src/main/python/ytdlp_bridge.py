@@ -55,6 +55,58 @@ def _mark_plugin_restart_required(plugin_dir, action, plugin_name):
     os.replace(temporary, marker)
 
 
+def _version_tuple(value):
+    parts = re.findall(r"\\d+", str(value or ""))
+    return tuple(int(part) for part in parts[:4]) if parts else ()
+
+
+def _plugin_manifest(archive):
+    """Read optional Mobster metadata; legacy yt-dlp plugin ZIPs remain supported."""
+    try:
+        raw = archive.read("mobster-plugin.json")
+    except KeyError:
+        return None
+    if len(raw) > 16 * 1024:
+        raise ValueError("Plugin manifest exceeds the 16 KB limit.")
+    try:
+        manifest = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ValueError("Plugin manifest must be valid UTF-8 JSON.") from error
+    if not isinstance(manifest, dict):
+        raise ValueError("Plugin manifest must be a JSON object.")
+    plugin_id = manifest.get("id")
+    if not isinstance(plugin_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,63}", plugin_id):
+        raise ValueError("Plugin manifest requires a valid id.")
+    for key in ("name", "version"):
+        if key in manifest and (not isinstance(manifest[key], str) or not manifest[key].strip() or len(manifest[key]) > 120):
+            raise ValueError("Plugin manifest field '" + key + "' is invalid.")
+    for key in ("min_ytdlp_version", "max_ytdlp_version"):
+        if key in manifest:
+            if not isinstance(manifest[key], str) or not _version_tuple(manifest[key]):
+                raise ValueError("Plugin manifest field '" + key + "' must contain a version.")
+    minimum = _version_tuple(manifest.get("min_ytdlp_version"))
+    maximum = _version_tuple(manifest.get("max_ytdlp_version"))
+    current = _version_tuple(getattr(yt_dlp.version, "__version__", ""))
+    compatible = True
+    reason = None
+    if minimum and current and current < minimum:
+        compatible, reason = False, "Requires yt-dlp " + str(manifest["min_ytdlp_version"]) + " or newer."
+    elif maximum and current and current > maximum:
+        compatible, reason = False, "Supports yt-dlp up to " + str(manifest["max_ytdlp_version"]) + "."
+    return {
+        "id": plugin_id,
+        "name": manifest.get("name", plugin_id),
+        "version": manifest.get("version", "unspecified"),
+        "author": manifest.get("author", ""),
+        "license": manifest.get("license", ""),
+        "capabilities": manifest.get("capabilities", []),
+        "min_ytdlp_version": manifest.get("min_ytdlp_version"),
+        "max_ytdlp_version": manifest.get("max_ytdlp_version"),
+        "compatible": compatible,
+        "compatibility_error": reason,
+    }
+
+
 def _inspect_plugin_archive(archive_path):
     """Validate a user-selected yt-dlp plugin ZIP before enabling executable code."""
     if not os.path.isfile(archive_path):
@@ -70,6 +122,7 @@ def _inspect_plugin_archive(archive_path):
             total_size = 0
             has_plugin_module = False
             seen_paths = set()
+            manifest = _plugin_manifest(archive)
             for entry in entries:
                 normalized = entry.filename.replace("\\", "/")
                 path = PurePosixPath(normalized)
@@ -111,7 +164,7 @@ def _inspect_plugin_archive(archive_path):
     except zipfile.BadZipFile as exc:
         raise ValueError("Selected file is not a valid ZIP archive.") from exc
     return {"entries": len(entries), "uncompressed_bytes": total_size,
-            "compressed_bytes": compressed_size}
+            "compressed_bytes": compressed_size, "manifest": manifest}
 
 
 def configure_plugin_directory(plugin_dir, force_reload=False):
