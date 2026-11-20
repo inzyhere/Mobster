@@ -349,6 +349,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 ?: File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
                     "vidzap_jobs/$id").absolutePath)
             putExtra(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
+            putExtra(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
+            putExtra(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
