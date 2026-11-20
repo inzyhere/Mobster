@@ -288,6 +288,10 @@ fun DownloadsScreen() {
         visibleJobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
             val jobData = DownloadTaskManager.dataFor(work, context)
             val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
+            val scheduledAt = jobData.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
+            val scheduledLabel = if (scheduledAt > System.currentTimeMillis()) {
+                java.text.DateFormat.getDateTimeInstance().format(java.util.Date(scheduledAt))
+            } else null
             val paused = work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "paused"
             val percent = when {
                 paused || work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.SUCCEEDED ->
@@ -303,6 +307,7 @@ fun DownloadsScreen() {
                 work.state == WorkInfo.State.SUCCEEDED -> "Completed"
                 work.state == WorkInfo.State.CANCELLED -> "Cancelled"
                 work.state == WorkInfo.State.ENQUEUED -> when {
+                    scheduledLabel != null -> "Scheduled for $scheduledLabel"
                     !hasValidatedInternet -> "Waiting for internet connection"
                     wifiOnlyEnabled && !isWifi -> "Waiting for Wi-Fi · Wi-Fi-only is enabled"
                     else -> "Queued · waiting for a free download worker"
