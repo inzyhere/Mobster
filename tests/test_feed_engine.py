@@ -1054,6 +1054,37 @@ class RecommendationTests(unittest.TestCase):
         ranked = recommendation_engine.rank_candidates(rows, profile, "home")
         self.assertEqual(len(ranked), 2)
 
+    def test_early_swipe_is_a_stronger_negative_training_signal(self):
+        now = int(__import__("time").time() * 1000)
+        profile = {"feedback_events": [
+            {"type": "watch_start", "surface": "home",
+             "url": "https://example.com/early-skip", "title": "Cooking recipe",
+             "duration": 100, "at": now - 2000},
+            {"type": "swipe_away", "surface": "home",
+             "url": "https://example.com/early-skip", "title": "Cooking recipe",
+             "duration": 100, "at": now - 1000},
+            {"type": "watch_duration", "surface": "home",
+             "url": "https://example.com/early-skip", "title": "Cooking recipe",
+             "duration": 100, "value": 3, "at": now},
+        ]}
+        examples = recommendation_engine._event_examples(profile, "home", now)
+        self.assertEqual(len(examples), 1)
+        self.assertEqual(examples[0][1], -1)
+
+    def test_long_watch_softens_swipe_negative_signal(self):
+        now = int(__import__("time").time() * 1000)
+        profile = {"feedback_events": [
+            {"type": "swipe_away", "surface": "home",
+             "url": "https://example.com/mostly-watched", "title": "Space documentary",
+             "duration": 100, "at": now - 2000},
+            {"type": "watch_duration", "surface": "home",
+             "url": "https://example.com/mostly-watched", "title": "Space documentary",
+             "duration": 100, "value": 80, "at": now},
+        ]}
+        examples = recommendation_engine._event_examples(profile, "home", now)
+        self.assertEqual(len(examples), 1)
+        self.assertEqual(examples[0][1], 1)
+
     def test_positive_history_influences_ranking(self):
         rows = [
             {"url": "https://example.com/cooking", "title": "Cooking recipes", "platform": "Web"},
