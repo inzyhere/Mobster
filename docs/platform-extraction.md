@@ -7,7 +7,7 @@ Last reviewed: 2026-11-19
 Mobster separates these input paths:
 
 1. **Source detection** — identify the foreground app and a visible/shared media-page URL.
-2. **Platform extraction** — pass the URL to the bundled yt-dlp engine. yt-dlp selects the matching site extractor; Mobster records a platform profile for diagnostics.
+2. **Platform extraction and source locator** — pass the URL to the bundled yt-dlp engine. Mobster enumerates yt-dlp's actual extractor registry once per process, matches the URL against dedicated extractor classes (excluding the generic fallback), and returns the primary match, other matches, and total extractor-entry count to the Analyze UI. yt-dlp then resolves the page and returns available media formats. The inventory count is a count of extractor classes, not a verified count of unique websites or working URLs. Mobster records a platform profile for diagnostics.
 3. **Media-session URI capture** — read the current media URI only when another app voluntarily publishes it through Android's playback-session metadata and the user enables notification access.
 4. **User-shared file import** — when another app explicitly shares a local media `content://` URI, copy it into Mobster's private cache and publish it to Downloads using WorkManager.
 
@@ -33,7 +33,7 @@ The platform registry does not inspect another app's private player state, app d
 | WhatsApp links | Share the link → Mobster | Resolves the original destination URL and tries that destination's extractor |
 | Other websites | Share/Open with Mobster | yt-dlp generic extractor is tried as a best-effort fallback |
 
-The Android share-target accepts `text/plain`, `text/html` and `text/uri-list` inputs. The dedicated analyzer also accepts normal HTTP(S) `ACTION_VIEW` links. A listed extractor is not a guarantee that every URL works: sites change, and access can depend on region, login, rate limits, media privacy, and the particular item. The upstream supported-sites list explicitly warns that listed extractors can break; each platform needs real URL smoke tests.
+The Android share-target accepts `text/plain`, `text/html` and `text/uri-list` inputs. The dedicated analyzer also accepts normal HTTP(S) `ACTION_VIEW` links. A listed or dynamically matched extractor is not a guarantee that every URL works: sites change, and access can depend on region, login, rate limits, media privacy, and the particular item. The source locator reports the bundled registry's extractor-entry count, not a claim that Mobster has verified 1,000+ unique sites. The upstream supported-sites list explicitly warns that listed extractors can break; each platform needs real URL smoke tests.
 
 ## Firefox for Android browser extension
 
