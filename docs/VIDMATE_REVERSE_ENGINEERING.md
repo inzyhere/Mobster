@@ -241,3 +241,36 @@ These are client-side operation identifiers. They do not establish public API av
 The most promising first prototype is the `UtProxyCenter` bridge: load the plugin/JAR in an isolated classloader, implement or host the required provider services, then prove one `UtParser.getVideoInfo(Detail(url))` call on-device. Only after that works should we attempt the full Shadow plugin runtime for VidMate's player/Shorts activities.
 
 The APK's static analysis does not recover the remote feed-ranking backend. No Mobster app source has been changed in this investigation; no runtime extraction, packet capture, Android build or device test has yet been completed. Do not treat this document as proof that VidMate engines are already integrated.
+
+
+## Deeper Shorts service call-chain findings (static DEX evidence)
+
+The secondary API DEX contains an obfuscated service wrapper whose runtime/service label is the readable string `ShortsYtbDataService` (class `LaaGl/a`). Its methods construct request JSON and pass it through a shared `requestData(JsonObject)` method, which delegates to the common service client. The operation name is a client-side dispatch key, not a public REST URL.
+
+The recovered request/response clues include:
+
+- The Shorts list coroutine contains the operation string `shorts.list`.
+- The same method family contains the paging keys `initPage` and `nextPage`, plus response keys `code`, `data`, `msg`, and `receivedDataAtMillis`.
+- A Shorts list call accepts multiple string/boolean/list arguments before dispatch; the DEX evidence shows request construction and parsing, but not enough readable symbols to assign every argument a safe semantic name.
+- A separate detail coroutine dispatches `shorts.detailInfo`; it reads `params`, parses `code`, `data`, and `msg`, and builds a typed result object.
+- Another detail-oriented operation is labelled `shorts.htmlInfo` and reads a `videoId` field.
+- Like/dislike calls dispatch `shorts.likeVideo` and `shorts.dislikeVideo` respectively. Comment actions include `shorts.addComment`, `shorts.addCommentReply`, `shorts.updateComment`, and `shorts.updateCommentReply`.
+- The API registry also contains `shorts.playerInfo` and `shorts.reelWatch`; the latter is separately present in the extractor API DEX and is not the same thing as a generic public feed URL.
+
+This supports a concrete client-side architecture: Shorts feed retrieval is paginated through a service wrapper; each item can then trigger separate detail/player-info work; engagement and comment operations are separate service calls. The previously identified Android Shorts ViewModel uses coroutines and an LRU cache, which is consistent with this split. It does not establish that the service endpoints are public, currently reachable, or callable by Mobster without VidMate's service host, request signing, configuration and authentication.
+
+### Home source configuration evidence
+
+The class `YtbHomeDataSource` is a node-config model for `ytb_home/data_source`. It exposes independent data-source settings for `featured`, `gaming`, `music`, `news`, and `sports`, and compares each setting against the `mobile` source value. A companion `YtbHomeUiStyle` config exposes flags `featured_feed`, `gaming_feed`, and `music_feed`.
+
+This is evidence that at least part of the YouTube-oriented Home experience is remotely/configuration-driven and can select between data-source modes per tab. It is not evidence that the complete general Home recommendation ranker runs on-device. The broader `/api/entry/reco/*` routes and feed response models still point to a server-driven general feed.
+
+### What this changes for Mobster
+
+1. Do not treat VidMate's Shorts as a single infinite list endpoint. Model it as **page fetch → item/detail enrichment → player resolution → engagement events**, with per-item cache and independent failure handling.
+2. Keep list-page retrieval fast and render cached cards immediately; fetch expensive detail/player metadata only for the active and next likely items.
+3. Preserve server paging state (`initPage`/`nextPage`) only if a compatible service is legitimately available. Mobster's own cross-platform discovery should use its own provider cursors otherwise.
+4. Keep likes/comments as provider-specific capabilities. Do not display a successful like state merely because the UI was tapped; only persist remote success when the provider confirms it.
+5. The VidMate operation names are not a stable integration contract. The `ShortsYtbDataService` wrapper depends on the shared service client and host context, so copying just its method names or DEX class will not make it work in Mobster.
+
+**Confidence:** high for the literal service label, operation names, paging/response key strings and the observed requestData call path; medium for assigning those calls to the end-user Shorts flow without a runtime trace; low for any claim about current backend availability or private ranking logic.
