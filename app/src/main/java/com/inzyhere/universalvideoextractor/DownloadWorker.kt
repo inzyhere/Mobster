@@ -142,11 +142,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 video.delete(); audio.delete()
                 merged
             } else File(json.getString("path"))
-            val audioConversion = inputData.getString(KEY_AUDIO_CONVERSION)
-            if (audioConversion == "mp3" && !source.extension.equals("mp3", true)) {
-                setProgress(jobProgress(98, "Converting audio to MP3"))
-                publishDownloadStatus(98, "Converting audio to MP3")
-                source = withContext(Dispatchers.IO) { convertAudioToMp3(source, controlFile) }
+            val audioConversion = inputData.getString(KEY_AUDIO_CONVERSION).orEmpty().lowercase()
+            if (audioConversion in setOf("mp3", "m4a", "flac", "wav", "ogg") &&
+                !source.extension.equals(audioConversion, true)
+            ) {
+                val conversionLabel = "Converting audio to ${audioConversion.uppercase()}"
+                setProgress(jobProgress(98, conversionLabel))
+                publishDownloadStatus(98, conversionLabel)
+                source = withContext(Dispatchers.IO) {
+                    convertAudioToFormat(source, audioConversion, controlFile)
+                }
             }
             // Subtitle sidecars are optional: a source may expose none, or its
             // subtitle endpoint may reject a second metadata request. Never fail
@@ -413,10 +418,19 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private suspend fun convertAudioToMp3(source: File, controlFile: File): File {
-        val output = File(source.parentFile, source.nameWithoutExtension + ".mp3")
+    private suspend fun convertAudioToFormat(source: File, targetFormat: String, controlFile: File): File {
+        val format = targetFormat.lowercase()
+        val output = File(source.parentFile, source.nameWithoutExtension + "." + format)
+        val encoder = when (format) {
+            "mp3" -> "-c:a libmp3lame -q:a 2"
+            "m4a" -> "-c:a aac -b:a 192k -f ipod"
+            "flac" -> "-c:a flac -compression_level 5"
+            "wav" -> "-c:a pcm_s16le -f wav"
+            "ogg" -> "-c:a libvorbis -q:a 5"
+            else -> throw IllegalArgumentException("Unsupported audio output format: $format")
+        }
         output.delete()
-        val command = "-y -i '${source.absolutePath}' -map 0:a:0 -vn -c:a libmp3lame -q:a 2 '${output.absolutePath}'"
+        val command = "-y -i '${source.absolutePath}' -map 0:a:0 -map_metadata 0 -vn $encoder '${output.absolutePath}'"
         val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
         val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
         while (completed.get() == null) {
@@ -432,7 +446,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val finished = completed.get() ?: session
         if (!ReturnCode.isSuccess(finished.returnCode) || !output.exists() || output.length() == 0L) {
             output.delete()
-            throw IllegalStateException("Audio conversion to MP3 failed: " + (finished.failStackTrace ?: finished.returnCode))
+            throw IllegalStateException(
+                "Audio conversion to ${format.uppercase()} failed: " +
+                    (finished.failStackTrace ?: finished.returnCode)
+            )
         }
         source.delete()
         return output
