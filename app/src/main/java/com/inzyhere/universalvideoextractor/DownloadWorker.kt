@@ -54,7 +54,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         ) == true
         if (wifiOnlyNow && !isUnmeteredNow) {
             setProgress(jobProgress(0, "Waiting for unmetered Wi-Fi"))
-            publishDownloadStatus(0, "Waiting for unmetered Wi-Fi")
             return Result.retry()
         }
         var removeHeadersAfterFinish = false
