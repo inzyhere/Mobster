@@ -57,6 +57,19 @@ def _entry_thumbnail(entry, video_id, extractor):
 
 
 
+def _is_short_candidate(item):
+    """Accept verified short-form routes or known-duration clips up to three minutes."""
+    url = str(item.get("url") or "").lower()
+    duration = int(item.get("duration") or 0)
+    explicit_short_route = (
+        "/shorts/" in url
+        or "/reel/" in url
+    )
+    if explicit_short_route:
+        return duration == 0 or duration <= 180
+    return 0 < duration <= 180
+
+
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
     search_query = query if not domain else "%s site:%s" % (query, domain)
     if surface == "shorts":
@@ -176,6 +189,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                             "thumbnail": _entry_thumbnail(entry, video_id, extractor),
                             "uploader": entry.get("uploader") or entry.get("channel") or "",
                             "duration": int(entry.get("duration") or 0),
+                            "upload_date": entry.get("upload_date") or "",
+                            "view_count": int(entry.get("view_count") or 0),
                             "platform": host_platform,
                         })
                 except Exception as exc:
@@ -189,15 +204,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         source_has_more = True
 
     if surface == "shorts":
-        def is_short(item):
-            url = str(item.get("url") or "").lower()
-            duration = int(item.get("duration") or 0)
-            short_url = ("/shorts/" in url or "/reel/" in url or
-                         "tiktok.com" in url or "fb.watch" in url or
-                         "/watch/" in url)
-            return duration == 0 or duration <= 180 or short_url
-
-        videos = [item for item in videos if is_short(item)]
+        videos = [item for item in videos if _is_short_candidate(item)]
         # A generic search phrase can return long-form videos. Retry with
         # explicit Shorts-oriented terms before reporting an empty feed.
         if len(videos) < min(8, limit):
@@ -245,10 +252,12 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                         entry.get("extractor_key") or entry.get("extractor")),
                                     "uploader": entry.get("uploader") or entry.get("channel") or "",
                                     "duration": int(entry.get("duration") or 0),
+                                    "upload_date": entry.get("upload_date") or "",
+                                    "view_count": int(entry.get("view_count") or 0),
                                     "platform": _platform_name(url,
                                         entry.get("extractor_key") or entry.get("extractor"), "YouTube"),
                                 }
-                                if is_short(item) and url not in seen and url not in seen_urls:
+                                if _is_short_candidate(item) and url not in seen and url not in seen_urls:
                                     videos.append(item)
                                     seen.add(url)
                         except Exception as exc:

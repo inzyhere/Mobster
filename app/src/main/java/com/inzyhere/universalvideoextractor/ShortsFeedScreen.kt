@@ -59,6 +59,29 @@ private data class ShortFeedVideo(
     val uploader: String, val platform: String, val duration: Int
 )
 
+private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
+    val normalized = url.lowercase()
+    val explicitShortRoute = normalized.contains("/shorts/") || normalized.contains("/reel/")
+    return if (explicitShortRoute) duration == 0 || duration <= 180
+    else duration in 1..180
+}
+
+private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
+    if (json == null) return emptyMap()
+    val allowed = setOf("user-agent", "referer", "origin", "accept", "accept-language")
+    val result = linkedMapOf<String, String>()
+    val keys = json.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val value = json.optString(key).trim()
+        if (key.lowercase() in allowed && value.isNotBlank() &&
+            value.length <= 4096 && !value.contains('\\r') && !value.contains('\\n')) {
+            result[key] = value
+        }
+    }
+    return result
+}
+
 @Composable
 fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -182,12 +205,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         val item = array.optJSONObject(i) ?: continue
                         val url = item.optString("url")
                         val duration = item.optInt("duration")
-                        val shortUrl = url.contains("/reel/", true) ||
-                            url.contains("/shorts/", true) ||
-                            url.contains("tiktok.com", true) ||
-                            url.contains("fb.watch", true) ||
-                            url.contains("/watch/", true)
-                        if ((url.startsWith("https://") || url.startsWith("http://")) && (duration == 0 || duration <= 180 || shortUrl)) {
+                        if ((url.startsWith("https://") || url.startsWith("http://")) &&
+                            isShortFeedCandidate(url, duration)) {
                             add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                 item.optString("thumbnail"), item.optString("uploader"),
                                 item.optString("platform", "Video"), duration))
@@ -380,6 +399,9 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     var stream by remember(pageUrl) { mutableStateOf("") }
     var videoTrack by remember(pageUrl) { mutableStateOf("") }
     var audioTrack by remember(pageUrl) { mutableStateOf("") }
+    var streamHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var videoHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var audioHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var failure by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl, shouldPrepare) {
         if (!shouldPrepare || stream.isNotBlank() || videoTrack.isNotBlank()) return@LaunchedEffect
@@ -396,6 +418,9 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 stream = result.optString("url")
                 videoTrack = result.optString("video_url")
                 audioTrack = result.optString("audio_url")
+                streamHeaders = readSafePlaybackHeaders(result.optJSONObject("http_headers"))
+                videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
+                audioHeaders = readSafePlaybackHeaders(result.optJSONObject("audio_headers"))
             } else failure = result.optString("error", "This source cannot be played here.")
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -443,7 +468,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 delay(1000)
             }
         }
-        DisposableEffect(player, stream, videoTrack, audioTrack) {
+        DisposableEffect(player, stream, videoTrack, audioTrack, streamHeaders, videoHeaders, audioHeaders) {
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     buffering = playbackState == Player.STATE_BUFFERING
@@ -470,12 +495,16 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
             player.addListener(listener)
             try {
                 if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
-                    val factory = MediaPlaybackCache.mediaSourceFactory(context)
+                    val videoFactory = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders)
+                    val audioFactory = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
                     player.setMediaSource(MergingMediaSource(
-                        factory.createMediaSource(MediaItem.fromUri(videoTrack)),
-                        factory.createMediaSource(MediaItem.fromUri(audioTrack))
+                        videoFactory.createMediaSource(MediaItem.fromUri(videoTrack)),
+                        audioFactory.createMediaSource(MediaItem.fromUri(audioTrack))
                     ))
-                } else player.setMediaItem(MediaItem.fromUri(stream))
+                } else {
+                    val factory = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
+                    player.setMediaSource(factory.createMediaSource(MediaItem.fromUri(stream)))
+                }
                 player.playWhenReady = false
                 player.prepare()
             } catch (error: Exception) {

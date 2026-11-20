@@ -63,6 +63,7 @@ object FeedEngagement {
         val creators = JSONObject()
         val topics = JSONObject()
         val seen = JSONArray()
+        val blocked = linkedSetOf<String>()
         for (i in 0 until rows.length()) {
             val e = rows.optJSONObject(i) ?: continue
             val title = e.optString("title")
@@ -79,6 +80,8 @@ object FeedEngagement {
                 "save" -> if (title.isNotBlank()) saved.put(title)
             }
             if (e.optString("type") == "impression" && url.isNotBlank()) seen.put(url)
+            if (e.optString("type") == "not_interested" && url.isNotBlank()) blocked.add(url)
+            if (e.optString("type") == "undo_not_interested" && url.isNotBlank()) blocked.remove(url)
             val weight = when (e.optString("type")) {
                 "watch_complete", "replay", "like", "save" -> 2
                 "watch_start", "watch_duration" -> 1
@@ -108,7 +111,8 @@ object FeedEngagement {
         return JSONObject().put("watched_titles", watched).put("searched_queries", searched)
             .put("liked_titles", currentLiked).put("disliked_titles", currentDisliked)
             .put("skipped_titles", skipped).put("saved_titles", currentSaved)
-            .put("seen_urls", seen).put("creator_affinity", creators).put("topic_affinity", topics)
+            .put("seen_urls", seen).put("blocked_urls", JSONArray(blocked.toList()))
+            .put("creator_affinity", creators).put("topic_affinity", topics)
     }
 
     private const val STATES = "video_states"

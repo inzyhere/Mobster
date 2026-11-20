@@ -39,10 +39,13 @@ def rank_candidates(videos, profile=None, surface="home"):
     creator_affinity = profile.get("creator_affinity", {}) or {}
     topic_affinity = profile.get("topic_affinity", {}) or {}
     seen_urls = set(profile.get("seen_urls", []))
+    blocked_urls = set(profile.get("blocked_urls", []))
     now = datetime.now(timezone.utc)
 
     scored = []
     for index, item in enumerate(videos):
+        if str(item.get("url") or "") in blocked_urls:
+            continue
         title_tokens = set(_tokens(item.get("title", "")))
         creator_tokens = set(_tokens(item.get("uploader", "")))
         creator = str(item.get("uploader") or "")
@@ -57,6 +60,11 @@ def rank_candidates(videos, profile=None, surface="home"):
                        for t in title_tokens)
         novelty = 0.0 if item.get("url") in seen_urls else 0.65
         freshness = 0.0
+        try:
+            views = max(0, int(item.get("view_count") or 0))
+            popularity = min(0.8, math.log1p(views) / 40.0)
+        except (TypeError, ValueError):
+            popularity = 0.0
         date_value = item.get("upload_date")
         if date_value:
             try:
@@ -68,7 +76,7 @@ def rank_candidates(videos, profile=None, surface="home"):
         # Exploration prevents a narrow title-match loop for new users.
         exploration = 0.35 / (1.0 + positive)
         surface_bias = 0.2 if surface == "shorts" and 0 < int(item.get("duration") or 0) <= 180 else 0.0
-        score = positive - negative + novelty + freshness + exploration + surface_bias
+        score = positive - negative + novelty + freshness + popularity + exploration + surface_bias
         scored.append((score, index, item))
 
     # Greedy reranking penalises consecutive items from the same platform.
