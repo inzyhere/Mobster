@@ -914,7 +914,6 @@ internal fun ResolvedMediaPlayer(
                 }
             }
         } else {
-            var gestureMessage by remember { mutableStateOf("") }
             var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
             var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
             var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
@@ -927,12 +926,6 @@ internal fun ResolvedMediaPlayer(
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
                     delay(250)
-                }
-            }
-            LaunchedEffect(gestureMessage) {
-                if (gestureMessage.isNotBlank()) {
-                    delay(1_100)
-                    gestureMessage = ""
                 }
             }
             Box(modifier) {
@@ -958,7 +951,6 @@ internal fun ResolvedMediaPlayer(
                                     if (abs(totalX) > abs(totalY) && abs(totalX) > 24f) {
                                         val delta = (totalX / size.width * 120_000L).toLong()
                                         player.seekTo((player.currentPosition + delta).coerceAtLeast(0L))
-                                        gestureMessage = if (delta >= 0) "Seek forward" else "Seek backward"
                                     }
                                 },
                                 onDragCancel = {},
@@ -1026,20 +1018,10 @@ internal fun ResolvedMediaPlayer(
                                         else (player.currentPosition - 10_000L).coerceAtLeast(0L)
                                     player.seekTo(target)
                                     currentPosition = target
-                                    gestureMessage = if (forward) "+10 sec" else "−10 sec"
-                                }
+                                    }
                             )
                         }
                 )
-
-                if (gestureMessage.isNotBlank()) {
-                    Text(
-                        gestureMessage,
-                        Modifier.align(Alignment.Center).padding(MobsterSpacing.md),
-                        color = androidx.compose.ui.graphics.Color.White,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
 
                 if (firstFrameRendered) {
                     Row(
@@ -1059,7 +1041,7 @@ internal fun ResolvedMediaPlayer(
                         }
                         IconButton(onClick = {
                             showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                                gestureMessage = it
+                                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
                             }
                         }) {
                             Icon(
