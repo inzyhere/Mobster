@@ -587,7 +587,8 @@ def _candidate_was_seen(url, request_seen, persistent_seen):
     return bool(url) and (url in request_seen or url in persistent_seen)
 
 
-def _has_more_after_provider_timeout(source_has_more, generic_discovery):
+def _discovery_has_more(source_has_more, generic_discovery):
+    """Keep bounded generic discovery moving past empty/deduplicated pages."""
     return bool(source_has_more or generic_discovery)
 
 
@@ -866,7 +867,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         detail = " | ".join(errors[:3]) if errors else "No source returned a playable public video."
         return json.dumps({"ok": False, "query": query,
                            "error": "Video sources are temporarily unavailable. " + detail,
-                           "videos": [], "has_more": False})
+                           "videos": [], "has_more": _discovery_has_more(
+                               source_has_more, generic_home or generic_shorts
+                           )})
     return json.dumps({
         "ok": True, "query": query, "videos": mixed[:limit],
         "sources": sorted(source_counts),
@@ -875,7 +878,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # This lets the app explain a YouTube-only response instead of silently
         # presenting it as a complete cross-platform result set.
         "provider_errors": errors[:6],
-        "has_more": _has_more_after_provider_timeout(
+        "has_more": _discovery_has_more(
             source_has_more, generic_home or generic_shorts
         ),
     })
