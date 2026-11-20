@@ -222,6 +222,29 @@ object MobsterTorrentEngine {
         }
     }
 
+    /** Gracefully pause every transfer before dismissing its background lifecycle. */
+    fun pauseAll(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        commands.execute {
+            ensureStarted(app)
+            magnets.keys.toList().forEach { id ->
+                pausedIds.add(id)
+                handles[id]?.takeIf { it.isValid() }?.let { handle ->
+                    runCatching { handle.pause() }
+                    runCatching { handle.saveResumeData() }
+                }
+            }
+            persistTasks(app)
+            refreshSnapshots()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                MobsterTorrentTransferJobService.cancel(app)
+            } else {
+                app.stopService(Intent(app, MobsterTorrentService::class.java))
+            }
+        }
+    }
+
     /** True while at least one saved torrent is not explicitly paused. */
     fun hasRunnableTransfers(): Boolean =
         magnets.keys.any { id -> !pausedIds.contains(id) }
