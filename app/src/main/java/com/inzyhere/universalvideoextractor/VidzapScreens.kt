@@ -529,10 +529,12 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         pluginItems = rows
         val pending = json.optJSONObject("pending_change")
         val pendingAction = pending?.optString("action")?.takeIf { !it.isNullOrBlank() }
-        val pendingLabel = if (json.optBoolean("restart_required")) {
-            " · Restart required" + (pendingAction?.let { " ($it)" } ?: "")
-        } else {
-            " · Runtime registry active"
+        val loadError = json.optString("load_error").takeIf { it.isNotBlank() }
+        val pendingLabel = when {
+            loadError != null -> " · Plugin activation failed: " + loadError
+            json.optBoolean("restart_required") -> " · Restart required" + (pendingAction?.let { " ($it)" } ?: "")
+            json.optBoolean("runtime_configured") -> " · Runtime registry active"
+            else -> " · Runtime registry not initialized"
         }
         pluginStatus = "yt-dlp " + json.optString("yt_dlp_version", "unknown") + " · " +
             "${rows.count { it.enabled }} enabled · ${rows.count { !it.enabled }} disabled · " +
