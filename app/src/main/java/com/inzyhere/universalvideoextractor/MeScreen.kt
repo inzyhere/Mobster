@@ -437,7 +437,10 @@ private fun YouTubeAccountSection() {
         loading = true
         errorMessage = null
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(YouTubeAccountClient.MANAGEMENT_SCOPE)))
+            .setRequestedScopes(listOf(
+                Scope(YouTubeAccountClient.READ_ONLY_SCOPE),
+                Scope(YouTubeAccountClient.PLAYLIST_WRITE_SCOPE)
+            ))
             .build()
         Identity.getAuthorizationClient(host).authorize(request)
             .addOnSuccessListener { authorization ->
@@ -651,7 +654,10 @@ private fun YouTubeAccountSection() {
                     onClick = {
                         loading = true
                         val revokeRequest = RevokeAccessRequest.builder()
-                            .setScopes(listOf(Scope(YouTubeAccountClient.MANAGEMENT_SCOPE)))
+                            .setScopes(listOf(
+                                Scope(YouTubeAccountClient.READ_ONLY_SCOPE),
+                                Scope(YouTubeAccountClient.PLAYLIST_WRITE_SCOPE)
+                            ))
                             .build()
                         Identity.getAuthorizationClient(context).revokeAccess(revokeRequest)
                             .addOnSuccessListener {
