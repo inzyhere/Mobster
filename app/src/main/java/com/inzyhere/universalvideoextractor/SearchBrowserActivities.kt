@@ -240,6 +240,14 @@ class SearchActivity : ComponentActivity() {
                                 // MediaRequestHeaders if a user queues a download.
                                 val candidateHeaders = runCatching {
                                     val merged = JSONObject(baseRequestHeaders.ifBlank { "{}" })
+                                    val cookieSourceHost = android.net.Uri.parse(incomingMedia.ifBlank { incoming }).host
+                                    val candidateHost = android.net.Uri.parse(candidate).host
+                                    if (!cookieSourceHost.isNullOrBlank() &&
+                                        !candidateHost.equals(cookieSourceHost, ignoreCase = true)
+                                    ) {
+                                        merged.remove("Cookie")
+                                        merged.remove("cookie")
+                                    }
                                     val browserCookie = CookieManager.getInstance().getCookie(candidate).orEmpty()
                                     if (browserCookie.isNotBlank() && !merged.has("Cookie") && !merged.has("cookie")) {
                                         merged.put("Cookie", browserCookie)
@@ -249,7 +257,7 @@ class SearchActivity : ComponentActivity() {
                                         merged.put("User-Agent", WebSettings.getDefaultUserAgent(this@SearchActivity))
                                     }
                                     merged.toString()
-                                }.getOrDefault(requestHeaders)
+                                }.getOrDefault(baseRequestHeaders)
                                 if (candidateHeaders.isNotBlank()) requestHeaders = candidateHeaders
                                 if (isProbablePlaylistUrl(candidate)) {
                                     val playlistRaw = withContext(Dispatchers.IO) {
