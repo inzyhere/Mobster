@@ -115,7 +115,7 @@ class SearchActivity : ComponentActivity() {
                         .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
                     headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
                     val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                        .setConstraints(DownloadWorker.networkConstraints(context))
+                        .setConstraints(DownloadWorker.networkConstraints(this@SearchActivity))
                         .setInputData(input.build())
                         .addTag(DownloadWorker.TAG)
                         .build()
@@ -181,7 +181,7 @@ class SearchActivity : ComponentActivity() {
                                     .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
                                 headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
                                 val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                                    .setConstraints(DownloadWorker.networkConstraints(context))
+                                    .setConstraints(DownloadWorker.networkConstraints(this@SearchActivity))
                                     .setInputData(input.build())
                                     .addTag(DownloadWorker.TAG)
                                     .build()

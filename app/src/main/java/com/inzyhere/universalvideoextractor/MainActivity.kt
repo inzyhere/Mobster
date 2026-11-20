@@ -351,7 +351,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     fun startDownload() {
         val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/${java.util.UUID.randomUUID()}")
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setConstraints(DownloadWorker.networkConstraints())
+            .setConstraints(DownloadWorker.networkConstraints(context))
             .setInputData(Data.Builder()
                 .putString(DownloadWorker.KEY_URL, url.trim())
                 .putString(DownloadWorker.KEY_FORMAT, selected)

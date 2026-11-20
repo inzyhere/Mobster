@@ -112,7 +112,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
                     "mobster_jobs/${UUID.randomUUID()}")
                 val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                    .setConstraints(DownloadWorker.networkConstraints())
+                    .setConstraints(DownloadWorker.networkConstraints(context))
                     .setInputData(Data.Builder()
                         .putString(DownloadWorker.KEY_URL, video.url)
                         .putString(DownloadWorker.KEY_FORMAT, formatId)
