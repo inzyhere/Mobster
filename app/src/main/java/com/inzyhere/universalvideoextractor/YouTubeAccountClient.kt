@@ -48,7 +48,8 @@ data class YouTubeAccountSnapshot(
  * Access tokens are held in memory by the UI and are never persisted here.
  */
 object YouTubeAccountClient {
-    const val MANAGEMENT_SCOPE = "https://www.googleapis.com/auth/youtube"
+    const val READ_ONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+    const val PLAYLIST_WRITE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
     private const val API_BASE = "https://www.googleapis.com/youtube/v3/"
 
     suspend fun loadAccount(accessToken: String): YouTubeAccountSnapshot = withContext(Dispatchers.IO) {
