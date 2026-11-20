@@ -22,6 +22,25 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class DiscoveryEntryUrlTests(unittest.TestCase):
+    def test_only_native_youtube_search_may_synthesize_a_watch_url(self):
+        from feed_bridge import _discovery_entry_url
+        entry = {"id": "abc123"}
+        self.assertEqual(
+            _discovery_entry_url(entry, "ytsearch"),
+            "https://www.youtube.com/watch?v=abc123",
+        )
+        self.assertEqual(_discovery_entry_url(entry, "websearch"), "")
+
+    def test_indexed_platform_url_is_preserved_without_rewriting(self):
+        from feed_bridge import _discovery_entry_url
+        entry = {"id": "clip42", "url": "https://www.tiktok.com/@creator/video/42"}
+        self.assertEqual(
+            _discovery_entry_url(entry, "websearch"),
+            "https://www.tiktok.com/@creator/video/42",
+        )
+
+
 class ExtractorRegistryMatchingTests(unittest.TestCase):
     def test_bundled_ytdlp_registry_matches_real_platform_url_fixtures(self):
         classes = ytdlp_bridge._extractor_classes()
