@@ -235,17 +235,29 @@ def remove_plugin_archive(plugin_name, plugin_dir):
     name = os.path.basename(str(plugin_name))
     if not name.lower().endswith(".zip") or name != str(plugin_name):
         raise ValueError("Invalid plugin archive name.")
-    removed = False
-    for directory in (plugin_dir, os.path.join(plugin_dir, "disabled")):
-        target = os.path.join(directory, name)
-        if os.path.isfile(target):
-            os.remove(target)
-            removed = True
-    if not removed:
-        raise ValueError("Plugin archive was not found.")
-    _mark_plugin_restart_required(plugin_dir, "remove", name)
+    with _PLUGIN_LIFECYCLE_LOCK:
+        target = None
+        for directory in (plugin_dir, os.path.join(plugin_dir, "disabled")):
+            candidate = os.path.join(directory, name)
+            if os.path.isfile(candidate):
+                target = candidate
+                break
+        if target is None:
+            raise ValueError("Plugin archive was not found.")
+        staged = target + ".removing"
+        os.replace(target, staged)
+        try:
+            _mark_plugin_restart_required(plugin_dir, "remove", name)
+        except Exception:
+            os.replace(staged, target)
+            raise
+        try:
+            os.remove(staged)
+        except OSError:
+            # The plugin is no longer in an enabled/disabled ZIP location, so
+            # it cannot be loaded; leave cleanup for a later app maintenance pass.
+            pass
     return json.dumps({"ok": True, "name": name, "restart_required": True})
-
 
 def _extractor_classes():
     """Load yt-dlp's actual supported extractor registry once per process."""
