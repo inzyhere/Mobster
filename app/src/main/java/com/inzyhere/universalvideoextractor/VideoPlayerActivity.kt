@@ -164,7 +164,7 @@ private fun youtubeVideoId(raw: String): String? {
 }
 
 @Composable
-internal fun PlayerScreen(
+private fun PlayerScreen(
     url: String,
     title: String,
     youtubeId: String?,
@@ -372,7 +372,7 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun ResolvedMediaPlayer(
+internal fun ResolvedMediaPlayer(
     pageUrl: String,
     mediaTitle: String,
     requestHeadersJson: String,
