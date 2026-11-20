@@ -374,7 +374,9 @@ private fun YouTubeAccountSection() {
             loading = true
             errorMessage = null
             try {
-                snapshot = YouTubeAccountClient.loadAccount(token)
+                val loadedAccount = YouTubeAccountClient.loadAccount(token)
+                snapshot = loadedAccount
+                YouTubeAccountClient.saveRecommendationProfile(context, loadedAccount)
                 val selectedId = selectedPlaylist?.id
                 if (selectedId != null) {
                     selectedPlaylist = snapshot?.playlists?.firstOrNull { it.id == selectedId }
@@ -679,6 +681,7 @@ private fun YouTubeAccountSection() {
                         Identity.getAuthorizationClient(context).revokeAccess(revokeRequest)
                             .addOnSuccessListener {
                                 accessToken = null
+                                YouTubeAccountClient.clearRecommendationProfile(context)
                                 snapshot = null
                                 selectedPlaylist = null
                                 playlistVideos = emptyList()
