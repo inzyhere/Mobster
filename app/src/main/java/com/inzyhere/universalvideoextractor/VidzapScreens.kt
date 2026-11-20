@@ -84,10 +84,10 @@ fun DownloadsScreen() {
     } == true
     val wifiOnlyEnabled = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
         .getBoolean("downloads_wifi_only", false)
-    val isUnmetered = capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    val isWifi = capabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
     val queuedReason = when {
         !hasValidatedInternet -> "No validated internet connection detected. Check mobile data and app data access."
-        wifiOnlyEnabled && !isUnmetered -> "Wi-Fi-only is enabled, so downloads are waiting for Wi-Fi. Turn it off to use 5G."
+        wifiOnlyEnabled && !isWifi -> "Wi-Fi-only is enabled, so downloads are waiting for Wi-Fi. Turn it off to use 5G."
         else -> "Internet is available. Queued downloads are waiting for a free WorkManager worker."
     }
     val items by produceState(initialValue = emptyList<Pair<Uri, String>>(), refresh) {
@@ -148,7 +148,7 @@ fun DownloadsScreen() {
             }
             Button(onClick = { showAddTorrent = true }) { Text("Add torrent") }
         }
-        if (wifiOnlyEnabled && !isUnmetered) {
+        if (wifiOnlyEnabled && !isWifi) {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -304,7 +304,7 @@ fun DownloadsScreen() {
                 work.state == WorkInfo.State.CANCELLED -> "Cancelled"
                 work.state == WorkInfo.State.ENQUEUED -> when {
                     !hasValidatedInternet -> "Waiting for internet connection"
-                    wifiOnlyEnabled && !isUnmetered -> "Waiting for Wi-Fi · Wi-Fi-only is enabled"
+                    wifiOnlyEnabled && !isWifi -> "Waiting for Wi-Fi · Wi-Fi-only is enabled"
                     else -> "Queued · waiting for a free download worker"
                 }
                 else -> work.progress.getString("status") ?: work.state.toString().lowercase()
@@ -739,7 +739,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         SettingsGroup("DOWNLOADS") {
             SettingsPreferenceRow(
                 "Download on Wi-Fi only",
-                if (wifiOnlyDownloads) "Queued and resumed downloads check for an unmetered connection before starting" else "Downloads may use mobile data",
+                if (wifiOnlyDownloads) "Queued and resumed downloads wait for a Wi-Fi connection before starting" else "Downloads may use mobile data",
                 trailing = {
                     Switch(checked = wifiOnlyDownloads, onCheckedChange = { enabled ->
                         wifiOnlyDownloads = enabled
