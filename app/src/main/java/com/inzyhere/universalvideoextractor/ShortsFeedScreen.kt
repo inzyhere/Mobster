@@ -62,8 +62,11 @@ private data class ShortFeedVideo(
 private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
     val normalized = url.lowercase()
     val explicitShortRoute = normalized.contains("/shorts/") || normalized.contains("/reel/")
-    return if (explicitShortRoute) duration == 0 || duration <= 180
-    else duration in 1..180
+    // Flat search metadata commonly omits duration. The backend only sends
+    // Shorts/Reels-query candidates here, so unknown duration is not a reason
+    // to discard an otherwise playable result.
+    if (duration > 180) return false
+    return explicitShortRoute || duration == 0 || duration in 1..180
 }
 
 private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
