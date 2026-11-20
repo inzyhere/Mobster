@@ -115,11 +115,20 @@ object FeedEngagement {
             if (state.optBoolean("disliked")) currentDisliked.put(title)
             if (state.optBoolean("saved")) currentSaved.put(title)
         }
-        return JSONObject().put("watched_titles", watched).put("searched_queries", searched)
+        val profile = JSONObject().put("watched_titles", watched).put("searched_queries", searched)
             .put("liked_titles", currentLiked).put("disliked_titles", currentDisliked)
             .put("skipped_titles", skipped).put("saved_titles", currentSaved)
             .put("seen_urls", seen).put("blocked_urls", JSONArray(blocked.toList()))
             .put("creator_affinity", creators).put("topic_affinity", topics)
+        // YouTube-derived interests influence both Home and Shorts, including
+        // candidates from non-YouTube platforms. No OAuth token leaves the UI.
+        val youtubeProfile = YouTubeAccountClient.recommendationProfile(context)
+        val youtubeKeys = youtubeProfile.keys()
+        while (youtubeKeys.hasNext()) {
+            val key = youtubeKeys.next()
+            profile.put(key, youtubeProfile.get(key))
+        }
+        return profile
     }
 
     private const val STATES = "video_states"
