@@ -60,7 +60,17 @@ fun MeScreen(
                     preferences.edit().putString("display_name", displayName).apply()
                     Toast.makeText(context, "Mobster account connected.", Toast.LENGTH_SHORT).show()
                 } catch (error: Exception) {
-                    Toast.makeText(context, error.localizedMessage ?: "Google sign-in failed.", Toast.LENGTH_LONG).show()
+                    val detail = error.toString()
+                    val message = when {
+                        error is NoCredentialException ->
+                            "No Google account is available on this device. Add one in Android Settings, then try again."
+                        detail.contains("Account reauth failed", ignoreCase = true) ||
+                            detail.contains("status code: 16", ignoreCase = true) ||
+                            detail.contains("error code 16", ignoreCase = true) ->
+                            "Google couldn't refresh this account. Update Google Play services and the Google app, then retry."
+                        else -> error.localizedMessage ?: "Google sign-in failed. Please try again."
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 } finally {
                     signingIn = false
                 }
