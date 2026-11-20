@@ -753,7 +753,8 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
     finally:
         probe.close()
     filename = re.sub(r'[\\/:*?"<>|]+', "_", filename).strip(" .") or ("Vidzap_download" + ext)
-    count = 3
+    # Scale parallelism with object size: avoid spawning four workers for a tiny clip.
+    count = min(4, max(2, (total + (8 * 1024 * 1024) - 1) // (8 * 1024 * 1024)))
     chunk = (total + count - 1) // count
     manifest_path = os.path.join(output_dir, "range_manifest.json")
     manifest = {"url": url, "total": total, "etag": etag, "modified": modified, "count": count}
@@ -813,39 +814,73 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
         start, end = index * chunk, min(total - 1, (index + 1) * chunk - 1)
         expected = end - start + 1
         part = os.path.join(output_dir, "range_%d.part" % index)
-        offset = os.path.getsize(part) if os.path.isfile(part) else 0
-        if offset > expected:
-            os.remove(part)
-            offset = 0
-        if offset == expected:
-            return
-        request_start = start + offset
-        request_headers = {**headers, "Range": "bytes=%d-%d" % (request_start, end)}
         validator = etag or modified
-        if validator:
-            request_headers["If-Range"] = validator
-        with requests.get(url, headers=request_headers, stream=True, allow_redirects=True, timeout=(15, 30)) as response:
-            if response.status_code != 206:
-                raise _RangeUnsupported("Server does not support stable byte ranges; use the standard downloader.")
-            if not response.headers.get("Content-Range", "").lower().startswith("bytes %d-" % request_start):
-                raise _RangeUnsupported("Server returned an unexpected byte range.")
-            with open(part, "ab" if offset else "wb") as output:
-                for data in response.iter_content(chunk_size=256 * 1024):
-                    if not data:
-                        continue
-                    if os.path.isfile(control_path):
-                        with open(control_path, "r", encoding="utf-8") as control:
-                            command = control.read().strip().lower()
-                        if command == "pause":
-                            raise RuntimeError("VIDZAP_PAUSE_REQUESTED")
-                        if command == "cancel":
-                            raise RuntimeError("VIDZAP_CANCEL_REQUESTED")
-                    output.write(data)
-                    with lock:
-                        completed[index] += len(data)
-                    write_progress()
+        for attempt in range(4):
+            offset = os.path.getsize(part) if os.path.isfile(part) else 0
+            if offset > expected:
+                os.remove(part)
+                offset = 0
+            if offset == expected:
+                return
+            request_start = start + offset
+            request_headers = {**headers, "Range": "bytes=%d-%d" % (request_start, end)}
+            if validator:
+                request_headers["If-Range"] = validator
+            try:
+                with requests.get(
+                    url, headers=request_headers, stream=True,
+                    allow_redirects=True, timeout=(12, 30)
+                ) as response:
+                    if response.status_code != 206:
+                        raise _RangeUnsupported(
+                            "Server does not support stable byte ranges; use the standard downloader."
+                        )
+                    content_range = response.headers.get("Content-Range", "")
+                    match = re.fullmatch(r"bytes\\s+(\\d+)-(\\d+)/(\\d+)", content_range.strip(), re.I)
+                    if not match:
+                        raise _RangeUnsupported("Server omitted a valid Content-Range response.")
+                    range_start, range_end, remote_total = map(int, match.groups())
+                    if range_start != request_start or range_end > end or remote_total != total:
+                        raise _RangeUnsupported("Server returned a mismatched byte range or changed file size.")
+                    response_validator = response.headers.get("ETag") or response.headers.get("Last-Modified")
+                    if validator and response_validator and response_validator != validator:
+                        raise _RangeUnsupported("The remote file changed during the multi-connection download.")
+                    with open(part, "ab" if offset else "wb") as output:
+                        for data in response.iter_content(chunk_size=256 * 1024):
+                            if not data:
+                                continue
+                            if os.path.isfile(control_path):
+                                with open(control_path, "r", encoding="utf-8") as control:
+                                    command = control.read().strip().lower()
+                                if command == "pause":
+                                    raise RuntimeError("VIDZAP_PAUSE_REQUESTED")
+                                if command == "cancel":
+                                    raise RuntimeError("VIDZAP_CANCEL_REQUESTED")
+                            output.write(data)
+                            with lock:
+                                completed[index] += len(data)
+                            write_progress()
+                if os.path.getsize(part) == expected:
+                    return
+                if os.path.getsize(part) > expected:
+                    raise _RangeUnsupported("A range response exceeded its assigned segment.")
+                # Some servers close a range early without raising an HTTP error.
+                # Keep the verified partial bytes and request only the remainder.
+            except _RangeUnsupported:
+                raise
+            except RuntimeError:
+                raise
+            except (requests.RequestException, OSError) as exc:
+                if attempt >= 3:
+                    raise RuntimeError(
+                        "Network interrupted while downloading a segment. Partial data was retained for resume."
+                    ) from exc
+            if attempt < 3:
+                time.sleep(min(2 ** attempt, 4))
         if os.path.getsize(part) != expected:
-            raise RuntimeError("A segment ended early; retry to resume it.")
+            raise RuntimeError(
+                "A segment could not be completed after retries. Partial data was retained for resume."
+            )
 
     with ThreadPoolExecutor(max_workers=count) as pool:
         futures = [pool.submit(transfer, i) for i in range(count)]
