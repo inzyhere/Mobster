@@ -45,17 +45,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val headersFile = inputData.getString(KEY_HEADERS_FILE)?.let(::File)
         val headersJson = runCatching { headersFile?.takeIf { it.isFile }?.readText() ?: "{}" }.getOrDefault("{}")
         var removeHeadersAfterFinish = false
-        var acquiredPermit = false
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
         // Preserve commands written while this work item is waiting in WorkManager's queue.
 
         createChannel()
         try {
-            setForeground(foregroundInfo(title, 0, "Waiting for a download slot"))
-            setProgress(jobProgress(0, "Waiting for a download slot"))
-            DownloadConcurrency.permits.acquire()
-            acquiredPermit = true
+            setForeground(foregroundInfo(title, 0, "Preparing download"))
+            setProgress(jobProgress(0, "Preparing download"))
             // Honour a command sent while this job was waiting for a free slot.
             val queuedCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (queuedCommand == "cancel") {
@@ -188,7 +185,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             postFailureNotification(title, reason)
             return Result.failure(jobResult("failed", 0).putString("error", reason).build())
         } finally {
-            if (acquiredPermit) DownloadConcurrency.permits.release()
             if (removeHeadersAfterFinish) headersFile?.delete()
         }
     }
