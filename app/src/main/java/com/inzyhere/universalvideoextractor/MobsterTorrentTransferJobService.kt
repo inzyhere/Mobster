@@ -32,6 +32,7 @@ class MobsterTorrentTransferJobService : JobService() {
     private val finishing = AtomicBoolean(false)
 
     override fun onStartJob(params: JobParameters): Boolean {
+        activeJob.set(true)
         createNotificationChannel()
         activeParams = params
         finishing.set(false)
@@ -70,6 +71,7 @@ class MobsterTorrentTransferJobService : JobService() {
                 MobsterTorrentEngine.stopEngine {
                     if (activeParams === params) {
                         activeParams = null
+                        activeJob.set(false)
                         jobFinished(params, false)
                     }
                 }
@@ -83,16 +85,19 @@ class MobsterTorrentTransferJobService : JobService() {
         monitorTask?.cancel(false)
         monitorTask = null
         finishing.set(true)
-        // The engine saves per-torrent fast-resume data before stopping. System
-        // stops may be retried; a Task Manager user stop kills the process and
-        // Android will not call this method or reschedule that user-stopped job.
+        // Save verified-piece state before the native session is stopped. Only
+        // ask Android to retry when an unpaused task still exists; returning true
+        // for an empty/paused queue would resurrect a job after Remove/Pause All.
+        activeJob.set(false)
+        val shouldRetry = MobsterTorrentEngine.hasPersistedRunnableTransfers(this)
         MobsterTorrentEngine.stopEngine()
-        return true
+        return shouldRetry
     }
 
     override fun onDestroy() {
         monitorTask?.cancel(false)
         monitorTask = null
+        activeJob.set(false)
         super.onDestroy()
     }
 
@@ -117,6 +122,10 @@ class MobsterTorrentTransferJobService : JobService() {
         private const val NOTIFICATION_ID = 4208
         private const val STARTUP_GRACE_SECONDS = 5L
         private const val MONITOR_INTERVAL_SECONDS = 3L
+        // JobScheduler does not expose a running UIDT job through getPendingJob().
+        // This process-local guard prevents repeated Add actions from scheduling
+        // duplicate work while the same JobService instance is already active.
+        private val activeJob = AtomicBoolean(false)
         private val monitor = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "mobster-uidt-monitor").apply { isDaemon = true }
         }
@@ -125,7 +134,7 @@ class MobsterTorrentTransferJobService : JobService() {
         fun schedule(context: Context): Boolean {
             return runCatching {
                 val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
-                if (scheduler.getPendingJob(JOB_ID) != null) return true
+                if (activeJob.get() || scheduler.getPendingJob(JOB_ID) != null) return true
                 val wifiOnly = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
                     .getBoolean("downloads_wifi_only", false)
                 val info = JobInfo.Builder(
