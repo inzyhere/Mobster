@@ -528,15 +528,15 @@ private fun ResolvedMediaPlayer(
                     val videoSource = videoFactory.createMediaSource(videoItem)
                     val audioSource = audioFactory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
                     playbackBinder?.play(
-                        MergingMediaSource(videoSource, audioSource),
-                        "$pageUrl|$videoTrackUrl|$audioTrackUrl"
+                        MergingMediaSource(true, videoSource, audioSource),
+                        pageUrl
                     )
                 } else {
                     val factory = mediaSourceFactory(httpHeaders)
                     val item = MediaItem.Builder().setUri(streamUrl)
                         .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(titleForMedia(pageUrl)).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
-                    playbackBinder?.play(factory.createMediaSource(item), "$pageUrl|$streamUrl")
+                    playbackBinder?.play(factory.createMediaSource(item), pageUrl)
                 }
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source: $pageUrl", playbackError)
@@ -549,7 +549,14 @@ private fun ResolvedMediaPlayer(
         }
         if (playerFailure.isNotBlank()) {
             Box(modifier, contentAlignment = Alignment.Center) {
-                Text(playerFailure, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(playerFailure, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = {
+                        playerFailure = ""
+                        player.prepare()
+                        player.play()
+                    }) { Text("Retry playback") }
+                }
             }
         } else {
             var controlsLocked by remember(pageUrl) { mutableStateOf(false) }
@@ -661,7 +668,7 @@ private fun ResolvedMediaPlayer(
                     ) {
                         Box {
                             TextButton(onClick = { speedMenuExpanded = true }) {
-                                Text("${"%.2f".format(player.playbackParameters.speed).trimEnd('0').trimEnd('.')}×")
+                                Text("${player.playbackParameters.speed}×")
                             }
                             DropdownMenu(expanded = speedMenuExpanded, onDismissRequest = { speedMenuExpanded = false }) {
                                 listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f).forEach { rate ->

@@ -11,6 +11,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -62,7 +63,17 @@ class MobsterPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000,
+                60_000,
+                1_500,
+                4_000
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
         player = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -80,7 +91,11 @@ class MobsterPlaybackService : MediaSessionService() {
                 persistPlaybackPosition()
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
-                persistPlaybackPosition()
+                if (playbackState == Player.STATE_ENDED) {
+                    activePlaybackKey?.let { preferences.edit().remove(positionKey(it)).apply() }
+                } else {
+                    persistPlaybackPosition()
+                }
             }
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 persistPlaybackPosition()
