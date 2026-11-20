@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
+import android.widget.Toast
 import android.os.Environment
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -174,39 +175,57 @@ fun DownloadOptionsSheet(
                     onClick = {
                         if (selected.isEmpty() || queueing) return@Button
                         queueing = true
-                        val manager = WorkManager.getInstance(context)
-                        val now = System.currentTimeMillis()
-                        val plannedStartAt = scheduledAtMillis ?: 0L
-                        val initialDelayMillis = (plannedStartAt - now).coerceAtLeast(0L)
-                        selected.forEachIndexed { index, formatId ->
-                            val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                                "mobster_jobs/${UUID.randomUUID()}")
-                            val headerFile = MediaRequestHeaders.persist(jobDir, headersJson)
-                            val formatLabel = formats.firstOrNull { it.id == formatId }?.label.orEmpty()
-                            val baseTitle = mediaTitle.ifBlank { "Mobster download" }
-                            val jobTitle = if (selected.size > 1) "$baseTitle · $formatLabel" else baseTitle
-                            val input = Data.Builder()
-                                .putString(DownloadWorker.KEY_URL, url)
-                                .putString(DownloadWorker.KEY_FORMAT, formatId)
-                                .putString(DownloadWorker.KEY_TITLE, jobTitle)
-                                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
-                                .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
-                            if (formats.firstOrNull { it.id == formatId }?.audioOnly == true) {
-                                input.putString(DownloadWorker.KEY_AUDIO_CONVERSION, audioOutputFormat)
+                        try {
+                            val manager = WorkManager.getInstance(context)
+                            val now = System.currentTimeMillis()
+                            val plannedStartAt = scheduledAtMillis ?: 0L
+                            val initialDelayMillis = (plannedStartAt - now).coerceAtLeast(0L)
+                            selected.forEach { formatId ->
+                                val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                                    "mobster_jobs/${UUID.randomUUID()}")
+                                val headerFile = MediaRequestHeaders.persist(jobDir, headersJson)
+                                val formatLabel = formats.firstOrNull { it.id == formatId }?.label.orEmpty()
+                                val baseTitle = mediaTitle.ifBlank { "Mobster download" }
+                                val jobTitle = if (selected.size > 1) "$baseTitle · $formatLabel" else baseTitle
+                                val input = Data.Builder()
+                                    .putString(DownloadWorker.KEY_URL, url)
+                                    .putString(DownloadWorker.KEY_FORMAT, formatId)
+                                    .putString(DownloadWorker.KEY_TITLE, jobTitle)
+                                    .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                    .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
+                                if (formats.firstOrNull { it.id == formatId }?.audioOnly == true) {
+                                    input.putString(DownloadWorker.KEY_AUDIO_CONVERSION, audioOutputFormat)
+                                }
+                                headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
+                                val requestData = input.build()
+                                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                                    .setConstraints(DownloadWorker.networkConstraints(context))
+                                    .setInitialDelay(initialDelayMillis, TimeUnit.MILLISECONDS)
+                                    .setInputData(requestData)
+                                    .addTag(DownloadWorker.TAG)
+                                    .build()
+                                DownloadTaskManager.record(context, request.id, requestData)
+                                manager.enqueueUniqueWork(
+                                    "mobster-download-${jobDir.name}", ExistingWorkPolicy.KEEP, request
+                                )
                             }
-                            headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
-                            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                                .setConstraints(DownloadWorker.networkConstraints(context))
-                                .setInitialDelay(initialDelayMillis, TimeUnit.MILLISECONDS)
-                                .setInputData(input.build())
-                                .addTag(DownloadWorker.TAG)
-                                .build()
-                            DownloadTaskManager.record(context, request.id, input.build())
-                            manager.enqueueUniqueWork(
-                                "mobster-download-${jobDir.name}", ExistingWorkPolicy.KEEP, request
-                            )
+                            Toast.makeText(
+                                context,
+                                if ((scheduledAtMillis ?: 0L) > System.currentTimeMillis())
+                                    "Download scheduled successfully"
+                                else if (selected.size > 1) "${selected.size} downloads added to queue"
+                                else "Download added to queue",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            onDismiss()
+                        } catch (error: Exception) {
+                            queueing = false
+                            Toast.makeText(
+                                context,
+                                "Couldn't queue download: ${error.message ?: "try again"}",
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
-                        onDismiss()
                     },
                     enabled = selected.isNotEmpty() && !queueing,
                     modifier = Modifier.fillMaxWidth().height(54.dp),
