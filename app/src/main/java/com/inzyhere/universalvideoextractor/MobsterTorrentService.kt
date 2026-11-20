@@ -8,18 +8,26 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Keeps active BitTorrent transfers user-visible while the app is backgrounded.
- * Android may still impose the platform's dataSync foreground-service time limit.
+ * Compatibility lifecycle for Android versions below 14, or when a UIDT job
+ * cannot be scheduled. Stops itself when every saved torrent is paused/removed.
  */
 class MobsterTorrentService : Service() {
+    @Volatile private var monitorTask: ScheduledFuture<*>? = null
+    private val stopping = AtomicBoolean(false)
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        stopping.set(false)
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -31,6 +39,17 @@ class MobsterTorrentService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         MobsterTorrentEngine.startEngine(applicationContext)
+        monitorTask?.cancel(false)
+        monitorTask = monitor.scheduleWithFixedDelay({
+            if (!MobsterTorrentEngine.hasRunnableTransfers() &&
+                stopping.compareAndSet(false, true)
+            ) {
+                MobsterTorrentEngine.stopEngine {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }, STARTUP_GRACE_SECONDS, MONITOR_INTERVAL_SECONDS, TimeUnit.SECONDS)
         return START_STICKY
     }
 
@@ -38,20 +57,23 @@ class MobsterTorrentService : Service() {
 
     @androidx.annotation.RequiresApi(35)
     override fun onTimeout(startId: Int, fgsType: Int) {
-        MobsterTorrentEngine.stopEngine()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf(startId)
+        monitorTask?.cancel(false)
+        MobsterTorrentEngine.stopEngine {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+        }
     }
 
     override fun onDestroy() {
+        monitorTask?.cancel(false)
+        monitorTask = null
         MobsterTorrentEngine.stopEngine()
         super.onDestroy()
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
                     "Torrent transfers",
@@ -74,7 +96,7 @@ class MobsterTorrentService : Service() {
         return builder
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Mobster torrent transfers")
-            .setContentText("Transfers are running in the background")
+            .setContentText("Peer-to-peer transfers are running")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
@@ -83,5 +105,10 @@ class MobsterTorrentService : Service() {
     companion object {
         private const val CHANNEL_ID = "mobster_torrent_transfers"
         private const val NOTIFICATION_ID = 4207
+        private const val STARTUP_GRACE_SECONDS = 5L
+        private const val MONITOR_INTERVAL_SECONDS = 3L
+        private val monitor = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "mobster-torrent-fgs-monitor").apply { isDaemon = true }
+        }
     }
 }
