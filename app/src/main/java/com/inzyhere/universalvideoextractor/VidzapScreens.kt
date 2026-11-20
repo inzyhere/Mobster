@@ -128,6 +128,20 @@ fun DownloadsScreen() {
             }
             Button(onClick = { showAddTorrent = true }) { Text("Add magnet") }
         }
+        if (wifiOnlyEnabled && !isUnmetered) {
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Text(
+                    "BitTorrent is waiting for unmetered Wi-Fi. Your mobile data will not be used.",
+                    Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
         if (torrentDownloads.isEmpty()) {
             if (hasSavedTorrentTasks) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
