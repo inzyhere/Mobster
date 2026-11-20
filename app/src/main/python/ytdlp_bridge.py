@@ -232,7 +232,6 @@ def _parse_http_headers(headers_json):
         "origin": "Origin",
         "accept": "Accept",
         "accept-language": "Accept-Language",
-        "cookie": "Cookie",
     }
     headers = {}
     for key, value in raw.items():
