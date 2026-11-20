@@ -4,11 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Environment
 import android.widget.Toast
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebSettings
-import android.webkit.CookieManager
-import android.webkit.WebViewClient
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -459,8 +454,6 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     var videoHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var audioHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var failure by remember(pageUrl) { mutableStateOf("") }
-    var useWebFallback by remember(pageUrl) { mutableStateOf(false) }
-    val fallbackWebView = remember(pageUrl) { mutableStateOf<WebView?>(null) }
     val resolverHeadersJson = remember(pageUrl) {
         JSONObject().apply {
             put("referer", pageUrl)
@@ -489,42 +482,26 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 streamHeaders = readSafePlaybackHeaders(result.optJSONObject("http_headers"))
                 videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
                 audioHeaders = readSafePlaybackHeaders(result.optJSONObject("audio_headers"))
-            } else { failure = result.optString("error", "This source cannot be played here."); useWebFallback = true }
+            } else { failure = result.optString("error", "This source did not provide a playable video stream.") }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (t: Exception) {
             android.util.Log.e("MobsterShorts", "Short playback resolution failed for $pageUrl", t)
             failure = t.message ?: "Playback unavailable"
-            useWebFallback = true
+            // Do not turn an extraction failure into a full webpage inside the player.
         }
     }
-    if (useWebFallback) {
-        AndroidView(modifier = modifier, factory = { c -> WebView(c).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            webChromeClient = WebChromeClient()
-            webViewClient = WebViewClient()
-            fallbackWebView.value = this
-            loadUrl(pageUrl)
-        } }, update = { view ->
-            if (view.url != pageUrl) view.loadUrl(pageUrl)
-        }, onRelease = { view ->
-            fallbackWebView.value = null
-            view.stopLoading()
-            view.loadUrl("about:blank")
-            view.destroy()
-        })
-        LaunchedEffect(isActive, useWebFallback, fallbackWebView.value) {
-            fallbackWebView.value?.evaluateJavascript(
-                if (isActive) "document.querySelectorAll('video').forEach(v => v.play().catch(() => {}));"
-                else "document.querySelectorAll('video').forEach(v => v.pause());",
-                null
-            )
+    if (!shouldPrepare || (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank()))) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            if (thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            if (isActive && failure.isBlank()) ShortsVideoLoader()
+            else if (isActive) Text(failure, Modifier.padding(24.dp), color = Color.White)
         }
-    } else if (!shouldPrepare || (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank()))) {
+    } else {
+ && (videoTrack.isBlank() || audioTrack.isBlank()))) {
         Box(modifier, contentAlignment = Alignment.Center) {
             if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,
@@ -585,7 +562,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
                     buffering = false
                     playerFailure = error.message ?: "This video format is not supported."
-                    useWebFallback = true
+                    // Keep the failure in the native player; never load the source page here.
                 }
             }
             player.addListener(listener)
@@ -608,7 +585,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 android.util.Log.e("MobsterShorts", "Could not prepare Shorts media source: $pageUrl", error)
                 buffering = false
                 playerFailure = error.message ?: "This video could not be prepared."
-                useWebFallback = true
+                // Keep the failure in the native player; never load the source page here.
             }
             onDispose {
                 player.playWhenReady = false
