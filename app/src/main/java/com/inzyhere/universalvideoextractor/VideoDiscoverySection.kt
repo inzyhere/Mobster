@@ -79,6 +79,7 @@ import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.debounce
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -303,7 +304,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 val video = videos.getOrNull(info.index - 4) ?: return@mapNotNull null
                 video to abs((info.offset + info.size / 2) - center)
             }.minByOrNull { it.second }?.first
-        }.distinctUntilChanged().collect { candidate ->
+        }.distinctUntilChanged().debounce(180).collect { candidate ->
             if (candidate == null) {
                 if (activePlayer != null) {
                     context.startService(Intent(context, MobsterPlaybackService::class.java)
