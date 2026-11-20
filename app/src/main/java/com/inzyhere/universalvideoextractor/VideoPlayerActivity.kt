@@ -415,6 +415,8 @@ private fun ResolvedMediaPlayer(
         mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
     }
     var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
+    var useWebFallback by remember(pageUrl) { mutableStateOf(false) }
+    var fallbackError by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl, requestHeadersJson, resolveAttempt) {
         streamUrl = ""
         videoTrackUrl = ""
@@ -488,9 +490,63 @@ private fun ResolvedMediaPlayer(
 
     val resolved = streamUrl.isNotBlank() || (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank())
     if (!resolved) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            if (error.isBlank()) androidx.compose.material3.CircularProgressIndicator()
-            else Text(error, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (useWebFallback) {
+            Box(modifier) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { viewContext ->
+                        WebView(viewContext).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webChromeClient = WebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: android.webkit.WebResourceRequest?,
+                                    loadError: android.webkit.WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        fallbackError = loadError?.description?.toString()
+                                            ?: "This site refused to load inside Mobster."
+                                    }
+                                }
+                            }
+                            loadUrl(pageUrl, httpHeaders)
+                        }
+                    }
+                )
+                if (fallbackError.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                    ) {
+                        Text(
+                            "Website player couldn't load: $fallbackError",
+                            Modifier.padding(14.dp),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier.fillMaxSize().padding(18.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (error.isBlank()) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                } else {
+                    Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(onClick = { useWebFallback = true }) {
+                        Text("Try embedded website player")
+                    }
+                }
+            }
         }
     } else {
         val player = playbackBinder?.player
