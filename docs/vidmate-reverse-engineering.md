@@ -246,3 +246,27 @@ Recovered class: `com.nemo.shorts.impl.entrance.ShortsActivity`.
 | Player | Bound persistent service, weak Binder reference, queue/action lifecycle hooks | Full player engine internals, buffering policy, SABR path and exact session integration |
 | Shorts | Activity-to-fragment launch and lifecycle/event wiring | Feed data source, ranking, paging, prefetch, gestures and playback internals |
 
+
+
+### Download coordinator and task model: deeper trace
+
+The earlier high-level summary can now be made more specific from `com.nemo.vidmate.download.service.aaaa` and `VideoTask`:
+
+- `aaaa` is a singleton-style coordinator (double-checked synchronized construction) with separate in-memory collections for active/in-progress and completed tasks. Its public/remote-facing methods expose list/index access and operations for retry, pause-all, resume-all, remove and task-state updates.
+- The coordinator tracks a configurable active concurrency limit. It reads `@dtc`, accepts values 1–6, and falls back to 2 when unset/out of range.
+- Pause-all transitions DOWNLOADING, PENDING, WAIT_WIFI and FAILURE tasks to PAUSE, stops/removes active worker instances, updates persistence and emits task callbacks.
+- Resume-all iterates the in-progress task collection and routes each item back through the coordinator's resume path.
+- A Wi-Fi policy gate sets tasks to WAIT_WIFI with a user-facing connecting message instead of starting network work. The worker is asked to stop and the task remains in the manager's in-progress collection.
+- Failure recovery is not a blind infinite retry: one path checks a refresh identifier and caps it at five; another JavaScript/extractor refresh counter is also capped at five. A resume-mode setting can disable automatic retry.
+- The manager exposes a task-state callback boundary and posts task snapshots through a Handler/message path. The bound service returns a manager Binder, while a callback Binder list is maintained separately.
+- The recovered source has explicit torrent-state list plumbing, but the method in this coordinator currently returns an empty list. That is further evidence that the Java model package does not expose a complete torrent backend in this build.
+
+The `VideoTask` model is substantially richer than a simple URL/progress record:
+
+- It stores separate video and audio byte counts/paths, downloaded size, speed, last/current state, retry metadata, merge state, analysis state, and a multi-part progress structure.
+- It stores subtitle and temporary subtitle paths, whether M3U8 can be played, whether a merge is required, and a distinct download-method flag for SABR.
+- For split A/V downloads, progress and current URL/path switch to the audio leg during the combine phase; total size accounts for both legs.
+- The parcel model includes a `DownloadingPartList` plus per-part state, making range-part progress part of task persistence/UI state rather than a transient network statistic.
+- The task's update method copies all relevant transfer, format, split-stream, part-list, merge, analysis and state fields from a worker snapshot into the manager-owned task.
+
+**Mobster parity gap to close:** a single WorkManager request per output file is serviceable, but it does not yet provide VidMate's full task-state model. The next independent improvement should be a durable domain-level download record that distinguishes resolving, queued, waiting-for-Wi-Fi, downloading, merging, retryable-failure, paused, completed and cancelled states; records per-segment progress/validators; and retains audio/video/subtitle child-artifact metadata. WorkManager should execute that state machine, not be the state machine itself.
