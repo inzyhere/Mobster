@@ -7,6 +7,8 @@
 ## Features
 
 - **Home discovery:** public/indexed video discovery with cross-platform source labels, cached-feed fallback, and pagination.
+- **Cross-platform search:** search fans out to YouTube, Facebook, Instagram, TikTok, Vimeo, Dailymotion, Reddit, X, Rumble and Twitch public/indexed video results; the All tab can also include SoundCloud. Search status reports per-platform result counts and provider failures rather than silently implying every source responded.
+- **Search defaults and browser routing:** opening discovery search with no query automatically runs `popular videos`. A bare website domain such as `instagram.com` opens in Mobster's built-in browser; ordinary keywords stay in cross-platform discovery search.
 - **Home playback and downloads:** direct Play action plus an in-place download-options sheet, so choosing a format does not take the user away from the feed.
 - **URL extraction:** Analyze supported page or media URLs with the bundled yt-dlp engine.
 - **Format selection:** Inspect available formats before starting a download.
