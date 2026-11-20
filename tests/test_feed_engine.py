@@ -56,6 +56,8 @@ class DiscoveryFanoutTests(unittest.TestCase):
                 "Dailymotion": "www.dailymotion.com",
                 "Reddit": "www.reddit.com",
                 "X": "www.x.com",
+                "Rumble": "rumble.com",
+                "Twitch": "www.twitch.tv",
             }
             return [
                 {
@@ -92,6 +94,8 @@ class DiscoveryFanoutTests(unittest.TestCase):
                 "Dailymotion": "www.dailymotion.com",
                 "Reddit": "www.reddit.com",
                 "X": "www.x.com",
+                "Rumble": "rumble.com",
+                "Twitch": "www.twitch.tv",
             }[label]
             return [{
                 "id": label + "-" + str(index),
@@ -188,7 +192,7 @@ class SearchSourceTests(unittest.TestCase):
     def test_video_platform_sources_do_not_use_removed_google_video_search(self):
         prefixes = {prefix for prefix, _, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES}
         self.assertNotIn("gvsearch", prefixes)
-        self.assertEqual(sum(prefix == "websearch" for prefix, _, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES), 7)
+        self.assertEqual(sum(prefix == "websearch" for prefix, _, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES), 9)
 
     def test_public_search_parser_keeps_only_requested_platform_links(self):
         html = """
