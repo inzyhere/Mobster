@@ -35,8 +35,8 @@ jobs:
       - name: Validate Firebase admin function syntax
         run: node --check functions/index.js
 
-      - name: Validate bundled Python extractor syntax
-        run: python -m py_compile app/src/main/python/ytdlp_bridge.py app/src/main/python/feed_bridge.py
+      - name: Validate bundled Python extractor and recommendation trainer syntax
+        run: python -m py_compile app/src/main/python/ytdlp_bridge.py app/src/main/python/feed_bridge.py app/src/main/python/recommendation_engine.py tools/train_vidmate_ranker.py
       - name: Test feed filtering and recommendation ranking
         run: PYTHONPATH=app/src/main/python python -m unittest discover -s tests -v
 
