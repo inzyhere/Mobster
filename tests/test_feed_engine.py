@@ -457,6 +457,16 @@ class RecommendationTests(unittest.TestCase):
         )
         self.assertEqual(ranked[0]["url"], "https://example.com/space")
 
+    def test_saved_history_influences_ranking(self):
+        rows = [
+            {"url": "https://example.com/cooking", "title": "Cooking recipes", "platform": "Web"},
+            {"url": "https://example.com/space", "title": "Space exploration documentary", "platform": "Web"},
+        ]
+        ranked = recommendation_engine.rank_candidates(
+            rows, {"saved_titles": ["Space exploration"]}
+        )
+        self.assertEqual(ranked[0]["url"], "https://example.com/space")
+
     def test_malformed_public_metrics_do_not_break_feed_ranking(self):
         rows = [
             {"url": "https://example.com/short", "title": "Space documentary",
