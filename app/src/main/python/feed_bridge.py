@@ -964,7 +964,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             ("m3u8" in str(f.get("protocol", "")).lower() or
              "dash" in str(f.get("protocol", "")).lower())
         ]
-        duration = info.get("duration") or 0
+        try:
+            duration = float(info.get("duration") or 0)
+        except (TypeError, ValueError):
+            duration = 0
         # Prefer adaptive manifests for long-form and live playback, while
         # keeping short clips on direct progressive URLs for faster first frame.
         prefer_adaptive = bool(info.get("is_live")) or duration > 120
