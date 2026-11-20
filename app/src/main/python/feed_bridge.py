@@ -16,6 +16,7 @@ PLATFORM_SEARCHES = [
     ("gvsearch", "Dailymotion", "dailymotion.com"),
     ("gvsearch", "Reddit", "reddit.com"),
     ("gvsearch", "X", "x.com"),
+    ("scsearch", "SoundCloud", None),
 ]
 
 
@@ -35,6 +36,7 @@ def _platform_name(url, extractor="", fallback=""):
         (("rumble.com",), "Rumble"),
         (("twitch.tv",), "Twitch"),
         (("soundcloud.com",), "SoundCloud"),
+        (("bandcamp.com",), "Bandcamp"),
     ]
     for hosts, label in domains:
         if any(host == domain or host.endswith("." + domain) for domain in hosts):
@@ -94,7 +96,12 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     query = (query or "").strip() or "popular videos"
     limit = max(1, min(int(limit or 24), 32))
     page = max(0, int(page or 0))
-    per_source = max(12 if surface == "shorts" else 8, limit // len(PLATFORM_SEARCHES))
+    search_sources = (
+        [("ytsearch", "YouTube", None), ("scsearch", "SoundCloud", None),
+         ("gvsearch", "SoundCloud", "soundcloud.com"), ("gvsearch", "Bandcamp", "bandcamp.com")]
+        if surface == "music" else PLATFORM_SEARCHES
+    )
+    per_source = max(12 if surface in ("shorts", "music") else 8, limit // len(search_sources))
     offset = page * per_source
     end = offset + per_source
     videos, errors, source_has_more = [], [], False
@@ -125,9 +132,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # Return a useful first batch on a bounded deadline. The previous
     # executor context manager waited for every provider (up to 9 seconds),
     # so one slow Google-indexed source held the entire Home feed hostage.
-    pool = ThreadPoolExecutor(max_workers=min(8, len(PLATFORM_SEARCHES)))
+    pool = ThreadPoolExecutor(max_workers=min(8, len(search_sources)))
     futures = {}
-    for source_index, (prefix, label, domain) in enumerate(PLATFORM_SEARCHES):
+    for source_index, (prefix, label, domain) in enumerate(search_sources):
         effective_query = query
         effective_offset = offset
         if generic_home or generic_shorts:
@@ -140,7 +147,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             surface, effective_offset, per_source
         )] = (label, domain, prefix)
     pending = set(futures)
-    deadline = time.monotonic() + (8.0 if surface == "home" else 5.0)
+    deadline = time.monotonic() + (8.0 if surface in ("home", "search") else 5.5)
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for

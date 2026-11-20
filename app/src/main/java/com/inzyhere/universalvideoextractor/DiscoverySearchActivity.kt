@@ -1,0 +1,489 @@
+package com.inzyhere.universalvideoextractor
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import coil.compose.AsyncImage
+import com.chaquo.python.Python
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import android.net.Uri
+
+private data class DiscoverySearchResult(
+    val id: String,
+    val title: String,
+    val url: String,
+    val thumbnail: String,
+    val uploader: String,
+    val duration: Int,
+    val platform: String
+)
+
+class DiscoverySearchActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val initialQuery = intent.getStringExtra(EXTRA_QUERY).orEmpty()
+        setContent {
+            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
+            VidzapTheme(dark) {
+                DiscoverySearchScreen(initialQuery = initialQuery, onBack = { finish() })
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_QUERY = "com.inzyhere.mobster.DISCOVERY_QUERY"
+    }
+}
+
+@Composable
+private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    var query by remember { mutableStateOf(initialQuery) }
+    var selectedTab by remember { mutableStateOf("All") }
+    var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
+    var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    var history by remember { mutableStateOf(readSearchHistory(context)) }
+    var loading by remember { mutableStateOf(false) }
+    var hasMore by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf(0) }
+    var status by remember { mutableStateOf("Search videos, music and creators across supported platforms") }
+    var hasSearched by remember { mutableStateOf(false) }
+
+    fun surfaceFor(tab: String): String = when (tab) {
+        "Music" -> "music"
+        "Shorts" -> "shorts"
+        else -> "search"
+    }
+
+    fun openMedia(item: DiscoverySearchResult) {
+        FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
+        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
+        })
+    }
+
+    fun downloadMedia(item: DiscoverySearchResult) {
+        context.startActivity(Intent(context, SearchActivity::class.java).apply {
+            putExtra(SearchActivity.EXTRA_ANALYZE_URL, item.url)
+            putExtra(SearchActivity.EXTRA_TITLE, item.title)
+        })
+    }
+
+    fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false) {
+        val clean = term.trim()
+        if (clean.isBlank() || loading) return
+        val parsed = runCatching { Uri.parse(clean) }.getOrNull()
+        val isUrl = parsed != null &&
+            (parsed.scheme.equals("http", true) || parsed.scheme.equals("https", true)) &&
+            !parsed.host.isNullOrBlank()
+        if (isUrl) {
+            context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                putExtra(SearchActivity.EXTRA_ANALYZE_URL, clean)
+            })
+            return
+        }
+        query = clean
+        selectedTab = tab
+        hasSearched = true
+        focusManager.clearFocus()
+        suggestions = emptyList()
+        if (!append) {
+            page = 0
+            results = emptyList()
+            history = saveSearchHistory(context, clean)
+            FeedEngagement.record(context, "search", "", clean, topic = tab.lowercase())
+        }
+        loading = true
+        status = if (append) "Loading more results…" else "Searching across platforms…"
+        scope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    ensureVidzapPython(context)
+                    val profile = FeedEngagement.profile(context)
+                    profile.put("seen_urls", JSONArray(results.map { it.url }))
+                    Python.getInstance().getModule("feed_bridge")
+                        .callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
+                            profile.toString(), surfaceFor(tab)).toString()
+                }
+                val json = JSONObject(raw)
+                if (!json.optBoolean("ok")) {
+                    if (!append) results = emptyList()
+                    status = json.optString("error", "No results found. Try another search.")
+                    hasMore = false
+                } else {
+                    val array = json.optJSONArray("videos") ?: JSONArray()
+                    val found = buildList {
+                        for (index in 0 until array.length()) {
+                            val item = array.optJSONObject(index) ?: continue
+                            val url = item.optString("url")
+                            if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+                            add(DiscoverySearchResult(
+                                item.optString("id", url),
+                                item.optString("title", "Video"),
+                                url,
+                                item.optString("thumbnail"),
+                                item.optString("uploader"),
+                                item.optInt("duration"),
+                                item.optString("platform", "Video")
+                            ))
+                        }
+                    }
+                    results = (if (append) results + found else found).distinctBy { it.url }
+                    page = if (append) page + 1 else 0
+                    hasMore = json.optBoolean("has_more", false) && found.isNotEmpty()
+                    status = if (results.isEmpty()) "No results found. Try a different phrase."
+                        else "${results.size} results · ${json.optJSONArray("sources")?.length() ?: 1} sources"
+                }
+            } catch (error: Exception) {
+                status = "Search failed. Check your connection and try again."
+                android.util.Log.e("MobsterSearch", "Discovery search failed", error)
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    LaunchedEffect(query) {
+        val term = query.trim()
+        if (term.length < 2 || hasSearched && term == initialQuery) {
+            suggestions = emptyList()
+        } else {
+            delay(240)
+            suggestions = withContext(Dispatchers.IO) { fetchDiscoverySuggestions(term) }
+        }
+    }
+
+    LaunchedEffect(initialQuery) {
+        if (initialQuery.isNotBlank()) runSearch(initialQuery)
+    }
+
+    BackHandler(onBack = onBack)
+
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding().navigationBarsPadding()
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it; hasSearched = false },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                placeholder = { Text("Search videos, music or creators") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotBlank()) IconButton(onClick = { query = ""; results = emptyList(); hasSearched = false }) {
+                            Icon(Icons.Outlined.Clear, contentDescription = "Clear search")
+                        }
+                        IconButton(onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val pasted = runCatching {
+                                clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                                    ?.coerceToText(context)?.toString()?.trim()
+                            }.getOrNull().orEmpty()
+                            if (pasted.isNotBlank()) query = pasted
+                            else Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Icon(Icons.Outlined.ContentPaste, contentDescription = "Paste link")
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { runSearch(query) })
+            )
+        }
+
+        if (suggestions.isNotEmpty() && !hasSearched) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Column {
+                    suggestions.take(7).forEach { suggestion ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { runSearch(suggestion) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(suggestion, Modifier.padding(start = 12.dp), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!hasSearched && suggestions.isEmpty()) {
+            Text("Recent searches", Modifier.padding(start = 18.dp, top = 16.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (history.isNotEmpty()) {
+                history.take(8).forEach { term ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { runSearch(term) }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(term, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = { history = removeSearchHistory(context, term) }) {
+                            Icon(Icons.Outlined.Clear, contentDescription = "Remove search")
+                        }
+                    }
+                }
+            } else {
+                Text("Your searches will appear here.", Modifier.padding(horizontal = 18.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Text("Explore", Modifier.padding(start = 18.dp, top = 18.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Popular videos", "New music", "Gaming", "Comedy").forEach { term ->
+                    FilterChip(selected = false, onClick = { runSearch(term) }, label = { Text(term) })
+                }
+            }
+        }
+
+        if (hasSearched) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("All", "Videos", "Music", "Shorts").forEach { tab ->
+                    FilterChip(
+                        selected = selectedTab == tab,
+                        onClick = { if (selectedTab != tab) runSearch(query, tab) },
+                        label = { Text(tab) },
+                        leadingIcon = if (selectedTab == tab) {
+                            { Icon(if (tab == "Music") Icons.Outlined.MusicNote else Icons.Outlined.SmartDisplay, null, Modifier.size(16.dp)) }
+                        } else null
+                    )
+                }
+            }
+        }
+
+        if (hasSearched) {
+            Text(status, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 5.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                if (results.isEmpty() && loading) {
+                    items(5) {
+                        Box(Modifier.fillMaxWidth().height(112.dp).background(
+                            MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)))
+                    }
+                }
+                items(results, key = { it.url }) { item ->
+                    SearchResultCard(item = item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
+                }
+                item {
+                    if (loading && results.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        }
+                    } else if (hasMore && results.isNotEmpty()) {
+                        Surface(
+                            onClick = { runSearch(query, selectedTab, append = true) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text("Load more results", Modifier.padding(15.dp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultCard(
+    item: DiscoverySearchResult,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(width = 132.dp, height = 88.dp).background(
+                MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(11.dp)
+            ).clickable(onClick = onPlay)) {
+                if (item.thumbnail.isNotBlank()) {
+                    AsyncImage(model = item.thumbnail, contentDescription = item.title,
+                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(34.dp))
+                }
+                if (item.duration > 0) {
+                    Surface(Modifier.align(Alignment.BottomEnd).padding(5.dp),
+                        color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(5.dp)) {
+                        Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(item.title, style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.platform, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPlay, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Play")
+                    }
+                    IconButton(onClick = onDownload, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.Download, contentDescription = "Download")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun fetchDiscoverySuggestions(query: String): List<String> {
+    val connection = (URL("https://suggestqueries.google.com/complete/search?client=firefox&q=" +
+        Uri.encode(query)).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 2500
+        readTimeout = 2500
+        setRequestProperty("User-Agent", "Mobster/1.0")
+    }
+    return try {
+        val root = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+        val values = root.optJSONArray(1) ?: return emptyList()
+        buildList {
+            for (index in 0 until values.length()) {
+                val value = values.optString(index).trim()
+                if (value.isNotBlank()) add(value)
+            }
+        }.distinct().take(7)
+    } catch (_: Exception) {
+        emptyList()
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun readSearchHistory(context: Context): List<String> =
+    context.getSharedPreferences("mobster_search", Context.MODE_PRIVATE)
+        .getString("history", "").orEmpty().split("\n").filter { it.isNotBlank() }
+
+private fun saveSearchHistory(context: Context, term: String): List<String> {
+    val rows = readSearchHistory(context).toMutableList()
+    rows.remove(term)
+    rows.add(0, term)
+    val bounded = rows.take(20)
+    context.getSharedPreferences("mobster_search", Context.MODE_PRIVATE)
+        .edit().putString("history", bounded.joinToString("\n")).apply()
+    return bounded
+}
+
+private fun removeSearchHistory(context: Context, term: String): List<String> {
+    val rows = readSearchHistory(context).filterNot { it == term }
+    context.getSharedPreferences("mobster_search", Context.MODE_PRIVATE)
+        .edit().putString("history", rows.joinToString("\n")).apply()
+    return rows
+}
+
+private fun formatSearchDuration(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"
+}

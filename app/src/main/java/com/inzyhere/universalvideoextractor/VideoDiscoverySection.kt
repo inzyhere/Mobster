@@ -224,23 +224,17 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     fun submitFeedSearch(term: String) {
         val value = term.trim()
         if (value.isBlank()) return
+        suggestions = emptyList()
         val isAddress = value.startsWith("https://", true) ||
             value.startsWith("http://", true) ||
             (value.contains(".") && !value.contains(" ") &&
                 android.util.Patterns.WEB_URL.matcher(value).matches())
         if (isAddress) {
             openWebSearch(value)
-            return
-        }
-        suggestions = emptyList()
-        query = value
-        feedQuery = value
-        page = 0
-        hasMore = true
-        FeedEngagement.record(context, "search", "", value)
-        scope.launch {
-            listState.animateScrollToItem(0)
-            load(value, 0, false)
+        } else {
+            context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
+                putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
+            })
         }
     }
 
