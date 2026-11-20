@@ -110,6 +110,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     var requestGeneration by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(0) }
     var hasMore by remember { mutableStateOf(true) }
+    var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     var message by remember { mutableStateOf("Loading your feed…") }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
@@ -120,6 +121,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
+        if (!append) consecutiveEmptyPages = 0
+        var retryPage: Int? = null
         val prefs = context.getSharedPreferences("mobster_discovery", 0)
         val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
         // Render the last successful page immediately, then revalidate it from the network.
@@ -187,20 +190,32 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         ))
                     }
                 }
-                if (found.isEmpty() && videos.isNotEmpty()) {
-                    // Keep the last usable feed instead of replacing it with an
-                    // empty response during an upstream outage or search-engine block.
-                    message = "Showing saved videos · new results are temporarily unavailable"
-                    hasMore = false
+                val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
+                val addedCount = merged.size - videos.size
+                val canRotateDiscovery = search.trim().equals("popular videos", true) &&
+                    json.optBoolean("has_more", false)
+                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 4) {
+                    // Search indexes can exhaust one lane or return duplicates. Move
+                    // to the next topic/offset instead of declaring the feed finished.
+                    consecutiveEmptyPages += 1
+                    retryPage = requestedPage + 1
+                    hasMore = true
+                    message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
                 } else {
-                    val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
-                    hasMore = json.optBoolean("has_more", false) && (!append || merged.size > videos.size)
+                    if (addedCount > 0) consecutiveEmptyPages = 0
+                    hasMore = json.optBoolean("has_more", false) &&
+                        (!append || addedCount > 0 || canRotateDiscovery)
                     videos = merged
                     page = requestedPage
                     prefs.edit().putString("last_query", search)
                         .putString(cacheKey, raw).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
-                    message = if (videos.isEmpty()) "No matching videos found. Try another topic."
+                    message = if (videos.isEmpty()) "No matching videos found. Pull to retry."
                         else "Videos from multiple video sources"
+                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 4) {
+                        hasMore = false
+                        message = "You've reached the currently available public results. Pull to refresh."
+                        consecutiveEmptyPages = 0
+                    }
                 }
             }
         } catch (error: Exception) {
@@ -209,7 +224,15 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             }
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
         } finally {
-            if (requestId == requestGeneration) loading = false
+            if (requestId == requestGeneration) {
+                loading = false
+                retryPage?.let { nextPage ->
+                    scope.launch {
+                        delay(220)
+                        if (requestId == requestGeneration && !loading) load(search, nextPage, true)
+                    }
+                }
+            }
         }
     }
 
