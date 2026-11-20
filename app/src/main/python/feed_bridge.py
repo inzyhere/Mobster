@@ -870,7 +870,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         if len(requested) >= 2:
             video = next((f for f in requested if f.get("vcodec") not in (None, "none")), None)
             audio = next((f for f in requested if f.get("acodec") not in (None, "none")), None)
-            if video and audio and video.get("url") and audio.get("url"):
+            if (video and audio and video.get("url") and audio.get("url")
+                    and video.get("url") != page_url and audio.get("url") != page_url):
                 return json.dumps({
                     "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
                     "title": info.get("title") or "", "description": info.get("description") or "",
