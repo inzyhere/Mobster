@@ -3,6 +3,11 @@ package com.inzyhere.universalvideoextractor
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.view.View
 import android.net.Uri
 import android.os.Bundle
@@ -336,6 +341,27 @@ private fun ResolvedMediaPlayer(
     onMetadata: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    var playbackBinder by remember { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
+    DisposableEffect(context) {
+        val appContext = context.applicationContext
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                playbackBinder = service as? MobsterPlaybackService.LocalBinder
+            }
+            override fun onServiceDisconnected(name: ComponentName) {
+                playbackBinder = null
+            }
+        }
+        val serviceIntent = Intent(appContext, MobsterPlaybackService::class.java)
+        runCatching { appContext.startService(serviceIntent) }
+        val bound = runCatching {
+            appContext.bindService(serviceIntent, connection, Context.BIND_AUTO_CREATE)
+        }.getOrDefault(false)
+        onDispose {
+            if (bound) runCatching { appContext.unbindService(connection) }
+            playbackBinder = null
+        }
+    }
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
@@ -424,15 +450,10 @@ private fun ResolvedMediaPlayer(
             else Text(error, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
-        val player = remember(streamUrl, videoTrackUrl, audioTrackUrl, httpHeaders, videoHeaders, audioHeaders) {
-            runCatching { ExoPlayer.Builder(context).build() }
-                .onFailure { android.util.Log.e("MobsterPlayer", "Could not create Media3 player", it) }
-                .getOrNull()
-        }
+        val player = playbackBinder?.player
         if (player == null) {
             Box(modifier, contentAlignment = Alignment.Center) {
-                Text("The video player could not be initialized. Try another video.",
-                    Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.CircularProgressIndicator()
             }
         } else {
         LaunchedEffect(player) {
@@ -473,25 +494,28 @@ private fun ResolvedMediaPlayer(
                     val videoFactory = mediaSourceFactory(videoHeaders)
                     val audioFactory = mediaSourceFactory(audioHeaders)
                     val videoItem = MediaItem.Builder().setUri(videoTrackUrl)
+                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(titleForMedia(pageUrl)).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     val videoSource = videoFactory.createMediaSource(videoItem)
                     val audioSource = audioFactory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
-                    player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+                    playbackBinder?.play(
+                        MergingMediaSource(videoSource, audioSource),
+                        "$pageUrl|$videoTrackUrl|$audioTrackUrl"
+                    )
                 } else {
                     val factory = mediaSourceFactory(httpHeaders)
                     val item = MediaItem.Builder().setUri(streamUrl)
+                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(titleForMedia(pageUrl)).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
-                    player.setMediaSource(factory.createMediaSource(item))
+                    playbackBinder?.play(factory.createMediaSource(item), "$pageUrl|$streamUrl")
                 }
-                player.prepare()
-                player.playWhenReady = true
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source: $pageUrl", playbackError)
                 playerFailure = playbackError.message ?: "This video could not be prepared."
             }
             onDispose {
                 player.removeListener(listener)
-                player.release()
+                // The service owns the player; keep it alive for background playback.
             }
         }
         if (playerFailure.isNotBlank()) {
@@ -524,6 +548,9 @@ private fun ResolvedMediaPlayer(
         }
     }
 }
+
+private fun titleForMedia(value: String): String =
+    runCatching { Uri.parse(value).host.orEmpty() }.getOrDefault("").ifBlank { "Mobster video" }
 
 private fun isValidPlayerUrl(value: String): Boolean {
     val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return false
