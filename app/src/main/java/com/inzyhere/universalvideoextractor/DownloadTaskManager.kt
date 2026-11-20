@@ -8,6 +8,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * WorkManager owns durable execution state. SharedPreferences stores the
@@ -42,6 +43,8 @@ object DownloadTaskManager {
             DownloadWorker.KEY_HEADERS_FILE,
             DownloadWorker.KEY_AUDIO_CONVERSION
         ).forEach { key -> data.getString(key)?.let { json.put(key, it) } }
+        data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
+            .takeIf { it > 0L }?.let { json.put(DownloadWorker.KEY_SCHEDULED_AT, it) }
         context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
             .edit().putString(workId.toString(), json.toString()).apply()
     }
@@ -64,6 +67,7 @@ object DownloadTaskManager {
             ).forEach { key ->
                 if (json.has(key)) putString(key, json.optString(key).takeIf(String::isNotEmpty))
             }
+            putLong(DownloadWorker.KEY_SCHEDULED_AT, json.optLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
         }.build()
     }
 
@@ -111,9 +115,13 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_JOB_DIR, dir)
             .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
+            .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
             .build()
+        val scheduledAt = requestData.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
+        val remainingDelay = (scheduledAt - System.currentTimeMillis()).coerceAtLeast(0L)
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(DownloadWorker.networkConstraints(context))
+            .setInitialDelay(remainingDelay, TimeUnit.MILLISECONDS)
             .setInputData(requestData)
             .addTag(DownloadWorker.TAG)
             .build()
