@@ -213,7 +213,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private fun isAppVisible(): Boolean {
         val process = ActivityManager.RunningAppProcessInfo()
         ActivityManager.getMyMemoryState(process)
-        return process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+        return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+            process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
     }
 
     private fun jobProgress(percent: Int, status: String): Data = Data.Builder()
