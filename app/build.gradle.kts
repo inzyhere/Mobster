@@ -73,6 +73,8 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.media3:media3-datasource-cronet:1.6.1")
     implementation("com.google.android.gms:play-services-cronet:18.1.1")
+    // Pin beyond the 141.x duplicate-namespace artifacts pulled by Play services Cronet.
+    implementation("org.chromium.net:cronet-api:143.7445.0")
     implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
