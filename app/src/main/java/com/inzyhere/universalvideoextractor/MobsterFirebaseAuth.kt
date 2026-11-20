@@ -55,7 +55,10 @@ object MobsterFirebaseAuth {
         )
         val user = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await().user
             ?: throw IllegalStateException("Firebase did not return a signed-in user.")
-        syncLocalLibrary(context, user)
+        // Authentication must succeed even when Firestore is temporarily offline
+        // or its rules reject a sync write. The signed-in user can retry syncing later.
+        runCatching { syncLocalLibrary(context, user) }
+            .onFailure { android.util.Log.w("MobsterAuth", "Account signed in; cloud library sync deferred", it) }
         return user
     }
 
