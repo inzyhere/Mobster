@@ -232,16 +232,27 @@ private fun PlayerScreen(
                 modifier = if (fullscreen) Modifier.fillMaxSize()
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             ) {
-                ResolvedMediaPlayer(
-                    pageUrl = url,
-                    mediaTitle = title,
-                    requestHeadersJson = requestHeadersJson,
-                    modifier = Modifier.fillMaxSize(),
-                    uploader = uploader,
-                    platform = platform,
-                    recommendationSurface = recommendationSurface,
-                    onPlaybackStarted = onPlaybackStarted
-                ) { description = it }
+                if (youtubeId != null) {
+                    // Use YouTube's official embedded player for playback. The
+                    // yt-dlp resolver remains the download/metadata path, but a
+                    // PO-token or anti-bot challenge must not prevent ordinary
+                    // playback when YouTube permits its embed player.
+                    YouTubeCustomPlayer(
+                        videoId = youtubeId,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    ResolvedMediaPlayer(
+                        pageUrl = url,
+                        mediaTitle = title,
+                        requestHeadersJson = requestHeadersJson,
+                        modifier = Modifier.fillMaxSize(),
+                        uploader = uploader,
+                        platform = platform,
+                        recommendationSurface = recommendationSurface,
+                        onPlaybackStarted = onPlaybackStarted
+                    ) { description = it }
+                }
 
                 if (fullscreen) {
                     Surface(
