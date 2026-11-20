@@ -1,5 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
+import android.content.Context
+import org.json.JSONArray
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -48,6 +50,46 @@ data class YouTubeAccountSnapshot(
  * Access tokens are held in memory by the UI and are never persisted here.
  */
 object YouTubeAccountClient {
+    private const val RECOMMENDATION_PREFS = "mobster_youtube_recommendations"
+
+    /**
+     * Store only derived recommendation signals on-device, never the OAuth token.
+     * These signals personalize both mixed-platform feeds after the user connects YouTube.
+     */
+    fun saveRecommendationProfile(context: Context, snapshot: YouTubeAccountSnapshot) {
+        val subscriptions = JSONArray()
+        snapshot.subscriptions.forEach { channel ->
+            if (channel.title.isNotBlank()) subscriptions.put(channel.title)
+        }
+        val likedTitles = JSONArray()
+        val likedChannels = JSONArray()
+        snapshot.likedVideos.forEach { video ->
+            if (video.title.isNotBlank()) likedTitles.put(video.title)
+            if (video.channelTitle.isNotBlank()) likedChannels.put(video.channelTitle)
+        }
+        context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("connected", true)
+            .putString("subscribed_channels", subscriptions.toString())
+            .putString("liked_titles", likedTitles.toString())
+            .putString("liked_channels", likedChannels.toString())
+            .putLong("updated_at", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun recommendationProfile(context: Context): JSONObject {
+        val prefs = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        return JSONObject()
+            .put("youtube_account_connected", prefs.getBoolean("connected", false))
+            .put("youtube_subscribed_channels", JSONArray(prefs.getString("subscribed_channels", "[]")))
+            .put("youtube_liked_titles", JSONArray(prefs.getString("liked_titles", "[]")))
+            .put("youtube_liked_channels", JSONArray(prefs.getString("liked_channels", "[]")))
+            .put("youtube_profile_updated_at", prefs.getLong("updated_at", 0L))
+    }
+
+    fun clearRecommendationProfile(context: Context) {
+        context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
     const val READ_ONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
     const val PLAYLIST_WRITE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
     private const val API_BASE = "https://www.googleapis.com/youtube/v3/"
