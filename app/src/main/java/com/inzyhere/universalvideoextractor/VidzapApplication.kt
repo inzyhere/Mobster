@@ -3,10 +3,27 @@ package com.inzyhere.universalvideoextractor
 import android.app.Application
 import androidx.work.Configuration
 import androidx.core.view.WindowCompat
+import android.util.Log
+import com.google.android.gms.net.CronetProviderInstaller
 
 class VidzapApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
+        // The Play Services Cronet provider is installed asynchronously. Player
+        // creation remains non-blocking and keeps DefaultHttpDataSource as its
+        // fallback until the provider is ready.
+        runCatching {
+            CronetProviderInstaller.installProvider(this)
+                .addOnCompleteListener { task ->
+                    if (task.isSuccessful) {
+                        Log.i("MobsterCronet", "Google Play services Cronet provider is ready.")
+                    } else {
+                        Log.w("MobsterCronet", "Cronet provider unavailable; playback will use HTTP fallback.", task.exception)
+                    }
+                }
+        }.onFailure {
+            Log.w("MobsterCronet", "Could not request Cronet provider installation.", it)
+        }
         // Keep every Activity's content below the system status/navigation bars.
         // This is applied centrally so secondary screens do not lose their top
         // tappable area on Android versions that enforce edge-to-edge layouts.
