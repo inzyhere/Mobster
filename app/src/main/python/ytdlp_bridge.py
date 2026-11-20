@@ -902,6 +902,9 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
     headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"}
     if http_headers:
         headers.update(http_headers)
+    # Byte offsets are defined over the identity representation. A server that
+    # transparently gzip-encodes a range can otherwise produce corrupt output.
+    headers["Accept-Encoding"] = "identity"
     try:
         probe = requests.get(url, headers={**headers, "Range": "bytes=0-0"}, stream=True, allow_redirects=True, timeout=(12, 20))
     except requests.RequestException:
@@ -1011,6 +1014,11 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                     if response.status_code != 206:
                         raise _RangeUnsupported(
                             "Server does not support stable byte ranges; use the standard downloader."
+                        )
+                    content_encoding = response.headers.get("Content-Encoding", "identity").lower()
+                    if content_encoding not in ("", "identity"):
+                        raise _RangeUnsupported(
+                            "Server encoded a byte-range response; use the standard downloader."
                         )
                     content_range = response.headers.get("Content-Range", "")
                     parsed_range = _parse_content_range(content_range)
