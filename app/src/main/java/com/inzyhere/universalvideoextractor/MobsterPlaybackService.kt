@@ -119,6 +119,14 @@ class MobsterPlaybackService : MediaSessionService() {
         progressHandler.post(checkpoint)
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP_PLAYBACK) {
+            localBinder.stopPlayback()
+            return START_NOT_STICKY
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     override fun onBind(intent: Intent?): IBinder {
         return if (intent?.action == ACTION_LOCAL_BIND) localBinder
         else requireNotNull(super.onBind(intent)) { "MediaSessionService did not provide its session binder" }
@@ -161,5 +169,6 @@ class MobsterPlaybackService : MediaSessionService() {
         @Volatile var isPlaying: Boolean = false
             private set
         const val ACTION_LOCAL_BIND = "com.inzyhere.mobster.LOCAL_PLAYBACK_BIND"
+        const val ACTION_STOP_PLAYBACK = "com.inzyhere.mobster.STOP_PLAYBACK"
     }
 }
