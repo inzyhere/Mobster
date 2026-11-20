@@ -322,18 +322,21 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     LaunchedEffect(listState, videos, feedQuery) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-            videos.getOrNull(info.index - 4)
+            videos.getOrNull(info.index - 4)?.let { video -> (info.index - 4) to video }
         } }.collect { visible ->
-            val currentUrls = visible.map { it.url }.toSet()
-            visible.forEach { video ->
+            val currentUrls = visible.map { it.second.url }.toSet()
+            visible.forEach { (position, video) ->
                 FeedEngagement.record(context, "impression", video.url, video.title,
-                    video.uploader, video.platform, feedQuery)
+                    video.uploader, video.platform, feedQuery,
+                    duration = video.duration.toLong(), surface = "home", position = position)
             }
             (previouslyVisible - currentUrls).forEach { url ->
                 videos.firstOrNull { it.url == url }?.let { departed ->
                     if (!FeedEngagement.wasWatched(context, departed.url)) {
                         FeedEngagement.record(context, "swipe_away", departed.url, departed.title,
-                            departed.uploader, departed.platform, query)
+                            departed.uploader, departed.platform, feedQuery,
+                            duration = departed.duration.toLong(), surface = "home",
+                            position = videos.indexOfFirst { it.url == departed.url })
                     }
                 }
             }
@@ -473,12 +476,12 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     manuallyClosedVideo = activePlayer?.url.orEmpty()
                     activePlayer = null
                 },
-                onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform, feedQuery) },
-                onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform, feedQuery) },
-                onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform, feedQuery) },
-                onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform, feedQuery) },
+                onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform, feedQuery, surface = "home", duration = video.duration.toLong(), position = videos.indexOf(video)) },
+                onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform, feedQuery, surface = "home", duration = video.duration.toLong(), position = videos.indexOf(video)) },
+                onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform, feedQuery, surface = "home", duration = video.duration.toLong(), position = videos.indexOf(video)) },
+                onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video)) },
                 onPlay = {
-                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery)
+                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video))
                     rememberWatched(context, video.title)
                     // Reuse the player composable in a full-screen overlay. No
                     // separate Activity is launched, so Home remains underneath.
