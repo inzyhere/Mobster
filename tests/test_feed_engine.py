@@ -22,6 +22,26 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class AdaptiveContainerSelectionTests(unittest.TestCase):
+    def test_h264_aac_streams_select_mp4(self):
+        self.assertEqual(ytdlp_bridge._merge_container_for_formats(
+            {"vcodec": "avc1.640028", "ext": "mp4"},
+            {"acodec": "mp4a.40.2", "ext": "m4a"},
+        ), "mp4")
+
+    def test_vp9_opus_streams_select_webm(self):
+        self.assertEqual(ytdlp_bridge._merge_container_for_formats(
+            {"vcodec": "vp9", "ext": "webm"},
+            {"acodec": "opus", "ext": "webm"},
+        ), "webm")
+
+    def test_incompatible_audio_video_pair_falls_back_to_mkv(self):
+        self.assertEqual(ytdlp_bridge._merge_container_for_formats(
+            {"vcodec": "avc1.640028", "ext": "mp4"},
+            {"acodec": "opus", "ext": "webm"},
+        ), "mkv")
+
+
 class DiscoveryEntryUrlTests(unittest.TestCase):
     def test_only_native_youtube_search_may_synthesize_a_watch_url(self):
         from feed_bridge import _discovery_entry_url
