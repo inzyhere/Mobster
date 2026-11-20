@@ -16,7 +16,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
         if (jobDir.isBlank()) return
         val jobFolder = File(jobDir)
         val controlFile = File(jobFolder, "control")
-        val uniqueName = "mobster-download-${jobFolder.name}"
+        val uniqueName = DownloadWorker.uniqueName(jobFolder.name)
         when (intent.action) {
             ACTION_PAUSE -> {
                 runCatching { jobFolder.mkdirs(); controlFile.writeText("pause") }
