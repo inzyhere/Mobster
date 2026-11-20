@@ -1,0 +1,123 @@
+# VidMate 6.0302 reverse-engineering notes
+
+## Verified input and plugin recovery
+
+- APK package: \`com.video.fun.app\`
+- Version: \`6.0302\` (version code \`60302\`)
+- Original APK SHA-256: \`a08ebbd2a2a8188ffd2b9232665cbda6ff26311e719c2408319ec5219053815b\`
+- Main APK is a Tencent Shadow host with one primary \`classes.dex\`.
+- \`assets/config.json\` describes a plugin payload in \`assets/4672692053\`, version \`60302\`, components \`vidmate/remote/core\`, XOR parameter \`1207\`.
+- XOR byte \`0xB7\` decodes the payload to a valid ZIP. The decoded archive MD5 matches the config-declared hash.
+- Decoded plugin contains five DEX files plus:
+  - \`assets/ht_resource/ds_10593001.jar\`
+  - \`assets/ht_resource/app_dex_10000020.dex\`
+
+## Host architecture
+
+The host application uses Tencent Shadow:
+- Host Application: \`com.nemo.vidmate.MyApplication\`
+- Host activity: \`com.nemo.vidmate.host.MainActivity\`
+- Plugin manager created through Shadow \`ManagerFactoryImpl\` / \`PluginManagerImpl\`.
+- Plugin application: \`com.nemo.vidmate.common.VidmateApplication\`.
+- Plugin components use Shadow runtime proxy activities/services and separate processes (\`:remote\`, \`:core\`, \`:internel\`).
+
+This is not an ordinary Android library. A direct integration needs a compatible Shadow host/runtime or a deliberate port of the plugin's host dependencies.
+
+## Player
+
+Identified components:
+- \`com.nemo.vidmate.media.player.activity.NewPlayerActivity\`
+- \`com.nemo.vidmate.media.player.online.OnlinePlayerActivity\`
+- \`com.nemo.vidmate.vplayer.watch.service.MainPlayer\`
+- \`com.nemo.vidmate.vplayer.watch.analytics.PlayAnalyticsCollector\`
+- \`com.nemo.vidmate.vplayer.core.datasource.old.DuplicationCronetDataSource\`
+- \`com.nemo.vidmate.media.player.preload.parser.*\`
+
+The online player is a custom orchestration/UI layer around AndroidX Media3 ExoPlayer, with a dedicated playback service, analytics, track/player state and custom data-source/preload code.
+
+## Shorts
+
+Identified module:
+- \`com.nemo.shorts.impl.entrance.ShortsActivity\`
+- \`com.nemo.shorts.impl.entrance.aaa\` (main fragment)
+- \`com.nemo.shorts.impl.entrance.aaaa\` (ViewModel)
+- \`com.nemo.shorts.impl.layoutManager.ViewPagerLayoutManager\`
+- \`com.nemo.shorts.impl.player.PlayerControllerExtensionsKt\`
+
+The Shorts screen uses a vertical pager with \`PagerSnapHelper\`, coroutines, an \`LruCache\`, paginated state and per-video detail loading. The data model includes stream URL, thumbnail, title, channel, view count, publish time, likes/comments and watch-time/engagement metadata.
+
+Service operations found in the extractor API include \`shorts.list\`, \`shorts.detailInfo\`, \`shorts.playerInfo\`, \`shorts.reelWatch\`, and comment endpoints.
+
+## Home feed and recommendation
+
+The feed is server-driven and card-based:
+- \`HomeTabs\`: last update time and dynamic tab list.
+- \`CardListResponse\`: ad data, banners and feed data.
+- \`FeedResponse\`: video/movie/picture/moment payloads.
+- \`RecoVideos\`: card list and \`hasMore\`.
+- \`VideoDataList\`: video list and \`hasMore\`.
+- \`FeedData\`: source, content type, category, language, author/channel and engagement counters.
+- \`VideoData\`: URL, title, thumbnail, dimensions, duration, live state and itag metadata.
+
+Verified feed source constants:
+- \`FEED_SOURCE_VMATE = "vmate"\`
+- \`FEED_SOURCE_WLL = "wll"\`
+- \`FEED_SOURCE_YOUTUBE = "youtube"\`
+
+The APK exposes the feed schema and client rendering/pagination signals, not the complete server-side recommendation ranking algorithm.
+
+## Extractor engine
+
+\`ds_10593001.jar\` contains a large obfuscated extractor DEX. Its strings and call graph expose YouTube-specific components and operations:
+- \`MVideoDetailPlayerGetWatchOperation\`
+- \`PVideoDetailPlayerParser\`
+- \`PVideoPlayerPbjParser\`
+- \`RVideoDetailPlayerParser\`
+- \`ClientNextPlayerProcessor\`
+- \`PlayerRequestHelper\`
+- \`PotHelper\`
+- \`HlsManifestUrlHelper\`
+- YouTube \`player\`, \`next\`, \`browse\`, \`search\` and Shorts reel-watch requests.
+- Signature/n-token and PoToken-related processing; HLS/DASH, SABR and captions.
+
+The separate \`app_dex_10000020.dex\` contains \`com.heflash.feature.extractor.api\` service wrappers, including \`ServiceClientImpl\`, with operations such as:
+- \`video.init_playback\`, \`video.init_playback.shorts\`
+- \`video.playerInfo\`, \`video.nextInfo\`, \`video.relatedVideo\`, \`video.get_watch\`
+- \`shorts.list\`, \`shorts.detailInfo\`, \`shorts.playerInfo\`, \`shorts.reelWatch\`
+- \`explore.trending\`, \`search.list\`, \`playlist.detailInfo\`
+
+The JAR exposes \`com.nemo.vidmate.dex.ut.UtProxyCenter.setup(UtProvider)\`. Its \`getAnalyzer(provider)\` returns \`UtParser\`, with \`getVideoInfo(Detail)\` and \`callJsService(serviceName, JsonElement)\`.
+
+Actual host-side provider implementations were found:
+- \`Laasx/a\`: \`UtProvider\`
+- \`LaawM/aa\`: \`UtRequest\`, backed by VidMate \`NetworkManagerHotfix\`
+- \`LaawJ/aaaf\`: \`Presist\`
+- \`Laasx/aa\`: \`UtSetting\`
+- \`Laasx/aaa\`: \`UtEnvHost\`
+- \`LaawJ/aaad\`: \`UtWebViewProxy\`
+
+The provider also requires preferences, HTTP-client, sign-info and message-broker services. This is the clearest extraction-engine integration seam, but it is coupled to VidMate's host context, HTTP manager, config, storage and JS/WebView runtime.
+
+## Download engine
+
+Identified components:
+- \`com.nemo.vidmate.download.VideoTask\`
+- \`com.nemo.vidmate.download.service.DownloadService\`
+- \`com.nemo.vidmate.download.service.MTVideoTask\`
+- \`com.nemo.vidmate.download.service.aaaa\` (coordinator)
+- \`com.nemo.vidmate.download.service.aaab\` (part worker/manager)
+- \`com.nemo.vidmate.browser.getvideo.VideoGetInfoClient\`
+
+\`MTVideoTask\` splits downloads into multiple \`MTDownloadPart\` ranges, tracks part progress and validates/resets incomplete parts. It explicitly handles servers returning only HTTP 200 instead of byte-range 206, invalid offsets, missing files and size mismatches. \`VideoTask\` tracks separate audio/video/subtitle files, merge state, SABR mode, VM3U8 mode, speed and progress.
+
+A torrent service contract exposes add/start/stop/list/state and connection/speed configuration operations. The complete underlying torrent implementation was not isolated in this static pass.
+
+## Native codec
+
+\`libvidmatecodec.so\` is an FFmpeg 6.0.1 build with \`--enable-gpl\`, \`libx264\` and \`--disable-network\`, exposing JNI \`runFFmpeg\` / \`stopFFmpeg\`. It is a local conversion/mux component, not the network streaming player. It requires a separate licensing decision; Mobster already has its own FFmpeg integration.
+
+## Integration decision
+
+The most promising first prototype is the \`UtProxyCenter\` bridge: load the plugin/JAR in an isolated classloader, implement or host the required provider services, then prove one \`UtParser.getVideoInfo(Detail(url))\` call on-device. Only after that works should we attempt the full Shadow plugin runtime for VidMate's player/Shorts activities.
+
+The APK's static analysis does not recover the remote feed-ranking backend. No Mobster app source has been changed in this investigation; no runtime extraction, packet capture, Android build or device test has yet been completed. Do not treat this document as proof that VidMate engines are already integrated.
