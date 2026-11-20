@@ -187,31 +187,34 @@ def configure_plugin_directory(plugin_dir, force_reload=False):
     global _CONFIGURED_PLUGIN_DIR, _EXTRACTOR_CLASSES, _PLUGIN_LOAD_ERROR
     plugin_dir = os.path.abspath(plugin_dir)
     os.makedirs(plugin_dir, exist_ok=True)
-    if (not force_reload and _CONFIGURED_PLUGIN_DIR == plugin_dir and
-            _PLUGIN_LOAD_ERROR is None and not os.path.isfile(_plugin_restart_marker(plugin_dir))):
+    # Serialize startup registration with install/enable/disable/remove so
+    # yt-dlp never scans an archive while its lifecycle transition is in flight.
+    with _PLUGIN_LIFECYCLE_LOCK:
+        if (not force_reload and _CONFIGURED_PLUGIN_DIR == plugin_dir and
+                _PLUGIN_LOAD_ERROR is None and not os.path.isfile(_plugin_restart_marker(plugin_dir))):
+            return json.dumps({"ok": True, "plugin_directory": plugin_dir,
+                               "runtime_configured": True, "load_error": None})
+        from yt_dlp.globals import all_plugins_loaded, plugin_dirs
+        from yt_dlp.plugins import load_all_plugins
+        import yt_dlp.extractor  # registers yt-dlp's extractor plugin namespace
+        current = list(plugin_dirs.value or [])
+        plugin_dirs.value = [plugin_dir] + [item for item in current if item != plugin_dir]
+        if "default" not in plugin_dirs.value:
+            plugin_dirs.value.append("default")
+        all_plugins_loaded.value = False
+        try:
+            load_all_plugins()
+            _PLUGIN_LOAD_ERROR = None
+        except Exception as error:
+            _PLUGIN_LOAD_ERROR = str(error)[:500]
+            raise
+        _CONFIGURED_PLUGIN_DIR = plugin_dir
+        _EXTRACTOR_CLASSES = None
+        marker = _plugin_restart_marker(plugin_dir)
+        if os.path.isfile(marker):
+            os.remove(marker)
         return json.dumps({"ok": True, "plugin_directory": plugin_dir,
                            "runtime_configured": True, "load_error": None})
-    from yt_dlp.globals import all_plugins_loaded, plugin_dirs
-    from yt_dlp.plugins import load_all_plugins
-    import yt_dlp.extractor  # registers yt-dlp's extractor plugin namespace
-    current = list(plugin_dirs.value or [])
-    plugin_dirs.value = [plugin_dir] + [item for item in current if item != plugin_dir]
-    if "default" not in plugin_dirs.value:
-        plugin_dirs.value.append("default")
-    all_plugins_loaded.value = False
-    try:
-        load_all_plugins()
-        _PLUGIN_LOAD_ERROR = None
-    except Exception as error:
-        _PLUGIN_LOAD_ERROR = str(error)[:500]
-        raise
-    _CONFIGURED_PLUGIN_DIR = plugin_dir
-    _EXTRACTOR_CLASSES = None
-    marker = _plugin_restart_marker(plugin_dir)
-    if os.path.isfile(marker):
-        os.remove(marker)
-    return json.dumps({"ok": True, "plugin_directory": plugin_dir,
-                       "runtime_configured": True, "load_error": None})
 
 
 def plugin_inventory(plugin_dir):
