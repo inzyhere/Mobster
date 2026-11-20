@@ -682,7 +682,7 @@ private fun FeedVideoCard(
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(MobsterCorners.card),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column {
@@ -711,7 +711,7 @@ private fun FeedVideoCard(
                     }
                 )
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -759,7 +759,7 @@ private fun FeedVideoCard(
             }
             }
             Row(
-                Modifier.fillMaxWidth().padding(start = 13.dp, end = 5.dp, top = 11.dp, bottom = 12.dp),
+                Modifier.fillMaxWidth().padding(start = MobsterSpacing.md, end = MobsterSpacing.xs, top = MobsterSpacing.sm, bottom = MobsterSpacing.sm),
                 verticalAlignment = Alignment.Top
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -775,7 +775,7 @@ private fun FeedVideoCard(
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 2.dp),
+                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xxs),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -817,7 +817,7 @@ private fun FeedActionButton(
         targetValue = if (selected) 1.14f else 1f,
         label = "feed-action-scale"
     )
-    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+    IconButton(onClick = onClick, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
         Icon(icon, contentDescription = description, tint = tint,
             modifier = Modifier.size(23.dp).graphicsLayer { scaleX = scale; scaleY = scale })
     }
@@ -846,7 +846,7 @@ private fun FeedSkeletonCard() {
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
             Box(
                 Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(13.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
