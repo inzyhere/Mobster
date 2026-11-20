@@ -6,20 +6,29 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AlertListener
+import org.libtorrent4j.SessionHandle
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.Sha1Hash
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
+import org.libtorrent4j.alerts.SaveResumeDataAlert
+import org.libtorrent4j.alerts.SaveResumeDataFailedAlert
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 data class MobsterTorrentSnapshot(
@@ -36,16 +45,18 @@ data class MobsterTorrentSnapshot(
 )
 
 /**
- * Native BitTorrent engine for Mobster.
+ * Native BitTorrent engine.
  *
- * The native session is kept behind a single-threaded command queue. Magnet URIs
- * are persisted so the service can rebuild the session after process recreation.
- * This first integration intentionally uses app-private storage; SAF destinations
- * need a separate storage adapter and must not be passed to libtorrent as fake paths.
+ * Libtorrent session state (DHT/settings) and per-torrent fast-resume data are
+ * stored separately. Per-torrent resume data is what preserves verified pieces;
+ * session state alone does not. All native session commands are serialized.
  */
 object MobsterTorrentEngine {
     private const val PREFS = "mobster_torrent_engine"
     private const val KEY_TASKS = "magnet_tasks"
+    private const val RESUME_SUFFIX = ".resume"
+    private const val RESUME_INTERVAL_SECONDS = 45L
+    private const val SHUTDOWN_RESUME_TIMEOUT_SECONDS = 7L
 
     private val commands = Executors.newSingleThreadExecutor { r ->
         Thread(r, "mobster-torrent-commands").apply { isDaemon = true }
@@ -61,17 +72,20 @@ object MobsterTorrentEngine {
 
     @Volatile private var session: SessionManager? = null
     @Volatile private var appContext: Context? = null
-    @Volatile private var tickerStarted = false
+    @Volatile private var tickerTask: ScheduledFuture<*>? = null
+    @Volatile private var shutdownResumeLatch: CountDownLatch? = null
 
     private val alerts = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
             AlertType.ADD_TORRENT.swig(),
-            AlertType.TORRENT_FINISHED.swig()
+            AlertType.TORRENT_FINISHED.swig(),
+            AlertType.SAVE_RESUME_DATA.swig(),
+            AlertType.SAVE_RESUME_DATA_FAILED.swig()
         )
 
         override fun alert(alert: Alert<*>) {
-            if (alert.type() == AlertType.ADD_TORRENT) {
-                runCatching {
+            when (alert.type()) {
+                AlertType.ADD_TORRENT -> runCatching {
                     val handle = (alert as AddTorrentAlert).handle()
                     if (handle.isValid()) {
                         val id = handle.infoHash().toHex().lowercase()
@@ -79,13 +93,33 @@ object MobsterTorrentEngine {
                         refreshSnapshots()
                     }
                 }
-            } else if (alert.type() == AlertType.TORRENT_FINISHED) {
-                refreshSnapshots()
+                AlertType.TORRENT_FINISHED -> refreshSnapshots()
+                AlertType.SAVE_RESUME_DATA -> {
+                    runCatching {
+                        val resumeAlert = alert as SaveResumeDataAlert
+                        val handle = resumeAlert.handle()
+                        if (handle.isValid()) {
+                            val id = handle.infoHash().toHex().lowercase()
+                            val bytes = AddTorrentParams.writeResumeDataBuf(resumeAlert.params())
+                            if (bytes.isNotEmpty()) writeAtomically(resumeFile(id), bytes)
+                        }
+                    }
+                    shutdownResumeLatch?.countDown()
+                }
+                AlertType.SAVE_RESUME_DATA_FAILED -> {
+                    runCatching {
+                        val failed = alert as SaveResumeDataFailedAlert
+                        val id = failed.handle().infoHash().toHex().lowercase()
+                        android.util.Log.w("MobsterTorrent", "Resume data save failed for $id: ${failed.error()}")
+                    }
+                    shutdownResumeLatch?.countDown()
+                }
+                else -> Unit
             }
         }
     }
 
-    /** Start the foreground service. Call from a visible user action. */
+    /** Start the foreground service. Call only from a visible user action. */
     fun ensureService(context: Context) {
         val intent = Intent(context, MobsterTorrentService::class.java)
         ContextCompat.startForegroundService(context, intent)
@@ -106,19 +140,22 @@ object MobsterTorrentEngine {
             val app = context.applicationContext
             ensureStarted(app)
             if (magnets.containsKey(id)) return@execute
-            val saveDir = File(app.filesDir, "torrents").apply { mkdirs() }
+            val saveDir = torrentDirectory(app)
             val flags = if (sequentialDownload) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
             session?.download(magnetUri, saveDir, flags)
             magnets[id] = magnetUri
             persistTasks(app)
-            persistSessionState()
+            refreshSnapshots()
         }
         return id
     }
 
     fun pause(id: String) {
         commands.execute {
-            handles[id]?.takeIf { it.isValid() }?.pause()
+            handles[id]?.takeIf { it.isValid() }?.let {
+                it.pause()
+                runCatching { it.saveResumeData() }
+            }
             pausedIds.add(id)
             refreshSnapshots()
         }
@@ -132,7 +169,7 @@ object MobsterTorrentEngine {
         }
     }
 
-    /** Removes the torrent task but deliberately leaves downloaded files intact. */
+    /** Removes the task but intentionally leaves completed and partial payload files. */
     fun remove(id: String) {
         commands.execute {
             val handle = handles.remove(id)
@@ -142,18 +179,20 @@ object MobsterTorrentEngine {
             pausedIds.remove(id)
             magnets.remove(id)
             appContext?.let(::persistTasks)
-            persistSessionState()
+            resumeFile(id).delete()
             refreshSnapshots()
         }
     }
 
     private fun ensureStarted(context: Context) {
         if (session?.isRunning == true) return
-        val saveDir = File(context.filesDir, "torrents").apply { mkdirs() }
+        appContext = context.applicationContext
+        val saveDir = torrentDirectory(context)
         val stateFile = File(saveDir, "session.state")
         val restoredParams = if (stateFile.isFile) {
             runCatching { SessionParams(stateFile) }.getOrNull()
         } else null
+
         val manager = SessionManager()
         manager.addListener(alerts)
         manager.start(restoredParams ?: SessionParams())
@@ -167,50 +206,118 @@ object MobsterTorrentEngine {
                 val id = encoded.substring(0, separator)
                 val magnet = encoded.substring(separator + 1)
                 magnets[id] = magnet
-                val restored = runCatching { manager.find(Sha1Hash.parseHex(id)) }.getOrNull()
-                if (restored != null && restored.isValid()) {
-                    handles[id] = restored
-                } else {
+                val restored = restoreTorrent(manager, id, saveDir)
+                if (!restored) {
                     runCatching { manager.download(magnet, saveDir, torrent_flags_t()) }
+                        .onFailure { android.util.Log.e("MobsterTorrent", "Unable to restore $id", it) }
                 }
             }
         }
-        if (!tickerStarted) {
-            tickerStarted = true
-            ticker.scheduleAtFixedRate({ refreshSnapshots(); persistSessionState() }, 2, 15, TimeUnit.SECONDS)
+
+        if (tickerTask?.isCancelled != false) {
+            tickerTask = ticker.scheduleAtFixedRate({
+                refreshSnapshots()
+                persistSessionState()
+                requestPeriodicResumeData()
+            }, 2, RESUME_INTERVAL_SECONDS, TimeUnit.SECONDS)
+        }
+        refreshSnapshots()
+    }
+
+    /**
+     * Restore verified piece state from libtorrent fast-resume data. If the
+     * resume file is absent/corrupt, the magnet is re-added and libtorrent
+     * rechecks the existing payload files instead of trusting stale data.
+     */
+    private fun restoreTorrent(manager: SessionManager, id: String, saveDir: File): Boolean {
+        val file = resumeFile(id)
+        if (!file.isFile || file.length() == 0L) return false
+        return runCatching {
+            val ec = error_code()
+            val nativeParams = libtorrent.read_resume_data_ex(
+                Vectors.bytes2byte_vector(file.readBytes()),
+                ec
+            )
+            if (ec.value() != 0) throw IllegalStateException("Invalid resume data: ${ec.message()}")
+            val params = AddTorrentParams(nativeParams)
+            params.setSavePath(saveDir.absolutePath)
+            SessionHandle(manager.swig()).asyncAddTorrent(params)
+            true
+        }.onFailure {
+            android.util.Log.w("MobsterTorrent", "Discarding invalid resume data for $id", it)
+            file.delete()
+        }.getOrDefault(false)
+    }
+
+    private fun requestPeriodicResumeData() {
+        handles.values.forEach { handle ->
+            if (handle.isValid()) runCatching { handle.saveResumeData() }
         }
     }
 
-    /** Persist libtorrent's bencoded session/resume state with an atomic replace. */
+    /**
+     * Ask every torrent for fast-resume data and wait briefly for its async
+     * save alert before destroying the native session. This is separate from
+     * saveSessionState(), which only stores session/DHT settings.
+     */
+    private fun saveAllResumeDataBeforeShutdown() {
+        val active = handles.values.filter { it.isValid() }
+        if (active.isEmpty()) return
+        val latch = CountDownLatch(active.size)
+        shutdownResumeLatch = latch
+        active.forEach { handle ->
+            runCatching { handle.saveResumeData() }.onFailure { latch.countDown() }
+        }
+        runCatching { latch.await(SHUTDOWN_RESUME_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+        shutdownResumeLatch = null
+    }
+
+    /** Persist libtorrent session/DHT state atomically. */
     private fun persistSessionState() {
         val manager = session ?: return
-        val context = appContext ?: return
         val bytes = runCatching { manager.saveState() }.getOrNull() ?: return
         if (bytes.isEmpty()) return
-        val directory = File(context.filesDir, "torrents").apply { mkdirs() }
-        val target = File(directory, "session.state")
-        val temporary = File(directory, "session.state.tmp")
+        writeAtomically(File(torrentDirectory(appContext ?: return), "session.state"), bytes)
+    }
+
+    private fun writeAtomically(target: File, bytes: ByteArray) {
         runCatching {
+            target.parentFile?.mkdirs()
+            val temporary = File(target.parentFile, target.name + ".tmp")
             FileOutputStream(temporary).use { stream ->
                 stream.write(bytes)
                 stream.fd.sync()
             }
-            if (target.exists() && !target.delete()) throw IllegalStateException("Unable to replace torrent state")
-            if (!temporary.renameTo(target)) throw IllegalStateException("Unable to commit torrent state")
+            if (target.exists() && !target.delete()) throw IllegalStateException("Unable to replace ${target.name}")
+            if (!temporary.renameTo(target)) throw IllegalStateException("Unable to commit ${target.name}")
+        }.onFailure {
+            android.util.Log.e("MobsterTorrent", "Unable to persist ${target.name}", it)
         }
     }
 
     fun stopEngine() {
         commands.execute {
-            persistSessionState()
-            session?.let { runCatching { it.stop() } }
+            val manager = session
+            if (manager != null && manager.isRunning) {
+                saveAllResumeDataBeforeShutdown()
+                persistSessionState()
+                runCatching { manager.stop() }
+            }
             session = null
             handles.clear()
             pausedIds.clear()
-            tickerStarted = false
+            tickerTask?.cancel(false)
+            tickerTask = null
             refreshSnapshots()
         }
     }
+
+    private fun torrentDirectory(context: Context): File =
+        File(context.filesDir, "torrents").apply { mkdirs() }
+
+    private fun resumeFile(id: String): File =
+        File(torrentDirectory(appContext ?: return File(".", "$id$RESUME_SUFFIX")), "$id$RESUME_SUFFIX")
+
     private fun persistTasks(context: Context) {
         val values = magnets.entries.map { (id, magnet) -> "$id\t$magnet" }.toSet()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
