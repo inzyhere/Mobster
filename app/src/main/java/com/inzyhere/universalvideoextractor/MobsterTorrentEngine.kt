@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,6 +73,8 @@ object MobsterTorrentEngine {
     private val sequentialIds = ConcurrentHashMap.newKeySet<String>()
     private val mutableDownloads = MutableStateFlow<List<MobsterTorrentSnapshot>>(emptyList())
     val downloads: StateFlow<List<MobsterTorrentSnapshot>> = mutableDownloads
+    private val mutableHasSavedTasks = MutableStateFlow(false)
+    val hasSavedTasks: StateFlow<Boolean> = mutableHasSavedTasks
 
     @Volatile private var session: SessionManager? = null
     @Volatile private var appContext: Context? = null
@@ -123,17 +126,25 @@ object MobsterTorrentEngine {
         }
     }
 
-    /** Start the foreground service. Call only from a visible user action. */
+    /** Start the correct Android transfer lifecycle from a visible user action. */
     fun ensureService(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            MobsterTorrentTransferJobService.schedule(context)
+        ) return
         val intent = Intent(context, MobsterTorrentService::class.java)
         ContextCompat.startForegroundService(context, intent)
     }
 
-    /** Restore saved transfers only when the user opens Downloads in the foreground. */
+    /**
+     * On Android 14+, an existing UIDT job restores itself after process death.
+     * If no job is active, leave saved transfers visible and let the user tap
+     * Resume; scheduling a new UIDT job must be tied to that visible action.
+     */
     fun restoreServiceIfNeeded(context: Context) {
-        val hasSavedTasks = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getStringSet(KEY_TASKS, emptySet()).orEmpty().isNotEmpty()
-        if (hasSavedTasks) ensureService(context)
+        mutableHasSavedTasks.value = saved
+        if (saved && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ensureService(context)
     }
 
     /** Called by MobsterTorrentService after it has entered the foreground. */
@@ -198,7 +209,11 @@ object MobsterTorrentEngine {
             refreshSnapshots()
             val app = appContext
             if (magnets.isEmpty() && app != null) {
-                app.stopService(Intent(app, MobsterTorrentService::class.java))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    MobsterTorrentTransferJobService.cancel(app)
+                } else {
+                    app.stopService(Intent(app, MobsterTorrentService::class.java))
+                }
             }
         }
     }
@@ -223,6 +238,7 @@ object MobsterTorrentEngine {
         sequentialIds.clear()
         sequentialIds.addAll(preferences.getStringSet(KEY_SEQUENTIAL, emptySet()).orEmpty())
         val stored = preferences.getStringSet(KEY_TASKS, emptySet()).orEmpty().toList()
+        mutableHasSavedTasks.value = stored.isNotEmpty()
         stored.forEach { encoded ->
             val separator = encoded.indexOf('\t')
             if (separator > 0 && separator < encoded.lastIndex) {
@@ -352,6 +368,7 @@ object MobsterTorrentEngine {
             .putStringSet(KEY_PAUSED, pausedIds.toSet())
             .putStringSet(KEY_SEQUENTIAL, sequentialIds.toSet())
             .apply()
+        mutableHasSavedTasks.value = values.isNotEmpty()
     }
 
     private fun refreshSnapshots() {
