@@ -429,13 +429,28 @@ internal fun ResolvedMediaPlayer(
         subtitleConfigurations = emptyList()
         error = ""
         try {
+            // Reuse cookies from Mobster Browser when the user has signed in to
+            // a source such as Vimeo. The cookie stays on-device and is passed
+            // only to yt-dlp for this exact source URL.
+            val resolverHeaders = runCatching {
+                val headers = JSONObject(requestHeadersJson.ifBlank { "{}" })
+                val cookie = android.webkit.CookieManager.getInstance().getCookie(pageUrl).orEmpty()
+                if (cookie.isNotBlank() && !headers.has("Cookie") && !headers.has("cookie")) {
+                    headers.put("Cookie", cookie)
+                }
+                if (!headers.has("Referer") && !headers.has("referer")) headers.put("Referer", pageUrl)
+                if (!headers.has("User-Agent") && !headers.has("user-agent")) {
+                    headers.put("User-Agent", android.webkit.WebSettings.getDefaultUserAgent(context))
+                }
+                headers.toString()
+            }.getOrDefault(requestHeadersJson)
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 Python.getInstance().getModule("feed_bridge")
                     .callAttr(
                         "resolve_playback_url", pageUrl,
                         context.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                        requestHeadersJson
+                        resolverHeaders
                     ).toString()
             }
             val json = JSONObject(raw)
