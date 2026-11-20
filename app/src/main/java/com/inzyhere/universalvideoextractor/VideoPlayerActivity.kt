@@ -414,6 +414,10 @@ private fun YouTubeCustomPlayer(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    // WebView defaults to an opaque surface even when the HTML
+                    // body is transparent; clear it so the poster/video has no
+                    // black or white control-panel rectangle behind it.
+                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = true
