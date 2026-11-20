@@ -526,7 +526,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # Return a useful first batch on a bounded deadline. The previous
     # executor context manager waited for every provider (up to 9 seconds),
     # so one slow Google-indexed source held the entire Home feed hostage.
-    pool = ThreadPoolExecutor(max_workers=min(8, len(search_sources)))
+    pool = ThreadPoolExecutor(max_workers=min(10, len(search_sources)))
     futures = {}
     cooling_providers = []
     for source_index, (prefix, label, domain) in enumerate(search_sources):
@@ -644,7 +644,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 source for source in search_sources
                 if not _provider_is_cooling_down(source[1], source[2])
             ]
-            fallback_pool = ThreadPoolExecutor(max_workers=min(8, max(1, len(fallback_sources))))
+            fallback_pool = ThreadPoolExecutor(max_workers=min(10, max(1, len(fallback_sources))))
             fallback_futures = {
                 fallback_pool.submit(
                     _fetch_platform_page, prefix, label, domain,
@@ -730,8 +730,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         "sources": sorted(set(item["platform"] for item in mixed)),
         "has_more": bool(
             source_has_more
-            or (generic_home and page % 3 < 2)
-            or (generic_shorts and page % len(shorts_lanes) < len(shorts_lanes) - 1)
+            or generic_home
+            or generic_shorts
         ),
     })
 
