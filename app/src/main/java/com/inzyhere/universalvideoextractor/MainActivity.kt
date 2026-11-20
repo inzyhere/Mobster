@@ -361,7 +361,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             .addTag(DownloadWorker.TAG)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
-            "vidzap-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+            DownloadWorker.uniqueName(jobDir.name), ExistingWorkPolicy.REPLACE, request
         )
         Toast.makeText(context, "Downloading started...", Toast.LENGTH_SHORT).show()
         // The toast confirms queueing; dismiss the analysis card immediately.
