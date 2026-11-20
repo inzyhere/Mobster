@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.CookieManager
+import android.widget.Toast
 import java.net.HttpURLConnection
 import java.net.URL
 import androidx.compose.foundation.background
@@ -835,6 +836,7 @@ private fun rememberWatched(context: Context, title: String) {
 private fun copyFeedLink(context: Context, url: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText("Video link", url))
+    Toast.makeText(context, "Video link copied", Toast.LENGTH_SHORT).show()
 }
 
 
