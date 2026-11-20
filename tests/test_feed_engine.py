@@ -36,6 +36,21 @@ class ShortsFilteringTests(unittest.TestCase):
         }))
 
 
+
+class SearchSourceTests(unittest.TestCase):
+    def test_video_search_excludes_music_only_source(self):
+        labels = {label for _, label, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES}
+        self.assertNotIn("SoundCloud", labels)
+
+    def test_music_search_has_youtube_soundcloud_and_bandcamp(self):
+        labels = {label for _, label, _ in feed_bridge.MUSIC_PLATFORM_SEARCHES}
+        self.assertTrue({"YouTube", "SoundCloud", "Bandcamp"}.issubset(labels))
+
+    def test_all_search_includes_multiple_video_sources_and_music(self):
+        labels = {label for _, label, _ in feed_bridge.PLATFORM_SEARCHES}
+        self.assertTrue({"YouTube", "Facebook", "Instagram", "TikTok", "SoundCloud"}.issubset(labels))
+
+
 class RecommendationTests(unittest.TestCase):
     def test_not_interested_url_is_excluded(self):
         rows = [

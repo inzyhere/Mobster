@@ -7,7 +7,7 @@ import yt_dlp
 import recommendation_engine
 
 
-PLATFORM_SEARCHES = [
+VIDEO_PLATFORM_SEARCHES = [
     ("ytsearch", "YouTube", None),
     ("gvsearch", "Facebook", "facebook.com"),
     ("gvsearch", "Instagram", "instagram.com"),
@@ -16,8 +16,16 @@ PLATFORM_SEARCHES = [
     ("gvsearch", "Dailymotion", "dailymotion.com"),
     ("gvsearch", "Reddit", "reddit.com"),
     ("gvsearch", "X", "x.com"),
-    ("scsearch", "SoundCloud", None),
 ]
+
+MUSIC_PLATFORM_SEARCHES = [
+    ("ytsearch", "YouTube", None),
+    ("scsearch", "SoundCloud", None),
+    ("gvsearch", "SoundCloud", "soundcloud.com"),
+    ("gvsearch", "Bandcamp", "bandcamp.com"),
+]
+
+PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [("scsearch", "SoundCloud", None)]
 
 
 def _platform_name(url, extractor="", fallback=""):
@@ -96,11 +104,12 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     query = (query or "").strip() or "popular videos"
     limit = max(1, min(int(limit or 24), 32))
     page = max(0, int(page or 0))
-    search_sources = (
-        [("ytsearch", "YouTube", None), ("scsearch", "SoundCloud", None),
-         ("gvsearch", "SoundCloud", "soundcloud.com"), ("gvsearch", "Bandcamp", "bandcamp.com")]
-        if surface == "music" else PLATFORM_SEARCHES
-    )
+    if surface == "music":
+        search_sources = MUSIC_PLATFORM_SEARCHES
+    elif surface == "videos":
+        search_sources = VIDEO_PLATFORM_SEARCHES
+    else:
+        search_sources = PLATFORM_SEARCHES
     per_source = max(12 if surface in ("shorts", "music") else 8, limit // len(search_sources))
     offset = page * per_source
     end = offset + per_source

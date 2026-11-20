@@ -121,6 +121,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
     var hasSearched by remember { mutableStateOf(false) }
 
     fun surfaceFor(tab: String): String = when (tab) {
+        "Videos" -> "videos"
         "Music" -> "music"
         "Shorts" -> "shorts"
         else -> "search"
