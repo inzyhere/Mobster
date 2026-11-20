@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
@@ -201,6 +203,7 @@ private fun PlayerScreen(
         Box(Modifier.fillMaxSize()) {
             ResolvedMediaPlayer(
                 pageUrl = url,
+                mediaTitle = title,
                 requestHeadersJson = requestHeadersJson,
                 modifier = Modifier.fillMaxSize(),
                 onPlaybackStarted = onPlaybackStarted
@@ -358,6 +361,7 @@ private fun YouTubeCustomPlayer(videoId: String, modifier: Modifier = Modifier) 
 @Composable
 private fun ResolvedMediaPlayer(
     pageUrl: String,
+    mediaTitle: String,
     requestHeadersJson: String,
     modifier: Modifier = Modifier,
     onPlaybackStarted: () -> Unit,
@@ -487,6 +491,7 @@ private fun ResolvedMediaPlayer(
                 .getBoolean("audio_only", false)
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnlyPreference).build()
+            playbackBinder?.setAudioOnly(audioOnlyPreference)
             var lastRecordedSecond = 0L
             while (true) {
                 if (player.isPlaying) {
@@ -524,7 +529,7 @@ private fun ResolvedMediaPlayer(
                     val videoFactory = mediaSourceFactory(videoHeaders)
                     val audioFactory = mediaSourceFactory(audioHeaders)
                     val videoItem = MediaItem.Builder().setUri(videoTrackUrl)
-                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(titleForMedia(pageUrl)).build())
+                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(mediaTitle).setDisplayTitle(mediaTitle).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     val videoSource = videoFactory.createMediaSource(videoItem)
                     val audioSource = audioFactory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
@@ -535,7 +540,7 @@ private fun ResolvedMediaPlayer(
                 } else {
                     val factory = mediaSourceFactory(httpHeaders)
                     val item = MediaItem.Builder().setUri(streamUrl)
-                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(titleForMedia(pageUrl)).build())
+                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(mediaTitle).setDisplayTitle(mediaTitle).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     playbackBinder?.play(factory.createMediaSource(item), pageUrl)
                 }
@@ -662,7 +667,7 @@ private fun ResolvedMediaPlayer(
 
                 if (!controlsLocked) {
                     Row(
-                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(6.dp),
+                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(6.dp),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -690,10 +695,18 @@ private fun ResolvedMediaPlayer(
                                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build()
                             context.getSharedPreferences("mobster_playback_state", 0).edit()
                                 .putBoolean("audio_only", audioOnly).apply()
+                            playbackBinder?.setAudioOnly(audioOnly)
                         }) { Text(if (audioOnly) "Video on" else "Audio only") }
                         TextButton(onClick = {
                             TrackSelectionDialogBuilder(context, "Video quality", player, C.TRACK_TYPE_VIDEO).build().show()
                         }) { Text("Video") }
+                        TextButton(onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                (context as? Activity)?.enterPictureInPictureMode(
+                                    PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+                                )
+                            }
+                        }) { Text("PiP") }
                         TextButton(onClick = {
                             TrackSelectionDialogBuilder(context, "Audio track", player, C.TRACK_TYPE_AUDIO).build().show()
                         }) { Text("Audio") }

@@ -56,6 +56,15 @@ class MobsterPlaybackService : MediaSessionService() {
 
         fun pause() = player.pause()
         fun resume() = player.play()
+        fun setAudioOnly(enabled: Boolean) {
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(if (enabled) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+        }
         fun stopPlayback() {
             player.stop()
             player.clearMediaItems()
