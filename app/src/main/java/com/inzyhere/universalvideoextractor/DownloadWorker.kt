@@ -80,13 +80,20 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val percent = progress.optInt("percent", 0).coerceIn(0, 100)
                 val speed = progress.optString("speed", "")
                 val status = progress.optString("status", "")
+                val downloadedBytes = progress.optLong("downloaded_bytes", 0L)
+                val totalBytes = progress.optLong("total_bytes", 0L)
+                val byteSummary = if (totalBytes > 0L) {
+                    "${android.text.format.Formatter.formatShortFileSize(applicationContext, downloadedBytes)} / " +
+                        android.text.format.Formatter.formatShortFileSize(applicationContext, totalBytes)
+                } else ""
                 if (!startToastShown && (percent > 0 || speed.isNotBlank())) {
                     Toast.makeText(applicationContext,
                         if (resumingExistingJob) "Download resumed" else "Downloading started",
                         Toast.LENGTH_SHORT).show()
                     startToastShown = true
                 }
-                val line = if (speed.isNotBlank()) "$percent% · $speed" else status.ifBlank { "$percent% downloaded" }
+                val line = listOf("$percent%", byteSummary, speed).filter { it.isNotBlank() }.joinToString(" · ")
+                    .ifBlank { status.ifBlank { "$percent% downloaded" } }
                 setProgress(jobProgress(percent, line))
                 setForeground(foregroundInfo(title, percent, line))
                 delay(800)

@@ -719,14 +719,22 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
             json.dump(manifest, stream)
     lock = threading.Lock()
     completed = [0] * count
-    started_at = time.monotonic()
-    last_sample_at = started_at
+    last_sample_at = time.monotonic()
     last_sample_bytes = 0
     for i in range(count):
         start, end = i * chunk, min(total - 1, (i + 1) * chunk - 1)
         part = os.path.join(output_dir, "range_%d.part" % i)
         if os.path.isfile(part):
             completed[i] = min(os.path.getsize(part), end - start + 1)
+    # Resume only when the remote object has a stable validator.
+    if not (etag or modified):
+        completed = [0] * count
+        for i in range(count):
+            part = os.path.join(output_dir, "range_%d.part" % i)
+            if os.path.exists(part):
+                os.remove(part)
+    last_sample_at = time.monotonic()
+    last_sample_bytes = sum(completed)
 
     def write_progress():
         nonlocal last_sample_at, last_sample_bytes
