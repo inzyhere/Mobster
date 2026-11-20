@@ -103,6 +103,7 @@
             </intent-filter>
         </service>
         <receiver android:name=".DownloadActionReceiver" android:exported="false" />
+        <receiver android:name=".MobsterTorrentActionReceiver" android:exported="false" />
         <activity android:name=".SearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".DiscoverySearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".VideoPlayerActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" android:supportsPictureInPicture="true" />
