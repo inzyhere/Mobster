@@ -473,13 +473,16 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
     pool = ThreadPoolExecutor(max_workers=3)
     futures = {pool.submit(fetch, kind, endpoint) for kind, endpoint in endpoints}
     failures, results = [], []
-    deadline = time.monotonic() + 3.6
+    deadline = time.monotonic() + 4.2
     first_result_at = None
     try:
         while futures and time.monotonic() < deadline:
             remaining = deadline - time.monotonic()
             if first_result_at is not None:
-                remaining = min(remaining, max(0.0, first_result_at + 0.3 - time.monotonic()))
+                # Let independent indexes contribute before finalizing this
+                # platform's batch. A 300 ms cutoff was too eager: the first
+                # engine often won and slower but useful index results vanished.
+                remaining = min(remaining, max(0.0, first_result_at + 0.9 - time.monotonic()))
             if remaining <= 0:
                 break
             done, futures = wait(futures, timeout=remaining, return_when=FIRST_COMPLETED)
