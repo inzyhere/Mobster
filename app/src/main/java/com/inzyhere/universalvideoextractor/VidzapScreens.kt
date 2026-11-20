@@ -46,6 +46,19 @@ fun DownloadsScreen() {
         )
     }
     val visibleJobs = jobs.filterNot { hiddenIds.contains(it.id.toString()) }
+    val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    val activeNetwork = connectivity.activeNetwork
+    val capabilities = activeNetwork?.let(connectivity::getNetworkCapabilities)
+    val hasValidatedInternet = capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+        capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    val wifiOnlyEnabled = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
+        .getBoolean("downloads_wifi_only", false)
+    val isUnmetered = capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    val queuedReason = when {
+        !hasValidatedInternet -> "No validated internet connection detected. Check mobile data and app data access."
+        wifiOnlyEnabled && !isUnmetered -> "Wi-Fi-only is enabled, so downloads are waiting for Wi-Fi. Turn it off to use 5G."
+        else -> "Internet is available. Queued downloads are waiting for a free WorkManager worker."
+    }
     val items by produceState(initialValue = emptyList<Pair<Uri, String>>(), refresh) {
         value = withContext(Dispatchers.IO) {
             val found = mutableListOf<Pair<Uri, String>>()
@@ -99,6 +112,16 @@ fun DownloadsScreen() {
         Text("Downloads", style = MaterialTheme.typography.headlineMedium)
         Text("$activeCount active · $queuedCount queued · up to 3 simultaneous downloads",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (queuedCount > 0) {
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Text(queuedReason, Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = { DownloadTaskManager.pauseAll(context, visibleJobs) },
@@ -132,7 +155,11 @@ fun DownloadsScreen() {
                 failed -> work.outputData.getString("error") ?: "Failed"
                 work.state == WorkInfo.State.SUCCEEDED -> "Completed"
                 work.state == WorkInfo.State.CANCELLED -> "Cancelled"
-                work.state == WorkInfo.State.ENQUEUED -> "Queued · waiting for network or a free slot"
+                work.state == WorkInfo.State.ENQUEUED -> when {
+                    !hasValidatedInternet -> "Waiting for internet connection"
+                    wifiOnlyEnabled && !isUnmetered -> "Waiting for Wi-Fi · Wi-Fi-only is enabled"
+                    else -> "Queued · waiting for a free download worker"
+                }
                 else -> work.progress.getString("status") ?: work.state.toString().lowercase()
             }
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -170,6 +197,9 @@ fun DownloadsScreen() {
                             work.outputData.getString("status") == "cancelled") Button(onClick = {
                             DownloadTaskManager.resume(context, work)
                         }) { Text(if (paused) "Resume" else "Retry") }
+                        if (work.state == WorkInfo.State.ENQUEUED) OutlinedButton(onClick = {
+                            DownloadTaskManager.restartQueued(context, work)
+                        }) { Text("Restart queued") }
                         val terminal = work.state == WorkInfo.State.SUCCEEDED ||
                             work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.CANCELLED
                         if (terminal) TextButton(onClick = {
