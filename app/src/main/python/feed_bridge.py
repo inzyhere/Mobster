@@ -1,6 +1,6 @@
 import json
 import os
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import time
 from urllib.parse import urlparse
 import yt_dlp
@@ -203,46 +203,59 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         if len(videos) < min(8, limit):
             fallback_queries = ("viral #shorts", "YouTube Shorts trending",
                                 "short videos under 60 seconds")
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                fallback_futures = {
-                    pool.submit(_fetch_platform_page, "ytsearch", "YouTube", None,
-                                fallback_query, "shorts", 0 if generic_shorts else offset, per_source): fallback_query
-                    for fallback_query in fallback_queries
-                }
-                for future in as_completed(fallback_futures):
-                    fallback_query = fallback_futures[future]
-                    try:
-                        fallback_entries = future.result()
-                        if len(fallback_entries) >= per_source:
-                            source_has_more = True
-                        for entry in fallback_entries:
-                            if not entry:
-                                continue
-                            video_id = str(entry.get("id") or "")
-                            url = (entry.get("webpage_url") or entry.get("original_url")
-                                   or entry.get("url") or "")
-                            if not url.startswith(("https://", "http://")) and video_id:
-                                url = "https://www.youtube.com/watch?v=" + video_id
-                            if not url.startswith(("https://", "http://")):
-                                continue
-                            item = {
-                                "id": video_id or url,
-                                "title": entry.get("title") or "Short video",
-                                "url": url,
-                                "thumbnail": _entry_thumbnail(entry, video_id,
-                                    entry.get("extractor_key") or entry.get("extractor")),
-                                "uploader": entry.get("uploader") or entry.get("channel") or "",
-                                "duration": int(entry.get("duration") or 0),
-                                "platform": _platform_name(url,
-                                    entry.get("extractor_key") or entry.get("extractor"), "YouTube"),
-                            }
-                            if is_short(item) and url not in seen and not (page > 0 and url in seen_urls):
-                                videos.append(item)
-                                seen.add(url)
-                        if len(videos) >= min(8, limit):
-                            break
-                    except Exception as exc:
-                        errors.append("YouTube Shorts fallback: %s" % str(exc)[:120])
+            fallback_pool = ThreadPoolExecutor(max_workers=3)
+            fallback_futures = {
+                fallback_pool.submit(_fetch_platform_page, "ytsearch", "YouTube", None,
+                                     fallback_query, "shorts", offset, per_source): fallback_query
+                for fallback_query in fallback_queries
+            }
+            fallback_pending = set(fallback_futures)
+            fallback_deadline = time.monotonic() + 3.5
+            try:
+                while fallback_pending and len(videos) < min(8, limit):
+                    remaining = fallback_deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    done, fallback_pending = wait(
+                        fallback_pending, timeout=remaining, return_when=FIRST_COMPLETED
+                    )
+                    if not done:
+                        break
+                    for future in done:
+                        fallback_query = fallback_futures[future]
+                        try:
+                            fallback_entries = future.result()
+                            if len(fallback_entries) >= per_source:
+                                source_has_more = True
+                            for entry in fallback_entries:
+                                if not entry:
+                                    continue
+                                video_id = str(entry.get("id") or "")
+                                url = (entry.get("webpage_url") or entry.get("original_url")
+                                       or entry.get("url") or "")
+                                if not url.startswith(("https://", "http://")) and video_id:
+                                    url = "https://www.youtube.com/watch?v=" + video_id
+                                if not url.startswith(("https://", "http://")):
+                                    continue
+                                item = {
+                                    "id": video_id or url,
+                                    "title": entry.get("title") or "Short video",
+                                    "url": url,
+                                    "thumbnail": _entry_thumbnail(entry, video_id,
+                                        entry.get("extractor_key") or entry.get("extractor")),
+                                    "uploader": entry.get("uploader") or entry.get("channel") or "",
+                                    "duration": int(entry.get("duration") or 0),
+                                    "platform": _platform_name(url,
+                                        entry.get("extractor_key") or entry.get("extractor"), "YouTube"),
+                                }
+                                if is_short(item) and url not in seen and url not in seen_urls:
+                                    videos.append(item)
+                                    seen.add(url)
+                        except Exception as exc:
+                            errors.append("YouTube Shorts fallback: %s" % str(exc)[:120])
+            finally:
+                # Slow fallback searches must not hold up an already usable feed.
+                fallback_pool.shutdown(wait=False, cancel_futures=True)
 
     # Round-robin by actual platform, not by search engine, to keep the feed mixed.
     grouped = {}
