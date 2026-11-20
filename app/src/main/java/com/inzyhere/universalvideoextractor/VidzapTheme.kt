@@ -14,7 +14,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Coral = Color(0xFFFA233B)
+private val MobsterAccent = Color(0xFFFA233B)
+private val MobsterAccentPressed = Color(0xFFD91D32)
 private val LightCanvas = Color(0xFFFFFFFF)
 private val LightSurface = Color(0xFFF9FAFB)
 private val LightRaised = Color(0xFFFFFFFF)
@@ -27,7 +28,7 @@ private val DarkInk = Color(0xFFF5F7FA)
 private val DarkMuted = Color(0xFF9AA2B1)
 
 private val MobsterLightColors = lightColorScheme(
-    primary = Coral, onPrimary = Color.White,
+    primary = MobsterAccent, onPrimary = Color.White,
     primaryContainer = Color(0xFFFFE7EA), onPrimaryContainer = Color(0xFF5D0715),
     secondary = Color(0xFF68707C), onSecondary = Color.White,
     secondaryContainer = Color(0xFFF0F2F5), onSecondaryContainer = LightInk,
@@ -36,11 +37,11 @@ private val MobsterLightColors = lightColorScheme(
     surface = LightRaised, onSurface = LightInk,
     surfaceVariant = LightSurface, onSurfaceVariant = LightMuted,
     outline = Color(0x1F68707C), outlineVariant = Color(0x1477808D),
-    inverseSurface = LightInk, inverseOnSurface = LightCanvas, inversePrimary = Coral
+    inverseSurface = LightInk, inverseOnSurface = LightCanvas, inversePrimary = MobsterAccent
 )
 
 private val MobsterDarkColors = darkColorScheme(
-    primary = Coral, onPrimary = Color.White,
+    primary = MobsterAccent, onPrimary = Color.White,
     primaryContainer = Color(0xFF4A1720), onPrimaryContainer = Color(0xFFFFDADF),
     secondary = DarkMuted, onSecondary = DarkCanvas,
     secondaryContainer = Color(0xFF292E39), onSecondaryContainer = DarkInk,
@@ -49,7 +50,7 @@ private val MobsterDarkColors = darkColorScheme(
     surface = DarkSurface, onSurface = DarkInk,
     surfaceVariant = DarkRaised, onSurfaceVariant = DarkMuted,
     outline = Color(0x26FFFFFF), outlineVariant = Color(0x14FFFFFF),
-    inverseSurface = DarkInk, inverseOnSurface = DarkCanvas, inversePrimary = Coral
+    inverseSurface = DarkInk, inverseOnSurface = DarkCanvas, inversePrimary = MobsterAccent
 )
 
 private val MobsterTypography = Typography().copy(
