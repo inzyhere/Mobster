@@ -170,8 +170,16 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                if (append) hasMore = false
-                if (videos.isEmpty()) message = json.optString("error", "Couldn't load the feed.")
+                val canRotateDiscovery = search.trim().equals("popular videos", true)
+                if (canRotateDiscovery && consecutiveEmptyPages < 4) {
+                    consecutiveEmptyPages += 1
+                    retryPage = requestedPage + 1
+                    hasMore = true
+                    message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
+                } else {
+                    hasMore = false
+                    if (videos.isEmpty()) message = json.optString("error", "Couldn't load the feed.")
+                }
             } else {
                 val array = json.optJSONArray("videos")
                 val found = buildList {
