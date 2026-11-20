@@ -1,5 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
+import android.app.Activity
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -12,12 +13,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 @Composable
 fun MeScreen(
@@ -31,6 +37,26 @@ fun MeScreen(
     var displayName by remember { mutableStateOf(preferences.getString("display_name", "Mobster user") ?: "Mobster user") }
     var showEditName by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf(displayName) }
+    var signedInUser by remember { mutableStateOf(MobsterFirebaseAuth.currentUser()) }
+    var signingIn by remember { mutableStateOf(false) }
+    var isAdmin by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        val auth = FirebaseAuth.getInstance()
+        val listener = FirebaseAuth.AuthStateListener { signedInUser = it.currentUser }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    LaunchedEffect(signedInUser?.uid) {
+        val user = signedInUser
+        isAdmin = false
+        if (user != null) {
+            isAdmin = runCatching { user.getIdToken(false).await().claims["admin"] as? Boolean == true }.getOrDefault(false)
+            runCatching { MobsterFirebaseAuth.syncLocalLibrary(context, user) }
+        }
+    }
 
     LaunchedEffect(Unit) {
         saved = FeedEngagement.savedEntries(context)
@@ -61,8 +87,8 @@ fun MeScreen(
                             }
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                            Text("Guest profile • This device", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(signedInUser?.displayName?.takeIf { it.isNotBlank() } ?: displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(signedInUser?.email ?: "Guest profile • This device", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { nameDraft = displayName; showEditName = true }) {
                             Icon(Icons.Outlined.Edit, contentDescription = "Edit profile name")
@@ -73,12 +99,57 @@ fun MeScreen(
                         Icon(Icons.Outlined.AccountCircle, tint = MaterialTheme.colorScheme.primary, contentDescription = null)
                         Column(Modifier.weight(1f)) {
                             Text("Google account", fontWeight = FontWeight.Medium)
-                            Text("Not connected", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(signedInUser?.email ?: "Not connected", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text("Not set up", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (signedInUser != null) "Connected" else "Guest", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (signedInUser == null) {
+                        Button(
+                            onClick = {
+                                val activity = context as? Activity
+                                if (activity == null) {
+                                    Toast.makeText(context, "Unable to open Google sign-in from this screen.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    scope.launch {
+                                        signingIn = true
+                                        try {
+                                            val account = MobsterFirebaseAuth.signIn(activity, context)
+                                            signedInUser = account
+                                            displayName = account.displayName?.takeIf { it.isNotBlank() } ?: displayName
+                                            preferences.edit().putString("display_name", displayName).apply()
+                                            Toast.makeText(context, "Mobster account connected.", Toast.LENGTH_SHORT).show()
+                                        } catch (error: Exception) {
+                                            Toast.makeText(context, error.localizedMessage ?: "Google sign-in failed.", Toast.LENGTH_LONG).show()
+                                        } finally {
+                                            signingIn = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !signingIn,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (signingIn) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Text(if (signingIn) "Connecting…" else "Continue with Google")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                MobsterFirebaseAuth.signOut()
+                                signedInUser = null
+                                Toast.makeText(context, "Signed out of Mobster.", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Sign out") }
                     }
                     Text(
-                        "Google sign-in will appear here once Mobster's OAuth client and secure account backend are configured. Your saved videos remain on this device.",
+                        if (signedInUser == null)
+                            "Sign in with Google to sync your Mobster profile, Watch Later library and recommendation signals across devices."
+                        else
+                            "Your Mobster profile and saved videos are linked to this Google account. YouTube access is a separate optional connection.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -96,7 +167,7 @@ fun MeScreen(
             Text("Your library", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         }
         item {
-            LibraryAction(Icons.Outlined.Bookmark, "Watch later", "${saved.size} saved videos", onClick = { })
+            LibraryAction(Icons.Outlined.Bookmark, "Watch later", "${saved.size} saved videos", onClick = { Toast.makeText(context, "Your Watch Later videos are listed below.", Toast.LENGTH_SHORT).show() })
         }
         item {
             LibraryAction(Icons.Outlined.History, "Watch history", "Recently watched videos", onClick = onOpenHistory)
@@ -149,7 +220,7 @@ fun MeScreen(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Admin access", fontWeight = FontWeight.SemiBold)
-                    Text("Admin roles must be verified by a trusted server. Mobster does not ship with a shared admin password or a client-side admin bypass.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (isAdmin) "Administrator access verified by Firebase." else "Standard account. Admin access is granted only through a server-issued Firebase admin claim; there is no shared password in the app.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
