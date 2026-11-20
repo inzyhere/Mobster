@@ -479,12 +479,18 @@ internal fun ResolvedMediaPlayer(
                         }
                     }
                 }
-            } else error = json.optString("error", "This source did not expose a playable stream.")
+            } else {
+                error = json.optString("error", "This source did not expose a playable stream.")
+                // Many social platforms expose a public page but restrict direct
+                // media extraction. Fall back to their own embedded web player.
+                useWebFallback = true
+            }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             android.util.Log.e("MobsterPlayer", "Playback URL resolution failed: $pageUrl", e)
             error = e.message ?: "Could not resolve this video."
+            useWebFallback = true
         }
     }
 
