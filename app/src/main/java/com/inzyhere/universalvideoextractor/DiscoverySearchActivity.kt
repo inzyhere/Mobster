@@ -231,6 +231,17 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                             sourceArray.optString(index).takeIf { it.isNotBlank() }?.let(::add)
                         }
                     }
+                    val sourceCounts = json.optJSONObject("source_counts")
+                    val sourceSummary = buildList {
+                        if (sourceCounts != null) {
+                            val keys = sourceCounts.keys()
+                            while (keys.hasNext()) {
+                                val platformName = keys.next()
+                                val count = sourceCounts.optInt(platformName)
+                                if (count > 0) add("$platformName $count")
+                            }
+                        }
+                    }.ifEmpty { sourceNames }
                     val providerErrors = json.optJSONArray("provider_errors") ?: JSONArray()
                     val unavailable = buildList {
                         for (index in 0 until minOf(providerErrors.length(), 3)) {
@@ -240,9 +251,9 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                     status = if (results.isEmpty()) "No results found. Try a different phrase."
                         else buildString {
                             append("${results.size} results · ")
-                            append(sourceNames.size)
-                            append(if (sourceNames.size == 1) " source" else " sources")
-                            if (sourceNames.isNotEmpty()) append(" · ").append(sourceNames.joinToString(", "))
+                            append(sourceSummary.size)
+                            append(if (sourceSummary.size == 1) " source" else " sources")
+                            if (sourceSummary.isNotEmpty()) append(" · ").append(sourceSummary.joinToString(", "))
                             if (unavailable.isNotEmpty()) {
                                 append(" · Some platforms unavailable: ")
                                 append(unavailable.joinToString(" · "))
