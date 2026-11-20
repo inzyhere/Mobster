@@ -24,16 +24,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.input.pointer.awaitEachGesture
-import androidx.compose.ui.input.pointer.awaitFirstDown
 import androidx.compose.ui.input.pointer.awaitPointerEvent
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -379,8 +378,6 @@ private fun YouTubeCustomPlayer(
     val context = LocalContext.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
     var playing by remember(videoId) { mutableStateOf(false) }
-    var speedMenuExpanded by remember(videoId) { mutableStateOf(false) }
-    var playbackSpeed by remember(videoId) { mutableStateOf(1f) }
     var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
     var muted by remember(videoId) { mutableStateOf(false) }
@@ -434,12 +431,6 @@ private fun YouTubeCustomPlayer(
                         }
 
                         @android.webkit.JavascriptInterface
-                        fun onPlaybackRateChanged(rate: Float) {
-                            context.mainExecutor.execute {
-                                if (rate > 0f) playbackSpeed = rate
-                            }
-                        }
-
                         @android.webkit.JavascriptInterface
                         fun onCaptionsChanged(enabled: Boolean) {
                             context.mainExecutor.execute { captionsEnabled = enabled }
