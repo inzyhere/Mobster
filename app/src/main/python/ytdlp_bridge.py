@@ -93,7 +93,7 @@ def _plugin_manifest(archive):
         raise ValueError("Plugin manifest capabilities must be a short list of strings.")
     minimum = _version_tuple(manifest.get("min_ytdlp_version"))
     maximum = _version_tuple(manifest.get("max_ytdlp_version"))
-    current = _version_tuple(getattr(yt_dlp.version, "__version__", ""))
+    current = _version_tuple(getattr(getattr(yt_dlp, "version", None), "__version__", ""))
     compatible = True
     reason = None
     if minimum and current and current < minimum:
