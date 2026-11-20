@@ -317,17 +317,16 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         val isAddress = parsed != null &&
             (parsed.scheme.equals("https", true) || parsed.scheme.equals("http", true)) &&
             validDomain && !value.any { it.isWhitespace() }
-        val isWebsiteHome = isAddress &&
-            parsed?.encodedPath.orEmpty().trim('/').isEmpty() &&
-            parsed?.query == null && parsed?.fragment == null
-        if (isWebsiteHome) {
-            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-                putExtra(BrowserActivity.EXTRA_START_URL, candidateAddress)
-            })
-        } else if (isAddress) {
-            context.startActivity(Intent(context, SearchActivity::class.java).apply {
-                putExtra(SearchActivity.EXTRA_ANALYZE_URL, candidateAddress)
-            })
+        if (isAddress) {
+            if (isDirectMediaPageUrl(candidateAddress)) {
+                context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                    putExtra(SearchActivity.EXTRA_ANALYZE_URL, candidateAddress)
+                })
+            } else {
+                context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                    putExtra(BrowserActivity.EXTRA_START_URL, candidateAddress)
+                })
+            }
         } else {
             context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
                 putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
