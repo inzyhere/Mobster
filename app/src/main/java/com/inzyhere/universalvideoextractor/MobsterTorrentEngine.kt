@@ -54,6 +54,8 @@ data class MobsterTorrentSnapshot(
 object MobsterTorrentEngine {
     private const val PREFS = "mobster_torrent_engine"
     private const val KEY_TASKS = "magnet_tasks"
+    private const val KEY_PAUSED = "paused_torrents"
+    private const val KEY_SEQUENTIAL = "sequential_torrents"
     private const val RESUME_SUFFIX = ".resume"
     private const val RESUME_INTERVAL_SECONDS = 45L
     private const val SHUTDOWN_RESUME_TIMEOUT_SECONDS = 7L
@@ -67,6 +69,7 @@ object MobsterTorrentEngine {
     private val handles = ConcurrentHashMap<String, TorrentHandle>()
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val magnets = ConcurrentHashMap<String, String>()
+    private val sequentialIds = ConcurrentHashMap.newKeySet<String>()
     private val mutableDownloads = MutableStateFlow<List<MobsterTorrentSnapshot>>(emptyList())
     val downloads: StateFlow<List<MobsterTorrentSnapshot>> = mutableDownloads
 
@@ -90,6 +93,7 @@ object MobsterTorrentEngine {
                     if (handle.isValid()) {
                         val id = handle.infoHash().toHex().lowercase()
                         handles[id] = handle
+                        if (pausedIds.contains(id)) runCatching { handle.pause() }
                         refreshSnapshots()
                     }
                 }
@@ -144,6 +148,7 @@ object MobsterTorrentEngine {
             val flags = if (sequentialDownload) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
             session?.download(magnetUri, saveDir, flags)
             magnets[id] = magnetUri
+            if (sequentialDownload) sequentialIds.add(id) else sequentialIds.remove(id)
             persistTasks(app)
             refreshSnapshots()
         }
@@ -157,6 +162,7 @@ object MobsterTorrentEngine {
                 runCatching { it.saveResumeData() }
             }
             pausedIds.add(id)
+            appContext?.let(::persistTasks)
             refreshSnapshots()
         }
     }
@@ -165,6 +171,7 @@ object MobsterTorrentEngine {
         commands.execute {
             handles[id]?.takeIf { it.isValid() }?.resume()
             pausedIds.remove(id)
+            appContext?.let(::persistTasks)
             refreshSnapshots()
         }
     }
@@ -178,6 +185,7 @@ object MobsterTorrentEngine {
             }
             pausedIds.remove(id)
             magnets.remove(id)
+            sequentialIds.remove(id)
             appContext?.let(::persistTasks)
             resumeFile(id).delete()
             refreshSnapshots()
@@ -198,8 +206,12 @@ object MobsterTorrentEngine {
         manager.start(restoredParams ?: SessionParams())
         session = manager
 
-        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getStringSet(KEY_TASKS, emptySet()).orEmpty().toList()
+        val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        pausedIds.clear()
+        pausedIds.addAll(preferences.getStringSet(KEY_PAUSED, emptySet()).orEmpty())
+        sequentialIds.clear()
+        sequentialIds.addAll(preferences.getStringSet(KEY_SEQUENTIAL, emptySet()).orEmpty())
+        val stored = preferences.getStringSet(KEY_TASKS, emptySet()).orEmpty().toList()
         stored.forEach { encoded ->
             val separator = encoded.indexOf('\t')
             if (separator > 0 && separator < encoded.lastIndex) {
@@ -208,7 +220,8 @@ object MobsterTorrentEngine {
                 magnets[id] = magnet
                 val restored = restoreTorrent(manager, id, saveDir)
                 if (!restored) {
-                    runCatching { manager.download(magnet, saveDir, torrent_flags_t()) }
+                    val flags = if (sequentialIds.contains(id)) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
+                    runCatching { manager.download(magnet, saveDir, flags) }
                         .onFailure { android.util.Log.e("MobsterTorrent", "Unable to restore $id", it) }
                 }
             }
@@ -323,7 +336,11 @@ object MobsterTorrentEngine {
     private fun persistTasks(context: Context) {
         val values = magnets.entries.map { (id, magnet) -> "$id\t$magnet" }.toSet()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putStringSet(KEY_TASKS, values).apply()
+            .edit()
+            .putStringSet(KEY_TASKS, values)
+            .putStringSet(KEY_PAUSED, pausedIds.toSet())
+            .putStringSet(KEY_SEQUENTIAL, sequentialIds.toSet())
+            .apply()
     }
 
     private fun refreshSnapshots() {
