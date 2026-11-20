@@ -769,8 +769,8 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             playlist_count = 0
         if playlist_count < 0:
             playlist_count = 0
-        if playlist_count == 0:
-            playlist_count = len(entries)
+        # Keep unknown total counts unknown. Guessing the total from the current
+        # page would disable pagination after the first 30 entries.
         next_start = start + raw_page_count
         has_more = (next_start <= playlist_count) if playlist_count > 0 else (raw_page_count >= limit)
         return json.dumps({
