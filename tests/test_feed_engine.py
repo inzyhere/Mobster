@@ -158,6 +158,77 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertGreaterEqual(len(result["videos"]), 8)
         self.assertGreater(len(calls), 1)
 
+    def test_sparse_shorts_refill_fans_out_across_video_platforms(self):
+        hosts = {
+            "YouTube": "www.youtube.com", "Facebook": "www.facebook.com",
+            "Instagram": "www.instagram.com", "TikTok": "www.tiktok.com",
+            "Vimeo": "vimeo.com", "Dailymotion": "www.dailymotion.com",
+            "Reddit": "www.reddit.com", "X": "www.x.com",
+            "Rumble": "rumble.com", "Twitch": "www.twitch.tv",
+        }
+        refill_queries = {"viral short videos", "trending reels", "popular creator clips"}
+        called = []
+
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            called.append((label, query))
+            if query in refill_queries:
+                host = hosts[label]
+                paths = {
+                    "YouTube": "/watch?v=refill-" + label,
+                    "Facebook": "/watch/refill-" + label,
+                    "Instagram": "/reel/refill-" + label + "/",
+                    "TikTok": "/@creator/video/123",
+                    "Vimeo": "/123456",
+                    "Dailymotion": "/video/refill-" + label,
+                    "Reddit": "/comments/refill",
+                    "X": "/creator/status/123",
+                    "Rumble": "/v/refill-" + label,
+                    "Twitch": "/videos/123",
+                }
+                return [{
+                    "id": "refill-" + label,
+                    "webpage_url": "https://" + host + paths[label],
+                    "title": label + " short clip",
+                    "duration": 30,
+                    "extractor_key": label,
+                }]
+            if label == "YouTube":
+                return [{
+                    "id": "seed-short",
+                    "webpage_url": "https://www.youtube.com/watch?v=seed-short",
+                    "title": "Seed short", "duration": 30, "extractor_key": "Youtube",
+                }]
+            return []
+
+        with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos(
+                "popular short videos reels shorts", 24, 0, "{}", "shorts"
+            ))
+
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertTrue(set(hosts).issubset(set(result["sources"])))
+        self.assertTrue(any(query in refill_queries and label == "Twitch" for label, query in called))
+
+
+class ProviderHealthTests(unittest.TestCase):
+    def setUp(self):
+        with feed_bridge._PROVIDER_LOCK:
+            feed_bridge._PROVIDER_HEALTH.pop(("testplatform", "test.example"), None)
+
+    def test_repeated_failures_open_and_success_closes_provider_circuit(self):
+        feed_bridge._record_provider_result("TestPlatform", "test.example", False, now=100.0)
+        self.assertFalse(feed_bridge._provider_is_cooling_down(
+            "TestPlatform", "test.example", now=100.0
+        ))
+        feed_bridge._record_provider_result("TestPlatform", "test.example", False, now=101.0)
+        self.assertTrue(feed_bridge._provider_is_cooling_down(
+            "TestPlatform", "test.example", now=102.0
+        ))
+        feed_bridge._record_provider_result("TestPlatform", "test.example", True, now=103.0)
+        self.assertFalse(feed_bridge._provider_is_cooling_down(
+            "TestPlatform", "test.example", now=104.0
+        ))
+
 
 class PublicSearchFallbackTests(unittest.TestCase):
     def test_youtube_relative_watch_links_are_normalized(self):
