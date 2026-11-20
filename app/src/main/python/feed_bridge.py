@@ -259,7 +259,7 @@ def _fetch_youtube_discovery(query, per_source):
             return rows
     except Exception:
         pass
-    return _fetch_youtube_discovery(query, per_source)
+    return _fetch_indexed_platform_page("YouTube", "youtube.com", query, per_source)
 
 
 def _fetch_indexed_platform_page(label, domain, query, per_source):
