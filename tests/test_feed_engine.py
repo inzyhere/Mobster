@@ -22,6 +22,22 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class PersistentDiscoveryDeduplicationTests(unittest.TestCase):
+    def test_seen_candidates_are_filtered_even_on_first_page(self):
+        url = "https://example.com/video"
+        self.assertTrue(feed_bridge._candidate_was_seen(url, set(), {url}))
+        self.assertFalse(feed_bridge._candidate_was_seen(
+            "https://example.com/new", set(), {url}
+        ))
+
+    def test_request_local_duplicates_are_filtered_without_persistent_history(self):
+        url = "https://example.com/video"
+        self.assertTrue(feed_bridge._candidate_was_seen(url, {url}, set()))
+        self.assertFalse(feed_bridge._candidate_was_seen(
+            "https://example.com/new", {url}, set()
+        ))
+
+
 class AdaptiveContainerSelectionTests(unittest.TestCase):
     def test_h264_aac_streams_select_mp4(self):
         self.assertEqual(ytdlp_bridge._merge_container_for_formats(
