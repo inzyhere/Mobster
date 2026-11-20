@@ -47,7 +47,7 @@ object YouTubeAccountClient {
         require(accessToken.isNotBlank()) { "YouTube authorization did not return an access token." }
 
         val channelResponse = get("channels", mapOf(
-            "part" to "snippet,statistics",
+            "part" to "snippet,statistics,contentDetails",
             "mine" to "true",
             "maxResults" to "1"
         ), accessToken)
@@ -56,12 +56,11 @@ object YouTubeAccountClient {
         val channelSnippet = channel.optJSONObject("snippet") ?: JSONObject()
         val channelStats = channel.optJSONObject("statistics") ?: JSONObject()
 
-        val playlistResponse = get("playlists", mapOf(
+        val playlists = getAllItems("playlists", mapOf(
             "part" to "snippet,contentDetails",
             "mine" to "true",
             "maxResults" to "50"
-        ), accessToken)
-        val playlists = playlistResponse.optJSONArray("items").toSummaryList { item ->
+        ), accessToken).map { item ->
             val snippet = item.optJSONObject("snippet") ?: JSONObject()
             val details = item.optJSONObject("contentDetails") ?: JSONObject()
             YouTubePlaylistSummary(
@@ -71,12 +70,11 @@ object YouTubeAccountClient {
             )
         }
 
-        val subscriptionResponse = get("subscriptions", mapOf(
+        val subscriptions = getAllItems("subscriptions", mapOf(
             "part" to "snippet",
             "mine" to "true",
             "maxResults" to "50"
-        ), accessToken)
-        val subscriptions = subscriptionResponse.optJSONArray("items").toSummaryList { item ->
+        ), accessToken).map { item ->
             val snippet = item.optJSONObject("snippet") ?: JSONObject()
             val resource = snippet.optJSONObject("resourceId") ?: JSONObject()
             YouTubeSubscriptionSummary(
@@ -85,22 +83,30 @@ object YouTubeAccountClient {
             )
         }
 
-        // LL is YouTube's special liked-videos playlist. Unlike Watch Later (WL)
-        // and watch history (HL), liked videos are available through playlistItems.
-        val likedResponse = get("playlistItems", mapOf(
-            "part" to "snippet,contentDetails",
-            "playlistId" to "LL",
-            "maxResults" to "50"
-        ), accessToken)
-        val likedVideos = likedResponse.optJSONArray("items").toSummaryList { item ->
-            val snippet = item.optJSONObject("snippet") ?: JSONObject()
-            val details = item.optJSONObject("contentDetails") ?: JSONObject()
-            YouTubeLikedVideoSummary(
-                videoId = details.optString("videoId"),
-                title = snippet.optString("title", "YouTube video"),
-                channelTitle = snippet.optString("videoOwnerChannelTitle")
-            )
-        }.filter { it.videoId.isNotBlank() }
+        // Ask the authenticated channel resource for its real liked-videos
+        // playlist ID. Never hardcode LL: special playlist IDs are not stable
+        // substitutes for the ID returned for this channel.
+        val likesPlaylistId = channel.optJSONObject("contentDetails")
+            ?.optJSONObject("relatedPlaylists")
+            ?.optString("likes")
+            ?.takeIf { it.isNotBlank() }
+        val likedVideos = if (likesPlaylistId == null) {
+            emptyList()
+        } else {
+            getAllItems("playlistItems", mapOf(
+                "part" to "snippet,contentDetails",
+                "playlistId" to likesPlaylistId,
+                "maxResults" to "50"
+            ), accessToken).map { item ->
+                val snippet = item.optJSONObject("snippet") ?: JSONObject()
+                val details = item.optJSONObject("contentDetails") ?: JSONObject()
+                YouTubeLikedVideoSummary(
+                    videoId = details.optString("videoId"),
+                    title = snippet.optString("title", "YouTube video"),
+                    channelTitle = snippet.optString("videoOwnerChannelTitle")
+                )
+            }.filter { it.videoId.isNotBlank() }
+        }
 
         YouTubeAccountSnapshot(
             channelId = channel.optString("id"),
@@ -112,6 +118,28 @@ object YouTubeAccountClient {
             subscriptions = subscriptions,
             likedVideos = likedVideos
         )
+    }
+
+    private fun getAllItems(
+        path: String,
+        parameters: Map<String, String>,
+        accessToken: String
+    ): List<JSONObject> {
+        val results = mutableListOf<JSONObject>()
+        var pageToken: String? = null
+        do {
+            val pageParameters = parameters.toMutableMap()
+            pageToken?.let { pageParameters["pageToken"] = it }
+            val response = get(path, pageParameters, accessToken)
+            val items = response.optJSONArray("items")
+            if (items != null) {
+                for (index in 0 until items.length()) {
+                    items.optJSONObject(index)?.let(results::add)
+                }
+            }
+            pageToken = response.optString("nextPageToken").takeIf { it.isNotBlank() }
+        } while (pageToken != null)
+        return results
     }
 
     private fun get(path: String, parameters: Map<String, String>, accessToken: String): JSONObject {
@@ -147,14 +175,4 @@ object YouTubeAccountClient {
     private fun encode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 
-    private inline fun <T> org.json.JSONArray?.toSummaryList(
-        transform: (JSONObject) -> T
-    ): List<T> {
-        if (this == null) return emptyList()
-        return buildList {
-            for (index in 0 until length()) {
-                optJSONObject(index)?.let { add(transform(it)) }
-            }
-        }
-    }
 }
