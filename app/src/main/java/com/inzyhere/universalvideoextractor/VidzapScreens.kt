@@ -30,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import com.google.firebase.auth.FirebaseAuth
+import com.chaquo.python.Python
+import org.json.JSONObject
 
 @Composable
 fun DownloadsScreen() {
@@ -421,12 +423,23 @@ private fun isMediaSessionAccessEnabled(context: android.content.Context): Boole
     }
 }
 
+private data class ExtractorPluginItem(
+    val name: String,
+    val enabled: Boolean,
+    val sizeBytes: Long
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val accountScope = rememberCoroutineScope()
+    val pluginDirectory = remember { File(context.filesDir, "yt-dlp-plugins") }
+    var pluginItems by remember { mutableStateOf(emptyList<ExtractorPluginItem>()) }
+    var pluginStatus by remember { mutableStateOf("Checking installed extractor plugins…") }
+    var showPluginTrustDialog by remember { mutableStateOf(false) }
+    var pluginToRemove by remember { mutableStateOf<String?>(null) }
     var mobsterUser by remember { mutableStateOf(MobsterFirebaseAuth.currentUser()) }
     var accountBusy by remember { mutableStateOf(false) }
     val mobsterSignInLauncher = rememberLauncherForActivityResult(
@@ -463,6 +476,74 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     var mediaSessionAccessEnabled by remember { mutableStateOf(isMediaSessionAccessEnabled(context)) }
     var recommendationModelStatus by remember {
         mutableStateOf(FeedEngagement.referenceRankerSummary(context))
+    }
+    suspend fun refreshPluginInventory() {
+        val raw = withContext(Dispatchers.IO) {
+            ensureVidzapPython(context)
+            Python.getInstance().getModule("ytdlp_bridge")
+                .callAttr("plugin_inventory", pluginDirectory.absolutePath).toString()
+        }
+        val json = JSONObject(raw)
+        val rows = mutableListOf<ExtractorPluginItem>()
+        fun append(arrayName: String, enabled: Boolean) {
+            val array = json.optJSONArray(arrayName) ?: return
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val name = item.optString("name")
+                if (name.isNotBlank()) rows.add(
+                    ExtractorPluginItem(name, enabled, item.optLong("size_bytes", 0L))
+                )
+            }
+        }
+        append("enabled", true)
+        append("disabled", false)
+        pluginItems = rows
+        pluginStatus = "${rows.count { it.enabled }} enabled · ${rows.count { !it.enabled }} disabled · " +
+            "${json.optInt("loaded_extractor_plugin_count")} custom extractor classes loaded"
+    }
+    val pluginPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) accountScope.launch {
+            val temporary = File(context.cacheDir, "mobster-plugin-${System.nanoTime()}.zip")
+            try {
+                pluginStatus = "Validating plugin archive…"
+                val displayName = DocumentFile.fromSingleUri(context, uri)?.name ?: "custom-extractor.zip"
+                val result = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        temporary.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var total = 0
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= 25 * 1024 * 1024) { "Plugin archive exceeds the 25 MB limit." }
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    } ?: error("Could not read the selected plugin archive.")
+                    ensureVidzapPython(context)
+                    val raw = Python.getInstance().getModule("ytdlp_bridge")
+                        .callAttr("install_plugin_archive", temporary.absolutePath,
+                            pluginDirectory.absolutePath, displayName).toString()
+                    JSONObject(raw)
+                }
+                require(result.optBoolean("ok")) { result.optString("error", "Plugin installation failed.") }
+                refreshPluginInventory()
+                pluginStatus += " · Restart Mobster to refresh all extractor caches."
+                Toast.makeText(context, "Extractor plugin installed.", Toast.LENGTH_SHORT).show()
+            } catch (error: Exception) {
+                pluginStatus = error.localizedMessage ?: "Plugin installation failed."
+                Toast.makeText(context, pluginStatus, Toast.LENGTH_LONG).show()
+            } finally {
+                temporary.delete()
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        runCatching { refreshPluginInventory() }
+            .onFailure { pluginStatus = it.localizedMessage ?: "Could not read plugin inventory." }
     }
     val referenceModelPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -605,6 +686,57 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             }
         }
 
+        SettingsGroup("EXTRACTOR PLUGINS") {
+            Text(
+                "Optional yt-dlp extractor and postprocessor plugins can extend site support. Plugin archives contain executable Python code and can access Mobster's app data and network; install only code from developers you trust.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(pluginStatus, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            pluginItems.forEach { plugin ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(plugin.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            (if (plugin.enabled) "Enabled" else "Disabled") +
+                                " · " + android.text.format.Formatter.formatShortFileSize(context, plugin.sizeBytes),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = {
+                        accountScope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    ensureVidzapPython(context)
+                                    Python.getInstance().getModule("ytdlp_bridge")
+                                        .callAttr("set_plugin_enabled", plugin.name, !plugin.enabled,
+                                            pluginDirectory.absolutePath).toString()
+                                }
+                            }.onSuccess {
+                                refreshPluginInventory()
+                                pluginStatus += " · Restart Mobster to apply this change."
+                            }.onFailure {
+                                Toast.makeText(context, it.localizedMessage ?: "Plugin update failed.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }) { Text(if (plugin.enabled) "Disable" else "Enable") }
+                    TextButton(onClick = { pluginToRemove = plugin.name }) { Text("Remove") }
+                }
+            }
+            OutlinedButton(
+                onClick = { showPluginTrustDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Install extractor plugin ZIP")
+            }
+        }
+
         SettingsGroup("DOWNLOADS") {
             SettingsPreferenceRow(
                 "Download on Wi-Fi only",
@@ -695,6 +827,52 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             ) { Text(if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection") }
         }
 
+        if (showPluginTrustDialog) {
+            AlertDialog(
+                onDismissRequest = { showPluginTrustDialog = false },
+                title = { Text("Install trusted plugin code?") },
+                text = {
+                    Text("yt-dlp plugins are executable Python code. They are not sandboxed and may access app-private data and network connections. Only continue if you trust the plugin source.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showPluginTrustDialog = false
+                        pluginPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+                    }) { Text("I trust this plugin") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showPluginTrustDialog = false }) { Text("Cancel") }
+                }
+            )
+        }
+        if (pluginToRemove != null) {
+            val target = pluginToRemove!!
+            AlertDialog(
+                onDismissRequest = { pluginToRemove = null },
+                title = { Text("Remove extractor plugin?") },
+                text = { Text("Remove $target from Mobster's private plugin directory? Restart Mobster to unload code already imported by this session.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pluginToRemove = null
+                        accountScope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    ensureVidzapPython(context)
+                                    Python.getInstance().getModule("ytdlp_bridge")
+                                        .callAttr("remove_plugin_archive", target, pluginDirectory.absolutePath).toString()
+                                }
+                            }.onSuccess {
+                                refreshPluginInventory()
+                                pluginStatus += " · Restart Mobster to unload removed plugin code."
+                            }.onFailure {
+                                Toast.makeText(context, it.localizedMessage ?: "Plugin removal failed.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }) { Text("Remove") }
+                },
+                dismissButton = { TextButton(onClick = { pluginToRemove = null }) { Text("Cancel") } }
+            )
+        }
         if (showAccessibilityDisclosure) {
             AlertDialog(
                 onDismissRequest = { showAccessibilityDisclosure = false },
