@@ -3,6 +3,11 @@ package com.inzyhere.universalvideoextractor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
+import android.app.Activity
+import androidx.activity.result.IntentSenderRequest
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -180,6 +185,7 @@ fun MeScreen(
                 }
             }
         }
+        item { YouTubeAccountSection() }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatTile("Saved", saved.size.toString(), Modifier.weight(1f))
@@ -333,6 +339,181 @@ private fun LibraryAction(icon: androidx.compose.ui.graphics.vector.ImageVector,
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+
+@Composable
+private fun YouTubeAccountSection() {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    var snapshot by remember { mutableStateOf<YouTubeAccountSnapshot?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun loadYouTubeAccount(accessToken: String) {
+        scope.launch {
+            loading = true
+            errorMessage = null
+            try {
+                snapshot = YouTubeAccountClient.loadAccount(accessToken)
+            } catch (error: Exception) {
+                errorMessage = error.localizedMessage ?: "Unable to load YouTube account data."
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    val authorizationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        try {
+            val authorization = Identity.getAuthorizationClient(context)
+                .getAuthorizationResultFromIntent(result.data)
+            val token = authorization.accessToken
+            if (token.isNullOrBlank()) {
+                errorMessage = "Google did not return YouTube access. Please try again."
+            } else {
+                loadYouTubeAccount(token)
+            }
+        } catch (error: Exception) {
+            loading = false
+            errorMessage = error.localizedMessage ?: "YouTube authorization was not completed."
+        }
+    }
+
+    fun connectYouTube() {
+        val host = activity
+        if (host == null) {
+            errorMessage = "YouTube authorization is unavailable from this screen."
+            return
+        }
+        loading = true
+        errorMessage = null
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope(YouTubeAccountClient.READ_ONLY_SCOPE)))
+            .build()
+        Identity.getAuthorizationClient(host).authorize(request)
+            .addOnSuccessListener { authorization ->
+                if (authorization.hasResolution()) {
+                    val pendingIntent = authorization.pendingIntent
+                    if (pendingIntent == null) {
+                        loading = false
+                        errorMessage = "Google did not provide an authorization prompt."
+                    } else {
+                        authorizationLauncher.launch(
+                            IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                        )
+                    }
+                } else {
+                    val token = authorization.accessToken
+                    if (token.isNullOrBlank()) {
+                        loading = false
+                        errorMessage = "Google did not return a YouTube access token."
+                    } else {
+                        loadYouTubeAccount(token)
+                    }
+                }
+            }
+            .addOnFailureListener { error ->
+                loading = false
+                errorMessage = error.localizedMessage ?: "Could not start YouTube authorization."
+            }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Outlined.SmartDisplay, null, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text("YouTube account", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (snapshot == null) "Separate from your Mobster Google login"
+                        else "Connected • Read-only access",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Button(
+                onClick = { connectYouTube() },
+                enabled = !loading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(9.dp))
+                }
+                Text(if (loading) "Loading YouTube…" else if (snapshot == null) "Connect YouTube account" else "Refresh YouTube data")
+            }
+            errorMessage?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            snapshot?.let { account ->
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(account.channelTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${account.subscriberCount} subscribers • ${account.videoCount} videos • ${account.viewCount} views",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text("Your playlists (${account.playlists.size})", fontWeight = FontWeight.SemiBold)
+                if (account.playlists.isEmpty()) {
+                    Text("No accessible playlists were returned.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    account.playlists.take(8).forEach { playlist ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.PlaylistPlay, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(playlist.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(playlist.videoCount.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                Text("Subscriptions (${account.subscriptions.size})", fontWeight = FontWeight.SemiBold)
+                if (account.subscriptions.isEmpty()) {
+                    Text("No subscriptions were returned.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    account.subscriptions.take(8).forEach { channel ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Subscriptions, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(channel.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Text("Liked videos (${account.likedVideos.size})", fontWeight = FontWeight.SemiBold)
+                if (account.likedVideos.isEmpty()) {
+                    Text("No liked videos were returned.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    account.likedVideos.take(8).forEach { video ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.ThumbUp, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(video.channelTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "YouTube does not expose Watch Later or actual watch/search history through this API. Mobster keeps its own history separate.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } ?: Text(
+                "Connect with Google's YouTube read-only permission to view your channel, playlists, subscriptions and liked videos. Mobster does not store your Google password or OAuth access token.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
