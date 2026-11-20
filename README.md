@@ -67,7 +67,7 @@ The feature branch adds two discovery surfaces:
 
 ### Recommendation data and privacy
 
-Feed engagement is stored locally in Mobster's app-private SharedPreferences, bounded to the most recent 1,000 events. This experimental implementation does not upload these events or sync them to an account. Clearing app data removes this local profile. Impression tracking is de-duplicated by URL within the retained event history.
+Feed engagement is stored locally in Mobster's app-private SharedPreferences, bounded to the most recent 1,000 events. When the user signs in, selected recommendation signals and Watch Later entries sync to their UID-scoped Firestore collections. Watch history is restored and merged across signed-in devices. The local profile remains available without an account; clearing app data removes the local copy.
 
 Signals are best-effort, not complete analytics: watch duration and completion are measured for Mobster's native Media3 player; the embedded YouTube player does not expose equivalent reliable duration/completion callbacks to this implementation. Swipe-away is inferred from feed visibility/page changes, so it should not be interpreted as proof that a user disliked a video.
 
@@ -153,3 +153,12 @@ The Android app is built with Gradle. The CI workflow is at [`.github/workflows/
 - The app includes a local, on-device watch history with search, chronological day grouping, per-item removal, and clear-all controls. History is recorded when a Mobster player session is opened and stores the source URL, title, thumbnail, uploader, platform, and last-opened timestamp.
 - The native Media3 player is used when the source extractor exposes a single stream containing both audio and video. Adaptive-only sources that expose separate tracks without a directly playable combined stream may not play in this implementation.
 - YouTube stream extraction is best-effort and may stop working when YouTube changes its delivery/player implementation. It does not bypass DRM, sign-in restrictions, or other access controls. Users should only access or download content they are authorized to use.
+
+
+## Firebase account and administrator setup
+
+The Android app uses Google Credential Manager for Firebase Authentication. Firestore rules must be deployed before account sync can work. User documents are scoped to the authenticated UID; client writes cannot assign the `admin`, `role`, or `isAdmin` fields.
+
+The optional administrator bootstrap is a Firebase callable Cloud Function in `functions/index.js`. It grants the Firebase custom claim `admin: true` only when the caller has a verified Google email matching the server-configured `MOBSTER_ADMIN_EMAIL`. No admin email, password, or service-account key is stored in the APK or repository.
+
+To activate it for your Firebase project, deploy the function from a trusted Firebase CLI environment and set `MOBSTER_ADMIN_EMAIL` to the exact verified Google account that should administer Mobster. The function source is included, but a repository commit does not deploy backend code to Firebase. Never commit service-account private keys. After deployment, sign in to Mobster with that configured account and tap **Verify administrator access** in Me.
