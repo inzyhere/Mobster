@@ -1,6 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
-import android.app.JobScheduler
+import android.app.job.JobScheduler
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
