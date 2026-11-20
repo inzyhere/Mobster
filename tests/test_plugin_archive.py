@@ -3,11 +3,14 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 try:
+    import ytdlp_bridge
     from ytdlp_bridge import _inspect_plugin_archive, install_plugin_archive, set_plugin_enabled, remove_plugin_archive, _plugin_restart_marker
 except ImportError:
+    ytdlp_bridge = None
     _inspect_plugin_archive = None
     install_plugin_archive = set_plugin_enabled = remove_plugin_archive = _plugin_restart_marker = None
 
@@ -102,6 +105,32 @@ class PluginArchiveValidationTests(unittest.TestCase):
         ])
         with self.assertRaisesRegex(ValueError, "valid UTF-8 JSON"):
             _inspect_plugin_archive(self.archive_path)
+
+    def test_incompatible_manifest_is_not_installed(self):
+        self.write_archive([
+            ("yt_dlp_plugins/extractor/example.py", "class ExampleIE: pass"),
+            ("mobster-plugin.json", json.dumps({"id": "example-plugin", "min_ytdlp_version": "9999.0"})),
+        ])
+        plugin_dir = os.path.join(self.temp_dir.name, "installed")
+        with self.assertRaisesRegex(ValueError, "Requires yt-dlp"):
+            install_plugin_archive(self.archive_path, plugin_dir, "example.zip")
+        self.assertFalse(os.path.exists(os.path.join(plugin_dir, "example.zip")))
+
+    def test_failed_restart_marker_rolls_back_replacement(self):
+        plugin_dir = os.path.join(self.temp_dir.name, "installed")
+        os.makedirs(plugin_dir)
+        target = os.path.join(plugin_dir, "example.zip")
+        self.write_archive([("yt_dlp_plugins/extractor/old.py", "class OldIE: pass")])
+        with open(self.archive_path, "rb") as source, open(target, "wb") as destination:
+            destination.write(source.read())
+        with open(target, "rb") as stream:
+            original = stream.read()
+        self.write_archive([("yt_dlp_plugins/extractor/new.py", "class NewIE: pass")])
+        with mock.patch.object(ytdlp_bridge, "_mark_plugin_restart_required", side_effect=OSError("marker failure")):
+            with self.assertRaisesRegex(OSError, "marker failure"):
+                install_plugin_archive(self.archive_path, plugin_dir, "example.zip")
+        with open(target, "rb") as stream:
+            self.assertEqual(stream.read(), original)
 
 
 if __name__ == "__main__":
