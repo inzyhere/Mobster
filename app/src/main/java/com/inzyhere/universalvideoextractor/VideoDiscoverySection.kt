@@ -230,7 +230,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             (value.contains(".") && !value.contains(" ") &&
                 android.util.Patterns.WEB_URL.matcher(value).matches())
         if (isAddress) {
-            openWebSearch(value)
+            context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                putExtra(SearchActivity.EXTRA_ANALYZE_URL, value)
+            })
         } else {
             context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
                 putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
@@ -313,7 +315,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 placeholder = { Text("Search videos or enter a web address") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
-                    IconButton(enabled = !loading && query.isNotBlank(),
+                    IconButton(enabled = query.isNotBlank(),
                         onClick = { submitFeedSearch(query) }) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
