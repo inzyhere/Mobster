@@ -159,6 +159,14 @@ The Android app is built with Gradle. The CI workflow is at [`.github/workflows/
 - YouTube stream extraction is best-effort and may stop working when YouTube changes its delivery/player implementation. It does not bypass DRM, sign-in restrictions, or other access controls. Users should only access or download content they are authorized to use.
 
 
+## YouTube account connection (read-only)
+
+The **Me** screen has a separate, optional YouTube authorization flow. It requests only the `youtube.readonly` scope and reads the signed-in channel profile/statistics, the first page of the user's playlists and subscriptions, and liked videos through the official YouTube Data API v3. This connection is separate from Firebase sign-in; the Mobster Google account does not automatically grant YouTube access.
+
+Before testing, the project owner must enable **YouTube Data API v3** in the Google Cloud project and configure an Android OAuth client for package `com.inzyhere.universalvideoextractor` with the correct app-signing SHA-1 fingerprint. Complete the OAuth consent-screen branding and provide the required privacy-policy and terms URLs. Google may require OAuth verification before the app can be distributed broadly. The integration uses Google's short-lived on-device authorization token and does not persist the token or request a client secret.
+
+The API does **not** expose a supported way to read or write a user's actual YouTube watch history, search history, playback progress, or Watch Later list. Mobster's own history and search events remain Mobster data; they are not represented as YouTube account history. Google Takeout can be considered separately for a user-initiated historical import, but it is not live synchronization. YouTube's API does support normal playlists, subscriptions, channel data, and liked videos subject to the user's permissions and API availability. See the [YouTube authorization guide](https://developers.google.com/youtube/data/guides/authentication) and [Android authorization guide](https://developer.android.com/identity/authorization).
+
 ## Firebase account and administrator setup
 
 The Android app currently uses the Google Play Services sign-in account chooser to obtain a Google ID token for Firebase Authentication. This is distinct from a device passkey or biometric screen-lock prompt. Firestore rules must be deployed before account sync can work. User documents are scoped to the authenticated UID; client writes cannot assign the `admin`, `role`, or `isAdmin` fields.
