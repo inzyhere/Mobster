@@ -9,6 +9,9 @@ sys.path.insert(0, "tools")
 # feed_bridge only needs yt_dlp when a live search is executed; these unit tests
 # exercise its deterministic filtering and ranking helpers without network access.
 sys.modules.setdefault("yt_dlp", types.SimpleNamespace(YoutubeDL=object))
+# The access-error classifier is pure; keep the lightweight CI unit suite
+# independent of the optional requests dependency used by live downloads.
+sys.modules.setdefault("requests", types.SimpleNamespace())
 
 import feed_bridge
 import recommendation_engine
