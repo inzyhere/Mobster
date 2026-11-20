@@ -63,6 +63,24 @@ jobs:
           path: ~/.android/debug.keystore
           key: mobster-debug-signing-key-v1
 
+      - name: Prepare debug signing key and print OAuth fingerprints
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -v \
+            -keystore ~/.android/debug.keystore \
+            -alias androiddebugkey \
+            -storepass android -keypass android | grep -E "SHA1:|SHA256:"
+
       - name: Bundle QuickJS runtime for supported ABIs
         run: |
           set -euo pipefail
