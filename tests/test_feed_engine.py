@@ -5,12 +5,14 @@ from unittest.mock import patch
 import json
 
 sys.path.insert(0, "app/src/main/python")
+sys.path.insert(0, "tools")
 # feed_bridge only needs yt_dlp when a live search is executed; these unit tests
 # exercise its deterministic filtering and ranking helpers without network access.
 sys.modules.setdefault("yt_dlp", types.SimpleNamespace(YoutubeDL=object))
 
 import feed_bridge
 import recommendation_engine
+import train_vidmate_ranker
 
 
 class ShortsFilteringTests(unittest.TestCase):
@@ -718,3 +720,95 @@ class RecommendationLearningTests(unittest.TestCase):
         }
         examples = recommendation_engine._event_examples(profile, "home")
         self.assertEqual(examples, [])
+
+class VidMateRankerTrainingPipelineTests(unittest.TestCase):
+    def test_normalizer_drops_cookies_and_unapproved_personal_data(self):
+        normalized = train_vidmate_ranker.normalize_session({
+            "surface": "home",
+            "query": "popular videos",
+            "user_id": "private-user-id",
+            "cookies": "session=secret",
+            "profile": {
+                "liked_titles": ["Space videos"],
+                "account_email": "private@example.com",
+                "cookies": "session=secret",
+            },
+            "candidates": [
+                {
+                    "url": "https://example.com/a",
+                    "title": "Space documentary",
+                    "http_headers": {"Cookie": "session=secret"},
+                },
+                {
+                    "url": "https://example.com/b",
+                    "title": "Cooking recipes",
+                },
+            ],
+            "reference_order": [
+                "https://example.com/a",
+                "https://example.com/b",
+            ],
+        })
+        self.assertIsNotNone(normalized)
+        self.assertNotIn("user_id", normalized)
+        self.assertNotIn("cookies", normalized)
+        self.assertNotIn("account_email", normalized["profile"])
+        self.assertNotIn("http_headers", normalized["candidates"][0])
+        self.assertEqual(normalized["profile"]["liked_titles"], ["Space videos"])
+
+    def test_session_split_is_surface_separated_and_leak_free(self):
+        sessions = [
+            {"surface": surface, "query": "q", "candidates": [],
+             "reference_order": [], "id": "%s-%d" % (surface, index)}
+            for surface in ("home", "shorts") for index in range(10)
+        ]
+        train, holdout, details = train_vidmate_ranker.split_by_surface(sessions, 0.2, 17)
+        self.assertEqual(details["home"]["holdout"], 2)
+        self.assertEqual(details["shorts"]["holdout"], 2)
+        self.assertEqual(len({row["id"] for row in train} & {row["id"] for row in holdout}), 0)
+        self.assertEqual({row["surface"] for row in train}, {"home", "shorts"})
+        self.assertEqual({row["surface"] for row in holdout}, {"home", "shorts"})
+
+    def test_dataset_training_writes_versioned_model_and_holdout_report(self):
+        import tempfile
+        from pathlib import Path
+
+        rows = []
+        for surface in ("home", "shorts"):
+            for index in range(10):
+                space = {
+                    "url": "https://example.com/space",
+                    "title": "Space exploration documentary",
+                    "uploader": "Orbital Lab", "platform": "YouTube",
+                    "duration": 500, "view_count": 12000,
+                }
+                cooking = {
+                    "url": "https://example.com/cooking",
+                    "title": "Cooking recipes tutorial",
+                    "uploader": "Kitchen Daily", "platform": "Facebook",
+                    "duration": 500, "view_count": 3000,
+                }
+                order = (
+                    [space["url"], cooking["url"]] if surface == "home"
+                    else [cooking["url"], space["url"]]
+                )
+                rows.append({
+                    "surface": surface,
+                    "query": "popular videos" if surface == "home" else "popular shorts",
+                    "candidates": [space, cooking],
+                    "reference_order": order,
+                })
+        with tempfile.TemporaryDirectory() as directory:
+            input_path = Path(directory) / "observations.jsonl"
+            output_path = Path(directory) / "ranker.json"
+            input_path.write_text(
+                "\\n".join(json.dumps(row) for row in rows) + "\\n",
+                encoding="utf-8",
+            )
+            model = train_vidmate_ranker.train_dataset(input_path, output_path)
+            self.assertTrue(output_path.exists())
+            self.assertEqual(model["source"], "vidmate_black_box_observations")
+            self.assertIn("home", model["weights"])
+            self.assertIn("shorts", model["weights"])
+            self.assertGreater(model["training"]["evaluation"]["home"]["comparisons"], 0)
+            self.assertGreater(model["training"]["evaluation"]["shorts"]["comparisons"], 0)
