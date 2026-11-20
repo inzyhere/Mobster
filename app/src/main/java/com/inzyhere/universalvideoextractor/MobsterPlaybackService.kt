@@ -9,6 +9,9 @@ import java.security.MessageDigest
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.source.MergingMediaSource
+import org.json.JSONObject
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -41,7 +44,7 @@ class MobsterPlaybackService : MediaSessionService() {
         val player: ExoPlayer
             get() = this@MobsterPlaybackService.player
 
-        fun play(source: MediaSource, playbackKey: String) {
+        fun play(source: MediaSource, playbackKey: String, restoreDescriptor: String = "") {
             if (activePlaybackKey == playbackKey &&
                 player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
@@ -49,6 +52,10 @@ class MobsterPlaybackService : MediaSessionService() {
             ) return
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
+            if (restoreDescriptor.isNotBlank()) {
+                preferences.edit().putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
+                    .putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, restoreDescriptor).apply()
+            }
             player.setMediaSource(source)
             val savedPosition = preferences.getLong(positionKey(playbackKey), 0L)
             if (savedPosition > 0L) player.seekTo(savedPosition)
@@ -71,6 +78,8 @@ class MobsterPlaybackService : MediaSessionService() {
             player.stop()
             player.clearMediaItems()
             activePlaybackKey = null
+            preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
+                .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
             stopSelf()
         }
     }
@@ -123,7 +132,51 @@ class MobsterPlaybackService : MediaSessionService() {
                 persistPlaybackPosition()
             }
         })
+        restoreLastPlayback()
         progressHandler.post(checkpoint)
+    }
+
+    private fun restoreLastPlayback() {
+        val key = preferences.getString(KEY_ACTIVE_PLAYBACK_KEY, null) ?: return
+        val descriptor = preferences.getString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, null) ?: return
+        runCatching {
+            val json = JSONObject(descriptor)
+            fun headers(name: String): Map<String, String> {
+                val obj = json.optJSONObject(name) ?: return emptyMap()
+                val result = linkedMapOf<String, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val header = keys.next()
+                    result[header] = obj.optString(header)
+                }
+                return result
+            }
+            val videoUrl = json.optString("video_url")
+            val audioUrl = json.optString("audio_url")
+            val source = if (videoUrl.isNotBlank() && audioUrl.isNotBlank()) {
+                val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"))
+                    .createMediaSource(MediaItem.fromUri(videoUrl))
+                val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"))
+                    .createMediaSource(MediaItem.fromUri(audioUrl))
+                MergingMediaSource(true, video, audio)
+            } else {
+                val url = json.optString("stream_url")
+                require(url.startsWith("https://") || url.startsWith("http://")) {
+                    "Saved playback URL is invalid"
+                }
+                MediaPlaybackCache.mediaSourceFactory(this, headers("headers"))
+                    .createMediaSource(MediaItem.fromUri(url))
+            }
+            activePlaybackKey = key
+            player.setMediaSource(source)
+            player.seekTo(preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L))
+            player.prepare()
+            player.playWhenReady = preferences.getBoolean(KEY_PLAY_WHEN_READY, false)
+        }.onFailure {
+            android.util.Log.w("MobsterPlayback", "Unable to restore previous playback source", it)
+            preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
+                .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -154,7 +207,8 @@ class MobsterPlaybackService : MediaSessionService() {
             preferences.edit().remove(positionKey(key)).apply()
             return
         }
-        preferences.edit().putLong(positionKey(key), player.currentPosition.coerceAtLeast(0L)).apply()
+        preferences.edit().putLong(positionKey(key), player.currentPosition.coerceAtLeast(0L))
+            .putBoolean(KEY_PLAY_WHEN_READY, player.playWhenReady).apply()
     }
 
     private fun positionKey(key: String): String {
@@ -177,5 +231,8 @@ class MobsterPlaybackService : MediaSessionService() {
             private set
         const val ACTION_LOCAL_BIND = "com.inzyhere.mobster.LOCAL_PLAYBACK_BIND"
         const val ACTION_STOP_PLAYBACK = "com.inzyhere.mobster.STOP_PLAYBACK"
+        private const val KEY_ACTIVE_PLAYBACK_KEY = "active_playback_key"
+        private const val KEY_ACTIVE_PLAYBACK_DESCRIPTOR = "active_playback_descriptor"
+        private const val KEY_PLAY_WHEN_READY = "play_when_ready"
     }
 }
