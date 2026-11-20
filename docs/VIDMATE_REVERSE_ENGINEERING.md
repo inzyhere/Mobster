@@ -274,3 +274,20 @@ This is evidence that at least part of the YouTube-oriented Home experience is r
 5. The VidMate operation names are not a stable integration contract. The `ShortsYtbDataService` wrapper depends on the shared service client and host context, so copying just its method names or DEX class will not make it work in Mobster.
 
 **Confidence:** high for the literal service label, operation names, paging/response key strings and the observed requestData call path; medium for assigning those calls to the end-user Shorts flow without a runtime trace; low for any claim about current backend availability or private ranking logic.
+
+
+## Home feed client-side transformation evidence
+
+The invocation map identifies `CardListResponse.convert()` as a concrete client-side transformation stage. It:
+
+- creates a new `CardData` collection;
+- converts each `FeedResponse` into a generic `CardData` item;
+- skips empty card types;
+- sorts the resulting cards using a comparator;
+- inserts ad cards at positions supplied by the ad payload (`VidmateAd.getPlace()`), rather than treating ads as ordinary video entries.
+
+This establishes that the Home feed response is not simply rendered as a raw list of videos. The client normalizes heterogeneous response cards, sorts them, and interleaves ad placements before the UI consumes the list. The server still controls the supplied card content/order metadata and ad placement data; the static map does not expose the remote recommendation score formula.
+
+The same DEX invocation map also shows a search/video card conversion path that reads `FeedData` identifiers and `VideoData` URL/title/image, then builds analyzer/download metadata with a referer, playability flag and player parameters. That is useful evidence that a feed card's displayed metadata and its playable/downloadable analyzer item are separate client objects. Mobster should likewise keep discovery-card metadata separate from the resolved Media3 stream, and should not equate a non-empty page URL with a playable media URL.
+
+**Integration implication:** Mobster's feed pipeline should preserve a typed heterogeneous card model (video, image, shelf, banner/ad, etc.), run explicit card normalization/order rules, and only then create the visible feed list. Keep ad placement isolated from recommendation ranking and keep the resolved stream object separate from the original page URL.
