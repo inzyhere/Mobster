@@ -966,6 +966,35 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertTrue(result["has_more"])
 
 class DiscoveryPaginationTruthTests(unittest.TestCase):
+    def test_empty_deduplicated_home_page_keeps_discovery_open(self):
+        hosts = {
+            "YouTube": "www.youtube.com", "Facebook": "www.facebook.com",
+            "Instagram": "www.instagram.com", "TikTok": "www.tiktok.com",
+            "Vimeo": "vimeo.com", "Dailymotion": "www.dailymotion.com",
+            "Reddit": "www.reddit.com", "X": "www.x.com",
+            "Rumble": "rumble.com", "Twitch": "www.twitch.tv",
+        }
+
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            return [{
+                "id": label + "-deduplicated",
+                "webpage_url": "https://" + hosts[label] + "/clip/deduplicated",
+                "title": label + " popular clip", "duration": 45,
+                "extractor_key": label,
+            }]
+
+        with patch.object(feed_bridge, "_provider_is_cooling_down", return_value=False), \\
+             patch.object(feed_bridge, "_record_provider_result"), \\
+             patch.object(feed_bridge, "_candidate_was_seen", return_value=True), \\
+             patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos(
+                "popular videos", 24, 0, "{}", "home"
+            ))
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["videos"], [])
+        self.assertTrue(result["has_more"])
+
     def test_empty_generic_home_page_can_rotate(self):
         self.assertTrue(feed_bridge._discovery_has_more(False, True))
 
