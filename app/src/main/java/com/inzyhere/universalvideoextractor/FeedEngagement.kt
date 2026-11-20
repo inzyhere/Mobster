@@ -71,37 +71,56 @@ object FeedEngagement {
         val topics = JSONObject()
         val seen = JSONArray()
         val blocked = linkedSetOf<String>()
+        // Keep the latest explicit skip state per video. Undoing "not interested"
+        // must remove that negative signal, but a separate swipe-away remains.
+        val skippedByUrl = linkedMapOf<String, Pair<String, String>>()
         for (i in 0 until rows.length()) {
             val e = rows.optJSONObject(i) ?: continue
             val title = e.optString("title")
             val creator = e.optString("creator")
             val topic = e.optString("topic")
             val url = e.optString("url")
-            when (e.optString("type")) {
+            val type = e.optString("type")
+            when (type) {
                 "watch_start", "watch_complete", "replay" -> if (title.isNotBlank()) watched.put(title)
                 "watch_duration" -> if (e.optLong("value") >= 8L && title.isNotBlank()) watched.put(title)
                 "search" -> if (title.isNotBlank()) searched.put(title)
                 "like" -> if (title.isNotBlank()) liked.put(title)
                 "dislike" -> if (title.isNotBlank()) disliked.put(title)
-                "swipe_away", "not_interested" -> if (title.isNotBlank()) skipped.put(title)
+                "swipe_away" -> if (title.isNotBlank()) {
+                    skippedByUrl[url.ifBlank { "swipe:$i" }] = "swipe_away" to title
+                }
+                "not_interested" -> if (title.isNotBlank()) {
+                    skippedByUrl[url.ifBlank { "not_interested:$i" }] = "not_interested" to title
+                }
+                "undo_not_interested" -> {
+                    val previous = skippedByUrl[url]
+                    if (previous?.first == "not_interested") skippedByUrl.remove(url)
+                }
                 "save" -> if (title.isNotBlank()) saved.put(title)
             }
-            if (e.optString("type") == "impression" && url.isNotBlank()) seen.put(url)
-            if (e.optString("type") == "not_interested" && url.isNotBlank()) blocked.add(url)
-            if (e.optString("type") == "undo_not_interested" && url.isNotBlank()) blocked.remove(url)
-            val weight = when (e.optString("type")) {
+            if (type == "impression" && url.isNotBlank()) seen.put(url)
+            if (type == "not_interested" && url.isNotBlank()) blocked.add(url)
+            if (type == "undo_not_interested" && url.isNotBlank()) blocked.remove(url)
+            val weight = when (type) {
                 "watch_complete", "replay", "like", "save" -> 2
                 "watch_start", "watch_duration" -> 1
                 "dislike", "not_interested", "swipe_away" -> -2
+                "unlike", "unsave", "undislike", "undo_not_interested" -> 2
                 else -> 0
             }
-            if (weight != 0 && creator.isNotBlank()) {
-                creators.put(creator, creators.optInt(creator, 0) + weight)
+            val adjustedWeight = when (type) {
+                "unlike", "unsave" -> -2
+                else -> weight
             }
-            if (weight != 0 && topic.isNotBlank()) {
-                topics.put(topic, topics.optInt(topic, 0) + weight)
+            if (adjustedWeight != 0 && creator.isNotBlank()) {
+                creators.put(creator, creators.optInt(creator, 0) + adjustedWeight)
+            }
+            if (adjustedWeight != 0 && topic.isNotBlank()) {
+                topics.put(topic, topics.optInt(topic, 0) + adjustedWeight)
             }
         }
+        skippedByUrl.values.forEach { (_, skippedTitle) -> skipped.put(skippedTitle) }
         val currentLiked = JSONArray()
         val currentDisliked = JSONArray()
         val currentSaved = JSONArray()
