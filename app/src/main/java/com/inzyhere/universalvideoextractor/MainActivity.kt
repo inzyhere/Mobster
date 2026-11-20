@@ -275,7 +275,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var analyzed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     BackHandler(enabled = true) {
-        if (activeTab != 0) {
+        if (activeTab == 1 || activeTab == 3) {
+            activeTab = 5
+        } else if (activeTab != 0) {
             activeTab = 0
         } else {
             // Keep the task alive in the background instead of finishing MainActivity.
@@ -434,15 +436,11 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                 )
                 NavigationBarItem(selected = activeTab == 0, onClick = { if (activeTab == 0) homeReselectKey++ else activeTab = 0 },
                     icon = { Icon(Icons.Outlined.Home, null, modifier = Modifier.size(21.dp)) }, label = { Text("Home") }, colors = navColors)
-                NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
-                    icon = { Icon(Icons.Outlined.History, null, modifier = Modifier.size(21.dp)) }, label = { Text("History") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
                     icon = { Icon(Icons.Outlined.SmartDisplay, null, modifier = Modifier.size(21.dp)) }, label = { Text("Shorts") }, colors = navColors)
-                NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 },
-                    icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp)) }, label = { Text("Downloads") }, colors = navColors)
                 NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 },
                     icon = { Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(21.dp)) }, label = { Text("Settings") }, colors = navColors)
-                NavigationBarItem(selected = activeTab == 5, onClick = { activeTab = 5 },
+                NavigationBarItem(selected = activeTab == 5 || activeTab == 1 || activeTab == 3, onClick = { activeTab = 5 },
                     icon = { Icon(Icons.Outlined.PersonOutline, null, modifier = Modifier.size(21.dp)) }, label = { Text("Me") }, colors = navColors)
                 }
             }
