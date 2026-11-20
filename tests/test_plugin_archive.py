@@ -113,8 +113,9 @@ class PluginArchiveValidationTests(unittest.TestCase):
             ("mobster-plugin.json", json.dumps({"id": "example-plugin", "min_ytdlp_version": "9999.0"})),
         ])
         plugin_dir = os.path.join(self.temp_dir.name, "installed")
-        with self.assertRaisesRegex(ValueError, "Requires yt-dlp"):
-            install_plugin_archive(self.archive_path, plugin_dir, "example.zip")
+        with mock.patch.object(ytdlp_bridge, "yt_dlp", mock.Mock(version=mock.Mock(__version__="2026.1.1"))):
+            with self.assertRaisesRegex(ValueError, "Requires yt-dlp"):
+                install_plugin_archive(self.archive_path, plugin_dir, "example.zip")
         self.assertFalse(os.path.exists(os.path.join(plugin_dir, "example.zip")))
 
     def test_failed_restart_marker_rolls_back_replacement(self):
