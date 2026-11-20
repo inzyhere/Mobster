@@ -832,6 +832,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     for item in videos:
         grouped.setdefault(item["platform"], []).append(item)
     mixed = []
+    source_counts = {platform: len(items) for platform, items in grouped.items()}
     while any(grouped.values()):
         for platform in list(grouped):
             if grouped[platform]:
@@ -848,7 +849,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                            "videos": [], "has_more": False})
     return json.dumps({
         "ok": True, "query": query, "videos": mixed[:limit],
-        "sources": sorted(set(item["platform"] for item in mixed)),
+        "sources": sorted(source_counts),
+        "source_counts": source_counts,
         # Keep provider failures visible when some platforms returned results.
         # This lets the app explain a YouTube-only response instead of silently
         # presenting it as a complete cross-platform result set.
