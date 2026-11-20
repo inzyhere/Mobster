@@ -146,9 +146,11 @@ fun MeScreen(
                     } else {
                         OutlinedButton(
                             onClick = {
-                                MobsterFirebaseAuth.signOut()
-                                signedInUser = null
-                                Toast.makeText(context, "Signed out of Mobster.", Toast.LENGTH_SHORT).show()
+                                scope.launch {
+                                    MobsterFirebaseAuth.signOut(context)
+                                    signedInUser = null
+                                    Toast.makeText(context, "Signed out of Mobster.", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Sign out") }
