@@ -135,7 +135,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         if (loading && append) return
         val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
         val cacheKey = "shorts_page_$nextPage"
-        if (!append) {
+        run {
             val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
             if (!cached.isNullOrBlank()) runCatching {
                 val cachedJson = JSONObject(cached)
@@ -154,7 +154,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         }
                     }
                     if (restored.isNotEmpty()) {
-                        videos = restored.distinctBy { it.url }
+                        videos = (if (append) videos + restored else restored).distinctBy { it.url }
                         page = nextPage
                         hasMore = cachedJson.optBoolean("has_more", true)
                     }
