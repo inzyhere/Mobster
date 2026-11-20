@@ -817,6 +817,36 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertGreaterEqual(len(result["videos"]), 24)
         self.assertGreaterEqual(len(result["sources"]), 4)
 
+    def test_personalized_ranking_cannot_undo_cross_platform_feed_mix(self):
+        hosts = {"YouTube": "www.youtube.com", "Facebook": "www.facebook.com"}
+
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            if label not in hosts:
+                return []
+            return [{
+                "id": label + "-" + str(index),
+                "webpage_url": "https://" + hosts[label] + "/watch/" + str(index),
+                "title": label + " clip " + str(index),
+                "duration": 30,
+                "platform": label,
+            } for index in range(8)]
+
+        def rank_within_platform(items, profile, surface):
+            return sorted(items, key=lambda item: item["title"], reverse=True)
+
+        with patch.object(feed_bridge, "_provider_is_cooling_down", return_value=False), \
+             patch.object(feed_bridge, "_record_provider_result"), \
+             patch.object(feed_bridge, "_candidate_was_seen", return_value=False), \
+             patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch), \
+             patch.object(feed_bridge.recommendation_engine, "rank_candidates",
+                          side_effect=rank_within_platform):
+            result = json.loads(feed_bridge.search_videos("popular videos", 24, 0, "{}", "home"))
+
+        self.assertTrue(result["ok"], result.get("error"))
+        platforms = [item["platform"] for item in result["videos"]]
+        self.assertEqual(platforms[:8], ["YouTube", "Facebook"] * 4)
+        self.assertEqual(platforms[8:16], ["YouTube", "Facebook"] * 4)
+
     def test_sparse_home_page_still_advertises_next_discovery_lane(self):
         calls = []
 
