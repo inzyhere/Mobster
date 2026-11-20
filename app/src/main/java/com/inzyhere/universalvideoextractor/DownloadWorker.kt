@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.content.Intent
 import android.os.Build
 import android.app.ActivityManager
@@ -506,14 +508,23 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         const val TAG = "vidzap-download"
         private const val completedChannelId = "mobster_downloads_completed"
         private const val failedChannelId = "mobster_downloads_failed"
-        fun networkConstraints(context: Context) = androidx.work.Constraints.Builder()
-            .setRequiredNetworkType(
-                if (context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
-                    .getBoolean("downloads_wifi_only", false))
-                    androidx.work.NetworkType.UNMETERED
-                else androidx.work.NetworkType.CONNECTED
-            )
-            .build()
+        fun networkConstraints(context: Context): androidx.work.Constraints {
+            val wifiOnly = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
+                .getBoolean("downloads_wifi_only", false)
+            val builder = androidx.work.Constraints.Builder()
+            if (wifiOnly) {
+                // Require the Wi-Fi transport itself. UNMETERED is not equivalent:
+                // some Wi-Fi networks are metered and some cellular plans are not.
+                val wifiRequest = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                builder.setRequiredNetworkRequest(wifiRequest, androidx.work.NetworkType.CONNECTED)
+            } else {
+                builder.setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+            }
+            return builder.build()
+        }
         fun uniqueName(jobDirectoryName: String) = "mobster-download-$jobDirectoryName"
     }
 }
