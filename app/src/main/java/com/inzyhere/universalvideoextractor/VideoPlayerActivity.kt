@@ -395,12 +395,15 @@ private fun ResolvedMediaPlayer(
                             "vtt" -> MimeTypes.TEXT_VTT
                             "srt" -> MimeTypes.APPLICATION_SUBRIP
                             "ttml" -> MimeTypes.APPLICATION_TTML
+                            "ass", "ssa" -> MimeTypes.TEXT_SSA
                             else -> null
                         }
-                        if (trackUrl.startsWith("https://") && mime != null) {
+                        if ((trackUrl.startsWith("https://") || trackUrl.startsWith("http://")) && mime != null) {
+                            val label = track.optString("name").ifBlank { language }
                             add(MediaItem.SubtitleConfiguration.Builder(Uri.parse(trackUrl))
                                 .setMimeType(mime)
                                 .setLanguage(language)
+                                .setLabel(label)
                                 .build())
                         }
                     }
