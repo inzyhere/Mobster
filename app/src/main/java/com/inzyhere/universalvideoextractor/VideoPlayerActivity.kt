@@ -164,7 +164,7 @@ private fun youtubeVideoId(raw: String): String? {
 }
 
 @Composable
-private fun PlayerScreen(
+internal fun PlayerScreen(
     url: String,
     title: String,
     youtubeId: String?,
