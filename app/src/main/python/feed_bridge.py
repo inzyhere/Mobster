@@ -75,9 +75,14 @@ def _is_short_candidate(item):
         "/shorts/" in url
         or "/reel/" in url
     )
+    if duration > 180:
+        return False
+    # Search results were fetched using Shorts/Reels-specific queries. Many
+    # extractors omit duration in flat-search mode, so rejecting duration=0
+    # here discarded the majority of otherwise valid candidates.
     if explicit_short_route:
-        return duration == 0 or duration <= 180
-    return 0 < duration <= 180
+        return True
+    return duration == 0 or 0 < duration <= 180
 
 
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
@@ -110,9 +115,6 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         search_sources = VIDEO_PLATFORM_SEARCHES
     else:
         search_sources = PLATFORM_SEARCHES
-    per_source = max(12 if surface in ("shorts", "music") else 8, limit // len(search_sources))
-    offset = page * per_source
-    end = offset + per_source
     videos, errors, source_has_more = [], [], False
     seen = set()
     try:
@@ -136,6 +138,15 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         "food shorts", "satisfying videos shorts", "pet videos shorts",
         "movie scene shorts", "travel shorts", "tech shorts",
     )
+    # Generic discovery must not depend on legacy Google Video Search (gvsearch),
+    # which frequently returns nothing. Fan out across independent YouTube
+    # discovery queries, then merge and diversify the returned candidates.
+    if generic_home:
+        search_sources = [("ytsearch", "YouTube", None)] * len(home_lanes)
+    elif generic_shorts:
+        search_sources = [("ytsearch", "YouTube", None)] * len(shorts_lanes)
+    per_source = max(12 if surface in ("shorts", "music") else 8, limit // max(1, len(search_sources)))
+    offset = page * per_source
     rotation_epoch = int(time.time() // 1800)
 
     # Return a useful first batch on a bounded deadline. The previous
@@ -148,9 +159,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         effective_offset = offset
         if generic_home or generic_shorts:
             lanes = shorts_lanes if generic_shorts else home_lanes
-            lane_index = (rotation_epoch + page * 3 + source_index * 5) % len(lanes)
+            lane_index = (rotation_epoch + source_index * 5) % len(lanes)
             effective_query = lanes[lane_index]
-            effective_offset = 0
+            effective_offset = offset
         futures[pool.submit(
             _fetch_platform_page, prefix, label, domain, effective_query,
             surface, effective_offset, per_source
