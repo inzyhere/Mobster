@@ -58,7 +58,7 @@ object MediaPlaybackCache {
         sharedCronetEngine?.let { return it }
         return synchronized(this) {
             sharedCronetEngine ?: runCatching {
-                CronetUtil.buildCronetEngine(context.applicationContext)
+                CronetUtil.buildCronetEngine(context.applicationContext, null, true)
             }.getOrNull()?.also { sharedCronetEngine = it }
         }
     }
