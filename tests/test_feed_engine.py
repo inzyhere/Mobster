@@ -175,7 +175,7 @@ class PublicSearchFallbackTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], ["abcdefghijk", "lmnopqrstuv"])
 
     def test_youtube_search_falls_back_when_ytdlp_search_fails(self):
-        with patch.object(feed_bridge, "_fetch_youtube_html_page",
+        with patch.object(feed_bridge, "_fetch_youtube_discovery",
                           return_value=[{"id": "abcdefghijk"}]) as fallback:
             rows = feed_bridge._fetch_platform_page(
                 "ytsearch", "YouTube", None, "popular videos", "home", 0, 8
