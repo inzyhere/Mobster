@@ -2,6 +2,7 @@ import json
 import os
 import re
 import threading
+import time
 import requests
 from urllib.parse import unquote
 from concurrent.futures import ThreadPoolExecutor
@@ -718,6 +719,9 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
             json.dump(manifest, stream)
     lock = threading.Lock()
     completed = [0] * count
+    started_at = time.monotonic()
+    last_sample_at = started_at
+    last_sample_bytes = 0
     for i in range(count):
         start, end = i * chunk, min(total - 1, (i + 1) * chunk - 1)
         part = os.path.join(output_dir, "range_%d.part" % i)
@@ -725,9 +729,22 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
             completed[i] = min(os.path.getsize(part), end - start + 1)
 
     def write_progress():
+        nonlocal last_sample_at, last_sample_bytes
         with lock:
-            payload = {"percent": min(99, int(sum(completed) * 100 / total)), "speed": "",
-                       "status": "Downloading in 3 connections", "filename": filename}
+            now = time.monotonic()
+            downloaded = min(total, sum(completed))
+            elapsed = max(0.001, now - last_sample_at)
+            speed = max(0, downloaded - last_sample_bytes) / elapsed
+            last_sample_at = now
+            last_sample_bytes = downloaded
+            payload = {
+                "percent": min(99, int(downloaded * 100 / total)),
+                "downloaded_bytes": downloaded,
+                "total_bytes": total,
+                "speed": ("%.1f MB/s" % (speed / 1048576)) if speed else "",
+                "status": "Downloading in 3 connections",
+                "filename": filename
+            }
             with open(progress_path + ".tmp", "w", encoding="utf-8") as stream:
                 json.dump(payload, stream)
             os.replace(progress_path + ".tmp", progress_path)
@@ -793,7 +810,7 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
     if os.path.exists(manifest_path):
         os.remove(manifest_path)
     with open(progress_path, "w", encoding="utf-8") as stream:
-        json.dump({"percent": 100, "speed": "", "status": "Completed", "filename": filename}, stream)
+        json.dump({"percent": 100, "downloaded_bytes": total, "total_bytes": total, "speed": "", "status": "Completed", "filename": filename}, stream)
     return output_path
 
 
