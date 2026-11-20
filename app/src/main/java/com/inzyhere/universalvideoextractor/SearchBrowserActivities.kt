@@ -420,6 +420,21 @@ class SearchActivity : ComponentActivity() {
                             Text(if (analyzing) "Analyzing…" else "Find media")
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (
+                            !analyzing && status.contains("anti-bot verification", ignoreCase = true) &&
+                            (link.contains("youtube.com", ignoreCase = true) || link.contains("youtu.be", ignoreCase = true))
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    startActivity(Intent(this@SearchActivity, BrowserActivity::class.java).apply {
+                                        putExtra(BrowserActivity.EXTRA_START_URL, link)
+                                    })
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Open in Mobster Browser")
+                            }
+                        }
                         if (sourceLocatorStatus.isNotBlank()) {
                             Text(
                                 sourceLocatorStatus,
