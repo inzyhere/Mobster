@@ -958,7 +958,7 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
         # Remove every fragment, including indexes left by an older manifest
         # that used a larger connection count.
         for name in os.listdir(output_dir):
-            if re.fullmatch(r"range_\\d+\\.part", name):
+            if re.fullmatch(r"range_\d+\.part", name):
                 part = os.path.join(output_dir, name)
                 if os.path.isfile(part):
                     os.remove(part)
