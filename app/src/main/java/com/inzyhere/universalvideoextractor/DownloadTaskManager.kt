@@ -92,6 +92,7 @@ object DownloadTaskManager {
         val control = File(dir, "control")
         if (work.state == WorkInfo.State.ENQUEUED) {
             if (runCatching { control.readText().trim() }.getOrNull() == "pause") control.delete()
+            restartQueued(context, work)
             return
         }
         val paused = work.state == WorkInfo.State.SUCCEEDED &&
@@ -101,6 +102,31 @@ object DownloadTaskManager {
             work.outputData.getString("status") == "cancelled"
         if (!paused && !retryable) return
         control.delete()
+        val requestData = Data.Builder()
+            .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
+            .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
+            .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
+            .putString(DownloadWorker.KEY_JOB_DIR, dir)
+            .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
+            .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
+            .build()
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(DownloadWorker.networkConstraints(context))
+            .setInputData(requestData)
+            .addTag(DownloadWorker.TAG)
+            .build()
+        record(context, request.id, requestData)
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            DownloadWorker.uniqueName(File(dir).name), ExistingWorkPolicy.REPLACE, request
+        )
+    }
+
+    fun restartQueued(context: Context, work: WorkInfo) {
+        if (work.state != WorkInfo.State.ENQUEUED) return
+        val data = dataFor(work, context)
+        val dir = data.getString(DownloadWorker.KEY_JOB_DIR) ?: return
+        val control = File(dir, "control")
+        if (runCatching { control.readText().trim() }.getOrNull() == "pause") control.delete()
         val requestData = Data.Builder()
             .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
             .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
