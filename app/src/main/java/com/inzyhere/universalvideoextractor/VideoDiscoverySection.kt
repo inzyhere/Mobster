@@ -400,7 +400,10 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             FeedVideoCard(
                 video = video,
                 isPlaying = activePlayer?.url == video.url,
-                onClosePlayer = { activePlayer = null },
+                onClosePlayer = {
+                    context.startService(Intent(context, MobsterPlaybackService::class.java).setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                    activePlayer = null
+                },
                 onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform, feedQuery) },
                 onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform, feedQuery) },
                 onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform, feedQuery) },
