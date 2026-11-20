@@ -321,6 +321,7 @@ def _parse_bing_rss_results(xml_text, label, domain, limit):
             "title": title,
             "extractor_key": label,
             "thumbnail": thumbnail,
+            "_indexed_result": True,
             "duration": 0,
         })
         if len(rows) >= limit:
