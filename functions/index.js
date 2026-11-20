@@ -5,9 +5,9 @@ const { getAuth } = require("firebase-admin/auth");
 
 initializeApp();
 
-// Configure this value during deployment. Never put an admin email in the APK
-// or allow a client to submit an arbitrary email/role.
-const mobsterAdminEmail = defineString("MOBSTER_ADMIN_EMAIL");
+// The authorized address is a deploy-time server parameter, never an APK role.
+// The callable still requires a verified Firebase email matching this value.
+const mobsterAdminEmail = defineString("MOBSTER_ADMIN_EMAIL", { default: "mr.inzyhere@gmail.com" });
 
 exports.claimMobsterAdmin = onCall(
   { enforceAppCheck: false },
