@@ -166,6 +166,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         val cacheKey = "shorts_page_$nextPage"
         run {
             val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
+            if (requestId != requestGeneration) return
             if (!cached.isNullOrBlank()) runCatching {
                 val cachedJson = JSONObject(cached)
                 // Stale-while-revalidate: show the last known Shorts page immediately,
