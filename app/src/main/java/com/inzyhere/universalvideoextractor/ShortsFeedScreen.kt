@@ -216,7 +216,16 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     videos = merged
                     page = nextPage
                     hasMore = canRotateDiscovery && (addedCount > 0 || consecutiveEmptyPages < 4)
-                    prefs.edit().putString(cacheKey, raw)
+                    val durableItems = JSONArray().apply {
+                        merged.takeLast(400).forEach { item ->
+                            put(JSONObject().put("url", item.url).put("title", item.title)
+                                .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
+                                .put("platform", item.platform).put("duration", item.duration))
+                        }
+                    }
+                    prefs.edit().putInt("last_page", nextPage)
+                        .putString("shorts_items", durableItems.toString())
+                        .putString(cacheKey, raw)
                         .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
                     if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 4) {
@@ -244,7 +253,36 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    LaunchedEffect(Unit) { load(0, false) }
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
+        val restored = withContext(Dispatchers.IO) {
+            runCatching {
+                val array = JSONArray(prefs.getString("shorts_items", "[]"))
+                buildList {
+                    for (i in 0 until array.length()) {
+                        val item = array.optJSONObject(i) ?: continue
+                        val url = item.optString("url")
+                        val duration = item.optInt("duration")
+                        if ((url.startsWith("https://") || url.startsWith("http://")) &&
+                            isShortFeedCandidate(url, duration)) {
+                            add(ShortFeedVideo(url, item.optString("title", "Short video"),
+                                item.optString("thumbnail"), item.optString("uploader"),
+                                item.optString("platform", "Video"), duration))
+                        }
+                    }
+                }
+            }.getOrElse { emptyList() }
+        }
+        val savedPage = prefs.getInt("last_page", -1)
+        if (restored.isNotEmpty() && savedPage >= 0) {
+            videos = restored.distinctBy { it.url }
+            page = savedPage
+            error = "Restored your Shorts · finding more…"
+        }
+        loading = false
+        load(if (restored.isNotEmpty() && savedPage >= 0) savedPage + 1 else 0,
+            restored.isNotEmpty() && savedPage >= 0)
+    }
     var lastPage by remember { mutableIntStateOf(-1) }
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading) {
         val current = videos.getOrNull(pager.currentPage)
