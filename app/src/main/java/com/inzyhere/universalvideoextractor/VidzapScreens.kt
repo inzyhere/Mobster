@@ -525,8 +525,15 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         append("enabled", true)
         append("disabled", false)
         pluginItems = rows
+        val pending = json.optJSONObject("pending_change")
+        val pendingAction = pending?.optString("action")?.takeIf { !it.isNullOrBlank() }
+        val pendingLabel = if (json.optBoolean("restart_required")) {
+            " · Restart required" + (pendingAction?.let { " ($it)" } ?: "")
+        } else {
+            " · Runtime registry active"
+        }
         pluginStatus = "${rows.count { it.enabled }} enabled · ${rows.count { !it.enabled }} disabled · " +
-            "${json.optInt("loaded_extractor_plugin_count")} custom extractor classes loaded"
+            "${json.optInt("loaded_extractor_plugin_count")} custom extractor classes loaded" + pendingLabel
     }
     val pluginPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -558,7 +565,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 }
                 require(result.optBoolean("ok")) { result.optString("error", "Plugin installation failed.") }
                 refreshPluginInventory()
-                pluginStatus += " · Restart Mobster to refresh all extractor caches."
+                pluginStatus += " · Restart Mobster to activate the installed plugin."
                 Toast.makeText(context, "Extractor plugin installed.", Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
                 pluginStatus = error.localizedMessage ?: "Plugin installation failed."
@@ -715,7 +722,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
 
         SettingsGroup("EXTRACTOR PLUGINS") {
             Text(
-                "Optional yt-dlp extractor and postprocessor plugins can extend site support. Plugin archives contain executable Python code and can access Mobster's app data and network; install only code from developers you trust.",
+                "Optional yt-dlp extractor and postprocessor plugins can extend site support. Archives are validated and staged atomically; install, enable, disable and remove changes apply after a restart. Plugin code is executable, is not sandboxed, and can access app data and the network. Install only code you trust.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
