@@ -17,28 +17,47 @@ object FeedEngagement {
         creator: String = "",
         platform: String = "",
         topic: String = "",
-        value: Long = 0L
+        value: Long = 0L,
+        duration: Long = 0L,
+        surface: String = "home",
+        position: Int = -1
     ) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val rows = runCatching { JSONArray(prefs.getString(EVENTS, "[]")) }.getOrElse { JSONArray() }
-        // Avoid duplicate impression spam from recomposition/visibility updates.
+        val eventAt = System.currentTimeMillis()
+        // Suppress only repeated visibility callbacks for the same item within a
+        // short window. A later session must create a fresh impression sample.
         if (type == "impression") {
-            for (i in 0 until rows.length()) {
+            for (i in rows.length() - 1 downTo 0) {
                 val old = rows.optJSONObject(i) ?: continue
-                if (old.optString("type") == type && old.optString("url") == url) return
+                val sameExposure = old.optString("type") == type &&
+                    old.optString("url") == url &&
+                    old.optString("surface", "home") == surface
+                if (sameExposure && eventAt - old.optLong("at") < 30_000L) return
             }
         }
-        val eventAt = System.currentTimeMillis()
+        // The player reports elapsed seconds periodically. Keep the latest
+        // checkpoint per item/surface instead of filling the bounded log with ticks.
+        if (type == "watch_duration") {
+            for (i in rows.length() - 1 downTo 0) {
+                val old = rows.optJSONObject(i) ?: continue
+                if (old.optString("type") == type && old.optString("url") == url &&
+                    old.optString("surface", "home") == surface) rows.remove(i)
+            }
+        }
         rows.put(JSONObject().put("type", type).put("url", url).put("title", title)
             .put("creator", creator).put("platform", platform).put("topic", topic)
-            .put("value", value).put("at", eventAt))
+            .put("query", topic).put("value", value).put("duration", duration)
+            .put("surface", surface).put("position", position).put("at", eventAt))
         val bounded = JSONArray()
         for (i in (rows.length() - 1000).coerceAtLeast(0) until rows.length()) {
             bounded.put(rows.getJSONObject(i))
         }
         prefs.edit().putString(EVENTS, bounded.toString()).apply()
         // Sync meaningful account activity only; impressions stay on-device.
-        runCatching {
+        // A periodic playback checkpoint is useful locally, but it does not
+        // need a cloud write every second. Sync at most every ten seconds.
+        if (type != "watch_duration" || value % 10L == 0L) runCatching {
             MobsterFirebaseAuth.syncEngagementEvent(
                 context, type, url, title, creator, platform, topic, value, eventAt
             )
@@ -138,11 +157,22 @@ object FeedEngagement {
             if (state.optBoolean("disliked")) currentDisliked.put(title)
             if (state.optBoolean("saved")) currentSaved.put(title)
         }
+        val feedbackEvents = JSONArray()
+        val firstFeedback = (rows.length() - 500).coerceAtLeast(0)
+        for (i in firstFeedback until rows.length()) {
+            val event = rows.optJSONObject(i) ?: continue
+            if (event.optString("type") in setOf(
+                    "impression", "watch_start", "watch_duration", "watch_complete",
+                    "replay", "like", "dislike", "save", "not_interested", "swipe_away"
+                )) feedbackEvents.put(JSONObject(event.toString()))
+        }
         val profile = JSONObject().put("watched_titles", watched).put("searched_queries", searched)
             .put("liked_titles", currentLiked).put("disliked_titles", currentDisliked)
             .put("skipped_titles", skipped).put("saved_titles", currentSaved)
             .put("seen_urls", seen).put("blocked_urls", JSONArray(blocked.toList()))
             .put("creator_affinity", creators).put("topic_affinity", topics)
+            .put("feedback_events", feedbackEvents)
+        prefsModel(context)?.let { profile.put("reference_ranker", it) }
         // YouTube-derived interests influence both Home and Shorts, including
         // candidates from non-YouTube platforms. No OAuth token leaves the UI.
         val youtubeProfile = YouTubeAccountClient.recommendationProfile(context)
@@ -155,6 +185,27 @@ object FeedEngagement {
     }
 
     private const val STATES = "video_states"
+    private const val REFERENCE_MODEL = "vidmate_ranker_model"
+
+    private fun prefsModel(context: Context): JSONObject? = runCatching {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(REFERENCE_MODEL, null)?.let(::JSONObject)
+    }.getOrNull()
+
+    /** Installs weights distilled from actual VidMate feed-order observations. */
+    fun installReferenceRankerModel(context: Context, rawModel: String): Boolean {
+        val model = runCatching { JSONObject(rawModel) }.getOrNull() ?: return false
+        if (model.optInt("version") != 1) return false
+        val weights = model.optJSONObject("weights") ?: return false
+        val hasSurfaceWeights = listOf("home", "shorts").any { surface ->
+            val objectWeights = weights.optJSONObject(surface)
+            objectWeights != null && objectWeights.length() > 0
+        }
+        if (!hasSurfaceWeights) return false
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(REFERENCE_MODEL, model.toString()).apply()
+        return true
+    }
 
     private fun stateStore(context: Context): JSONObject = runCatching {
         JSONObject(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(STATES, "{}") ?: "{}")
@@ -181,7 +232,8 @@ object FeedEngagement {
         stateStore(context).optJSONObject(url)?.optBoolean("saved", false) == true
 
     fun toggleReaction(context: Context, type: String, url: String, title: String,
-                       creator: String = "", platform: String = "", topic: String = ""): Boolean {
+                       creator: String = "", platform: String = "", topic: String = "",
+                       surface: String = "home", duration: Long = 0L, position: Int = -1): Boolean {
         require(type == "like" || type == "dislike")
         val old = stateStore(context).optJSONObject(url) ?: JSONObject()
         val wasSelected = old.optBoolean(if (type == "like") "liked" else "disliked", false)
@@ -189,18 +241,22 @@ object FeedEngagement {
         val liked = if (type == "like") selected else false
         val disliked = if (type == "dislike") selected else false
         writeState(context, url, title, creator, platform, liked, disliked, old.optBoolean("saved", false))
-        if (selected) record(context, type, url, title, creator, platform, topic)
-        else record(context, "un$type", url, title, creator, platform, topic)
+        if (selected) record(context, type, url, title, creator, platform, topic,
+            duration = duration, surface = surface, position = position)
+        else record(context, "un$type", url, title, creator, platform, topic,
+            duration = duration, surface = surface, position = position)
         return selected
     }
 
     fun toggleSaved(context: Context, url: String, title: String,
-                    creator: String = "", platform: String = "", topic: String = ""): Boolean {
+                    creator: String = "", platform: String = "", topic: String = "",
+                    surface: String = "home", duration: Long = 0L, position: Int = -1): Boolean {
         val old = stateStore(context).optJSONObject(url) ?: JSONObject()
         val saved = !old.optBoolean("saved", false)
         writeState(context, url, title, creator, platform,
             old.optBoolean("liked", false), old.optBoolean("disliked", false), saved)
-        record(context, if (saved) "save" else "unsave", url, title, creator, platform, topic)
+        record(context, if (saved) "save" else "unsave", url, title, creator, platform, topic,
+            duration = duration, surface = surface, position = position)
         return saved
     }
 
