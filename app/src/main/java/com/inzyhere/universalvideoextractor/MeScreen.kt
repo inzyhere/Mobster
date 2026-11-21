@@ -114,6 +114,7 @@ fun MeScreen(
             }
         }
         item { YouTubeAccountSection() }
+        item { FeedPersonalizationCard() }
         item {
             MobsterPageHeading(
                 kicker = "PICK UP WHERE YOU LEFT OFF",
@@ -198,6 +199,60 @@ fun MeScreen(
             },
             dismissButton = { TextButton(onClick = { showEditName = false }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun FeedPersonalizationCard() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("mobster_engagement", Context.MODE_PRIVATE) }
+    var strength by remember {
+        mutableFloatStateOf(prefs.getInt("personalization_strength", 65).coerceIn(0, 100).toFloat())
+    }
+    val mode = when {
+        strength < 25f -> "Explore"
+        strength < 70f -> "Balanced"
+        else -> "Highly personal"
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(MobsterCorners.panel)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(MobsterSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("YOUR FEED", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.1.sp)
+                    Text("Personalization", style = MaterialTheme.typography.titleLarge)
+                }
+                Text(mode, style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+            Text(
+                "Mobster learns from what you watch, finish, replay, search, like, save and skip. Choose how strongly those signals shape Home and Shorts.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Slider(
+                value = strength,
+                onValueChange = { next ->
+                    strength = next
+                    prefs.edit().putInt("personalization_strength", next.toInt().coerceIn(0, 100)).apply()
+                },
+                valueRange = 0f..100f
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Explore more", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Match my taste", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
