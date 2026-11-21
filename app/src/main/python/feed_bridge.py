@@ -1163,7 +1163,6 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
                 "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                 "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
                 "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
-                "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                     "subtitles": _subtitle_tracks(info),
                     "video_headers": _media_headers(video, info, request_headers),
                     "audio_headers": _media_headers(audio, info, request_headers),
@@ -1197,7 +1196,6 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
                 "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                 "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
                 "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
-                "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                 "subtitles": _subtitle_tracks(info),
                 "video_headers": _media_headers(video, info, request_headers),
                 "audio_headers": _media_headers(audio, info, request_headers),
@@ -1220,7 +1218,6 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
                 "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                 "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
                 "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
-                "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                 "subtitles": _subtitle_tracks(info),
                 "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
             })
@@ -1243,7 +1240,6 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
                 "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                 "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
                 "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
-                "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                                "subtitles": _subtitle_tracks(info),
                                "http_headers": _media_headers(candidates[0], info, request_headers), "mode": "combined"})
 
@@ -1260,7 +1256,6 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
                 "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                 "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
                 "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
-                "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                 "subtitles": _subtitle_tracks(info),
                 "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
             })
@@ -1276,7 +1271,6 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
                 "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                 "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
                 "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
-                "channel_id": str(info.get("channel_id") or info.get("channel") or ""),
                                "subtitles": _subtitle_tracks(info),
                                "http_headers": _media_headers(info, info, request_headers), "mode": "direct"})
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
