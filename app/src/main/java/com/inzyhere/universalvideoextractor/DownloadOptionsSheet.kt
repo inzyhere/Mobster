@@ -6,6 +6,9 @@ import android.os.Environment
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,7 +53,15 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-private data class SheetDownloadFormat(val id: String, val label: String, val audioOnly: Boolean)
+private data class SheetDownloadFormat(
+    val id: String,
+    val resolution: String,
+    val ext: String,
+    val bytes: Long,
+    val bitrate: Long,
+    val audioOnly: Boolean,
+    val separate: Boolean
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,7 +69,8 @@ fun DownloadOptionsSheet(
     url: String,
     mediaTitle: String,
     onDismiss: () -> Unit,
-    headersJson: String = ""
+    headersJson: String = "",
+    thumbnailUrl: String = ""
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -90,10 +102,13 @@ fun DownloadOptionsSheet(
                     if (id.isBlank()) continue
                     val resolution = item.optString("resolution", "Original quality")
                     val ext = item.optString("ext", "media")
-                    val size = item.optLong("filesize", 0L).takeIf { it > 0L }
-                        ?.let { " · " + String.format("%.1f MB", it / 1048576.0) }.orEmpty()
-                    val kind = if (item.optBoolean("separate", false)) " · merged audio" else ""
-                    add(SheetDownloadFormat(id, "$resolution · $ext$kind$size", resolution.startsWith("Audio only", ignoreCase = true)))
+                    val bytes = item.optLong("filesize", 0L).takeIf { it > 0L }
+                        ?: item.optLong("filesize_approx", 0L)
+                    add(SheetDownloadFormat(
+                        id, resolution, ext, bytes, item.optLong("tbr", item.optLong("abr", 0L)).toLong(),
+                        resolution.startsWith("Audio only", ignoreCase = true),
+                        item.optBoolean("separate", false)
+                    ))
                 }
             }
             formats = found
@@ -119,11 +134,27 @@ fun DownloadOptionsSheet(
                 .padding(start = MobsterSpacing.lg, end = MobsterSpacing.lg, bottom = MobsterSpacing.xxl),
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
         ) {
-            MobsterPageHeading(
-                kicker = "SAVE OFFLINE",
-                title = "Download options",
-                description = mediaTitle
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AsyncImage(
+                    model = thumbnailUrl.ifBlank { null },
+                    contentDescription = mediaTitle,
+                    modifier = Modifier.width(116.dp).height(76.dp)
+                        .clip(RoundedCornerShape(MobsterCorners.control)),
+                    contentScale = ContentScale.Crop
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("SAVE OFFLINE", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(mediaTitle.ifBlank { "Your video" }, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text("Choose quality and estimated size", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             if (analyzing) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     CircularProgressIndicator()
@@ -132,28 +163,51 @@ fun DownloadOptionsSheet(
             } else {
                 Text(status, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("${selected.size} format(s) selected", style = MaterialTheme.typography.labelMedium,
+                Text("${selected.size} quality option(s) selected", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary)
-                formats.forEachIndexed { index, format ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum)
-                            .clickable {
-                                selected = if (format.id in selected) selected - format.id else selected + format.id
-                            }
-                            .padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xxs),
-                        verticalAlignment = Alignment.CenterVertically
+                formats.forEach { format ->
+                    val isSelected = format.id in selected
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            selected = if (isSelected) selected - format.id else selected + format.id
+                        },
+                        shape = RoundedCornerShape(MobsterCorners.control),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
                     ) {
-                        Checkbox(checked = format.id in selected, onCheckedChange = { checked ->
-                            selected = if (checked) selected + format.id else selected - format.id
-                        })
-                        Text(
-                            format.label,
-                            Modifier.weight(1f).padding(start = MobsterSpacing.xs),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
-                    if (index < formats.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                        ) {
+                            RadioButton(selected = isSelected, onClick = {
+                                selected = if (isSelected) selected - format.id else selected + format.id
+                            })
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(format.resolution, style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    buildList {
+                                        add(format.ext.uppercase())
+                                        if (format.separate) add("Separate streams · merged")
+                                        if (format.bitrate > 0) add("${format.bitrate.toInt()} kbps")
+                                    }.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    if (format.bytes > 0L) String.format(java.util.Locale.US, "%.1f MB", format.bytes / 1048576.0)
+                                    else "Size unknown",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(if (format.audioOnly) "AUDIO" else "VIDEO",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
                 if (formats.any { it.id in selected && it.audioOnly }) {
