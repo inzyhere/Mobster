@@ -25,6 +25,8 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -76,11 +78,10 @@ private data class ShortFeedVideo(
 private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
     val normalized = url.lowercase()
     val explicitShortRoute = normalized.contains("/shorts/") || normalized.contains("/reel/")
-    // Flat search metadata commonly omits duration. The backend only sends
-    // Shorts/Reels-query candidates here, so unknown duration is not a reason
-    // to discard an otherwise playable result.
+    // An unknown duration on a generic video URL is ambiguous; do not show it
+    // in the Shorts pager unless the source route itself identifies short-form.
     if (duration > 180) return false
-    return explicitShortRoute || duration == 0 || duration in 1..180
+    return explicitShortRoute || duration in 1..180
 }
 
 private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
@@ -407,6 +408,7 @@ private fun ShortVideoPage(
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var muted by remember(video.url) { mutableStateOf(false) }
+    var manuallyPaused by remember(video.url) { mutableStateOf(false) }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
     val likeBurstScale by animateFloatAsState(
         targetValue = if (showLikeBurst) 1.18f else .55f,
@@ -471,7 +473,7 @@ private fun ShortVideoPage(
                 }
             }
         ) {
-            ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, shouldPrepare, muted, onEnded)
+            ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive && !manuallyPaused, shouldPrepare, muted, onEnded)
         }
         if (showLikeBurst || likeBurstAlpha > 0f) {
             Icon(
@@ -483,6 +485,18 @@ private fun ShortVideoPage(
                     scaleY = likeBurstScale
                     alpha = likeBurstAlpha
                 }
+            )
+        }
+        IconButton(
+            onClick = { manuallyPaused = !manuallyPaused },
+            modifier = Modifier.align(Alignment.Center).size(64.dp)
+                .background(Color.Black.copy(alpha = .38f), RoundedCornerShape(50))
+        ) {
+            Icon(
+                imageVector = if (manuallyPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                contentDescription = if (manuallyPaused) "Play" else "Pause",
+                tint = Color.White,
+                modifier = Modifier.size(38.dp)
             )
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl)) {
@@ -502,7 +516,7 @@ private fun ShortVideoPage(
                 selected = muted,
                 selectedColor = Color(0xFFFFB454)
             ) { muted = !muted }
-            ShortActionButton(Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF4F79)) {
+            ShortActionButton(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF315D)) {
                 liked = !liked
                 if (liked) disliked = false
                 onLike()
