@@ -1189,7 +1189,12 @@ private fun FeedVideoCard(
                     recommendationSurface = "home",
                     isFullscreen = playerFullscreen,
                     onToggleFullscreen = { playerFullscreen = !playerFullscreen },
-                    onDownload = onDownload,
+                    // Close the fullscreen Dialog before presenting the feed-owned download sheet;
+                    // otherwise the modal sheet is composed underneath the player Dialog.
+                    onDownload = {
+                        playerFullscreen = false
+                        onDownload()
+                    },
                     onPlaybackStarted = {
                         WatchHistoryStore.record(context, WatchHistoryEntry(
                             url = video.url, title = video.title, thumbnail = video.thumbnail,
