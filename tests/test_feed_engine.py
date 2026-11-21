@@ -137,6 +137,33 @@ class PlaylistDiscoveryTests(unittest.TestCase):
         self.assertEqual(rows[0]["playlist_count"], 42)
 
 
+class YouTubePlaylistHtmlFallbackTests(unittest.TestCase):
+    def test_playlist_renderer_html_is_parsed_when_extractor_layout_changes(self):
+        html = r'''
+        <script>
+        {"playlistRenderer":{
+          "playlistId":"PL_fallback_123",
+          "title":{"runs":[{"text":"Fallback playlist"}]},
+          "shortBylineText":{"simpleText":"Creator"},
+          "videoCount":"37",
+          "thumbnail":{"thumbnails":[{"url":"https://img.example.test/playlist.jpg"}]}
+        }}
+        </script>
+        '''
+        rows = feed_bridge._parse_youtube_playlist_html(html, 8)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], "PL_fallback_123")
+        self.assertEqual(rows[0]["title"], "Fallback playlist")
+        self.assertEqual(rows[0]["uploader"], "Creator")
+        self.assertEqual(rows[0]["playlist_count"], 37)
+        self.assertEqual(rows[0]["thumbnail"], "https://img.example.test/playlist.jpg")
+
+    def test_duplicate_playlist_renderers_are_deduplicated(self):
+        renderer = '"playlistRenderer":{"playlistId":"PL_same","title":{"simpleText":"Same"}}'
+        rows = feed_bridge._parse_youtube_playlist_html(renderer + renderer, 8)
+        self.assertEqual(len(rows), 1)
+
+
 class PersistentDiscoveryDeduplicationTests(unittest.TestCase):
     def test_seen_candidates_are_filtered_even_on_first_page(self):
         url = "https://example.com/video"
