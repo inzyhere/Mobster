@@ -114,21 +114,26 @@ def _entry_thumbnail(entry, video_id, extractor):
 
 
 def _is_short_candidate(item):
-    """Accept verified short-form routes or known-duration clips up to three minutes."""
+    """Accept explicit Shorts/Reels routes or clips with a verified short duration.
+
+    A generic /watch URL with missing duration is ambiguous, not evidence that
+    the item is a Short. Keep it out of the Shorts surface until metadata can
+    confirm that it is at most three minutes.
+    """
     url = str(item.get("url") or "").lower()
-    duration = int(item.get("duration") or 0)
+    try:
+        duration = int(float(item.get("duration") or 0))
+    except (TypeError, ValueError, OverflowError):
+        duration = 0
     explicit_short_route = (
         "/shorts/" in url
         or "/reel/" in url
     )
     if duration > 180:
         return False
-    # Search results were fetched using Shorts/Reels-specific queries. Many
-    # extractors omit duration in flat-search mode, so rejecting duration=0
-    # here discarded the majority of otherwise valid candidates.
     if explicit_short_route:
         return True
-    return duration == 0 or 0 < duration <= 180
+    return 0 < duration <= 180
 
 
 
