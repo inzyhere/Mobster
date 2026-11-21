@@ -588,6 +588,10 @@ private fun ShortVideoPage(
                 }
                 Column(Modifier.weight(1f)) {
                     Text(video.uploader.ifBlank { "Creator unavailable" }, color = Color.White,
+                        modifier = Modifier.clickable(enabled = video.channelUrl.startsWith("https://") ||
+                            video.channelUrl.startsWith("http://")) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.channelUrl))) }
+                        },
                         style = MaterialTheme.typography.bodySmall, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                     if (video.creatorFollowers > 0L) Text(
