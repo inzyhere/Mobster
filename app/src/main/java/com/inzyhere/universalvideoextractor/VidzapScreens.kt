@@ -563,6 +563,7 @@ fun SettingsScreen(
     var pluginStatus by remember { mutableStateOf("Checking installed extractor plugins…") }
     var showPluginTrustDialog by remember { mutableStateOf(false) }
     var pluginToRemove by remember { mutableStateOf<String?>(null) }
+    var showAboutDialog by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
@@ -1155,6 +1156,37 @@ fun SettingsScreen(
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/inzyhere/UniversalVideoExtractor")))
             }
         }
+        SettingsGroup("ABOUT") {
+            SettingsPreferenceRow("About Mobster", "Version 0.5.1 · App information") {
+                showAboutDialog = true
+            }
+        }
+    }
+    if (showAboutDialog) {
+        AlertDialog(
+            onDismissRequest = { showAboutDialog = false },
+            title = { Text("About Mobster") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                    Text("A lightweight video discovery and download app.")
+                    Text("Version 0.5.1", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Built with Android, Kotlin, Jetpack Compose and yt-dlp.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAboutDialog = false }) { Text("Close") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showAboutDialog = false
+                    context.startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/inzyhere/UniversalVideoExtractor")))
+                }) { Text("Source code") }
+            }
+        )
     }
 }
 
