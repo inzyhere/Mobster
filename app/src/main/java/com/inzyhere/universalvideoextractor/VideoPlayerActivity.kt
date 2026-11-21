@@ -829,7 +829,7 @@ internal fun ResolvedMediaPlayer(
             }
         }
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
-        DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl, resolveAttempt) {
+        DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt) {
             val listener = object : Player.Listener {
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
@@ -1090,6 +1090,7 @@ internal fun ResolvedMediaPlayer(
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
+        }
         }
         }
         if (isFullscreen) {
