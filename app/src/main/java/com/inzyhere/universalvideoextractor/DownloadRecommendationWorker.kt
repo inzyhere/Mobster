@@ -80,6 +80,12 @@ class DownloadRecommendationWorker(
                 blockedAt.remove(url)
                 continue
             }
+            candidates[url]?.let { existing ->
+                event.optString("thumbnail").takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                    ?.let { existing.thumbnail = it }
+                event.optString("title").takeIf { it.isNotBlank() }?.let { existing.title = it }
+                event.optString("platform").takeIf { it.isNotBlank() }?.let { existing.platform = it }
+            }
             val points = when (type) {
                 "save" -> 5
                 "unsave" -> -5
