@@ -27,7 +27,11 @@ class ShortsSearchPlayerActivity : ComponentActivity() {
                         uploader = item.optString("uploader"),
                         platform = item.optString("platform", "Video"),
                         duration = item.optInt("duration"),
-                        creatorFollowers = item.optLong("channel_follower_count")
+                        creatorFollowers = item.optLong("channel_follower_count"),
+                        channelId = item.optString("channel_id"),
+                        channelUrl = item.optString("channel_url"),
+                        creatorAvatar = item.optString("creator_avatar"),
+                        likeCount = item.optLong("like_count")
                     )
                 )
             }
