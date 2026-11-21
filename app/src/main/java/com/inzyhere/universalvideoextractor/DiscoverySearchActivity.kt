@@ -159,6 +159,7 @@ private fun DiscoverySearchScreen(
     var hasMore by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(0) }
     var consecutiveEmptyPages by remember { mutableStateOf(0) }
+    var searchGeneration by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("Search videos, music and creators across supported platforms") }
     var hasSearched by remember { mutableStateOf(false) }
 
@@ -222,7 +223,7 @@ private fun DiscoverySearchScreen(
 
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false) {
         val clean = term.trim()
-        if (clean.isBlank() || loading) return
+        if (clean.isBlank() || (append && loading)) return
         val candidateAddress = if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
             clean
         } else {
@@ -253,6 +254,7 @@ private fun DiscoverySearchScreen(
         focusManager.clearFocus()
         suggestions = emptyList()
         if (!append) {
+            searchGeneration += 1
             page = 0
             consecutiveEmptyPages = 0
             results = emptyList()
@@ -260,6 +262,7 @@ private fun DiscoverySearchScreen(
             history = saveSearchHistory(context, clean)
             FeedEngagement.record(context, "search", "", clean, topic = tab.lowercase())
         }
+        val requestId = searchGeneration
         loading = true
         status = if (append) "Loading more results…" else "Searching across platforms…"
         scope.launch {
@@ -272,6 +275,7 @@ private fun DiscoverySearchScreen(
                         .callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
                             profile.toString(), surfaceFor(tab)).toString()
                 }
+                if (requestId != searchGeneration) return@launch
                 val json = JSONObject(raw)
                 page = if (append) page + 1 else 0
                 if (!json.optBoolean("ok")) {
@@ -285,7 +289,7 @@ private fun DiscoverySearchScreen(
                         scope.launch {
                             delay(300L * retryNumber)
                             while (loading && query.trim() == clean && selectedTab == tab) delay(100)
-                            if (query.trim() == clean && selectedTab == tab && hasMore) {
+                            if (requestId == searchGeneration && query.trim() == clean && selectedTab == tab && hasMore) {
                                 runSearch(clean, tab, append = true)
                             }
                         }
@@ -377,7 +381,7 @@ private fun DiscoverySearchScreen(
                         scope.launch {
                             delay(300L * retryNumber)
                             while (loading && query.trim() == clean && selectedTab == tab) delay(100)
-                            if (query.trim() == clean && selectedTab == tab && hasMore) {
+                            if (requestId == searchGeneration && query.trim() == clean && selectedTab == tab && hasMore) {
                                 runSearch(clean, tab, append = true)
                             }
                         }
@@ -386,10 +390,12 @@ private fun DiscoverySearchScreen(
                     }
                 }
             } catch (error: Exception) {
-                status = "Search failed. Check your connection and try again."
-                android.util.Log.e("MobsterSearch", "Discovery search failed", error)
+                if (requestId == searchGeneration) {
+                    status = "Search failed. Check your connection and try again."
+                    android.util.Log.e("MobsterSearch", "Discovery search failed", error)
+                }
             } finally {
-                loading = false
+                if (requestId == searchGeneration) loading = false
             }
         }
     }
