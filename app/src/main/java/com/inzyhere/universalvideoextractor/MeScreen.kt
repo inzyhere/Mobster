@@ -272,11 +272,15 @@ private fun YouTubeAccountSection() {
         )
         val missingScopes = requiredScopes - grantedScopes.toSet()
         if (token.isNullOrBlank()) {
+            context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
+                .edit().putBoolean("connected", false).apply()
             loading = false
             errorMessage = "Google did not return a YouTube access token. Try connecting again."
             return
         }
         if (missingScopes.isNotEmpty()) {
+            context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
+                .edit().putBoolean("connected", false).apply()
             accessToken = null
             snapshot = null
             loading = false
@@ -286,6 +290,10 @@ private fun YouTubeAccountSection() {
             errorMessage = "Google did not grant $missingLabels. Mobster cannot continue until you approve the requested YouTube permissions. Reconnect and review the consent screen."
             return
         }
+        // Persist only the authorization state. Access tokens stay in memory;
+        // Google Play services can silently issue a fresh token on the next launch.
+        context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
+            .edit().putBoolean("connected", true).apply()
         accessToken = token
         refreshAccount(token)
     }
@@ -387,7 +395,7 @@ private fun YouTubeAccountSection() {
                 Column(Modifier.weight(1f)) {
                     Text("YouTube account", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (snapshot == null) "Separate from your Mobster Google login"
+                        if (snapshot == null) "Connect YouTube to access your channel and playlists"
                         else "Connected • Playlist management access",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -571,6 +579,8 @@ private fun YouTubeAccountSection() {
                             .build()
                         Identity.getAuthorizationClient(context).revokeAccess(revokeRequest)
                             .addOnSuccessListener {
+                                context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
+                                    .edit().putBoolean("connected", false).apply()
                                 accessToken = null
                                 YouTubeAccountClient.clearRecommendationProfile(context)
                                 snapshot = null
