@@ -397,8 +397,7 @@ private fun YouTubeCustomPlayer(
                         currentPositionMs = position
                         totalDurationMs = duration
                     }
-                }            }
-            delay(400)
+                }            }            delay(400)
         }
     }
 
@@ -797,8 +796,7 @@ internal fun ResolvedMediaPlayer(
         } else {
         LaunchedEffect(player) {            val audioOnlyPreference = context.getSharedPreferences("mobster_playback_state", 0)
                 .getBoolean("audio_only", false)
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnlyPreference).build()
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnlyPreference).build()
             playbackBinder?.setAudioOnly(audioOnlyPreference)
             var lastRecordedSecond = 0L
             while (true) {
@@ -1072,6 +1070,7 @@ internal fun ResolvedMediaPlayer(
         }
         }
     }
+}
 }
 
 @Composable
