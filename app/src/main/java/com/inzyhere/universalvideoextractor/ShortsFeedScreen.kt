@@ -931,9 +931,15 @@ private fun ShortInlinePlayer(
                         else -> null
                     }
                     if ((trackUrl.startsWith("https://") || trackUrl.startsWith("http://")) && mime != null) {
-                        add(MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(trackUrl))
-                            .setMimeType(mime).setLanguage(language)
-                            .setLabel(track.optString("name").ifBlank { language }).build())
+                        val configuration = MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(trackUrl))
+                            .setMimeType(mime)
+                            .setLanguage(language)
+                            .setLabel(track.optString("name").ifBlank { language })
+                            .setRoleFlags(androidx.media3.common.C.ROLE_FLAG_SUBTITLE)
+                        if (track.optBoolean("is_default", false)) {
+                            configuration.setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
+                        }
+                        add(configuration.build())
                     }
                 }
             }
@@ -1115,6 +1121,7 @@ private class SwipeThroughPlayerView(context: Context) : PlayerView(context) {
         isClickable = false
         isFocusable = false
         isFocusableInTouchMode = false
+        configureMobsterSubtitleStyle(16f)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean = false
