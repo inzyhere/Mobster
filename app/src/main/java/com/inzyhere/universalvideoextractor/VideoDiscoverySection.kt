@@ -207,6 +207,12 @@ fun VideoDiscoverySection(
         loading = true
         val requestId = if (append) requestGeneration else ++requestGeneration
         if (!append) {
+            // A refresh or new query starts a new feed generation. Clear stale
+            // MediaSources before the new page indices are registered.
+            context.startService(
+                Intent(context, MobsterPlaybackService::class.java)
+                    .setAction(MobsterPlaybackService.ACTION_RESET_HOME_PRELOADS)
+            )
             consecutiveEmptyPages = 0
             playlists = emptyList()
         }
