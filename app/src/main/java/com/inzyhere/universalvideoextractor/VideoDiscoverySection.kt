@@ -743,6 +743,16 @@ fun VideoDiscoverySection(
                     activePlayer = null
                 },
                 onOpenFullscreen = { playerFullscreen = true },
+                onStats = { views, likes, _ ->
+                    if (views > 0L || likes > 0L) {
+                        videos = videos.map { item ->
+                            if (item.url == video.url) item.copy(
+                                viewCount = if (views > 0L) views else item.viewCount,
+                                likeCount = if (likes > 0L) likes else item.likeCount
+                            ) else item
+                        }
+                    }
+                },
                 onLike = {
                     val selected = FeedEngagement.toggleReaction(context, "like", video.url, video.title,
                         video.uploader, video.platform, feedQuery, surface = "home",
@@ -859,6 +869,7 @@ fun VideoDiscoverySection(
                         recommendationSurface = "home",
                         isFullscreen = true,
                         onToggleFullscreen = { playerFullscreen = false },
+                        onStats = onStats,
                         onPlaybackStarted = {
                             WatchHistoryStore.record(context, WatchHistoryEntry(
                                 url = video.url, title = video.title, thumbnail = video.thumbnail,
@@ -918,6 +929,7 @@ private fun FeedVideoCard(
     isPlaying: Boolean,
     onClosePlayer: () -> Unit,
     onOpenFullscreen: () -> Unit,
+    onStats: (Long, Long, Long) -> Unit,
     onPlay: () -> Unit,
     onLike: () -> Unit,
     onDislike: () -> Unit,
@@ -959,6 +971,7 @@ private fun FeedVideoCard(
                     recommendationSurface = "home",
                     isFullscreen = false,
                     onToggleFullscreen = onOpenFullscreen,
+                    onStats = onStats,
                     onPlaybackStarted = {
                         WatchHistoryStore.record(context, WatchHistoryEntry(
                             url = video.url, title = video.title, thumbnail = video.thumbnail,
