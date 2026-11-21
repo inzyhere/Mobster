@@ -497,7 +497,7 @@ fun VideoDiscoverySection(
             visible.forEach { (position, video) ->
                 FeedEngagement.record(context, "impression", video.url, video.title,
                     video.uploader, video.platform, feedQuery,
-                    duration = video.duration.toLong(), surface = "home", position = position)
+                    duration = video.duration.toLong(), surface = "home", position = position, thumbnail = video.thumbnail)
             }
             (previouslyVisible - currentUrls).forEach { url ->
                 videos.firstOrNull { it.url == url }?.let { departed ->
@@ -689,7 +689,7 @@ fun VideoDiscoverySection(
                 onLike = {
                     val selected = FeedEngagement.toggleReaction(context, "like", video.url, video.title,
                         video.uploader, video.platform, feedQuery, surface = "home",
-                        duration = video.duration.toLong(), position = videos.indexOf(video))
+                        duration = video.duration.toLong(), position = videos.indexOf(video), thumbnail = video.thumbnail)
                     Toast.makeText(context, if (selected) "Added to your likes" else "Like removed", Toast.LENGTH_SHORT).show()
                 },
                 onDislike = {
