@@ -86,7 +86,13 @@ private data class DiscoverySearchResult(
     val thumbnail: String,
     val uploader: String,
     val duration: Int,
-    val platform: String
+    val platform: String,
+    val viewCount: Long = 0L,
+    val likeCount: Long = 0L,
+    val subscriberCount: Long = 0L,
+    val channelHandle: String = "",
+    val avatar: String = "",
+    val creatorUrl: String = ""
 )
 
 private data class DiscoveryPlaylistResult(
@@ -141,14 +147,33 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
     }
 
     fun openMedia(item: DiscoverySearchResult) {
-        FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
-        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
-        })
+        val surface = if (selectedTab == "Shorts") "shorts" else "search"
+        FeedEngagement.record(context, "watch_start", item.url, item.title,
+            item.uploader, item.platform, query, surface = surface)
+        if (selectedTab == "Shorts") {
+            context.startActivity(Intent(context, ShortsPlayerActivity::class.java).apply {
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_URL, item.url)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_TITLE, item.title)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_THUMBNAIL, item.thumbnail)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_UPLOADER, item.uploader)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_PLATFORM, item.platform)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_DURATION, item.duration)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_VIEWS, item.viewCount)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_LIKES, item.likeCount)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_SUBSCRIBERS, item.subscriberCount)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_CHANNEL_HANDLE, item.channelHandle)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_AVATAR, item.avatar)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_CREATOR_URL, item.creatorUrl)
+            })
+        } else {
+            context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
+            })
+        }
     }
 
     fun downloadMedia(item: DiscoverySearchResult) {
@@ -246,13 +271,19 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                                 item.optString("thumbnail"),
                                 item.optString("uploader"),
                                 item.optInt("duration"),
-                                item.optString("platform", "Video")
+                                item.optString("platform", "Video"),
+                                item.optLong("view_count"),
+                                item.optLong("like_count"),
+                                item.optLong("subscriber_count"),
+                                item.optString("channel_handle"),
+                                item.optString("avatar"),
+                                item.optString("creator_url")
                             ))
                         }
                     }
                     results = (if (append) results + found else found).distinctBy { it.url }
                     page = if (append) page + 1 else 0
-                    hasMore = json.optBoolean("has_more", false) && found.isNotEmpty()
+                    hasMore = json.optBoolean("has_more", false)
                     val sourceArray = json.optJSONArray("sources") ?: JSONArray()
                     val sourceNames = buildList {
                         for (index in 0 until sourceArray.length()) {
@@ -520,7 +551,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
                             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                         }
-                    } else if (hasMore && results.isNotEmpty()) {
+                    } else if (hasMore) {
                         Surface(
                             onClick = { runSearch(query, selectedTab, append = true) },
                             modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
@@ -574,6 +605,14 @@ private fun SearchResultCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(item.platform, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary)
+                val metrics = buildList {
+                    if (item.viewCount > 0) add(java.text.NumberFormat.getIntegerInstance().format(item.viewCount) + " views")
+                    if (item.likeCount > 0) add(java.text.NumberFormat.getIntegerInstance().format(item.likeCount) + " likes")
+                }
+                if (metrics.isNotEmpty()) {
+                    Text(metrics.joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
                 Spacer(Modifier.weight(1f))
                 Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPlay, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
