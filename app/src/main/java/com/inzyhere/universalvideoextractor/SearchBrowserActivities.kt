@@ -93,6 +93,7 @@ class SearchActivity : ComponentActivity() {
         val incomingMedia = intent.getStringExtra(EXTRA_MEDIA_URL).orEmpty()
         val incomingTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val incomingRequestHeaders = intent.getStringExtra(EXTRA_REQUEST_HEADERS).orEmpty()
+        val openingPlaylist = isProbablePlaylistUrl(incoming)
         setContent {
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             VidzapTheme(dark) {
@@ -470,8 +471,9 @@ class SearchActivity : ComponentActivity() {
                             IconButton(onClick = { finish() }) {
                                 Icon(Icons.Outlined.ArrowBack, "Back")
                             }
-                            Text("Search & download", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(if (openingPlaylist) "Playlist" else "Search & download", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         }
+                        if (!openingPlaylist) {
                         TextField(
                             value = link,
                             onValueChange = {
@@ -505,6 +507,7 @@ class SearchActivity : ComponentActivity() {
                             else Icon(Icons.Outlined.Search, null)
                             Spacer(Modifier.padding(horizontal = 4.dp))
                             Text(if (analyzing) "Analyzing…" else "Find media")
+                        }
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (
