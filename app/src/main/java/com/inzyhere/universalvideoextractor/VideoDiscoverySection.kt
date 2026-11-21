@@ -1012,7 +1012,10 @@ private fun FeedVideoCard(
     val actionScope = rememberCoroutineScope()
     val creatorKey = homeCreatorKey(video)
     var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
-    var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
+    var liked by remember(video.url) {
+        mutableStateOf(FeedEngagement.isLiked(context, video.url) ||
+            (video.platform.contains("youtube", true) && YouTubeAccountClient.isVideoLiked(context, video.url)))
+    }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var creatorFollowed by remember(creatorKey) {
@@ -1022,9 +1025,13 @@ private fun FeedVideoCard(
             else isHomeCreatorFollowed(context, creatorKey)
         )
     }
-    LaunchedEffect(accountToken, creatorKey) {
-        if (video.platform.contains("youtube", true) && video.channelId.isNotBlank() && accountToken != null) {
-            creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+    LaunchedEffect(accountToken, creatorKey, video.url) {
+        if (video.platform.contains("youtube", true) && accountToken != null) {
+            if (video.channelId.isNotBlank()) {
+                creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+            }
+            liked = FeedEngagement.isLiked(context, video.url) ||
+                YouTubeAccountClient.isVideoLiked(context, video.url)
         }
     }
     var playerFullscreen by remember(video.url) { mutableStateOf(false) }
@@ -1229,6 +1236,8 @@ private fun FeedVideoCard(
                         if (token != null) actionScope.launch {
                             runCatching {
                                 YouTubeAccountClient.rateVideo(token, video.url, if (liked) "like" else "none")
+                            }.onSuccess {
+                                YouTubeAccountClient.updateLikedVideoCache(context, video.url, liked)
                             }.onFailure {
                                 Toast.makeText(context, it.localizedMessage ?: "YouTube like action failed.", Toast.LENGTH_LONG).show()
                             }
@@ -1247,6 +1256,8 @@ private fun FeedVideoCard(
                         if (token != null) actionScope.launch {
                             runCatching {
                                 YouTubeAccountClient.rateVideo(token, video.url, if (disliked) "dislike" else "none")
+                            }.onSuccess {
+                                YouTubeAccountClient.updateLikedVideoCache(context, video.url, false)
                             }.onFailure {
                                 Toast.makeText(context, it.localizedMessage ?: "YouTube rating action failed.", Toast.LENGTH_LONG).show()
                             }
