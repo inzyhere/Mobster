@@ -986,6 +986,15 @@ private fun fetchWebSuggestions(query: String): List<String> {
     }
 }
 
+private fun findMobsterActivity(context: Context): android.app.Activity? {
+    var current: android.content.Context = context
+    while (true) {
+        if (current is android.app.Activity) return current
+        val wrapper = current as? android.content.ContextWrapper ?: return null
+        current = wrapper.baseContext
+    }
+}
+
 private fun homeCreatorKey(video: FeedVideo): String =
     "${video.platform}:" + video.channelId.ifBlank { video.channelUrl }.ifBlank { video.uploader }
 
@@ -1048,6 +1057,32 @@ private fun FeedVideoCard(
         }
     }
     var playerFullscreen by remember(video.url) { mutableStateOf(false) }
+    val activity = remember(context) { findMobsterActivity(context) }
+    val originalOrientation = remember(activity) {
+        activity?.requestedOrientation ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    androidx.compose.runtime.DisposableEffect(playerFullscreen, activity) {
+        val window = activity?.window
+        val decor = window?.decorView
+        if (playerFullscreen) {
+            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            decor?.systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        } else {
+            activity?.requestedOrientation = originalOrientation
+            decor?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+        }
+        onDispose {
+            activity?.requestedOrientation = originalOrientation
+            decor?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+        }
+    }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1074,6 +1109,7 @@ private fun FeedVideoCard(
                     recommendationSurface = "home",
                     isFullscreen = playerFullscreen,
                     onToggleFullscreen = { playerFullscreen = !playerFullscreen },
+                    onDownload = onDownload,
                     onPlaybackStarted = {
                         WatchHistoryStore.record(context, WatchHistoryEntry(
                             url = video.url, title = video.title, thumbnail = video.thumbnail,
