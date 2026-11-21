@@ -433,24 +433,49 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
         },
         bottomBar = {
             if (activeTab != 2) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                val navColors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                )
-                NavigationBarItem(selected = activeTab == 0, onClick = { if (activeTab == 0) homeReselectKey++ else activeTab = 0 },
-                    icon = { Icon(Icons.Outlined.Home, null, modifier = Modifier.size(21.dp)) }, label = { Text("Home") }, colors = navColors)
-                NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
-                    icon = { Icon(Icons.Outlined.SmartDisplay, null, modifier = Modifier.size(21.dp)) }, label = { Text("Shorts") }, colors = navColors)
-                NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 },
-                    icon = { Icon(Icons.Outlined.Download, null, modifier = Modifier.size(21.dp)) }, label = { Text("Downloads") }, colors = navColors)
-                NavigationBarItem(selected = activeTab == 4, onClick = { activeTab = 4 },
-                    icon = { Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(21.dp)) }, label = { Text("Settings") }, colors = navColors)
-                NavigationBarItem(selected = activeTab == 5 || activeTab == 1, onClick = { activeTab = 5 },
-                    icon = { Icon(Icons.Outlined.PersonOutline, null, modifier = Modifier.size(21.dp)) }, label = { Text("Me") }, colors = navColors)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.background,
+                    shadowElevation = 8.dp
+                ) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        tonalElevation = 0.dp
+                    ) {
+                        val navColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 0,
+                            onClick = { if (activeTab == 0) homeReselectKey++ else activeTab = 0 },
+                            icon = { Icon(Icons.Outlined.Home, contentDescription = null) },
+                            label = { Text("Home", maxLines = 1) }, colors = navColors
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 2, onClick = { activeTab = 2 },
+                            icon = { Icon(Icons.Outlined.SmartDisplay, contentDescription = null) },
+                            label = { Text("Shorts", maxLines = 1) }, colors = navColors
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 3, onClick = { activeTab = 3 },
+                            icon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                            label = { Text("Downloads", maxLines = 1) }, colors = navColors
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 4, onClick = { activeTab = 4 },
+                            icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                            label = { Text("Settings", maxLines = 1) }, colors = navColors
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 5 || activeTab == 1, onClick = { activeTab = 5 },
+                            icon = { Icon(Icons.Outlined.PersonOutline, contentDescription = null) },
+                            label = { Text("Me", maxLines = 1) }, colors = navColors
+                        )
+                    }
                 }
             }
         }
