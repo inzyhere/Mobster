@@ -333,7 +333,7 @@ private fun YouTubeAccountSection() {
             snapshot = null
             loading = false
             val missingLabels = missingScopes.joinToString { scope ->
-                if (scope == YouTubeAccountClient.READ_ONLY_SCOPE) "YouTube read access" else "playlist editing access"
+                if (scope == YouTubeAccountClient.READ_ONLY_SCOPE) "YouTube read access" else "YouTube subscriptions, ratings and playlist editing access"
             }
             errorMessage = "Google did not grant $missingLabels. Mobster cannot continue until you approve the requested YouTube permissions. Reconnect and review the consent screen."
             return
