@@ -465,6 +465,8 @@ fun VideoDiscoverySection(
             page = 0
             hasMore = true
             load(regionalQuery, 0, false)
+            // load() owns a single in-flight slot. Run the second cold-start
+            // lane only after the regional request releases that slot.
             load(entertainmentQuery, 0, true)
         }
     }
@@ -522,6 +524,8 @@ fun VideoDiscoverySection(
             page = 0
             hasMore = true
             load(regionalQuery, 0, false)
+            // load() owns a single in-flight slot. Run the second cold-start
+            // lane only after the regional request releases that slot.
             load(entertainmentQuery, 0, true)
             return@LaunchedEffect
         }
