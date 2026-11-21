@@ -176,42 +176,42 @@ internal fun ShortsFeedScreen(
         loading = true
         error = ""
         try {
-        val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
-        val cacheKey = "shorts_page_$nextPage"
-        run {
-            val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
-            if (requestId != requestGeneration) return
-            if (!cached.isNullOrBlank()) runCatching {
-                val cachedJson = JSONObject(cached)
-                // Stale-while-revalidate: show the last known Shorts page immediately,
-                // then refresh it in the background instead of a blank loading screen.
-                if (cachedJson.optBoolean("ok")) {
-                    val array = cachedJson.optJSONArray("videos")
-                    val restored = buildList {
-                        if (array != null) for (i in 0 until array.length()) {
-                            val item = array.optJSONObject(i) ?: continue
-                            val url = item.optString("url")
-                            val duration = item.optInt("duration")
-                            if ((url.startsWith("https://") || url.startsWith("http://")) &&
-                                isShortFeedCandidate(url, duration)) {
-                                add(ShortFeedVideo(url, item.optString("title", "Short video"),
-                                    item.optString("thumbnail"), item.optString("uploader"),
-                                    item.optString("platform", "Video"), duration,
-                                    item.optLong("channel_follower_count"), item.optString("channel_id"),
-                                    item.optString("channel_url"), item.optString("creator_avatar"),
-                                    item.optLong("like_count")))
+            val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
+            val cacheKey = "shorts_page_$nextPage"
+            run {
+                val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
+                if (requestId != requestGeneration) return
+                if (!cached.isNullOrBlank()) runCatching {
+                    val cachedJson = JSONObject(cached)
+                    // Stale-while-revalidate: show the last known Shorts page immediately,
+                    // then refresh it in the background instead of a blank loading screen.
+                    if (cachedJson.optBoolean("ok")) {
+                        val array = cachedJson.optJSONArray("videos")
+                        val restored = buildList {
+                            if (array != null) for (i in 0 until array.length()) {
+                                val item = array.optJSONObject(i) ?: continue
+                                val url = item.optString("url")
+                                val duration = item.optInt("duration")
+                                if ((url.startsWith("https://") || url.startsWith("http://")) &&
+                                    isShortFeedCandidate(url, duration)) {
+                                    add(ShortFeedVideo(url, item.optString("title", "Short video"),
+                                        item.optString("thumbnail"), item.optString("uploader"),
+                                        item.optString("platform", "Video"), duration,
+                                        item.optLong("channel_follower_count"), item.optString("channel_id"),
+                                        item.optString("channel_url"), item.optString("creator_avatar"),
+                                        item.optLong("like_count")))
+                                }
                             }
                         }
+                        if (restored.isNotEmpty()) {
+                            videos = (if (append) videos + restored else restored).distinctBy { it.url }
+                            page = nextPage
+                            hasMore = cachedJson.optBoolean("has_more", true)
+                        }
                     }
-                    if (restored.isNotEmpty()) {
-                        videos = (if (append) videos + restored else restored).distinctBy { it.url }
-                        page = nextPage
-                        hasMore = cachedJson.optBoolean("has_more", true)
-                    }
-                }
-            }.onFailure { android.util.Log.w("MobsterShorts", "Ignoring invalid Shorts cache", it) }
-        }
-        if (requestId != requestGeneration) return
+                }.onFailure { android.util.Log.w("MobsterShorts", "Ignoring invalid Shorts cache", it) }
+            }
+            if (requestId != requestGeneration) return
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 val profile = FeedEngagement.profile(context)
