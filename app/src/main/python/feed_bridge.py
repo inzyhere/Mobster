@@ -933,7 +933,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                     "channel_handle": entry.get("channel_handle") or entry.get("uploader_handle") or "",
                                     "avatar": entry.get("channel_thumbnail") or entry.get("uploader_thumbnail") or entry.get("channel_avatar") or "",
                                     "creator_url": entry.get("channel_url") or entry.get("uploader_url") or "",
-                            "channel_id": entry.get("channel_id") or entry.get("channel") or "",
+                                    "channel_id": entry.get("channel_id") or entry.get("channel") or "",
                                     "platform": detected_platform,
                                 }
                                 if _is_short_candidate(item) and not _candidate_was_seen(url, seen, seen_urls):
