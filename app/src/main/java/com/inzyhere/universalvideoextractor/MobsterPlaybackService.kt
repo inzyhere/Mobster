@@ -114,12 +114,12 @@ class MobsterPlaybackService : MediaSessionService() {
             // Start rendering quickly on mobile networks while retaining
             // enough headroom for ordinary bitrate variation.
             .setBufferDurationsMs(
-                6_000,
-                30_000,
-                650,
-                1_500
+                3_000,
+                20_000,
+                350,
+                900
             )
-            .setTargetBufferBytes(32 * 1024 * 1024)
+            .setTargetBufferBytes(16 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val renderersFactory = DefaultRenderersFactory(this)
