@@ -780,6 +780,14 @@ private fun ShortActionButton(
     }
 }
 
+private fun isTransientResolverFailure(message: String): Boolean {
+    val value = message.lowercase()
+    return listOf(
+        "timed out", "timeout", "connection reset", "connection refused",
+        "temporary failure", "network is unreachable", "502", "503", "504", "429"
+    ).any(value::contains)
+}
+
 private fun shouldRefreshShortStream(error: androidx.media3.common.PlaybackException): Boolean {
     var cause: Throwable? = error
     repeat(12) {
@@ -838,7 +846,17 @@ private fun ShortInlinePlayer(
             )
             val result = JSONObject(raw)
             if (!result.optBoolean("ok")) {
-                failure = result.optString("error", "This source did not provide a playable video stream.")
+                val detail = result.optString("error", "This source did not provide a playable video stream.")
+                if (resolverRefreshToken == 0 && isTransientResolverFailure(detail)) {
+                    android.util.Log.w(
+                        "MobsterPlaybackMetrics",
+                        "surface=shorts resolver_retry_after_transient_failure page=$pageUrl"
+                    )
+                    resolverRefreshToken = 1
+                    failure = ""
+                } else {
+                    failure = detail
+                }
                 return@LaunchedEffect
             }
 
@@ -898,7 +916,13 @@ private fun ShortInlinePlayer(
             throw cancelled
         } catch (error: Exception) {
             android.util.Log.e("MobsterShorts", "Short playback preparation failed: $pageUrl", error)
-            failure = error.message ?: "Playback unavailable"
+            val detail = error.message ?: "Playback unavailable"
+            if (resolverRefreshToken == 0 && isTransientResolverFailure(detail)) {
+                resolverRefreshToken = 1
+                failure = ""
+            } else {
+                failure = detail
+            }
         }
     }
 
