@@ -207,7 +207,7 @@ private fun FeedPersonalizationCard() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("mobster_engagement", Context.MODE_PRIVATE) }
     var strength by remember {
-        mutableFloatStateOf(prefs.getInt("personalization_strength", 65).coerceIn(0, 100).toFloat())
+        mutableStateOf(prefs.getInt("personalization_strength", 65).coerceIn(0, 100).toFloat())
     }
     val mode = when {
         strength < 25f -> "Explore"
