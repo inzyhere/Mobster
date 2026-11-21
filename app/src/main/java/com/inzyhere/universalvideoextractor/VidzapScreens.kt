@@ -360,7 +360,10 @@ fun DownloadsScreen() {
                 Column(Modifier.fillMaxWidth().padding(MobsterSpacing.lg), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     val sourceUrl = DownloadTaskManager.dataFor(work, context)
                         .getString(DownloadWorker.KEY_URL).orEmpty()
-                    val thumbnailUrl = mobsterDownloadThumbnail(sourceUrl)
+                    val thumbnailUrl = DownloadTaskManager.dataFor(work, context)
+                        .getString(DownloadWorker.KEY_THUMBNAIL)
+                        ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                        ?: mobsterDownloadThumbnail(sourceUrl)
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md),

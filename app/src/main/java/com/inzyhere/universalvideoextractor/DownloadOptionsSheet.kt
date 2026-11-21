@@ -58,7 +58,8 @@ fun DownloadOptionsSheet(
     url: String,
     mediaTitle: String,
     onDismiss: () -> Unit,
-    headersJson: String = ""
+    headersJson: String = "",
+    thumbnailUrl: String = ""
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -198,6 +199,7 @@ fun DownloadOptionsSheet(
                                     .putString(DownloadWorker.KEY_FORMAT, formatId)
                                     .putString(DownloadWorker.KEY_TITLE, jobTitle)
                                     .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                    .putString(DownloadWorker.KEY_THUMBNAIL, thumbnailUrl)
                                     .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
                                 if (formats.firstOrNull { it.id == formatId }?.audioOnly == true) {
                                     input.putString(DownloadWorker.KEY_AUDIO_CONVERSION, audioOutputFormat)
