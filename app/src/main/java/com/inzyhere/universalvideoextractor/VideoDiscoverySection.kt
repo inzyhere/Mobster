@@ -136,6 +136,26 @@ private fun isGenericHomeDiscoveryQuery(value: String): Boolean {
         query.startsWith("popular entertainment videos in ")
 }
 
+private fun isTransientHomeDiscoveryFailure(error: Throwable): Boolean {
+    var current: Throwable? = error
+    repeat(12) {
+        val cause = current ?: return false
+        if (cause is java.net.UnknownHostException ||
+            cause is java.net.SocketTimeoutException ||
+            cause is java.net.ConnectException ||
+            cause is java.net.NoRouteToHostException ||
+            cause is java.io.EOFException ||
+            cause is java.io.InterruptedIOException
+        ) return true
+        val message = cause.message.orEmpty().lowercase()
+        if (listOf("timed out", "timeout", "connection reset", "connection refused",
+                "temporary failure", "network is unreachable", "http 429", "http 502",
+                "http 503", "http 504").any { message.contains(it) }) return true
+        current = cause.cause
+    }
+    return false
+}
+
 @OptIn(ExperimentalMaterialApi::class, FlowPreview::class)
 @Composable
 fun VideoDiscoverySection(
@@ -510,10 +530,26 @@ fun VideoDiscoverySection(
             throw cancelled
         } catch (error: Exception) {
             if (requestId == requestGeneration) {
-                message = if (videos.isEmpty()) {
-                    "Discovery failed (${error.javaClass.simpleName}): ${error.message ?: "No additional details"}"
+                if (isGenericHomeDiscoveryQuery(search) && isTransientHomeDiscoveryFailure(error)) {
+                    consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
+                    if (videos.isNotEmpty() || consecutiveEmptyPages < 3) {
+                        retryPage = requestedPage
+                        hasMore = true
+                        message = if (videos.isEmpty()) "Connection interrupted · retrying discovery…" else "Connection interrupted · finding more videos…"
+                    } else {
+                        hasMore = false
+                        if (refreshMode) {
+                            refreshing = false
+                            refreshMode = false
+                        }
+                        message = "Couldn't connect to video sources. Pull to try again."
+                    }
                 } else {
-                    "Couldn't load more videos (${error.javaClass.simpleName}): ${error.message ?: "Unknown error"}"
+                    message = if (videos.isEmpty()) {
+                        "Discovery failed (${error.javaClass.simpleName}): ${error.message ?: "No additional details"}"
+                    } else {
+                        "Couldn't load more videos (${error.javaClass.simpleName}): ${error.message ?: "Unknown error"}"
+                    }
                 }
             }
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
