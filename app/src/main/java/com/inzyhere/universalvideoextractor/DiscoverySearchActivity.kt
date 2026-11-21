@@ -139,6 +139,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
     var page by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("Search videos, music and creators across supported platforms") }
     var hasSearched by remember { mutableStateOf(false) }
+    var searchGeneration by remember { mutableIntStateOf(0) }
 
     fun surfaceFor(tab: String): String = when (tab) {
         "Videos" -> "videos"
@@ -185,7 +186,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
 
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false) {
         val clean = term.trim()
-        if (clean.isBlank() || loading) return
+        if (clean.isBlank() || (append && loading)) return
         val candidateAddress = if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
             clean
         } else {
@@ -222,6 +223,8 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
             history = saveSearchHistory(context, clean)
             FeedEngagement.record(context, "search", "", clean, topic = tab.lowercase())
         }
+        if (!append) searchGeneration += 1
+        val requestId = searchGeneration
         loading = true
         status = if (append) "Loading more results…" else "Searching across platforms…"
         scope.launch {
@@ -235,6 +238,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                             profile.toString(), surfaceFor(tab)).toString()
                 }
                 val json = JSONObject(raw)
+                if (requestId != searchGeneration) return@launch
                 if (!json.optBoolean("ok")) {
                     if (!append) results = emptyList()
                     status = json.optString("error", "No results found. Try another search.")
@@ -320,10 +324,12 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                         }
                 }
             } catch (error: Exception) {
-                status = "Search failed. Check your connection and try again."
-                android.util.Log.e("MobsterSearch", "Discovery search failed", error)
+                if (requestId == searchGeneration) {
+                    status = "Search failed. Check your connection and try again."
+                    android.util.Log.e("MobsterSearch", "Discovery search failed", error)
+                }
             } finally {
-                loading = false
+                if (requestId == searchGeneration) loading = false
             }
         }
     }
