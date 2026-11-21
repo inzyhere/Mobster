@@ -561,7 +561,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("For you", "Music", "Gaming", "Sports", "Technology", "Comedy").forEach { category ->
+                personalizedFeedCategories(context).forEach { category ->
                     Surface(
                         onClick = {
                             val term = if (category == "For you") {
@@ -996,6 +996,33 @@ private fun FeedActionButton(
         Icon(icon, contentDescription = description, tint = tint,
             modifier = Modifier.size(23.dp).graphicsLayer { scaleX = scale; scaleY = scale })
     }
+}
+
+
+private fun personalizedFeedCategories(context: Context): List<String> {
+    val profile = FeedEngagement.profile(context)
+    val signals = buildList {
+        listOf("watched_titles", "searched_queries", "liked_titles", "saved_titles").forEach { key ->
+            val values = profile.optJSONArray(key) ?: return@forEach
+            for (i in 0 until values.length()) add(values.optString(i).lowercase())
+        }
+    }
+    if (signals.isEmpty()) return listOf("For you", "Music", "Gaming", "Sports", "Technology", "Comedy")
+    val topics = linkedMapOf(
+        "Music" to listOf("music", "song", "singer", "album", "concert", "guitar", "piano", "rap"),
+        "Gaming" to listOf("game", "gaming", "minecraft", "fortnite", "pubg", "gameplay", "gamer"),
+        "Sports" to listOf("sport", "cricket", "football", "soccer", "basketball", "tennis", "ipl"),
+        "Technology" to listOf("tech", "android", "iphone", "ai", "coding", "software", "computer"),
+        "Comedy" to listOf("comedy", "funny", "standup", "humor", "meme", "prank"),
+        "Education" to listOf("learn", "tutorial", "science", "history", "education", "explained"),
+        "Film" to listOf("movie", "film", "cinema", "trailer", "actor", "filmmaking")
+    )
+    val ranked = topics.mapNotNull { (category, terms) ->
+        val score = signals.sumOf { signal -> terms.count { term -> signal.contains(term) } }
+        if (score > 0) category to score else null
+    }.sortedByDescending { it.second }.map { it.first }
+    return (listOf("For you") + ranked + listOf("Music", "Gaming", "Sports", "Technology", "Comedy", "Education", "Film"))
+        .distinct().take(7)
 }
 
 private fun rememberWatched(context: Context, title: String) {
