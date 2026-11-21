@@ -101,7 +101,10 @@ private data class FeedVideo(
     val thumbnail: String,
     val uploader: String,
     val duration: Int,
-    val platform: String
+    val platform: String,
+    val viewCount: Long = 0L,
+    val likeCount: Long = 0L,
+    val creatorFollowers: Long = 0L
 )
 
 private data class FeedPlaylist(
@@ -152,7 +155,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     if (url.startsWith("https://") || url.startsWith("http://")) {
                         add(FeedVideo(item.optString("id", url), item.optString("title", "Video"),
                             url, item.optString("thumbnail"), item.optString("uploader"),
-                            item.optInt("duration"), item.optString("platform", "Video")))
+                            item.optInt("duration"), item.optString("platform", "Video"),
+                            item.optLong("view_count"), item.optLong("like_count"),
+                            item.optLong("channel_follower_count")))
                     }
                 }
             }.distinctBy { it.url }
@@ -173,7 +178,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         put(JSONObject().put("id", item.id).put("title", item.title)
                             .put("url", item.url).put("thumbnail", item.thumbnail)
                             .put("uploader", item.uploader).put("duration", item.duration)
-                            .put("platform", item.platform))
+                                                .put("platform", item.platform).put("view_count", item.viewCount)
+                            .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers))
                     }
                 }
                 context.getSharedPreferences("mobster_discovery", 0).edit()
@@ -214,7 +220,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                                 if (url.startsWith("https://") || url.startsWith("http://")) add(
                                     FeedVideo(item.optString("id", url), item.optString("title", "Video"),
                                         url, item.optString("thumbnail"), item.optString("uploader"),
-                                        item.optInt("duration"), item.optString("platform", "Video"))
+                                        item.optInt("duration"), item.optString("platform", "Video"),
+                                        item.optLong("view_count"), item.optLong("like_count"),
+                                        item.optLong("channel_follower_count"))
                                 )
                             }
                         }
@@ -278,7 +286,10 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             item.optString("thumbnail"),
                             item.optString("uploader"),
                             item.optInt("duration"),
-                            item.optString("platform", "Video")
+                            item.optString("platform", "Video"),
+                            item.optLong("view_count"),
+                            item.optLong("like_count"),
+                            item.optLong("channel_follower_count")
                         ))
                     }
                 }
@@ -317,7 +328,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             put(JSONObject().put("id", item.id).put("title", item.title)
                                 .put("url", item.url).put("thumbnail", item.thumbnail)
                                 .put("uploader", item.uploader).put("duration", item.duration)
-                                .put("platform", item.platform))
+                                                            .put("platform", item.platform).put("view_count", item.viewCount)
+                                .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers))
                         }
                     }
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
@@ -393,7 +405,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         if (url.startsWith("https://") || url.startsWith("http://")) add(
                             FeedVideo(item.optString("id", url), item.optString("title", "Video"),
                                 url, item.optString("thumbnail"), item.optString("uploader"),
-                                item.optInt("duration"), item.optString("platform", "Video"))
+                                item.optInt("duration"), item.optString("platform", "Video"),
+                                item.optLong("view_count"), item.optLong("like_count"),
+                                item.optLong("channel_follower_count"))
                         )
                     }
                 }
@@ -799,6 +813,13 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     }
 }
 
+private fun formatFeedCount(value: Long): String = when {
+    value >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB", value / 1_000_000_000.0)
+    value >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", value / 1_000_000.0)
+    value >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", value / 1_000.0)
+    else -> value.toString()
+}
+
 private fun fetchWebSuggestions(query: String): List<String> {
     val connection = (URL("https://suggestqueries.google.com/complete/search?client=firefox&q=" +
         Uri.encode(query)).openConnection() as HttpURLConnection).apply {
@@ -949,6 +970,16 @@ private fun FeedVideoCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
+                    val sourceStats = buildList {
+                        if (video.viewCount > 0) add("${formatFeedCount(video.viewCount)} views")
+                        if (video.likeCount > 0) add("${formatFeedCount(video.likeCount)} likes")
+                        if (video.creatorFollowers > 0) add("${formatFeedCount(video.creatorFollowers)} followers")
+                    }
+                    if (sourceStats.isNotEmpty()) {
+                        Text(sourceStats.joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
             Row(
