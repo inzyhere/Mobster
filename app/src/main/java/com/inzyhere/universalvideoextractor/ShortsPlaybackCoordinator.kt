@@ -131,6 +131,13 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         trimToWindow(index)
     }
 
+    fun deactivate(mediaId: String) {
+        if (activeMediaId == mediaId) {
+            player.playWhenReady = false
+            player.pause()
+        }
+    }
+
     fun pause() {
         player.playWhenReady = false
         player.pause()
