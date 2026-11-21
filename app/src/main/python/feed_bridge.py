@@ -120,17 +120,26 @@ def _is_explicit_short_route(item):
 
 
 def _is_short_candidate(item):
-    """Accept verified short-form routes or known-duration clips up to three minutes."""
+    """Accept verified short-form routes; do not mistake short ordinary videos for Shorts."""
     duration = int(item.get("duration") or 0)
-    explicit_short_route = _is_explicit_short_route(item)
     if duration > 180:
         return False
-    # Search results were fetched using Shorts/Reels-specific queries. Many
-    # extractors omit duration in flat-search mode, so rejecting duration=0
-    # here discarded the majority of otherwise valid candidates.
-    if explicit_short_route:
+    if _is_explicit_short_route(item):
         return True
-    return duration == 0 or 0 < duration <= 180
+
+    url = str(item.get("url") or item.get("webpage_url") or "").lower()
+    host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    # YouTube watch URLs are not proof that a result is a Short. Only accept
+    # explicit Shorts routes or metadata that positively identifies short form.
+    if host in {"youtube.com", "m.youtube.com", "youtu.be"}:
+        return bool(item.get("is_short") or item.get("shorts") or
+                    item.get("isShort") or item.get("shorts_indicator"))
+
+    # TikTok and other short-form networks have video URLs rather than a
+    # separate /shorts/ route. Keep their short-duration results eligible.
+    if host.endswith(("tiktok.com", "fb.watch", "facebook.com", "snapchat.com")):
+        return duration == 0 or 0 < duration <= 180
+    return False
 
 
 
@@ -710,7 +719,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # public video indexes in parallel so one blocked provider cannot empty
         # the entire vertical feed.
         search_sources = [
-            ("ytsearch", "YouTube", None),
+            # Search the explicit YouTube Shorts route so regular /watch videos
+            # cannot leak into the Shorts surface.
+            ("websearch", "YouTube", "youtube.com/shorts"),
             ("websearch", "Instagram", "instagram.com"),
             ("websearch", "TikTok", "tiktok.com"),
             ("websearch", "Facebook", "facebook.com"),
