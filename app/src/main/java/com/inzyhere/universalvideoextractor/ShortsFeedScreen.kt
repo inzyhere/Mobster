@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -621,7 +622,17 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 val renderersFactory = DefaultRenderersFactory(context)
                     .setEnableDecoderFallback(true)
                     .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-                ExoPlayer.Builder(context, renderersFactory).setLoadControl(loadControl).build()
+                ExoPlayer.Builder(context, renderersFactory)
+                    .setLoadControl(loadControl)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                            .build(),
+                        true
+                    )
+                    .setHandleAudioBecomingNoisy(true)
+                    .build()
             }
                 .onFailure { android.util.Log.e("MobsterShorts", "Could not create Shorts player", it) }
                 .getOrNull()
