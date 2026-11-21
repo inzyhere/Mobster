@@ -486,6 +486,24 @@ private fun ShortVideoPage(
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
     val tapScope = rememberCoroutineScope()
     var pendingSingleTap by remember(video.url) { mutableStateOf<Job?>(null) }
+    fun syncYouTubeRating(rating: String) {
+        if (!video.platform.contains("youtube", true)) return
+        val token = accountToken
+        if (token.isNullOrBlank()) {
+            if (rating == "like") Toast.makeText(
+                context,
+                "This like is saved in Mobster. Connect YouTube in Me to like on YouTube too.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        actionScope.launch {
+            runCatching { YouTubeAccountClient.rateVideo(token, video.url, rating) }
+                .onFailure {
+                    Toast.makeText(context, it.localizedMessage ?: "YouTube rating action failed.", Toast.LENGTH_LONG).show()
+                }
+        }
+    }
     val likeBurstScale by animateFloatAsState(
         targetValue = if (showLikeBurst) 1.18f else .55f,
         label = "short-like-burst-scale"
@@ -537,6 +555,7 @@ private fun ShortVideoPage(
                                     liked = true
                                     disliked = false
                                     onLike()
+                                    syncYouTubeRating("like")
                                 }
                                 showLikeBurst = false
                                 showLikeBurst = true
@@ -665,11 +684,13 @@ private fun ShortVideoPage(
                 liked = !liked
                 if (liked) disliked = false
                 onLike()
+                syncYouTubeRating(if (liked) "like" else "none")
             }
             ShortActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked, Color(0xFFFFB454)) {
                 disliked = !disliked
                 if (disliked) liked = false
                 onDislike()
+                syncYouTubeRating(if (disliked) "dislike" else "none")
             }
             ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, Color(0xFFFFB454)) {
                 saved = !saved
