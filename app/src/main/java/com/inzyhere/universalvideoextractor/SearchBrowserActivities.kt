@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +45,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.work.Data
@@ -61,6 +63,7 @@ import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import coil.compose.AsyncImage
 import java.util.concurrent.TimeUnit
 
 private data class PlaylistMediaEntry(val id: String, val url: String, val title: String, val durationSeconds: Int, val thumbnail: String)
@@ -247,6 +250,7 @@ class SearchActivity : ComponentActivity() {
                             ).show()
                         } catch (error: Exception) {
                             status = "Could not queue playlist: ${error.message ?: "unknown error"}"
+                            Toast.makeText(this@SearchActivity, "Couldn't start playlist downloads", Toast.LENGTH_LONG).show()
                         } finally {
                             playlistQueueing = false
                         }
@@ -539,12 +543,12 @@ class SearchActivity : ComponentActivity() {
                                     selectedPlaylistUrls = playlistEntries.map { it.url }.toSet()
                                     showPlaylistQuality = true
                                 },
-                                enabled = !playlistQueueing && !analyzing,
+                                enabled = !playlistQueueing && !analyzing && !playlistLoadingMore && !playlistHasMore,
                                 modifier = Modifier.fillMaxWidth().height(54.dp)
                             ) {
                                 Icon(Icons.Outlined.Download, null)
                                 Spacer(Modifier.padding(horizontal = 4.dp))
-                                Text("Download all (${if (playlistTotalCount > 0) playlistTotalCount else playlistEntries.size})")
+                                Text(if (playlistLoadingMore || playlistHasMore) "Loading playlist…" else "Download all (${if (playlistTotalCount > 0) playlistTotalCount else playlistEntries.size})")
                             }
                             if (showPlaylistQuality) {
                                 Surface(
@@ -608,6 +612,14 @@ class SearchActivity : ComponentActivity() {
                                             }
                                         }
                                     )
+                                    if (item.thumbnail.isNotBlank()) {
+                                        AsyncImage(
+                                            model = item.thumbnail,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(68.dp),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
                                     Column(Modifier.weight(1f)) {
                                         Text(item.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                                         if (item.durationSeconds > 0) {
