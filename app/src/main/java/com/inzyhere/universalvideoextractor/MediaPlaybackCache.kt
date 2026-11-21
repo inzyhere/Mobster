@@ -7,6 +7,8 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.DataSpec
 import android.util.Log
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -15,6 +17,7 @@ import androidx.media3.datasource.cronet.CronetUtil
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import org.chromium.net.CronetEngine
@@ -31,6 +34,17 @@ import org.chromium.net.CronetEngine
 @OptIn(UnstableApi::class)
 object MediaPlaybackCache {
     private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
+    private val cacheKeyFactory = object : CacheKeyFactory {
+        override fun buildCacheKey(dataSpec: DataSpec): String {
+            val base = dataSpec.key ?: dataSpec.uri.toString()
+            val headers = dataSpec.httpRequestHeaders.entries
+                .sortedBy { it.key.lowercase() }
+                .joinToString("\n") { "${it.key.lowercase()}:${it.value}" }
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest((base + "\u0000" + headers).toByteArray(Charsets.UTF_8))
+            return "mobster:" + digest.joinToString("") { "%02x".format(it) }
+        }
+    }
     @Volatile private var instance: SimpleCache? = null
     @Volatile private var sharedCronetEngine: CronetEngine? = null
     private val cronetExecutor: ExecutorService by lazy {
@@ -98,6 +112,7 @@ object MediaPlaybackCache {
         )
         return CacheDataSource.Factory()
             .setCache(cache(context))
+            .setCacheKeyFactory(cacheKeyFactory)
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .setEventListener(object : CacheDataSource.EventListener {
