@@ -6,6 +6,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.media3.common.MimeTypes
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Device/network-aware policy shared by Mobster's feed players.
@@ -14,6 +18,21 @@ import androidx.media3.common.MimeTypes
  * budgets preloading and startup buffers according to the current device.
  */
 internal object MobsterInstantPlaybackEngine {
+    private val tuningState = MutableStateFlow(
+        Tuning(
+            preloadDepth = 1,
+            nextPreloadMs = 2_000L,
+            secondPreloadMs = 0L,
+            minBufferMs = 3_500,
+            maxBufferMs = 20_000,
+            playbackBufferMs = 500,
+            rebufferMs = 1_200,
+            fastNetwork = false
+        )
+    )
+    private val monitoringLock = Any()
+    @Volatile private var monitoringStarted = false
+
     data class Tuning(
         val preloadDepth: Int,
         val nextPreloadMs: Long,
@@ -24,6 +43,42 @@ internal object MobsterInstantPlaybackEngine {
         val rebufferMs: Int,
         val fastNetwork: Boolean
     )
+
+    fun observeTuning(context: Context): StateFlow<Tuning> {
+        val app = context.applicationContext
+        refreshTuning(app)
+        if (!monitoringStarted) synchronized(monitoringLock) {
+            if (!monitoringStarted) {
+                runCatching {
+                    val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                    manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: android.net.Network) = refreshTuning(app)
+                        override fun onLost(network: android.net.Network) = refreshTuning(app)
+                        override fun onCapabilitiesChanged(
+                            network: android.net.Network,
+                            networkCapabilities: NetworkCapabilities
+                        ) = refreshTuning(app)
+                    })
+                    monitoringStarted = true
+                }.onFailure {
+                    Log.w("MobsterPlaybackMetrics", "network_monitor_registration_failed", it)
+                }
+            }
+        }
+        return tuningState.asStateFlow()
+    }
+
+    private fun refreshTuning(context: Context) {
+        val next = tuning(context)
+        if (tuningState.value != next) {
+            tuningState.value = next
+            Log.i(
+                "MobsterPlaybackMetrics",
+                "network_policy_changed preload_depth=${next.preloadDepth} " +
+                    "fast_network=${next.fastNetwork} buffer_ms=${next.minBufferMs}/${next.maxBufferMs}"
+            )
+        }
+    }
 
     fun tuning(context: Context): Tuning {
         val app = context.applicationContext
