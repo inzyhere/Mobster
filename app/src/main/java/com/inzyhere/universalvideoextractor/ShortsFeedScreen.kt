@@ -251,11 +251,19 @@ internal fun ShortsFeedScreen(
                         }.onFailure {
                             android.util.Log.w("MobsterShorts", "Unable to refresh YouTube like counts", it)
                         }.getOrDefault(emptyMap())
+                        val channelIds = incoming.filter { it.platform.contains("youtube", true) }
+                            .map { it.channelId }
+                        val subscriberCounts = runCatching {
+                            YouTubeAccountClient.loadSubscriberCounts(accountToken!!, channelIds)
+                        }.onFailure {
+                            android.util.Log.w("MobsterShorts", "Unable to refresh YouTube subscriber counts", it)
+                        }.getOrDefault(emptyMap())
                         incoming.map { item ->
                             val id = YouTubeAccountClient.videoIdFromUrl(item.url)
-                            if (item.platform.contains("youtube", true) && counts.containsKey(id)) {
-                                item.copy(likeCount = counts.getValue(id))
-                            } else item
+                            if (item.platform.contains("youtube", true)) item.copy(
+                                likeCount = counts[id] ?: item.likeCount,
+                                creatorFollowers = subscriberCounts[item.channelId] ?: item.creatorFollowers
+                            ) else item
                         }
                     }
                 } else incoming
