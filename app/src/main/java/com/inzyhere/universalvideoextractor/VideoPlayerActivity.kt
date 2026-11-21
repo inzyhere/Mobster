@@ -206,14 +206,18 @@ private fun PlayerScreen(
     var fullscreen by remember(url) { mutableStateOf(false) }
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
+    val activity = context as? Activity
+    val originalRequestedOrientation = remember(activity) {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
 
-    // Do not force a configuration/orientation change for fullscreen. Keep the
-    // exact same player composable mounted while its viewport changes size;
-    // recreating it here used to tear down/re-resolve the stream and flash white.
-    DisposableEffect(fullscreen) {
-        val window = (context as? Activity)?.window
+    // Keep the same player mounted while explicitly switching to landscape
+    // and sticky immersive mode. Restore the prior orientation on exit/dispose.
+    DisposableEffect(fullscreen, activity) {
+        val window = activity?.window
         val decor = window?.decorView
         if (fullscreen) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             decor?.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -221,9 +225,11 @@ private fun PlayerScreen(
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         } else {
+            activity?.requestedOrientation = originalRequestedOrientation
             decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
         onDispose {
+            activity?.requestedOrientation = originalRequestedOrientation
             decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
@@ -263,7 +269,8 @@ private fun PlayerScreen(
                         modifier = Modifier.fillMaxSize(),
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
-                        onToggleFullscreen = { fullscreen = !fullscreen }
+                        onToggleFullscreen = { fullscreen = !fullscreen },
+                        onDownload = { showDownloadOptions = true }
                     )
                 } else {
                     ResolvedMediaPlayer(
@@ -276,7 +283,8 @@ private fun PlayerScreen(
                         recommendationSurface = recommendationSurface,
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
-                        onToggleFullscreen = { fullscreen = !fullscreen }
+                        onToggleFullscreen = { fullscreen = !fullscreen },
+                        onDownload = { showDownloadOptions = true }
                     ) { description = it }
                 }
 
@@ -382,7 +390,8 @@ private fun YouTubeCustomPlayer(
     modifier: Modifier = Modifier,
     onPlaybackStarted: () -> Unit,
     isFullscreen: Boolean,
-    onToggleFullscreen: () -> Unit
+    onToggleFullscreen: () -> Unit,
+    onDownload: () -> Unit
 ) {
     val context = LocalContext.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
@@ -551,6 +560,13 @@ private fun YouTubeCustomPlayer(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (isFullscreen) {
+                IconButton(onClick = onDownload) {
+                    Icon(Icons.Outlined.Download, contentDescription = "Download",
+                        tint = androidx.compose.ui.graphics.Color.White,
+                        modifier = Modifier.size(20.dp))
+                }
+            }
             IconButton(onClick = {
                 webView?.evaluateJavascript("mobsterToggleMute()") { value ->
                     muted = value.trim() == "true"
@@ -618,6 +634,7 @@ internal fun ResolvedMediaPlayer(
     onPlaybackStarted: () -> Unit,
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
+    onDownload: () -> Unit = {},
     onMetadata: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -1068,6 +1085,13 @@ internal fun ResolvedMediaPlayer(
                             tint = androidx.compose.ui.graphics.Color.White,
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+                    if (isFullscreen) {
+                        IconButton(onClick = onDownload) {
+                            Icon(Icons.Outlined.Download, contentDescription = "Download",
+                                tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(20.dp))
+                        }
                     }
                     IconButton(onClick = onToggleFullscreen) {
                         Icon(
