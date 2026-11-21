@@ -469,7 +469,10 @@ internal fun YouTubeCustomPlayer(
                               playerVars:{playsinline:1,controls:0,disablekb:0,rel:0,enablejsapi:1,
                                 origin:'https://www.youtube-nocookie.com'},
                               events:{
-                                onReady:function(){window.mobsterReady=true;},
+                                onReady:function(){
+                                  window.mobsterReady=true;
+                                  window.setTimeout(mobsterEnableDefaultCaptions,700);
+                                },
                                 onStateChange:function(event){MobsterBridge.onPlayerStateChanged(event.data);},
                                 onError:function(event){
                                   var box=document.getElementById('player-error');
@@ -486,6 +489,27 @@ internal fun YouTubeCustomPlayer(
                           function mobsterGetProgress(){
                             if(!mobsterPlayer)return JSON.stringify([0,0]);
                             return JSON.stringify([mobsterPlayer.getCurrentTime()||0,mobsterPlayer.getDuration()||0]);
+                          }
+                          function mobsterEnableDefaultCaptions(){
+                            if(!mobsterPlayer)return false;
+                            try {
+                              mobsterPlayer.loadModule('captions');
+                              var applyDefault=function(){
+                                try {
+                                  var tracks=mobsterPlayer.getOption('captions','tracklist')||[];
+                                  var preferred=tracks.find(function(track){return track&&track.isDefault===true;});
+                                  if(preferred){
+                                    mobsterPlayer.setOption('captions','track',preferred);
+                                    MobsterBridge.onCaptionsChanged(true);
+                                    return true;
+                                  }
+                                } catch(e) {}
+                                return false;
+                              };
+                              if(applyDefault())return true;
+                              window.setTimeout(function(){if(!applyDefault())MobsterBridge.onCaptionsChanged(false);},900);
+                            } catch(e) {}
+                            return false;
                           }
                           function mobsterToggleMute(){
                             if(!mobsterPlayer)return false;
