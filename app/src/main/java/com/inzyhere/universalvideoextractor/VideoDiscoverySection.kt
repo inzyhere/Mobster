@@ -692,9 +692,23 @@ fun VideoDiscoverySection(
                 Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically) {
-                    AsyncImage(model = playlist.thumbnail.ifBlank { null }, contentDescription = playlist.title,
-                        modifier = Modifier.size(width = 124.dp, height = 84.dp),
-                        contentScale = ContentScale.Crop)
+                    Box(Modifier.size(width = 124.dp, height = 84.dp)) {
+                        AsyncImage(model = playlist.thumbnail.ifBlank { null }, contentDescription = playlist.title,
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        if (playlist.videoCount > 0) {
+                            Surface(
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.Black.copy(alpha = 0.76f),
+                                contentColor = Color.White
+                            ) {
+                                Text("${playlist.videoCount} videos",
+                                    Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("PLAYLIST · ${playlist.platform}", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary)

@@ -113,14 +113,16 @@ def _entry_thumbnail(entry, video_id, extractor):
 
 
 
+def _is_explicit_short_route(item):
+    """Identify routes that explicitly represent Shorts/Reels, independent of duration."""
+    url = str(item.get("url") or item.get("webpage_url") or "").lower()
+    return "/shorts/" in url or "/reel/" in url
+
+
 def _is_short_candidate(item):
     """Accept verified short-form routes or known-duration clips up to three minutes."""
-    url = str(item.get("url") or "").lower()
     duration = int(item.get("duration") or 0)
-    explicit_short_route = (
-        "/shorts/" in url
-        or "/reel/" in url
-    )
+    explicit_short_route = _is_explicit_short_route(item)
     if duration > 180:
         return False
     # Search results were fetched using Shorts/Reels-specific queries. Many
@@ -934,6 +936,11 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             finally:
                 # Slow fallback searches must not hold up an already usable feed.
                 fallback_pool.shutdown(wait=False, cancel_futures=True)
+
+    # The Videos tab is regular-video-only. Exclude explicit Shorts/Reels
+    # routes while retaining short-duration ordinary videos.
+    if surface == "videos":
+        videos = [item for item in videos if not _is_explicit_short_route(item)]
 
     # Rank within each platform, then round-robin the ranked queues. Ranking
     # the combined list after mixing used to undo the platform balance: a single
