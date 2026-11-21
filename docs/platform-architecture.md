@@ -149,6 +149,6 @@ The first Firebase HTTP function boundary now exposes a small v1 contract:
 - `GET /v1/health`: public liveness response; contains no account data.
 - `GET /v1/me`: requires a Firebase ID token in the Authorization Bearer header, verifies revocation status server-side, and returns only the Mobster principal ID.
 
-This is an initial identity/API boundary, not yet a full domain API or a production deployment. Browser origins are denied unless explicitly listed in the MOBSTER_ALLOWED_WEB_ORIGINS environment variable. Native clients without an Origin header can call the endpoint. See the implementation and tests in the functions directory.
+This is an initial identity/API boundary, not yet a full domain API or a production deployment. The matching [OpenAPI v1 contract](openapi-v1.yaml) documents only these implemented routes. Browser origins are denied unless explicitly listed in the MOBSTER_ALLOWED_WEB_ORIGINS environment variable. Native clients without an Origin header can call the endpoint. See the implementation and tests in the functions directory.
 
 The legacy admin bootstrap callable now uses a server-side UID allowlist configured through MOBSTER_BOOTSTRAP_ADMIN_UIDS rather than embedding an email address in source. Keep that variable out of source control and grant only explicitly approved operator UIDs.
