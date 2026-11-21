@@ -149,6 +149,13 @@ internal class ShortsPlaybackCoordinator(context: Context) {
 
         registered[mediaId]?.let { previous ->
             if (previous.mediaSource === mediaSource && previous.index == index) return
+            if (activeMediaId == mediaId) {
+                player.playWhenReady = false
+                player.pause()
+                player.stop()
+                player.clearMediaItems()
+                activeMediaId = null
+            }
             preloadManager.remove(previous.mediaSource)
         }
         registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index)
