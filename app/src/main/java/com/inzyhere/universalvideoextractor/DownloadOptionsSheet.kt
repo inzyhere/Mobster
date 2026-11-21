@@ -116,7 +116,7 @@ fun DownloadOptionsSheet(
             val preferred = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
                 .getString("default_quality", "Best available") ?: "Best available"
             val preferredId = json.optString("default_format_id").takeIf { id -> id.isNotBlank() && found.any { it.id == id } }
-                ?: found.firstOrNull { it.label.startsWith(preferred, true) }?.id
+                ?: found.firstOrNull { it.resolution.startsWith(preferred, true) }?.id
                 ?: found.firstOrNull()?.id.orEmpty()
             selected = if (preferredId.isBlank()) emptySet() else setOf(preferredId)
             status = if (found.isEmpty()) json.optString("error",
@@ -245,7 +245,7 @@ fun DownloadOptionsSheet(
                                 val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
                                     "mobster_jobs/${UUID.randomUUID()}")
                                 val headerFile = MediaRequestHeaders.persist(jobDir, headersJson)
-                                val formatLabel = formats.firstOrNull { it.id == formatId }?.label.orEmpty()
+                                val formatLabel = formats.firstOrNull { it.id == formatId }?.let { "${it.resolution} ${it.ext}" }.orEmpty()
                                 val baseTitle = mediaTitle.ifBlank { "Mobster download" }
                                 val jobTitle = if (selected.size > 1) "$baseTitle · $formatLabel" else baseTitle
                                 val input = Data.Builder()
