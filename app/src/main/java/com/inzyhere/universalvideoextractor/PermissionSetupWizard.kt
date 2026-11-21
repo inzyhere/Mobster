@@ -154,7 +154,7 @@ internal fun PermissionSetupWizard(onFinish: () -> Unit) {
         dismissButton = {
             OutlinedButton(onClick = onFinish) { Text("Skip for now") }
         },
-        shape = RoundedCornerShape(24.dp)
+        shape = RoundedCornerShape(MobsterCorners.sheet)
     )
 
     if (showDisclosure) {
@@ -193,7 +193,7 @@ private fun SetupPermissionRow(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(MobsterCorners.card)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(13.dp),
