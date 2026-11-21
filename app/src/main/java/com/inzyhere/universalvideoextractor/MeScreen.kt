@@ -78,9 +78,11 @@ fun MeScreen(
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
     ) {
         item {
-            Text("Me", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text("Your library", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            MobsterPageHeading(
+                kicker = "YOUR SPACE",
+                title = "Library",
+                description = "Your saved videos, activity and connected services"
+            )
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {

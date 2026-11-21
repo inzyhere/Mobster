@@ -167,7 +167,11 @@ fun DownloadsScreen() {
             (it.state == WorkInfo.State.RUNNING && it.progress.getString("status") == "Waiting for a download slot")
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)) {
-        Text("Downloads", style = MaterialTheme.typography.headlineMedium)
+        MobsterPageHeading(
+            kicker = "OFFLINE LIBRARY",
+            title = "Downloads",
+            description = "$activeCount active · $queuedCount queued · up to 3 simultaneous transfers"
+        )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
                 Text("BitTorrent", style = MaterialTheme.typography.titleLarge)

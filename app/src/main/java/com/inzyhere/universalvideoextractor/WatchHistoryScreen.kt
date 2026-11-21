@@ -131,11 +131,13 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     }
     Column(modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
         Row(Modifier.fillMaxWidth().padding(top = MobsterSpacing.lg, bottom = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("YOUR ACTIVITY", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 Text(when (collection) { "liked" -> "Liked videos"; "saved" -> "Watch later"; else -> "History" },
-                    style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 Text(when (collection) { "liked" -> "Videos you've liked"; "saved" -> "Videos you've saved"; else -> "Videos you've watched" },
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
                 IconButton(onClick = { menu = true }, enabled = entries.isNotEmpty()) {
