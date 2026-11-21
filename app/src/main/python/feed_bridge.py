@@ -155,9 +155,12 @@ def _is_short_candidate(item):
         return False
     if explicit_short_route:
         return True
-    # Unknown duration is not proof that a generic video is short. Only accept
-    # an explicit Shorts/Reels route without duration metadata; otherwise require
-    # a verified duration in the supported short-form range.
+    # Public search indexes frequently omit duration. Keep their concrete,
+    # platform-validated video routes provisionally eligible so Shorts discovery
+    # can refill across providers; generic extractor results without duration
+    # remain ambiguous and are rejected.
+    if duration <= 0 and bool(item.get("_indexed_result")):
+        return True
     return 0 < duration <= 180
 
 
