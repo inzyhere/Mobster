@@ -158,6 +158,7 @@ private fun DiscoverySearchScreen(
     var loading by remember { mutableStateOf(false) }
     var hasMore by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(0) }
+    var consecutiveEmptyPages by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("Search videos, music and creators across supported platforms") }
     var hasSearched by remember { mutableStateOf(false) }
 
@@ -253,6 +254,7 @@ private fun DiscoverySearchScreen(
         suggestions = emptyList()
         if (!append) {
             page = 0
+            consecutiveEmptyPages = 0
             results = emptyList()
             playlists = emptyList()
             history = saveSearchHistory(context, clean)
@@ -319,7 +321,8 @@ private fun DiscoverySearchScreen(
                     }
                     results = (if (append) results + found else found).distinctBy { it.url }
                     page = if (append) page + 1 else 0
-                    hasMore = json.optBoolean("has_more", false) && found.isNotEmpty()
+                    val sourceHasMore = json.optBoolean("has_more", false)
+                    hasMore = sourceHasMore
                     val sourceArray = json.optJSONArray("sources") ?: JSONArray()
                     val sourceNames = buildList {
                         for (index in 0 until sourceArray.length()) {
@@ -343,8 +346,10 @@ private fun DiscoverySearchScreen(
                             providerErrors.optString(index).takeIf { it.isNotBlank() }?.let(::add)
                         }
                     }
-                    status = if (results.isEmpty() && playlists.isEmpty()) "No results found. Try a different phrase."
-                        else buildString {
+                    status = if (results.isEmpty() && playlists.isEmpty()) {
+                        if (sourceHasMore) "No matches in this batch · checking more sources…"
+                        else "No results found. Try a different phrase."
+                    } else buildString {
                             append("${results.size} results · ")
                             append(sourceSummary.size)
                             append(if (sourceSummary.size == 1) " source" else " sources")
@@ -354,6 +359,18 @@ private fun DiscoverySearchScreen(
                                 append(unavailable.joinToString(" · "))
                             }
                         }
+                    if (found.isEmpty() && foundPlaylists.isEmpty() && sourceHasMore && consecutiveEmptyPages < 3) {
+                        consecutiveEmptyPages += 1
+                        val retryNumber = consecutiveEmptyPages
+                        scope.launch {
+                            delay(300L * retryNumber)
+                            if (!loading && query.trim() == clean && selectedTab == tab) {
+                                runSearch(clean, tab, append = true)
+                            }
+                        }
+                    } else if (found.isNotEmpty() || foundPlaylists.isNotEmpty()) {
+                        consecutiveEmptyPages = 0
+                    }
                 }
             } catch (error: Exception) {
                 status = "Search failed. Check your connection and try again."
@@ -532,7 +549,7 @@ private fun DiscoverySearchScreen(
                     }
                     item {
                         if (loading && results.isNotEmpty()) CircularProgressIndicator(Modifier.padding(16.dp).size(22.dp))
-                        else if (hasMore && results.isNotEmpty()) TextButton(onClick = { runSearch(query, selectedTab, append = true) }) {
+                        else if (hasMore) TextButton(onClick = { runSearch(query, selectedTab, append = true) }) {
                             Text("Load more")
                         }
                     }
@@ -552,16 +569,18 @@ private fun DiscoverySearchScreen(
                     if (results.isEmpty() && playlists.isEmpty() && !loading) {
                         item {
                             Surface(
-                                onClick = { runSearch(query, selectedTab) },
+                                onClick = { runSearch(query, selectedTab, append = hasMore) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
                                 shape = RoundedCornerShape(MobsterCorners.card),
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                    Text("No results found", style = MaterialTheme.typography.titleMedium)
-                                    Text("Try another search or retry this one.", style = MaterialTheme.typography.bodySmall,
+                                    Text(if (hasMore) "Still searching" else "No results found", style = MaterialTheme.typography.titleMedium)
+                                    Text(if (hasMore) "This batch had no new matches. Load the next batch or wait for the next source response."
+                                        else "Try another search or retry this one.", style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("Retry search", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                    Text(if (hasMore) "Load more results" else "Retry search",
+                                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -602,7 +621,7 @@ private fun DiscoverySearchScreen(
                             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
                                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                             }
-                        } else if (hasMore && results.isNotEmpty()) {
+                        } else if (hasMore) {
                             Surface(
                                 onClick = { runSearch(query, selectedTab, append = true) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
