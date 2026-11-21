@@ -159,7 +159,7 @@ private fun DiscoverySearchScreen(
     var hasMore by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(0) }
     var consecutiveEmptyPages by remember { mutableStateOf(0) }
-    var searchGeneration by remember { mutableIntStateOf(0) }
+    var searchGeneration by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("Search videos, music and creators across supported platforms") }
     var hasSearched by remember { mutableStateOf(false) }
 
