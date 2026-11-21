@@ -174,8 +174,9 @@ fun DownloadsScreen() {
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
-                Text("BitTorrent", style = MaterialTheme.typography.titleLarge)
-                Text("Native multi-peer transfers", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("BITTORRENT", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text("Peer-to-peer transfers", style = MaterialTheme.typography.titleMedium)
             }
             Button(onClick = { showAddTorrent = true }) { Text("Add torrent") }
         }
@@ -284,8 +285,8 @@ fun DownloadsScreen() {
                 dismissButton = { TextButton(onClick = { showAddTorrent = false }) { Text("Cancel") } }
             )
         }
-        Text("$activeCount active · $queuedCount queued · up to 3 simultaneous downloads",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        MobsterSectionHeading("BACKGROUND TRANSFERS",
+            description = "$activeCount active · $queuedCount queued · up to 3 simultaneous downloads")
         if (queuedCount > 0) {
             Surface(
                 Modifier.fillMaxWidth(),
@@ -421,8 +422,17 @@ fun DownloadsScreen() {
                 }
             }
         }
-        Text("Saved files", style = MaterialTheme.typography.titleLarge)
-        TextButton(onClick = { refresh++ }) { Text("Refresh", color = MaterialTheme.colorScheme.primary) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            MobsterSectionHeading("SAVED FILES", modifier = Modifier.weight(1f),
+                description = "Files stored on this device")
+            TextButton(onClick = { refresh++ }) {
+                Text("Refresh", color = MaterialTheme.colorScheme.primary)
+            }
+        }
         if (items.isEmpty()) Text("No Mobster downloads found yet.")
         items.forEach { (uri, name) ->
             Surface(
