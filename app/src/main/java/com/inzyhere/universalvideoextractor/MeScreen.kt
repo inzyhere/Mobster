@@ -211,7 +211,7 @@ private fun LibraryAction(icon: androidx.compose.ui.graphics.vector.ImageVector,
     Surface(
         modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable(onClick = onClick),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(MobsterCorners.card)
     ) {
         Row(Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(MobsterSpacing.md), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
@@ -460,7 +460,7 @@ private fun YouTubeAccountSection() {
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable(enabled = !loading) { selectPlaylist(playlist) },
                             color = if (selectedPlaylist?.id == playlist.id) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(MobsterCorners.control)
                         ) {
                             Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Outlined.PlaylistPlay, null, tint = MaterialTheme.colorScheme.primary)
