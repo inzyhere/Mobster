@@ -359,10 +359,12 @@ object YouTubeAccountClient {
         return when {
             host == "youtu.be" || host.endsWith(".youtu.be") ->
                 uri.path.trim('/').substringBefore('/').takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.orEmpty()
-            host.contains("youtube.com") ->
+            host == "youtube.com" || host.endsWith(".youtube.com") ->
                 (uri.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("v=") }?.substringAfter("v=")
-                    ?: uri.path.substringAfter("/shorts/", "").substringBefore('/')
-                    .takeIf { it.isNotBlank() })
+                    ?: listOf("/shorts/", "/live/", "/embed/", "/v/").firstNotNullOfOrNull { prefix ->
+                        uri.path.substringAfter(prefix, "").substringBefore('/')
+                            .takeIf { it.isNotBlank() }
+                    })
                     ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.orEmpty()
             else -> ""
         }
