@@ -153,16 +153,23 @@ object YouTubeAccountClient {
             }
     }
 
-    suspend fun setVideoLiked(accessToken: String, videoUrlOrId: String, liked: Boolean) =
+    suspend fun setVideoRating(accessToken: String, videoUrlOrId: String, rating: String) =
         withContext(Dispatchers.IO) {
             requireToken(accessToken)
+            require(rating in setOf("like", "dislike", "none")) { "Unsupported YouTube rating." }
             val videoId = normalizeVideoId(videoUrlOrId)
             require(videoId.isNotBlank()) { "This is not a valid YouTube video." }
             request("POST", "videos/rate", mapOf(
                 "id" to videoId,
-                "rating" to if (liked) "like" else "none"
+                "rating" to rating
             ), accessToken)
         }
+
+    suspend fun setVideoLiked(accessToken: String, videoUrlOrId: String, liked: Boolean) =
+        setVideoRating(accessToken, videoUrlOrId, if (liked) "like" else "none")
+
+    suspend fun setVideoDisliked(accessToken: String, videoUrlOrId: String, disliked: Boolean) =
+        setVideoRating(accessToken, videoUrlOrId, if (disliked) "dislike" else "none")
 
     /** Set a real YouTube subscription to the requested state; safe to retry. */
     suspend fun setChannelSubscription(
