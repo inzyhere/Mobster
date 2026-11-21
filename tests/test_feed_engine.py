@@ -109,6 +109,30 @@ class SubtitleTrackTests(unittest.TestCase):
         })
         self.assertEqual(len(tracks), 1)
 
+    def test_only_caption_matching_source_audio_language_is_default(self):
+        tracks = feed_bridge._subtitle_tracks({
+            "language": "hi-IN",
+            "subtitles": {
+                "ru": [{"url": "https://cdn.example.test/russian.vtt", "ext": "vtt"}],
+                "hi": [{"url": "https://cdn.example.test/hindi.vtt", "ext": "vtt"}],
+            },
+            "automatic_captions": {
+                "en": [{"url": "https://cdn.example.test/english-auto.vtt", "ext": "vtt"}],
+            },
+        })
+        defaults = [track for track in tracks if track["is_default"]]
+        self.assertEqual(len(defaults), 1)
+        self.assertEqual(defaults[0]["language"], "hi")
+
+    def test_no_caption_is_default_when_source_audio_language_is_unknown(self):
+        tracks = feed_bridge._subtitle_tracks({
+            "subtitles": {
+                "ru": [{"url": "https://cdn.example.test/russian.vtt", "ext": "vtt"}],
+                "hi": [{"url": "https://cdn.example.test/hindi.vtt", "ext": "vtt"}],
+            }
+        })
+        self.assertFalse(any(track["is_default"] for track in tracks))
+
 
 class PlaybackAudioPairTests(unittest.TestCase):
     def test_separate_audio_and_video_formats_are_paired_without_requested_formats(self):
