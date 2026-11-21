@@ -125,6 +125,11 @@ class MobsterPlaybackService : MediaSessionService() {
                 }
                 preloadManager.getMediaSource(item)
             }
+            android.util.Log.d(
+                "MobsterPlaybackMetrics",
+                "surface=home source_handoff_preloaded=" + (managedSource != null) +
+                    " media_id=" + (mediaItem?.mediaId ?: playbackKey)
+            )
             player.setMediaSource(managedSource ?: source)
             mediaItem?.let { item ->
                 val index = preloadedHomeSources[item.mediaId]?.index
@@ -160,6 +165,10 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             player.stop()
             player.clearMediaItems()
+            preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
+            preloadedHomeSources.clear()
+            homePreloadPolicy.currentIndex = C.INDEX_UNSET
+            preloadManager.invalidate()
             activePlaybackKey = null
             preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
@@ -411,8 +420,12 @@ class MobsterPlaybackService : MediaSessionService() {
             json.put("page_url", pageUrl)
             json.put("title", title)
             val item = createResolvedMediaItem(json, title, pageUrl)
+            preloadedHomeSources[pageUrl]?.let { existing ->
+                if (existing.item == item && existing.index == index) return
+                preloadManager.remove(existing.source)
+                preloadedHomeSources.remove(pageUrl)
+            }
             val source = createResolvedMediaSource(json, item)
-            preloadedHomeSources.remove(pageUrl)?.let { preloadManager.remove(it.source) }
             preloadedHomeSources[pageUrl] = HomeRegisteredSource(item, source, index)
             homePreloadPolicy.currentIndex = intentCurrentIndex.takeIf { it != C.INDEX_UNSET } ?: index
             preloadManager.add(source, index)
