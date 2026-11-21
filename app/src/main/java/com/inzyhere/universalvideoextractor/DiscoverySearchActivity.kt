@@ -582,11 +582,16 @@ private fun DiscoverySearchScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Text("Load more results", Modifier.padding(MobsterSpacing.md),
-
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
+
 
 @Composable
 private fun SearchResultCard(
