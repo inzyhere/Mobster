@@ -202,7 +202,32 @@ class PlaybackAudioPairTests(unittest.TestCase):
             result = json.loads(feed_bridge.resolve_playback_url("https://example.test/watch/long"))
         self.assertTrue(result["ok"])
         self.assertEqual(result["mode"], "manifest")
+        self.assertEqual(result["mime_type"], "application/x-mpegURL")
         self.assertEqual(result["url"], "https://cdn.example.test/master.m3u8")
+
+    def test_long_form_uses_master_manifest_url_when_extractor_exposes_one(self):
+        class FakeYoutubeDL:
+            def __init__(self, _options):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, _url, download=False):
+                return {
+                    "title": "Adaptive test",
+                    "duration": 600,
+                    "manifest_url": "https://cdn.example.test/master.m3u8?session=1",
+                    "formats": [
+                        {"url": "https://cdn.example.test/variant-1080.m3u8",
+                         "protocol": "m3u8_native", "height": 1080, "tbr": 4000},
+                    ],
+                }
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(feed_bridge.resolve_playback_url("https://example.test/watch/adaptive"))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["url"], "https://cdn.example.test/master.m3u8?session=1")
+        self.assertEqual(result["mime_type"], "application/x-mpegURL")
 
     def test_short_clip_prefers_progressive_stream_for_fast_start(self):
         class FakeYoutubeDL:
