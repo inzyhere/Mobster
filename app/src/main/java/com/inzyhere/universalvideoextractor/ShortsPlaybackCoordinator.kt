@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
+import androidx.media3.exoplayer.source.preload.PreloadManagerListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.MediaSource
@@ -83,6 +84,25 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         setHandleAudioBecomingNoisy(true)
     }
 
+    init {
+        preloadManager.addListener(object : PreloadManagerListener {
+            override fun onCompleted(mediaItem: MediaItem) {
+                Log.d(
+                    "MobsterPlaybackMetrics",
+                    "surface=shorts preload_completed media_id=${mediaItem.mediaId}"
+                )
+            }
+
+            override fun onError(exception: androidx.media3.exoplayer.source.preload.PreloadException) {
+                Log.w(
+                    "MobsterPlaybackMetrics",
+                    "surface=shorts preload_error",
+                    exception
+                )
+            }
+        })
+    }
+
     /** Register a fully configured source. Duplicate URLs update their feed ranking. */
     fun register(mediaItem: MediaItem, mediaSource: MediaSource, index: Int) {
         val mediaId = mediaItem.mediaId.ifBlank { mediaItem.localConfiguration?.uri?.toString().orEmpty() }
@@ -104,7 +124,12 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         var sourceChanged = false
         val entry = registered[mediaId]
         if (playWhenReady && entry != null && activeMediaId != mediaId) {
-            val handoffSource = preloadManager.getMediaSource(entry.mediaItem) ?: entry.mediaSource
+            val preloadedSource = preloadManager.getMediaSource(entry.mediaItem)
+            val handoffSource = preloadedSource ?: entry.mediaSource
+            Log.d(
+                "MobsterPlaybackMetrics",
+                "surface=shorts source_handoff_preloaded=${preloadedSource != null} index=$index"
+            )
             val preferredTextLanguage = entry.mediaItem.localConfiguration
                 ?.subtitleConfigurations?.firstOrNull()?.language
             val textSelection = player.trackSelectionParameters.buildUpon()
