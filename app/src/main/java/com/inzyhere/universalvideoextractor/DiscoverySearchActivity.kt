@@ -174,11 +174,10 @@ private fun DiscoverySearchScreen(
         })
     }
 
+    var downloadTarget by remember { mutableStateOf<DiscoverySearchResult?>(null) }
+
     fun downloadMedia(item: DiscoverySearchResult) {
-        context.startActivity(Intent(context, SearchActivity::class.java).apply {
-            putExtra(SearchActivity.EXTRA_ANALYZE_URL, item.url)
-            putExtra(SearchActivity.EXTRA_TITLE, item.title)
-        })
+        downloadTarget = item
     }
 
     fun returnResultsToHome() {
@@ -590,6 +589,22 @@ private fun DiscoverySearchScreen(
                 }
             }
         }
+    }
+    downloadTarget?.let { item ->
+        val headers = org.json.JSONObject().apply {
+            put("referer", item.url)
+            put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+            android.webkit.CookieManager.getInstance().getCookie(item.url)?.takeIf { it.isNotBlank() }?.let {
+                put("cookie", it)
+            }
+        }.toString()
+        DownloadOptionsSheet(
+            url = item.url,
+            mediaTitle = item.title,
+            thumbnailUrl = item.thumbnail,
+            headersJson = headers,
+            onDismiss = { downloadTarget = null }
+        )
     }
 }
 
