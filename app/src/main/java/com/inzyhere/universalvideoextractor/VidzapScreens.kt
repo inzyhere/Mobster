@@ -1030,7 +1030,17 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         }
 
         SettingsGroup("NOTIFICATIONS") {
-            SettingsPreferenceRow("Download notifications", "Progress and completion alerts") { }
+            SettingsPreferenceRow(
+                "Download notifications",
+                if (androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled())
+                    "Progress, completion and smart offline-download suggestions"
+                else "Notifications are blocked. Tap to open Android notification settings."
+            ) {
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                )
+            }
         }
         SettingsGroup("HELP & SUPPORT") {
             SettingsPreferenceRow("Source repository", "View Mobster on GitHub") {
