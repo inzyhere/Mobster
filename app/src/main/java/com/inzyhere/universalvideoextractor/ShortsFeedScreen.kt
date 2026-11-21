@@ -664,6 +664,9 @@ private fun ShortVideoPage(
                                 showLikeBurst = true
                                 lastTapTime = 0L
                             } else {
+                                // A single tap brings the transport control back after it auto-hides.
+                                // A second tap inside the double-tap window still triggers the like burst.
+                                showPlaybackControl = true
                                 lastTapTime = now
                                 lastTapX = downX
                                 lastTapY = downY
@@ -760,7 +763,7 @@ private fun ShortVideoPage(
             val metrics = buildList {
                 if (liveViews > 0) add("${formatShortMetric(liveViews)} views")
                 if (liveLikes > 0) add("${formatShortMetric(liveLikes)} likes")
-                if (liveSubscribers > 0) add("${formatShortMetric(liveSubscribers)} subscribers")
+                if (liveSubscribers > 0) add("${formatShortMetric(liveSubscribers)} followers")
             }
             if (metrics.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
@@ -779,7 +782,10 @@ private fun ShortVideoPage(
                 selected = muted,
                 selectedColor = Color(0xFFFFB454)
             ) { muted = !muted }
-            ShortActionButton(Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF4F79)) {
+            ShortActionButton(
+                if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                "Like", liked, Color(0xFFFF315D)
+            ) {
                 liked = !liked
                 if (liked) disliked = false
                 onLike(liked)
