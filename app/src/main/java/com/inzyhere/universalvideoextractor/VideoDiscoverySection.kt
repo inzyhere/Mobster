@@ -39,6 +39,8 @@ import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
@@ -509,26 +511,46 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     ) {
         item {
             Row(
-                Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs, bottom = MobsterSpacing.xs),
-                verticalAlignment = Alignment.Bottom
+                Modifier.fillMaxWidth().padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("M O B S T E R", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                    Text("Discover", style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
-                    Text("A world of video, in one place", style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        "MOBSTER  /  VIDEO",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
+                    )
+                    Text(
+                        "Discover",
+                        style = MaterialTheme.typography.displayMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        "Good videos. Wherever they live.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(MobsterCorners.control),
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
-                    IconButton(onClick = {
-                        context.startActivity(Intent(context, BrowserActivity::class.java))
-                    }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.Public, contentDescription = "Open browser",
-                            tint = MaterialTheme.colorScheme.onSurface)
+                    IconButton(
+                        onClick = {
+                            context.startActivity(Intent(context, BrowserActivity::class.java))
+                        },
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Public,
+                            contentDescription = "Open browser",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }
@@ -603,11 +625,18 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             page = 0; hasMore = true
                             scope.launch { load(term, 0, false) }
                         },
-                        shape = RoundedCornerShape(MobsterCorners.sheet),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                        shape = RoundedCornerShape(MobsterCorners.control),
+                        color = if ((category == "For you" && feedQuery == "popular videos") ||
+                            (category != "For you" && feedQuery == "$category videos")) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(category, Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                            style = MaterialTheme.typography.labelLarge)
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if ((category == "For you" && feedQuery == "popular videos") ||
+                                (category != "For you" && feedQuery == "$category videos")) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
@@ -808,6 +837,7 @@ private fun FeedVideoCard(
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var playerFullscreen by remember(video.url) { mutableStateOf(false) }
+    var moreExpanded by remember(video.url) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
                 val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
@@ -903,7 +933,7 @@ private fun FeedVideoCard(
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xxs),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FeedActionButton(Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF4F79)) {
@@ -911,18 +941,50 @@ private fun FeedVideoCard(
                     if (liked) disliked = false
                     onLike()
                 }
-                FeedActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked, Color(0xFFFFB454)) {
-                    disliked = !disliked
-                    if (disliked) liked = false
-                    onDislike()
-                }
                 FeedActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, MaterialTheme.colorScheme.primary) {
                     saved = !saved
                     onSave()
                 }
                 FeedActionButton(Icons.Outlined.Download, "Download") { onDownload() }
-                FeedActionButton(Icons.Outlined.OpenInNew, "Open original") { onOpen() }
-                FeedActionButton(Icons.Outlined.ContentCopy, "Copy link") { onCopy() }
+                Box {
+                    IconButton(onClick = { moreExpanded = true }, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
+                        Icon(
+                            Icons.Outlined.MoreVert,
+                            contentDescription = "More video actions",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = moreExpanded,
+                        onDismissRequest = { moreExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Dislike") },
+                            leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
+                            onClick = {
+                                moreExpanded = false
+                                disliked = !disliked
+                                if (disliked) liked = false
+                                onDislike()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Not interested") },
+                            leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
+                            onClick = { moreExpanded = false; onNotInterested() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Open original") },
+                            leadingIcon = { Icon(Icons.Outlined.OpenInNew, contentDescription = null) },
+                            onClick = { moreExpanded = false; onOpen() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy link") },
+                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                            onClick = { moreExpanded = false; onCopy() }
+                        )
+                    }
+                }
             }
         }
 }
