@@ -46,9 +46,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                     DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
                     NEXT_PRELOAD_MS
                 )
-                distance == -1 -> DefaultPreloadManager.Status(
-                    DefaultPreloadManager.Status.STAGE_SOURCE_PREPARED
-                )
+                // Do not spend network or decoder resources preloading backward pages.
                 else -> null
             }
         }
