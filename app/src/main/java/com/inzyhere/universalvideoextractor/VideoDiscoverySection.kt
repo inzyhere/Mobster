@@ -1205,12 +1205,34 @@ private fun FeedVideoCard(
                     liked = !liked
                     if (liked) disliked = false
                     onLike()
+                    if (video.platform.contains("youtube", true)) {
+                        val token = accountToken
+                        if (token != null) actionScope.launch {
+                            runCatching {
+                                YouTubeAccountClient.rateVideo(token, video.url, if (liked) "like" else "none")
+                            }.onFailure {
+                                Toast.makeText(context, it.localizedMessage ?: "YouTube like action failed.", Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            Toast.makeText(context, "This like is saved in Mobster. Connect YouTube in Me to like on YouTube too.", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
                 FeedActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked,
                     modifier = Modifier.weight(1f)) {
                     disliked = !disliked
                     if (disliked) liked = false
                     onDislike()
+                    if (video.platform.contains("youtube", true)) {
+                        val token = accountToken
+                        if (token != null) actionScope.launch {
+                            runCatching {
+                                YouTubeAccountClient.rateVideo(token, video.url, if (disliked) "dislike" else "none")
+                            }.onFailure {
+                                Toast.makeText(context, it.localizedMessage ?: "YouTube rating action failed.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
                 }
                 FeedActionButton(Icons.Outlined.Download, "Download", modifier = Modifier.weight(1f)) { onDownload() }
                 FeedActionButton(Icons.Outlined.Share, "Share", modifier = Modifier.weight(1f)) {
