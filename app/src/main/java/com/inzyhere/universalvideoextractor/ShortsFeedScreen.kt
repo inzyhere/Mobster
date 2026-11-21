@@ -494,6 +494,10 @@ private fun ShortVideoPage(
             else isShortsCreatorFollowed(context, creatorKey)
         )
     }
+    var liked by remember(video.url) {
+        mutableStateOf(FeedEngagement.isLiked(context, video.url) ||
+            (video.platform.contains("youtube", true) && YouTubeAccountClient.isVideoLiked(context, video.url)))
+    }
     LaunchedEffect(accountToken, creatorKey, video.url) {
         if (video.platform.contains("youtube", true) && accountToken != null) {
             if (video.channelId.isNotBlank()) {
@@ -502,10 +506,6 @@ private fun ShortVideoPage(
             liked = FeedEngagement.isLiked(context, video.url) ||
                 YouTubeAccountClient.isVideoLiked(context, video.url)
         }
-    }
-    var liked by remember(video.url) {
-        mutableStateOf(FeedEngagement.isLiked(context, video.url) ||
-            (video.platform.contains("youtube", true) && YouTubeAccountClient.isVideoLiked(context, video.url)))
     }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
