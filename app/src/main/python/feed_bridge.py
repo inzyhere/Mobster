@@ -1118,8 +1118,10 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
         manifests = [
             f for f in formats
             if f.get("url") and f.get("url") != page_url
-            and ("m3u8" in str(f.get("protocol", "")).lower() or
-                 "dash" in str(f.get("protocol", "")).lower())
+            and (
+                str(f.get("protocol", "")).lower() in ("m3u8", "m3u8_native", "dash")
+                or str(f.get("url", "")).lower().split("?", 1)[0].endswith((".m3u8", ".mpd"))
+            )
         ]
         try:
             duration = float(info.get("duration") or 0)
@@ -1130,15 +1132,6 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
         # Live streams and longer videos benefit from adaptive manifests;
         # short clips keep a combined progressive file for faster startup.
         prefer_adaptive = bool(info.get("is_live")) or duration >= 60
-        if manifests and prefer_adaptive:
-            manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
-            manifest = manifests[0]
-            return json.dumps({
-                "ok": True, "url": manifest["url"], "video_url": "", "audio_url": "",
-                "title": info.get("title") or "", "description": info.get("description") or "",
-                "subtitles": _subtitle_tracks(info),
-                "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
-            })
         requested = info.get("requested_formats") or []
         if len(requested) >= 2:
             video = next((f for f in requested if f.get("vcodec") not in (None, "none")), None)
@@ -1178,6 +1171,19 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
                 "video_headers": _media_headers(video, info, request_headers),
                 "audio_headers": _media_headers(audio, info, request_headers),
                 "mode": "merged_tracks",
+            })
+
+        # Only select a real HLS/DASH manifest after checking yt-dlp's
+        # selected audio/video pair. http_dash_segments are individual video
+        # renditions, not manifests; selecting one first silently drops audio.
+        if manifests and prefer_adaptive:
+            manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
+            manifest = manifests[0]
+            return json.dumps({
+                "ok": True, "url": manifest["url"], "video_url": "", "audio_url": "",
+                "title": info.get("title") or "", "description": info.get("description") or "",
+                "subtitles": _subtitle_tracks(info),
+                "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
             })
 
         candidates = [
