@@ -87,7 +87,10 @@ private data class DiscoverySearchResult(
     val thumbnail: String,
     val uploader: String,
     val duration: Int,
-    val platform: String
+    val platform: String,
+    val viewCount: Long = 0L,
+    val likeCount: Long = 0L,
+    val creatorFollowers: Long = 0L
 )
 
 private data class DiscoveryPlaylistResult(
@@ -180,7 +183,8 @@ private fun DiscoverySearchScreen(
                 put(JSONObject().put("id", item.id).put("title", item.title)
                     .put("url", item.url).put("thumbnail", item.thumbnail)
                     .put("uploader", item.uploader).put("duration", item.duration)
-                    .put("platform", item.platform))
+                    .put("platform", item.platform).put("view_count", item.viewCount)
+                    .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers))
             }
         }
         onReturnResults(query, payload.toString())
@@ -275,7 +279,10 @@ private fun DiscoverySearchScreen(
                                 item.optString("thumbnail"),
                                 item.optString("uploader"),
                                 item.optInt("duration"),
-                                item.optString("platform", "Video")
+                                item.optString("platform", "Video"),
+                                item.optLong("view_count"),
+                                item.optLong("like_count"),
+                                item.optLong("channel_follower_count")
                             ))
                         }
                     }
