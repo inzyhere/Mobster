@@ -22,6 +22,38 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class ShortsCandidateFilterTests(unittest.TestCase):
+    def test_explicit_shorts_and_reels_routes_are_accepted_without_duration(self):
+        self.assertTrue(feed_bridge._is_short_candidate({
+            "url": "https://www.youtube.com/shorts/abc123", "duration": 0
+        }))
+        self.assertTrue(feed_bridge._is_short_candidate({
+            "url": "https://www.instagram.com/reel/abc123/", "duration": 0
+        }))
+
+    def test_unknown_duration_indexed_watch_result_is_kept_provisionally(self):
+        # Indexed search results often have no duration metadata. The Shorts
+        # search query itself is short-form; filtering all unknowns caused empty
+        # feeds even when public indexes returned concrete video URLs.
+        self.assertTrue(feed_bridge._is_short_candidate({
+            "url": "https://www.youtube.com/watch?v=abc123", "duration": 0,
+            "_indexed_result": True,
+        }))
+
+    def test_known_long_video_is_never_accepted_as_a_short(self):
+        self.assertFalse(feed_bridge._is_short_candidate({
+            "url": "https://www.youtube.com/watch?v=abc123", "duration": 181
+        }))
+        self.assertFalse(feed_bridge._is_short_candidate({
+            "url": "https://www.youtube.com/shorts/abc123", "duration": 240
+        }))
+
+    def test_verified_short_duration_is_accepted_on_generic_video_route(self):
+        self.assertTrue(feed_bridge._is_short_candidate({
+            "url": "https://www.youtube.com/watch?v=abc123", "duration": 45
+        }))
+
+
 class SubtitleTrackTests(unittest.TestCase):
     def test_manual_and_automatic_caption_tracks_are_both_exposed(self):
         info = {
