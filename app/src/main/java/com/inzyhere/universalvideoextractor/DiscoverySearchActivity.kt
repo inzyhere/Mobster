@@ -94,7 +94,10 @@ private data class DiscoverySearchResult(
     val platform: String,
     val viewCount: Long = 0L,
     val likeCount: Long = 0L,
-    val creatorFollowers: Long = 0L
+    val creatorFollowers: Long = 0L,
+    val channelId: String = "",
+    val channelUrl: String = "",
+    val creatorAvatar: String = ""
 )
 
 private data class DiscoveryPlaylistResult(
@@ -171,7 +174,9 @@ private fun DiscoverySearchScreen(
                     put(JSONObject().put("url", result.url).put("title", result.title)
                         .put("thumbnail", result.thumbnail).put("uploader", result.uploader)
                         .put("platform", result.platform).put("duration", result.duration)
-                        .put("channel_follower_count", result.creatorFollowers))
+                        .put("channel_follower_count", result.creatorFollowers)
+                        .put("channel_id", result.channelId).put("channel_url", result.channelUrl)
+                        .put("creator_avatar", result.creatorAvatar).put("like_count", result.likeCount))
                 }
             }
             val startIndex = results.indexOfFirst { it.url == item.url }.coerceAtLeast(0)
@@ -203,7 +208,9 @@ private fun DiscoverySearchScreen(
                     .put("url", item.url).put("thumbnail", item.thumbnail)
                     .put("uploader", item.uploader).put("duration", item.duration)
                     .put("platform", item.platform).put("view_count", item.viewCount)
-                    .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers))
+                    .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers)
+                    .put("channel_id", item.channelId).put("channel_url", item.channelUrl)
+                    .put("creator_avatar", item.creatorAvatar))
             }
         }
         onReturnResults(query, payload.toString())
@@ -301,7 +308,10 @@ private fun DiscoverySearchScreen(
                                 item.optString("platform", "Video"),
                                 item.optLong("view_count"),
                                 item.optLong("like_count"),
-                                item.optLong("channel_follower_count")
+                                item.optLong("channel_follower_count"),
+                                item.optString("channel_id"),
+                                item.optString("channel_url"),
+                                item.optString("creator_avatar")
                             ))
                         }
                     }
