@@ -205,7 +205,7 @@ internal fun ShortsFeedScreen(
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                if (consecutiveEmptyPages < 12) {
+                if (consecutiveEmptyPages < 3) {
                     consecutiveEmptyPages += 1
                     retryPage = nextPage + 1
                     hasMore = true
@@ -233,7 +233,7 @@ internal fun ShortsFeedScreen(
                 val merged = (if (append) videos + incoming else incoming).distinctBy { it.url }
                 val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = json.optBoolean("has_more", false)
-                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 12) {
+                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 3) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
                     // Advance through the next topic/offset lanes automatically.
                     consecutiveEmptyPages += 1
@@ -244,7 +244,7 @@ internal fun ShortsFeedScreen(
                     if (addedCount > 0) consecutiveEmptyPages = 0
                     videos = merged
                     page = nextPage
-                    hasMore = canRotateDiscovery && (addedCount > 0 || consecutiveEmptyPages < 12)
+                    hasMore = canRotateDiscovery && (addedCount > 0 || consecutiveEmptyPages < 3)
                     val durableItems = JSONArray().apply {
                         merged.takeLast(400).forEach { item ->
                             put(JSONObject().put("url", item.url).put("title", item.title)
@@ -258,7 +258,7 @@ internal fun ShortsFeedScreen(
                         .putString(cacheKey, raw)
                         .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
-                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 12) {
+                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 3) {
                         hasMore = false
                         error = "You've reached the currently available public Shorts. Pull to refresh."
                         consecutiveEmptyPages = 0
