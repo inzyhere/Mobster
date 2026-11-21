@@ -424,8 +424,71 @@ fun ShortsFeedScreen(
                             scope.launch { pager.animateScrollToPage(index + 1) }
                         }
                     },
-                    onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
-                        surface = "shorts", duration = video.duration.toLong()) },
+                    onLike = { likedNow ->
+                        FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
+                            surface = "shorts", duration = video.duration.toLong())
+                        if (video.platform.equals("YouTube", ignoreCase = true) &&
+                            YouTubeAccountClient.normalizeVideoId(video.url).isNotBlank()) {
+                            val host = activity
+                            if (host == null) {
+                                Toast.makeText(context, "Open YouTube connection from Me first.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                YouTubeAccountClient.requestActionToken(
+                                    host,
+                                    onToken = { token ->
+                                        scope.launch {
+                                            runCatching { YouTubeAccountClient.setVideoLiked(token, video.url, likedNow) }
+                                                .onFailure {
+                                                    Toast.makeText(context, it.localizedMessage ?: "YouTube like could not be synced.", Toast.LENGTH_LONG).show()
+                                                }
+                                        }
+                                    },
+                                    onNeedsConsent = {
+                                        Toast.makeText(context, "Connect YouTube in Me to sync likes.", Toast.LENGTH_LONG).show()
+                                    },
+                                    onError = { message ->
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    }
+                                )
+                            }
+                        }
+                    },
+                    onFollow = { followingNow ->
+                        if (video.platform.equals("YouTube", ignoreCase = true) && video.channelId.isNotBlank()) {
+                            val host = activity
+                            if (host == null) {
+                                Toast.makeText(context, "Open YouTube connection from Me first.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                YouTubeAccountClient.requestActionToken(
+                                    host,
+                                    onToken = { token ->
+                                        scope.launch {
+                                            runCatching {
+                                                YouTubeAccountClient.toggleChannelSubscription(token, video.channelId)
+                                            }.onSuccess { subscribed ->
+                                                YouTubeAccountClient.setChannelSubscribed(context, video.channelId, subscribed)
+                                                if (subscribed != followingNow) {
+                                                    CreatorSubscriptions.setFollowing(
+                                                        context,
+                                                        CreatorSubscriptions.key(video.platform, video.creatorUrl, video.channelHandle, video.uploader),
+                                                        subscribed
+                                                    )
+                                                }
+                                            }.onFailure {
+                                                Toast.makeText(context, it.localizedMessage ?: "YouTube subscription could not be synced.", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    },
+                                    onNeedsConsent = {
+                                        Toast.makeText(context, "Connect YouTube in Me to sync subscriptions.", Toast.LENGTH_LONG).show()
+                                    },
+                                    onError = { message ->
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    }
+                                )
+                            }
+                        }
+                    },
                     onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong()) },
                     onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform,
@@ -490,7 +553,8 @@ fun ShortsFeedScreen(
 
 @Composable
 private fun ShortVideoPage(
-    video: ShortFeedVideo, isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
+    video: ShortFeedVideo, isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit, onLike: (Boolean) -> Unit,
+    onFollow: (Boolean) -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
@@ -568,7 +632,7 @@ private fun ShortVideoPage(
                                 if (!liked) {
                                     liked = true
                                     disliked = false
-                                    onLike()
+                                    onLike(true)
                                 }
                                 showLikeBurst = false
                                 showLikeBurst = true
@@ -647,6 +711,7 @@ private fun ShortVideoPage(
                 Surface(
                     onClick = {
                         following = CreatorSubscriptions.toggle(context, creatorKey)
+                        onFollow(following)
                         Toast.makeText(
                             context,
                             if (following) "Following in Mobster" else "Unfollowed in Mobster",
@@ -690,7 +755,7 @@ private fun ShortVideoPage(
             ShortActionButton(Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF4F79)) {
                 liked = !liked
                 if (liked) disliked = false
-                onLike()
+                onLike(liked)
             }
             ShortActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked, Color(0xFFFFB454)) {
                 disliked = !disliked
