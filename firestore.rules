@@ -5,14 +5,31 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == uid;
     }
 
+    function validPrivateProfile(uid) {
+      return request.resource.data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoUrl',
+          'schemaVersion', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 40
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 320
+        && request.resource.data.photoUrl is string
+        && request.resource.data.photoUrl.size() <= 2048
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
+    }
+
     match /users/{uid} {
       allow read: if signedInAs(uid);
-      // Users may edit their own profile, but cannot assign themselves admin roles.
-      allow create: if signedInAs(uid)
-        && !request.resource.data.keys().hasAny(['admin', 'role', 'isAdmin']);
+      // The app can only create its own bounded profile. Privileged fields
+      // and role assignment are server-only.
+      allow create: if signedInAs(uid) && validPrivateProfile(uid);
       allow update: if signedInAs(uid)
-        && !request.resource.data.diff(resource.data).affectedKeys()
-          .hasAny(['admin', 'role', 'isAdmin']);
+        && validPrivateProfile(uid)
+        && request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if false;
 
       match /savedVideos/{videoId} {
