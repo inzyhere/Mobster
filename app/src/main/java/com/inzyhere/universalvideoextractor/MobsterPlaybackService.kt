@@ -197,17 +197,17 @@ class MobsterPlaybackService : MediaSessionService() {
             .setLoadControl(loadControl)
             .setRenderersFactory(renderersFactory)
         preloadManager = preloadBuilder.build()
-        player = preloadBuilder.buildExoPlayer().apply {
-            setWakeMode(C.WAKE_MODE_NETWORK)
-            setAudioAttributes(
+        val playerBuilder = ExoPlayer.Builder(this, renderersFactory)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                     .build(),
                 true
             )
-            setHandleAudioBecomingNoisy(true)
-        }
+            .setHandleAudioBecomingNoisy(true)
+        player = preloadBuilder.buildExoPlayer(playerBuilder)
         preloadManager.addListener(object : PreloadManagerListener {
             override fun onCompleted(mediaItem: MediaItem) {
                 android.util.Log.d(
