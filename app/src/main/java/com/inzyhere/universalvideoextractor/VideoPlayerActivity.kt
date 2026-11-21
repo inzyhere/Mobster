@@ -288,7 +288,7 @@ private fun PlayerScreen(
                         recommendationSurface = recommendationSurface,
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
-                        onToggleFullscreen = { fullscreen = !fullscreen }
+                        onToggleFullscreen = { fullscreen = !fullscreen },
                         onMetadata = { description = it }
                     )
                 }
