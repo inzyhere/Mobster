@@ -491,7 +491,7 @@ class SearchActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text("Paste a video or shared page URL") },
                             singleLine = true,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(MobsterCorners.card),
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
