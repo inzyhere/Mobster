@@ -35,6 +35,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -189,7 +190,7 @@ internal fun ShortsFeedScreen(
                                     item.optString("platform", "Video"), duration,
                                     item.optLong("channel_follower_count"), item.optString("channel_id"),
                                     item.optString("channel_url"), item.optString("creator_avatar"),
-                                    item.optLong("like_count"))
+                                    item.optLong("like_count")))
                             }
                         }
                     }
