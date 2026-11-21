@@ -776,13 +776,19 @@ private fun ShortActionButton(
     }
 }
 
-private fun hasExpiredStreamResponse(error: androidx.media3.common.PlaybackException): Boolean {
+private fun shouldRefreshShortStream(error: androidx.media3.common.PlaybackException): Boolean {
     var cause: Throwable? = error
-    repeat(10) {
+    repeat(12) {
         val current = cause ?: return false
         if (current is HttpDataSource.InvalidResponseCodeException) {
             return current.responseCode == 401 || current.responseCode == 403 || current.responseCode == 410
         }
+        val name = current.javaClass.simpleName
+        if (name in setOf(
+                "UnknownHostException", "SocketTimeoutException", "ConnectException",
+                "NoRouteToHostException", "EOFException"
+            )
+        ) return true
         cause = current.cause
     }
     return false
@@ -971,7 +977,7 @@ private fun ShortInlinePlayer(
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
                     buffering = false
-                    if (resolverRefreshToken == 0 && hasExpiredStreamResponse(error)) {
+                    if (resolverRefreshToken == 0 && shouldRefreshShortStream(error)) {
                         android.util.Log.w(
                             "MobsterPlaybackMetrics",
                             "surface=shorts signed_url_refresh_retry page=$pageUrl"
