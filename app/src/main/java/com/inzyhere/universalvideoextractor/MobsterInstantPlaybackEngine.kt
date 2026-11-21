@@ -132,7 +132,10 @@ internal object MobsterInstantPlaybackEngine {
 
     /** Explicit MIME hints keep HLS/DASH adaptive manifests recognizable even
      * when a provider appends signed query parameters to the manifest URL. */
-    fun inferMimeType(rawUrl: String): String? {
+    fun inferMimeType(rawUrl: String, declaredMimeType: String? = null): String? {
+        val declared = declaredMimeType.orEmpty().lowercase()
+        if ("mpegurl" in declared || "m3u8" in declared) return MimeTypes.APPLICATION_M3U8
+        if ("dash+xml" in declared || "mpd" in declared) return MimeTypes.APPLICATION_MPD
         val path = runCatching { Uri.parse(rawUrl).lastPathSegment.orEmpty() }
             .getOrDefault(rawUrl.substringBefore('?').substringAfterLast('/'))
             .lowercase()
