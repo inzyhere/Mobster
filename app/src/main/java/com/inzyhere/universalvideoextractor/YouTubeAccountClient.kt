@@ -1,6 +1,10 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
+import android.app.Activity
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import org.json.JSONArray
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -93,6 +97,73 @@ object YouTubeAccountClient {
     const val READ_ONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
     const val PLAYLIST_WRITE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
     private const val API_BASE = "https://www.googleapis.com/youtube/v3/"
+
+    /**
+     * Reuses the user's explicit YouTube authorization. If Google needs a new
+     * consent screen, the caller can direct the user to Me > Connect YouTube.
+     * No access token is persisted.
+     */
+    fun requestActionToken(
+        activity: Activity,
+        onToken: (String) -> Unit,
+        onNeedsConsent: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(
+                Scope(READ_ONLY_SCOPE),
+                Scope(PLAYLIST_WRITE_SCOPE)
+            ))
+            .build()
+        Identity.getAuthorizationClient(activity).authorize(request)
+            .addOnSuccessListener { authorization ->
+                if (authorization.hasResolution()) {
+                    onNeedsConsent()
+                } else {
+                    val token = authorization.accessToken
+                    if (token.isNullOrBlank()) onNeedsConsent() else onToken(token)
+                }
+            }
+            .addOnFailureListener { error ->
+                onError(error.localizedMessage ?: "YouTube authorization failed.")
+            }
+    }
+
+    suspend fun setVideoLiked(accessToken: String, videoUrlOrId: String, liked: Boolean) =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            val videoId = normalizeVideoId(videoUrlOrId)
+            require(videoId.isNotBlank()) { "This is not a valid YouTube video." }
+            request("POST", "videos/rate", mapOf(
+                "id" to videoId,
+                "rating" to if (liked) "like" else "none"
+            ), accessToken)
+        }
+
+    /** Toggle a real YouTube subscription; returns the new subscribed state. */
+    suspend fun toggleChannelSubscription(accessToken: String, channelId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            require(channelId.isNotBlank()) { "This creator has no YouTube channel ID." }
+            val existing = getAllItems("subscriptions", mapOf(
+                "part" to "id,snippet",
+                "mine" to "true",
+                "maxResults" to "50"
+            ), accessToken).firstOrNull { item ->
+                item.optJSONObject("snippet")?.optJSONObject("resourceId")
+                    ?.optString("channelId") == channelId
+            }
+            if (existing != null) {
+                request("DELETE", "subscriptions", mapOf("id" to existing.optString("id")), accessToken)
+                false
+            } else {
+                val body = JSONObject().put("snippet", JSONObject().put(
+                    "resourceId", JSONObject().put("kind", "youtube#channel").put("channelId", channelId)
+                ))
+                request("POST", "subscriptions", mapOf("part" to "snippet"), accessToken, body)
+                true
+            }
+        }
 
     suspend fun loadAccount(accessToken: String): YouTubeAccountSnapshot = withContext(Dispatchers.IO) {
         requireToken(accessToken)
@@ -225,7 +296,7 @@ object YouTubeAccountClient {
             request("DELETE", "playlists", mapOf("id" to playlistId), accessToken)
         }
 
-    private fun normalizeVideoId(input: String): String {
+    fun normalizeVideoId(input: String): String {
         val value = input.trim()
         if (value.matches(Regex("[A-Za-z0-9_-]{11}"))) return value
         val normalizedUrl = if (value.contains("://")) value else "https://$value"
