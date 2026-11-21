@@ -929,6 +929,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                             "duration": int(entry.get("duration") or 0),
                             "upload_date": entry.get("upload_date") or "",
                             "view_count": int(entry.get("view_count") or 0),
+                            "like_count": int(entry.get("like_count") or 0),
+                            "channel_follower_count": int(entry.get("channel_follower_count") or entry.get("follower_count") or 0),
                             "platform": host_platform,
                         })
                 except Exception as exc:
@@ -1025,6 +1027,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                     "duration": int(entry.get("duration") or 0),
                                     "upload_date": entry.get("upload_date") or "",
                                     "view_count": int(entry.get("view_count") or 0),
+                                    "like_count": int(entry.get("like_count") or 0),
+                                    "channel_follower_count": int(entry.get("channel_follower_count") or entry.get("follower_count") or 0),
                                     "platform": detected_platform,
                                 }
                                 if _is_short_candidate(item) and not _candidate_was_seen(url, seen, seen_urls):
