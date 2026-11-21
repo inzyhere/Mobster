@@ -77,7 +77,8 @@ internal data class ShortFeedVideo(
     val creatorFollowers: Long = 0L,
     val channelId: String = "",
     val channelUrl: String = "",
-    val creatorAvatar: String = ""
+    val creatorAvatar: String = "",
+    val likeCount: Long = 0L
 )
 
 private fun formatShortCount(value: Long): String = when {
@@ -122,6 +123,7 @@ internal fun ShortsFeedScreen(
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val playbackCoordinator = remember(context) { ShortsPlaybackCoordinator(context) }
     DisposableEffect(playbackCoordinator) {
@@ -186,7 +188,8 @@ internal fun ShortsFeedScreen(
                                     item.optString("thumbnail"), item.optString("uploader"),
                                     item.optString("platform", "Video"), duration,
                                     item.optLong("channel_follower_count"), item.optString("channel_id"),
-                                    item.optString("channel_url"), item.optString("creator_avatar"))
+                                    item.optString("channel_url"), item.optString("creator_avatar"),
+                                    item.optLong("like_count"))
                             }
                         }
                     }
@@ -235,11 +238,28 @@ internal fun ShortsFeedScreen(
                                 item.optString("thumbnail"), item.optString("uploader"),
                                 item.optString("platform", "Video"), duration,
                                 item.optLong("channel_follower_count"), item.optString("channel_id"),
-                                item.optString("channel_url"), item.optString("creator_avatar")))
+                                item.optString("channel_url"), item.optString("creator_avatar"),
+                                item.optLong("like_count")))
                         }
                     }
                 }
-                val merged = (if (append) videos + incoming else incoming).distinctBy { it.url }
+                val enrichedIncoming = if (accountToken != null) {
+                    val youtubeUrls = incoming.filter { it.platform.contains("youtube", true) }.map { it.url }
+                    if (youtubeUrls.isEmpty()) incoming else {
+                        val counts = runCatching {
+                            YouTubeAccountClient.loadLikeCounts(accountToken!!, youtubeUrls)
+                        }.onFailure {
+                            android.util.Log.w("MobsterShorts", "Unable to refresh YouTube like counts", it)
+                        }.getOrDefault(emptyMap())
+                        incoming.map { item ->
+                            val id = YouTubeAccountClient.videoIdFromUrl(item.url)
+                            if (item.platform.contains("youtube", true) && counts.containsKey(id)) {
+                                item.copy(likeCount = counts.getValue(id))
+                            } else item
+                        }
+                    }
+                } else incoming
+                val merged = (if (append) videos + enrichedIncoming else enrichedIncoming).distinctBy { it.url }
                 val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = json.optBoolean("has_more", false)
                 if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 3) {
@@ -260,7 +280,8 @@ internal fun ShortsFeedScreen(
                                 .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
                                 .put("platform", item.platform).put("duration", item.duration)
                                 .put("channel_follower_count", item.creatorFollowers).put("channel_id", item.channelId)
-                                .put("channel_url", item.channelUrl).put("creator_avatar", item.creatorAvatar))
+                                .put("channel_url", item.channelUrl).put("creator_avatar", item.creatorAvatar)
+                                .put("like_count", item.likeCount))
                         }
                     }
                     prefs.edit().putInt("last_page", nextPage)
