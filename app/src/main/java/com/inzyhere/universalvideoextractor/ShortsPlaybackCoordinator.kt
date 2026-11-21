@@ -209,6 +209,10 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     fun release() {
         player.playWhenReady = false
         player.pause()
+        // Detach the active source before the preload manager releases its
+        // managed sources, then release the player built from the same builder.
+        player.stop()
+        player.clearMediaItems()
         preloadManager.release()
         player.release()
         registered.clear()
