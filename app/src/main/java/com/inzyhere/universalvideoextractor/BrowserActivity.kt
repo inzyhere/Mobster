@@ -12,6 +12,8 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,9 +63,16 @@ import androidx.compose.ui.viewinterop.AndroidView
 class BrowserActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
         val startUrl = intent.getStringExtra(EXTRA_START_URL).orEmpty().ifBlank { "https://www.google.com" }
         setContent {
-            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             VidzapTheme(dark) {
                 MobsterBrowser(startUrl = startUrl, onDownload = { mediaUrl, headersJson ->
                     startActivity(android.content.Intent(this, SearchActivity::class.java).apply {
