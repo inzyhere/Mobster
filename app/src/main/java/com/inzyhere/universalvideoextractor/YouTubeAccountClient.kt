@@ -300,6 +300,8 @@ object YouTubeAccountClient {
             request("POST", "videos/rate", mapOf("id" to videoId, "rating" to rating), accessToken)
         }
 
+    fun videoIdFromUrl(input: String): String = normalizeVideoId(input)
+
     private fun normalizeVideoId(input: String): String {
         val value = input.trim()
         if (value.matches(Regex("[A-Za-z0-9_-]{11}"))) return value
