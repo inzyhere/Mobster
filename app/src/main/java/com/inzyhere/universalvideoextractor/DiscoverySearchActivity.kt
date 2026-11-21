@@ -512,7 +512,7 @@ private fun DiscoverySearchScreen(
                     )
                 ) {
                     if (results.isEmpty() && loading) {
-                        gridItems(6) { Box(Modifier.fillMaxWidth().height(270.dp).background(
+                        gridItems(List(6) { it }) { Box(Modifier.fillMaxWidth().height(270.dp).background(
                             MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card))) }
                     }
                     gridItems(results, key = { it.url }) { item ->
