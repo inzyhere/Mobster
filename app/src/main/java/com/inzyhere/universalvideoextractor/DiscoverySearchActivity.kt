@@ -594,6 +594,72 @@ private fun DiscoverySearchScreen(
 
 
 @Composable
+private fun ShortsSearchGridCard(
+    item: DiscoverySearchResult,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay),
+            shape = RoundedCornerShape(MobsterCorners.card),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Box(Modifier.fillMaxWidth().aspectRatio(0.58f)) {
+                if (item.thumbnail.isNotBlank()) {
+                    AsyncImage(model = item.thumbnail, contentDescription = item.title,
+                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(42.dp))
+                }
+                if (item.duration > 0) {
+                    Surface(Modifier.align(Alignment.TopEnd).padding(7.dp),
+                        color = Color.Black.copy(alpha = 0.72f), shape = RoundedCornerShape(6.dp)) {
+                        Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Surface(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth(),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card)
+                ) {
+                    Text(item.title, Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                        color = Color.White, style = MaterialTheme.typography.labelLarge,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    buildList {
+                        if (item.viewCount > 0) add("${formatSearchCount(item.viewCount)} views")
+                        add(item.platform)
+                    }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onDownload, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Outlined.Download, contentDescription = "Download Short",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+private fun formatSearchCount(value: Long): String = when {
+    value >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB", value / 1_000_000_000.0)
+    value >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", value / 1_000_000.0)
+    value >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", value / 1_000.0)
+    else -> value.toString()
+}
+
+@Composable
 private fun SearchResultCard(
     item: DiscoverySearchResult,
     onPlay: () -> Unit,
