@@ -100,7 +100,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     /** Update ranking and hand the manager's already-preloaded source to the one player. */
-    fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean) {
+    fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean): Boolean {
+        var sourceChanged = false
         preloadPolicy.currentIndex = index
         preloadManager.setCurrentPlayingIndex(index)
         // Media3 1.6.1 does not invalidate automatically when the ranking changes.
@@ -120,6 +121,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             player.setMediaSource(handoffSource)
             player.prepare()
             activeMediaId = mediaId
+            sourceChanged = true
             Log.d("MobsterPlaybackMetrics", "shorts_preloaded_source_handoff index=$index")
         }
 
@@ -133,6 +135,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             player.pause()
         }
         trimToWindow(index)
+        return sourceChanged
     }
 
     fun deactivate(mediaId: String) {
