@@ -138,7 +138,10 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
-        if (!append) consecutiveEmptyPages = 0
+        if (!append) {
+            consecutiveEmptyPages = 0
+            playlists = emptyList()
+        }
         var retryPage: Int? = null
         val prefs = context.getSharedPreferences("mobster_discovery", 0)
         val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
