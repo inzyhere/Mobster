@@ -41,8 +41,10 @@ internal object PlaybackStreamResolver {
     ): String = withContext(Dispatchers.IO) {
         val key = keyFor(pageUrl, headersJson)
         val now = SystemClock.elapsedRealtime()
-        if (!forceRefresh) {
-            synchronized(lock) {
+        synchronized(lock) {
+            if (forceRefresh) {
+                entries.remove(key)
+            } else {
                 entries[key]?.takeIf { it.expiresAtMs > now }?.let {
                     Log.d("MobsterPlaybackMetrics", "resolver_cache_hit")
                     return@withContext it.payload
