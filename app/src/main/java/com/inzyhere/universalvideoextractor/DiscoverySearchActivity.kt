@@ -31,6 +31,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -672,7 +674,20 @@ private fun ShortsSearchGridCard(
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            if (item.creatorAvatar.isNotBlank()) {
+                AsyncImage(model = item.creatorAvatar, contentDescription = "Creator avatar",
+                    modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+            } else {
+                Surface(modifier = Modifier.size(36.dp), shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(item.uploader.firstOrNull()?.uppercase() ?: "•",
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.labelMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -684,6 +699,11 @@ private fun ShortsSearchGridCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                if (item.creatorFollowers > 0L) Text(
+                    "${formatSearchCount(item.creatorFollowers)} ${if (item.platform.contains("youtube", true)) "subscribers" else "followers"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             IconButton(onClick = onDownload, modifier = Modifier.size(38.dp)) {
