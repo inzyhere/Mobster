@@ -113,6 +113,10 @@ private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
 @Composable
 fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val playbackCoordinator = remember(context) { ShortsPlaybackCoordinator(context) }
+    DisposableEffect(playbackCoordinator) {
+        onDispose { playbackCoordinator.release() }
+    }
     val scope = rememberCoroutineScope()
     var videos by remember { mutableStateOf(emptyList<ShortFeedVideo>()) }
     var loading by remember { mutableStateOf(true) }
@@ -336,6 +340,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + 1
                 ShortVideoPage(
                     video = video,
+                    index = index,
+                    playbackCoordinator = playbackCoordinator,
                     isActive = index == pager.settledPage && screenResumed,
                     shouldPrepare = shouldPrepare,
                     onEnded = {
@@ -413,7 +419,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ShortVideoPage(
-    video: ShortFeedVideo, isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
+    video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
+    isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
@@ -486,7 +493,7 @@ private fun ShortVideoPage(
                 }
             }
         ) {
-            ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive && !manuallyPaused, shouldPrepare, muted, onEnded)
+            ShortInlinePlayer(video, index, playbackCoordinator, Modifier.fillMaxSize(), isActive && !manuallyPaused, shouldPrepare, muted, onEnded)
         }
         if (showLikeBurst || likeBurstAlpha > 0f) {
             Icon(
@@ -584,20 +591,26 @@ private fun ShortActionButton(
 }
 
 @Composable
-private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActive: Boolean, shouldPrepare: Boolean, muted: Boolean, onEnded: () -> Unit) {
+private fun ShortInlinePlayer(
+    video: ShortFeedVideo,
+    index: Int,
+    coordinator: ShortsPlaybackCoordinator,
+    modifier: Modifier,
+    isActive: Boolean,
+    shouldPrepare: Boolean,
+    muted: Boolean,
+    onEnded: () -> Unit
+) {
     val context = LocalContext.current
     val pageUrl = video.url
     val thumbnail = video.thumbnail
-    var stream by remember(pageUrl) { mutableStateOf("") }
-    var videoTrack by remember(pageUrl) { mutableStateOf("") }
-    var audioTrack by remember(pageUrl) { mutableStateOf("") }
-    var streamHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var videoHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var audioHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var subtitleConfigurations by remember(pageUrl) {
-        mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
-    }
+    var prepared by remember(pageUrl) { mutableStateOf(false) }
     var failure by remember(pageUrl) { mutableStateOf("") }
+    var buffering by remember(pageUrl) { mutableStateOf(true) }
+    var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
+    var historyRecorded by remember(pageUrl) { mutableStateOf(false) }
+    var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
+
     val resolverHeadersJson = remember(pageUrl) {
         JSONObject().apply {
             put("referer", pageUrl)
@@ -607,129 +620,108 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
             }
         }.toString()
     }
+
     LaunchedEffect(pageUrl, shouldPrepare) {
-        if (!shouldPrepare || stream.isNotBlank() || videoTrack.isNotBlank()) return@LaunchedEffect
+        if (!shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
         try {
             val raw = PlaybackStreamResolver.resolve(context, pageUrl, resolverHeadersJson)
             val result = JSONObject(raw)
-            if (result.optBoolean("ok")) {
-                stream = result.optString("url")
-                videoTrack = result.optString("video_url")
-                audioTrack = result.optString("audio_url")
-                streamHeaders = readSafePlaybackHeaders(result.optJSONObject("http_headers"))
-                videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
-                audioHeaders = readSafePlaybackHeaders(result.optJSONObject("audio_headers"))
+            if (!result.optBoolean("ok")) {
+                failure = result.optString("error", "This source did not provide a playable video stream.")
+                return@LaunchedEffect
+            }
+
+            val stream = result.optString("url")
+            val videoTrack = result.optString("video_url")
+            val audioTrack = result.optString("audio_url")
+            val streamHeaders = readSafePlaybackHeaders(result.optJSONObject("http_headers"))
+            val videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
+            val audioHeaders = readSafePlaybackHeaders(result.optJSONObject("audio_headers"))
+            val subtitleConfigurations = buildList {
                 val subtitleArray = result.optJSONArray("subtitles")
-                subtitleConfigurations = buildList {
-                    if (subtitleArray != null) for (index in 0 until subtitleArray.length()) {
-                        val track = subtitleArray.optJSONObject(index) ?: continue
-                        val trackUrl = track.optString("url")
-                        val language = track.optString("language")
-                        val mime = when (track.optString("ext").lowercase()) {
-                            "vtt" -> MimeTypes.TEXT_VTT
-                            "srt" -> MimeTypes.APPLICATION_SUBRIP
-                            "ttml" -> MimeTypes.APPLICATION_TTML
-                            "ass", "ssa" -> MimeTypes.TEXT_SSA
-                            else -> null
-                        }
-                        if ((trackUrl.startsWith("https://") || trackUrl.startsWith("http://")) && mime != null) {
-                            add(MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(trackUrl))
-                                .setMimeType(mime).setLanguage(language)
-                                .setLabel(track.optString("name").ifBlank { language }).build())
-                        }
+                if (subtitleArray != null) for (subtitleIndex in 0 until subtitleArray.length()) {
+                    val track = subtitleArray.optJSONObject(subtitleIndex) ?: continue
+                    val trackUrl = track.optString("url")
+                    val language = track.optString("language")
+                    val mime = when (track.optString("ext").lowercase()) {
+                        "vtt" -> MimeTypes.TEXT_VTT
+                        "srt" -> MimeTypes.APPLICATION_SUBRIP
+                        "ttml" -> MimeTypes.APPLICATION_TTML
+                        "ass", "ssa" -> MimeTypes.TEXT_SSA
+                        else -> null
+                    }
+                    if ((trackUrl.startsWith("https://") || trackUrl.startsWith("http://")) && mime != null) {
+                        add(MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(trackUrl))
+                            .setMimeType(mime).setLanguage(language)
+                            .setLabel(track.optString("name").ifBlank { language }).build())
                     }
                 }
-            } else { failure = result.optString("error", "This source did not provide a playable video stream.") }
+            }
+
+            val mediaItem: MediaItem
+            val mediaSource: androidx.media3.exoplayer.source.MediaSource
+            if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
+                mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
+                    .setSubtitleConfigurations(subtitleConfigurations).build()
+                val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders)
+                    .createMediaSource(mediaItem)
+                val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
+                    .createMediaSource(MediaItem.fromUri(audioTrack))
+                mediaSource = MergingMediaSource(true, videoSource, audioSource)
+            } else if (stream.startsWith("https://") || stream.startsWith("http://")) {
+                mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(stream)
+                    .setSubtitleConfigurations(subtitleConfigurations).build()
+                mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
+                    .createMediaSource(mediaItem)
+            } else {
+                failure = "This source did not provide a playable video stream."
+                return@LaunchedEffect
+            }
+
+            coordinator.register(mediaItem, mediaSource, index)
+            prepared = true
+            buffering = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
-        } catch (t: Exception) {
-            android.util.Log.e("MobsterShorts", "Short playback resolution failed for $pageUrl", t)
-            failure = t.message ?: "Playback unavailable"
-            // Do not turn an extraction failure into a full webpage inside the player.
+        } catch (error: Exception) {
+            android.util.Log.e("MobsterShorts", "Short playback preparation failed: $pageUrl", error)
+            failure = error.message ?: "Playback unavailable"
         }
     }
-    if (!shouldPrepare || (stream.isBlank() && (videoTrack.isBlank() || audioTrack.isBlank()))) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            if (thumbnail.isNotBlank()) {
-                AsyncImage(model = thumbnail, contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            }
-            if (isActive && failure.isBlank()) ShortsVideoLoader()
-            else if (isActive) Text(failure, Modifier.padding(MobsterSpacing.xl), color = Color.White)
+
+    LaunchedEffect(prepared, isActive, muted, pageUrl, index) {
+        if (prepared) {
+            if (isActive) prepareStartedAt = SystemClock.elapsedRealtime()
+            coordinator.activate(pageUrl, index, isActive, muted)
         }
-    } else {
-        var playerFailure by remember(pageUrl) { mutableStateOf("") }
-        val player = remember(stream, videoTrack, audioTrack) {
-            runCatching {
-                // Shorts keep a deliberately smaller buffer: the pager only prepares
-                // the current and next page, so large per-player buffers waste mobile data.
-                val loadControl = DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(3_000, 12_000, 500, 1_000)
-                    .setTargetBufferBytes(8 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build()
-                val renderersFactory = DefaultRenderersFactory(context)
-                    .setEnableDecoderFallback(true)
-                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-                ExoPlayer.Builder(context, renderersFactory)
-                    .setLoadControl(loadControl)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
-                            .build(),
-                        true
-                    )
-                    .setHandleAudioBecomingNoisy(true)
-                    .build()
-            }
-                .onFailure { android.util.Log.e("MobsterShorts", "Could not create Shorts player", it) }
-                .getOrNull()
-        }
-        if (player == null) {
-            Box(modifier, contentAlignment = Alignment.Center) {
-                Text("This video player could not be started. Try another video.", Modifier.padding(24.dp), color = Color.White)
-            }
-            return
-        }
-        var buffering by remember(pageUrl) { mutableStateOf(true) }
-        var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
-        var historyRecorded by remember(pageUrl) { mutableStateOf(false) }
-        var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
-        LaunchedEffect(player) {
-            var lastRecordedSecond = 0L
-            while (true) {
-                if (player.isPlaying) {
-                    val second = player.currentPosition / 1000L
-                    if (second >= lastRecordedSecond + 5L) {
-                        FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
-                            video.uploader, video.platform, value = second,
-                            duration = video.duration.toLong(), surface = "shorts")
-                        lastRecordedSecond = second
-                    }
+    }
+
+    LaunchedEffect(isActive, pageUrl) {
+        if (!isActive) return@LaunchedEffect
+        var lastRecordedSecond = 0L
+        while (true) {
+            val player = coordinator.player
+            if (player.isPlaying) {
+                val second = player.currentPosition / 1000L
+                if (second >= lastRecordedSecond + 5L) {
+                    FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
+                        video.uploader, video.platform, value = second,
+                        duration = video.duration.toLong(), surface = "shorts")
+                    lastRecordedSecond = second
                 }
-                delay(1000)
             }
+            delay(1000)
         }
-        DisposableEffect(player, stream, videoTrack, audioTrack, streamHeaders, videoHeaders, audioHeaders, subtitleConfigurations) {
-            var bufferingStartedAt = 0L
-            var bufferingEvents = 0
-            var totalBufferingMs = 0L
+    }
+
+    DisposableEffect(coordinator, pageUrl, isActive) {
+        if (!isActive) {
+            onDispose { }
+        } else {
+            val player = coordinator.player
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     buffering = playbackState == Player.STATE_BUFFERING
-                    if (playbackState == Player.STATE_BUFFERING && bufferingStartedAt == 0L) {
-                        bufferingStartedAt = SystemClock.elapsedRealtime()
-                    } else if (playbackState == Player.STATE_READY && bufferingStartedAt > 0L) {
-                        val elapsed = SystemClock.elapsedRealtime() - bufferingStartedAt
-                        totalBufferingMs += elapsed
-                        bufferingEvents += 1
-                        android.util.Log.d(
-                            "MobsterPlaybackMetrics",
-                            "surface=shorts rebuffer_ms=$elapsed events=$bufferingEvents total_ms=$totalBufferingMs"
-                        )
-                        bufferingStartedAt = 0L
-                    }
                     if (playbackState == Player.STATE_READY && !historyRecorded) {
                         historyRecorded = true
                         WatchHistoryStore.record(context, WatchHistoryEntry(
@@ -741,94 +733,54 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     }
                     if (playbackState == Player.STATE_ENDED) onEnded()
                 }
+
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
                     buffering = false
                     if (prepareStartedAt > 0L) {
-                        android.util.Log.i(
-                            "MobsterPlaybackMetrics",
-                            "surface=shorts first_frame_ms=${SystemClock.elapsedRealtime() - prepareStartedAt}"
-                        )
+                        android.util.Log.i("MobsterPlaybackMetrics",
+                            "surface=shorts first_frame_ms=${SystemClock.elapsedRealtime() - prepareStartedAt}")
                         prepareStartedAt = 0L
                     }
                 }
+
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
                     buffering = false
-                    playerFailure = error.message ?: "This video format is not supported."
-                    // Keep the failure in the native player; never load the source page here.
+                    failure = error.message ?: "This video format is not supported."
                 }
             }
             player.addListener(listener)
-            try {
-                if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
-                    val videoFactory = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders)
-                    val audioFactory = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
-                    player.setMediaSource(MergingMediaSource(
-                        true,
-                        videoFactory.createMediaSource(MediaItem.Builder().setUri(videoTrack)
-                            .setSubtitleConfigurations(subtitleConfigurations).build()),
-                        audioFactory.createMediaSource(MediaItem.fromUri(audioTrack))
-                    ))
-                } else {
-                    val factory = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
-                    val mediaItem = MediaItem.Builder().setUri(stream)
-                        .setSubtitleConfigurations(subtitleConfigurations).build()
-                    player.setMediaSource(factory.createMediaSource(mediaItem))
-                }
-                if (subtitleConfigurations.isNotEmpty()) {
-                    val textSelection = player.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
-                    subtitleConfigurations.first().language?.takeIf { it.isNotBlank() }?.let {
-                        textSelection.setPreferredTextLanguage(it)
-                    }
-                    player.trackSelectionParameters = textSelection.build()
-                }
-                player.playWhenReady = false
-                prepareStartedAt = SystemClock.elapsedRealtime()
-                player.prepare()
-            } catch (error: Exception) {
-                android.util.Log.e("MobsterShorts", "Could not prepare Shorts media source: $pageUrl", error)
-                buffering = false
-                playerFailure = error.message ?: "This video could not be prepared."
-                // Keep the failure in the native player; never load the source page here.
-            }
-            onDispose {
-                player.playWhenReady = false
-                player.pause()
-                player.removeListener(listener)
-                player.release()
-            }
+            onDispose { player.removeListener(listener) }
         }
-        LaunchedEffect(player, muted) {
-            player.volume = if (muted) 0f else 1f
-        }
-        LaunchedEffect(player, isActive) {
-            if (isActive) {
-                player.playWhenReady = true
-                player.play()
-            } else {
-                player.playWhenReady = false
-                player.pause()
+    }
+
+    Box(modifier) {
+        if (!isActive || !prepared || failure.isNotBlank()) {
+            if (thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
-        }
-        if (playerFailure.isNotBlank()) {
-            Box(modifier, contentAlignment = Alignment.Center) {
-                Text(playerFailure, Modifier.padding(24.dp), color = Color.White)
+            if (isActive && failure.isBlank()) ShortsVideoLoader()
+            else if (isActive && failure.isNotBlank()) {
+                Text(failure, Modifier.align(Alignment.Center).padding(MobsterSpacing.xl), color = Color.White)
             }
         } else {
-            Box(modifier) {
-                AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
                     SwipeThroughPlayerView(ctx).apply {
-                        this.player = player
+                        player = coordinator.player
                         useController = false
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     }
-                }, update = { it.player = player })
-                if (isActive && (!firstFrameRendered || buffering)) {
-                    Box(Modifier.align(Alignment.Center)) { ShortsVideoLoader() }
-                }
+                },
+                update = { view -> view.player = coordinator.player },
+                onRelease = { view -> view.player = null }
+            )
+            if (!firstFrameRendered || buffering) {
+                Box(Modifier.align(Alignment.Center)) { ShortsVideoLoader() }
             }
         }
     }
