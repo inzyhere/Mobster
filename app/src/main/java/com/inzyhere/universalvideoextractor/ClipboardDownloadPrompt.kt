@@ -56,6 +56,12 @@ internal fun ClipboardDownloadPrompt(
     var loading by remember(url) { mutableStateOf(true) }
     var canDownload by remember(url) { mutableStateOf(false) }
     var showQualityPicker by remember(url) { mutableStateOf(false) }
+    var dismissed by remember(url) { mutableStateOf(false) }
+
+    fun dismissPrompt() {
+        dismissed = true
+        onDismiss()
+    }
 
     LaunchedEffect(url) {
         val candidate = url?.takeIf { value ->
@@ -94,7 +100,7 @@ internal fun ClipboardDownloadPrompt(
         }
     }
 
-    if (url.isNullOrBlank()) return
+    if (url.isNullOrBlank() || dismissed) return
 
     if (showQualityPicker) {
         DownloadOptionsSheet(
@@ -103,12 +109,12 @@ internal fun ClipboardDownloadPrompt(
             thumbnailUrl = thumbnail,
             onDismiss = {
                 showQualityPicker = false
-                onDismiss()
+                dismissPrompt()
             }
         )
     } else {
         ModalBottomSheet(
-            onDismissRequest = onDismiss,
+            onDismissRequest = { dismissPrompt() },
             shape = RoundedCornerShape(topStart = MobsterCorners.sheet, topEnd = MobsterCorners.sheet)
         ) {
             Column(
@@ -185,7 +191,7 @@ internal fun ClipboardDownloadPrompt(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
-                        onClick = onDismiss,
+                        onClick = { dismissPrompt() },
                         modifier = Modifier.weight(1f).height(52.dp)
                     ) { Text("Not now") }
                     Button(
