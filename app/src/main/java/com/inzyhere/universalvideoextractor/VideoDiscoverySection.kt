@@ -729,7 +729,7 @@ fun VideoDiscoverySection(
             .distinctUntilChanged()
             .collect { lastVisible ->
                 val total = listState.layoutInfo.totalItemsCount
-                if (!loading && hasMore && videos.isNotEmpty() && total > 0 && lastVisible >= total - 6) {
+                if (!loading && hasMore && total > 0 && lastVisible >= total - 6) {
                     load(feedQuery, page + 1, true)
                 }
             }
