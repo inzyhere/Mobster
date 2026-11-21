@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -18,6 +20,9 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Suggests one offline download at a time using local feed engagement.
@@ -32,6 +37,7 @@ class DownloadRecommendationWorker(
         val url: String,
         var title: String,
         var platform: String,
+        var thumbnail: String = "",
         var score: Int = 0,
         var lastEngagedAt: Long = 0L,
         var reason: String = ""
@@ -96,7 +102,7 @@ class DownloadRecommendationWorker(
             if (points == 0) continue
             val candidate = candidates.getOrPut(url) {
                 Candidate(url, event.optString("title").ifBlank { "A video you watched" },
-                    event.optString("platform"))
+                    event.optString("platform"), event.optString("thumbnail"))
             }
             candidate.score += points
             if (blockedAt[url]?.let { at > it } == true) blockedAt.remove(url)
@@ -104,6 +110,7 @@ class DownloadRecommendationWorker(
                 candidate.lastEngagedAt = at
                 candidate.title = event.optString("title").ifBlank { candidate.title }
                 candidate.platform = event.optString("platform").ifBlank { candidate.platform }
+                candidate.thumbnail = event.optString("thumbnail").ifBlank { candidate.thumbnail }
                 candidate.reason = when (type) {
                     "save" -> "You saved this video"
                     "watch_complete" -> "You watched this all the way through"
@@ -162,7 +169,8 @@ class DownloadRecommendationWorker(
             )
             val detail = listOf(best.reason, best.platform.takeIf(String::isNotBlank))
                 .filterNotNull().joinToString(" · ")
-            val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            val poster = loadNotificationPoster(best.thumbnail)
+            val notificationBuilder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle("Keep this video for offline viewing?")
                 .setContentText(best.title)
@@ -171,7 +179,11 @@ class DownloadRecommendationWorker(
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .build()
+            if (poster != null) {
+                notificationBuilder.setLargeIcon(poster)
+                    .setStyle(NotificationCompat.BigPictureStyle().bigPicture(poster).bigLargeIcon(poster))
+            }
+            val notification = notificationBuilder.build()
             NotificationManagerCompat.from(applicationContext).notify(NOTIFICATION_ID, notification)
 
             val history = JSONArray()
@@ -187,6 +199,44 @@ class DownloadRecommendationWorker(
         } catch (error: Exception) {
             android.util.Log.e("MobsterDownloadTips", "Could not post download suggestion.", error)
             Result.retry()
+        }
+    }
+
+    private fun loadNotificationPoster(rawUrl: String): Bitmap? {
+        if (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://")) return null
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2500
+                readTimeout = 2500
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mobster/1.0")
+            }
+            if (connection.responseCode !in 200..299) return null
+            val output = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count <= 0) break
+                    total += count
+                    if (total > 2 * 1024 * 1024) return null
+                    output.write(buffer, 0, count)
+                }
+            }
+            val bytes = output.toByteArray()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val sample = maxOf(1, maxOf(bounds.outWidth / 512, bounds.outHeight / 512))
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sample })
+        } catch (error: Exception) {
+            android.util.Log.w("MobsterDownloadTips", "Could not load suggestion thumbnail.", error)
+            null
+        } finally {
+            connection?.disconnect()
         }
     }
 
