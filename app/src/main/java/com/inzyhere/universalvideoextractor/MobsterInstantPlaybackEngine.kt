@@ -2,11 +2,15 @@ package com.inzyhere.universalvideoextractor
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.MimeTypes
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +63,18 @@ internal object MobsterInstantPlaybackEngine {
                             networkCapabilities: NetworkCapabilities
                         ) = refreshTuning(app)
                     })
+                    // Data Saver changes do not consistently emit network capability
+                    // callbacks, so observe Android's dedicated restriction broadcast.
+                    ContextCompat.registerReceiver(
+                        app,
+                        object : BroadcastReceiver() {
+                            override fun onReceive(context: Context?, intent: Intent?) {
+                                refreshTuning(app)
+                            }
+                        },
+                        IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED),
+                        ContextCompat.RECEIVER_NOT_EXPORTED
+                    )
                     monitoringStarted = true
                 }.onFailure {
                     Log.w("MobsterPlaybackMetrics", "network_monitor_registration_failed", it)
