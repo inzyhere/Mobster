@@ -983,25 +983,31 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
 
 
 def _subtitle_tracks(info):
-    """Expose a small set of public subtitle URLs for the native Media3 player."""
+    """Expose both manual and automatic caption URLs supported by Media3."""
     tracks = []
-    sources = info.get("subtitles") or {}
-    if not sources:
-        sources = info.get("automatic_captions") or {}
-    for language, entries in sources.items():
-        for entry in entries or []:
-            url = entry.get("url")
-            ext = str(entry.get("ext") or "").lower()
-            if not url or ext not in ("vtt", "ttml", "srt", "ass", "ssa"):
-                continue
-            tracks.append({
-                "url": url,
-                "language": str(language),
-                "ext": ext,
-                "name": str(entry.get("name") or language),
-            })
-            if len(tracks) >= 12:
-                return tracks
+    seen_urls = set()
+    sources = (
+        info.get("subtitles") or {},
+        info.get("automatic_captions") or {},
+    )
+    for source in sources:
+        for language, entries in source.items():
+            for entry in entries or []:
+                url = entry.get("url")
+                ext = str(entry.get("ext") or "").lower()
+                if not url or ext not in ("vtt", "ttml", "srt", "ass", "ssa"):
+                    continue
+                if url in seen_urls:
+                    continue
+                seen_urls.add(url)
+                tracks.append({
+                    "url": url,
+                    "language": str(language),
+                    "ext": ext,
+                    "name": str(entry.get("name") or language),
+                })
+                if len(tracks) >= 12:
+                    return tracks
     return tracks
 
 def _safe_context_headers(headers_json):
