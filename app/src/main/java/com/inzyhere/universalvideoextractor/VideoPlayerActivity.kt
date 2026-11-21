@@ -683,15 +683,9 @@ internal fun ResolvedMediaPlayer(
                 }
                 headers.toString()
             }.getOrDefault(requestHeadersJson)
-            val raw = withContext(Dispatchers.IO) {
-                ensureVidzapPython(context)
-                Python.getInstance().getModule("feed_bridge")
-                    .callAttr(
-                        "resolve_playback_url", pageUrl,
-                        context.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                        resolverHeaders
-                    ).toString()
-            }
+            val raw = PlaybackStreamResolver.resolve(
+                context, pageUrl, resolverHeaders, forceRefresh = resolveAttempt > 0
+            )
             val json = JSONObject(raw)
             if (json.optBoolean("ok")) {
                 streamUrl = json.optString("url")
