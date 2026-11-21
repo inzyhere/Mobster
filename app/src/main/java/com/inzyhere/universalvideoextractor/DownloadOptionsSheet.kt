@@ -20,6 +20,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -118,9 +119,11 @@ fun DownloadOptionsSheet(
                 .padding(start = MobsterSpacing.lg, end = MobsterSpacing.lg, bottom = MobsterSpacing.xxl),
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
         ) {
-            Text("Download options", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(mediaTitle, style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            MobsterPageHeading(
+                kicker = "SAVE OFFLINE",
+                title = "Download options",
+                description = mediaTitle
+            )
             if (analyzing) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     CircularProgressIndicator()
@@ -131,23 +134,26 @@ fun DownloadOptionsSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("${selected.size} format(s) selected", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary)
-                formats.forEach { format ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable {
-                            selected = if (format.id in selected) selected - format.id else selected + format.id
-                        },
-                        shape = RoundedCornerShape(MobsterCorners.card),
-                        color = if (format.id in selected) MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                        tonalElevation = 0.dp
+                formats.forEachIndexed { index, format ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum)
+                            .clickable {
+                                selected = if (format.id in selected) selected - format.id else selected + format.id
+                            }
+                            .padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xxs),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(Modifier.padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = format.id in selected, onCheckedChange = { checked ->
-                                selected = if (checked) selected + format.id else selected - format.id
-                            })
-                            Text(format.label, style = MaterialTheme.typography.bodyMedium)
-                        }
+                        Checkbox(checked = format.id in selected, onCheckedChange = { checked ->
+                            selected = if (checked) selected + format.id else selected - format.id
+                        })
+                        Text(
+                            format.label,
+                            Modifier.weight(1f).padding(start = MobsterSpacing.xs),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                    if (index < formats.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     }
                 }
                 if (formats.any { it.id in selected && it.audioOnly }) {
