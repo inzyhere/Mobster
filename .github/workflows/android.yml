@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ main, feature/mobster-discovery-feed ]
+    branches: [ main, feature/mobster-discovery-feed, recovery/f8bc40a-playlist-playback ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
