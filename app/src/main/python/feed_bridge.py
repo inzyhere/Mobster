@@ -1146,21 +1146,27 @@ def _subtitle_language_code(value):
 
 def _subtitle_tracks(info):
     """Expose caption tracks and default only one matching the source audio language."""
+    # Prefer the actual selected audio format. Metadata fields such as
+    # audio_languages can list alternate dubs, so treating every listed language
+    # as a default candidate can select a translation unrelated to the soundtrack.
     audio_languages = []
-    for key in ("language", "original_language", "audio_language"):
-        value = info.get(key)
+    for media_format in info.get("requested_formats") or []:
+        if not isinstance(media_format, dict):
+            continue
+        audio_codec = str(media_format.get("acodec") or "").lower()
+        value = media_format.get("language")
+        if audio_codec not in ("", "none") and isinstance(value, str) and value.strip():
+            audio_languages.append(value)
+    if not audio_languages:
+        value = info.get("original_language") or info.get("language") or info.get("audio_language")
         if isinstance(value, str) and value.strip():
             audio_languages.append(value)
-    declared_audio = info.get("audio_languages") or []
-    if isinstance(declared_audio, str):
-        audio_languages.append(declared_audio)
-    elif isinstance(declared_audio, (list, tuple, set)):
-        audio_languages.extend(value for value in declared_audio if isinstance(value, str))
-    for media_format in info.get("requested_formats") or []:
-        if isinstance(media_format, dict):
-            value = media_format.get("language")
-            if isinstance(value, str) and value.strip():
-                audio_languages.append(value)
+    if not audio_languages:
+        declared_audio = info.get("audio_languages") or []
+        if isinstance(declared_audio, str):
+            audio_languages.append(declared_audio)
+        elif isinstance(declared_audio, (list, tuple, set)) and len(declared_audio) == 1:
+            audio_languages.extend(value for value in declared_audio if isinstance(value, str))
     source_languages = {
         code for code in (_subtitle_language_code(value) for value in audio_languages) if code
     }
