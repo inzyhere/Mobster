@@ -984,29 +984,30 @@ private fun FeedVideoCard(
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xxs),
-                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FeedActionButton(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    "Like", liked, Color(0xFFFF315D)) {
+                    "Like", liked, Color(0xFFFF315D), modifier = Modifier.weight(1f)) {
                     liked = !liked
                     if (liked) disliked = false
                     onLike()
                 }
-                FeedActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked) {
+                FeedActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked,
+                    modifier = Modifier.weight(1f)) {
                     disliked = !disliked
                     if (disliked) liked = false
                     onDislike()
                 }
-                FeedActionButton(Icons.Outlined.Download, "Download") { onDownload() }
-                FeedActionButton(Icons.Outlined.Share, "Share") {
+                FeedActionButton(Icons.Outlined.Download, "Download", modifier = Modifier.weight(1f)) { onDownload() }
+                FeedActionButton(Icons.Outlined.Share, "Share", modifier = Modifier.weight(1f)) {
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, video.url)
                     }
                     context.startActivity(Intent.createChooser(send, "Share video"))
                 }
-                Box {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { moreExpanded = true }, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
                         Icon(
                             Icons.Outlined.MoreVert,
@@ -1064,6 +1065,7 @@ private fun FeedActionButton(
     description: String,
     selected: Boolean = false,
     selectedColor: Color = Color.White,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val tint by animateColorAsState(
@@ -1074,7 +1076,7 @@ private fun FeedActionButton(
         targetValue = if (selected) 1.14f else 1f,
         label = "feed-action-scale"
     )
-    IconButton(onClick = onClick, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
+    IconButton(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum)) {
         Icon(icon, contentDescription = description, tint = tint,
             modifier = Modifier.size(23.dp).graphicsLayer { scaleX = scale; scaleY = scale })
     }
