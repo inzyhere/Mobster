@@ -81,6 +81,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
@@ -146,7 +148,9 @@ fun VideoDiscoverySection(
     var refreshing by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
+    var playerFullscreen by remember { mutableStateOf(false) }
     var manuallyClosedVideo by remember { mutableStateOf("") }
+    LaunchedEffect(activePlayer?.url) { playerFullscreen = false }
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
@@ -469,6 +473,7 @@ fun VideoDiscoverySection(
                 if (activePlayer != null) {
                     context.startService(Intent(context, MobsterPlaybackService::class.java)
                         .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                    playerFullscreen = false
                     activePlayer = null
                 }
             } else if (candidate.url != manuallyClosedVideo && activePlayer?.url != candidate.url) {
@@ -728,12 +733,14 @@ fun VideoDiscoverySection(
             Box(Modifier.animateItem()) {
             FeedVideoCard(
                 video = video,
-                isPlaying = activePlayer?.url == video.url,
+                isPlaying = activePlayer?.url == video.url && !playerFullscreen,
                 onClosePlayer = {
+                    playerFullscreen = false
                     context.startService(Intent(context, MobsterPlaybackService::class.java).setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
                     manuallyClosedVideo = activePlayer?.url.orEmpty()
                     activePlayer = null
                 },
+                onOpenFullscreen = { playerFullscreen = true },
                 onLike = {
                     val selected = FeedEngagement.toggleReaction(context, "like", video.url, video.title,
                         video.uploader, video.platform, feedQuery, surface = "home",
@@ -825,6 +832,42 @@ fun VideoDiscoverySection(
     }
     PullRefreshIndicator(refreshing, pullRefreshState, Modifier.align(Alignment.TopCenter))
     }
+    if (playerFullscreen) {
+        activePlayer?.let { video ->
+            val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
+            val headers = JSONObject().apply {
+                put("referer", video.url)
+                put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+                if (cookie.isNotBlank()) put("cookie", cookie)
+            }.toString()
+            Dialog(
+                onDismissRequest = { playerFullscreen = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    ResolvedMediaPlayer(
+                        pageUrl = video.url,
+                        mediaTitle = video.title,
+                        requestHeadersJson = headers,
+                        modifier = Modifier.fillMaxSize(),
+                        thumbnailUrl = video.thumbnail,
+                        autoplayMuted = false,
+                        uploader = video.uploader,
+                        platform = video.platform,
+                        recommendationSurface = "home",
+                        isFullscreen = true,
+                        onToggleFullscreen = { playerFullscreen = false },
+                        onPlaybackStarted = {
+                            WatchHistoryStore.record(context, WatchHistoryEntry(
+                                url = video.url, title = video.title, thumbnail = video.thumbnail,
+                                uploader = video.uploader, platform = video.platform
+                            ))
+                        }
+                    )
+                }
+            }
+        }
+    }
     downloadTarget?.let { video ->
         val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
         val headers = JSONObject().apply {
@@ -872,6 +915,7 @@ private fun FeedVideoCard(
     video: FeedVideo,
     isPlaying: Boolean,
     onClosePlayer: () -> Unit,
+    onOpenFullscreen: () -> Unit,
     onPlay: () -> Unit,
     onLike: () -> Unit,
     onDislike: () -> Unit,
@@ -885,7 +929,6 @@ private fun FeedVideoCard(
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
-    var playerFullscreen by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -912,8 +955,8 @@ private fun FeedVideoCard(
                     uploader = video.uploader,
                     platform = video.platform,
                     recommendationSurface = "home",
-                    isFullscreen = playerFullscreen,
-                    onToggleFullscreen = { playerFullscreen = !playerFullscreen },
+                    isFullscreen = false,
+                    onToggleFullscreen = onOpenFullscreen,
                     onPlaybackStarted = {
                         WatchHistoryStore.record(context, WatchHistoryEntry(
                             url = video.url, title = video.title, thumbnail = video.thumbnail,
