@@ -340,11 +340,11 @@ fun VideoDiscoverySection(
                         }
                         if (cachedPlaylists.isNotEmpty()) playlists = cachedPlaylists
                         if (cachedVideos.isNotEmpty() || cachedPlaylists.isNotEmpty()) {
-                            val previousSize = videos.size
                             videos = (if (append) {
                                 if (refreshMode) cachedVideos + videos else videos + cachedVideos
                             } else cachedVideos).distinctBy { it.url }
-                            if (refreshMode && videos.size > previousSize) refreshing = false
+                            // Cached entries improve perceived speed but are not proof
+                            // that the network refresh found new content.
                             page = requestedPage
                             hasMore = cachedJson.optBoolean("has_more", true)
                             message = "Showing saved discovery · updating feed…"
