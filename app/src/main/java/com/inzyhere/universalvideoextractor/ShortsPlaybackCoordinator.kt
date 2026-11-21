@@ -176,11 +176,14 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 "MobsterPlaybackMetrics",
                 "surface=shorts source_handoff_preloaded=${preloadedSource != null} index=$index"
             )
-            val preferredTextLanguage = entry.mediaItem.localConfiguration
-                ?.subtitleConfigurations?.firstOrNull()?.language
+            // Never use the first available subtitle as a proxy for the video's
+            // spoken language. Providers commonly list translated tracks first.
+            val defaultSubtitle = entry.mediaItem.localConfiguration
+                ?.subtitleConfigurations
+                ?.firstOrNull { it.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 }
             val textSelection = player.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            preferredTextLanguage?.takeIf { it.isNotBlank() }?.let {
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defaultSubtitle == null)
+            defaultSubtitle?.language?.takeIf { it.isNotBlank() }?.let {
                 textSelection.setPreferredTextLanguage(it)
             }
             player.trackSelectionParameters = textSelection.build()
