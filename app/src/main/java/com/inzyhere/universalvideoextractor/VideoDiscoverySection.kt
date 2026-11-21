@@ -464,45 +464,48 @@ fun VideoDiscoverySection(
         load(savedQuery, nextDiscoveryPage, false)
     }
 
-    // Resolve the first item early, then keep the next item warm while one is playing.
-    // PlaybackStreamResolver shares this short-lived result with the actual player.
+    // Resolve the visible item and upcoming items concurrently. The shared
+    // resolver cache lets the eventual player reuse the exact fresh result.
     LaunchedEffect(videos, activePlayer) {
         val activeIndex = activePlayer?.let { active -> videos.indexOfFirst { it.url == active.url } } ?: -1
-        val candidate = if (activeIndex >= 0) videos.getOrNull(activeIndex + 1) else videos.firstOrNull()
-        if (candidate != null) {
-            val headers = JSONObject().apply {
-                put("referer", candidate.url)
-                put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
-                CookieManager.getInstance().getCookie(candidate.url)?.takeIf { it.isNotBlank() }?.let {
-                    put("cookie", it)
+        val tuning = MobsterInstantPlaybackEngine.tuning(context)
+        val firstIndex = if (activeIndex >= 0) activeIndex + 1 else 0
+        val candidates = (firstIndex until minOf(videos.size, firstIndex + tuning.preloadDepth))
+            .mapNotNull { index -> videos.getOrNull(index)?.let { index to it } }
+        kotlinx.coroutines.coroutineScope {
+            candidates.map { (candidateIndex, candidate) ->
+                kotlinx.coroutines.async {
+                    try {
+                        val headers = JSONObject().apply {
+                            put("referer", candidate.url)
+                            put("user-agent", runCatching {
+                                android.webkit.WebSettings.getDefaultUserAgent(context)
+                            }.getOrDefault(""))
+                            CookieManager.getInstance().getCookie(candidate.url)?.takeIf { it.isNotBlank() }?.let {
+                                put("cookie", it)
+                            }
+                        }.toString()
+                        val payload = PlaybackStreamResolver.resolve(context, candidate.url, headers)
+                        context.startService(
+                            Intent(context, MobsterPlaybackService::class.java).apply {
+                                action = MobsterPlaybackService.ACTION_PRELOAD_RESOLVED
+                                putExtra(MobsterPlaybackService.EXTRA_PRELOAD_URL, candidate.url)
+                                putExtra(MobsterPlaybackService.EXTRA_PRELOAD_TITLE, candidate.title)
+                                putExtra(MobsterPlaybackService.EXTRA_PRELOAD_PAYLOAD, payload)
+                                putExtra(MobsterPlaybackService.EXTRA_PRELOAD_INDEX, candidateIndex)
+                                putExtra(
+                                    MobsterPlaybackService.EXTRA_PRELOAD_CURRENT_INDEX,
+                                    if (activeIndex >= 0) activeIndex else firstIndex
+                                )
+                            }
+                        )
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        android.util.Log.d("MobsterPreload", "Upcoming feed item resolution deferred", error)
+                    }
                 }
-            }.toString()
-            try {
-                val payload = PlaybackStreamResolver.resolve(context, candidate.url, headers)
-                val candidateIndex = videos.indexOfFirst { it.url == candidate.url }
-                if (candidateIndex >= 0) {
-                    // Register a fully configured MediaSource with the service's
-                    // Media3 manager. Its player is built by the same manager
-                    // builder, so the next card can take over the preloaded source.
-                    context.startService(
-                        Intent(context, MobsterPlaybackService::class.java).apply {
-                            action = MobsterPlaybackService.ACTION_PRELOAD_RESOLVED
-                            putExtra(MobsterPlaybackService.EXTRA_PRELOAD_URL, candidate.url)
-                            putExtra(MobsterPlaybackService.EXTRA_PRELOAD_TITLE, candidate.title)
-                            putExtra(MobsterPlaybackService.EXTRA_PRELOAD_PAYLOAD, payload)
-                            putExtra(MobsterPlaybackService.EXTRA_PRELOAD_INDEX, candidateIndex)
-                            putExtra(
-                                MobsterPlaybackService.EXTRA_PRELOAD_CURRENT_INDEX,
-                                if (activeIndex >= 0) activeIndex else candidateIndex
-                            )
-                        }
-                    )
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                android.util.Log.d("MobsterPreload", "Next feed item resolution deferred", error)
-            }
+            }.forEach { it.await() }
         }
     }
 
