@@ -273,10 +273,23 @@ private fun DiscoverySearchScreen(
                             profile.toString(), surfaceFor(tab)).toString()
                 }
                 val json = JSONObject(raw)
+                page = if (append) page + 1 else 0
                 if (!json.optBoolean("ok")) {
                     if (!append) results = emptyList()
-                    status = json.optString("error", "No results found. Try another search.")
-                    hasMore = false
+                    hasMore = json.optBoolean("has_more", false)
+                    status = if (hasMore) "No matches in this batch · checking more sources…"
+                        else json.optString("error", "No results found. Try another search.")
+                    if (hasMore && consecutiveEmptyPages < 3) {
+                        consecutiveEmptyPages += 1
+                        val retryNumber = consecutiveEmptyPages
+                        scope.launch {
+                            delay(300L * retryNumber)
+                            while (loading && query.trim() == clean && selectedTab == tab) delay(100)
+                            if (query.trim() == clean && selectedTab == tab && hasMore) {
+                                runSearch(clean, tab, append = true)
+                            }
+                        }
+                    }
                 } else {
                     val playlistArray = json.optJSONArray("playlists") ?: JSONArray()
                     val foundPlaylists = buildList {
@@ -320,7 +333,6 @@ private fun DiscoverySearchScreen(
                         }
                     }
                     results = (if (append) results + found else found).distinctBy { it.url }
-                    page = if (append) page + 1 else 0
                     val sourceHasMore = json.optBoolean("has_more", false)
                     hasMore = sourceHasMore
                     val sourceArray = json.optJSONArray("sources") ?: JSONArray()
@@ -364,7 +376,8 @@ private fun DiscoverySearchScreen(
                         val retryNumber = consecutiveEmptyPages
                         scope.launch {
                             delay(300L * retryNumber)
-                            if (!loading && query.trim() == clean && selectedTab == tab) {
+                            while (loading && query.trim() == clean && selectedTab == tab) delay(100)
+                            if (query.trim() == clean && selectedTab == tab && hasMore) {
                                 runSearch(clean, tab, append = true)
                             }
                         }
