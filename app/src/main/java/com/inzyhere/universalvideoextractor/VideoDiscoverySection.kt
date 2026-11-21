@@ -1035,12 +1035,17 @@ private fun FeedVideoCard(
         )
     }
     LaunchedEffect(accountToken, accountProfileRevision, creatorKey, video.url) {
-        if (video.platform.contains("youtube", true) && accountToken != null) {
-            if (video.channelId.isNotBlank()) {
-                creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+        if (video.platform.contains("youtube", true)) {
+            if (accountToken != null) {
+                if (video.channelId.isNotBlank()) {
+                    creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+                }
+                liked = FeedEngagement.isLiked(context, video.url) ||
+                    YouTubeAccountClient.isVideoLiked(context, video.url)
+            } else if (!YouTubeAccountClient.isAccountConnected(context)) {
+                creatorFollowed = false
+                liked = FeedEngagement.isLiked(context, video.url)
             }
-            liked = FeedEngagement.isLiked(context, video.url) ||
-                YouTubeAccountClient.isVideoLiked(context, video.url)
         }
     }
     var playerFullscreen by remember(video.url) { mutableStateOf(false) }
