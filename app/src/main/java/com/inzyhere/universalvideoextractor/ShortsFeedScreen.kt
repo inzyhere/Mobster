@@ -54,6 +54,7 @@ import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -438,6 +439,8 @@ private fun ShortVideoPage(
     var muted by remember(video.url) { mutableStateOf(false) }
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
+    val tapScope = rememberCoroutineScope()
+    var pendingSingleTap by remember(video.url) { mutableStateOf<Job?>(null) }
     val likeBurstScale by animateFloatAsState(
         targetValue = if (showLikeBurst) 1.18f else .55f,
         label = "short-like-burst-scale"
@@ -483,6 +486,8 @@ private fun ShortVideoPage(
                                 distanceX * distanceX + distanceY * distanceY
                             ) < viewConfiguration.touchSlop * 2f
                             if (lastTapTime > 0L && now - lastTapTime in 1L..300L && closeToPrevious) {
+                                pendingSingleTap?.cancel()
+                                pendingSingleTap = null
                                 if (!liked) {
                                     liked = true
                                     disliked = false
@@ -492,9 +497,18 @@ private fun ShortVideoPage(
                                 showLikeBurst = true
                                 lastTapTime = 0L
                             } else {
+                                pendingSingleTap?.cancel()
                                 lastTapTime = now
                                 lastTapX = downX
                                 lastTapY = downY
+                                // Wait for the double-tap window; otherwise treat this
+                                // as a normal screen-wide play/pause tap.
+                                pendingSingleTap = tapScope.launch {
+                                    delay(300)
+                                    manuallyPaused = !manuallyPaused
+                                    lastTapTime = 0L
+                                    pendingSingleTap = null
+                                }
                             }
                         }
                     }
