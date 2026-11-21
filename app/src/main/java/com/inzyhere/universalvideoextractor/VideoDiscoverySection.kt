@@ -1094,13 +1094,9 @@ private fun FeedVideoCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(video.title, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        listOf(video.uploader.ifBlank { video.platform }, video.platform)
-                            .distinct().joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
+                    Text(video.platform, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                         if (video.creatorAvatar.isNotBlank()) {
