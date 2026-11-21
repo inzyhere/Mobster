@@ -504,8 +504,7 @@ private fun ShortVideoPage(
         )
     }
     var liked by remember(video.url) {
-        mutableStateOf(FeedEngagement.isLiked(context, video.url) ||
-            (video.platform.contains("youtube", true) && YouTubeAccountClient.isVideoLiked(context, video.url)))
+        mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
     LaunchedEffect(accountToken, accountProfileRevision, creatorKey, video.url) {
         if (video.platform.contains("youtube", true)) {
