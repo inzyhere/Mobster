@@ -324,6 +324,22 @@ fun VideoDiscoverySection(
                         ))
                     }
                 }
+                val enrichedFound = if (accountToken != null) {
+                    val youtubeUrls = found.filter { it.platform.contains("youtube", true) }.map { it.url }
+                    if (youtubeUrls.isEmpty()) found else {
+                        val counts = runCatching {
+                            YouTubeAccountClient.loadLikeCounts(accountToken!!, youtubeUrls)
+                        }.onFailure {
+                            android.util.Log.w("MobsterFeed", "Unable to refresh YouTube like counts", it)
+                        }.getOrDefault(emptyMap())
+                        found.map { item ->
+                            val id = YouTubeAccountClient.videoIdFromUrl(item.url)
+                            if (item.platform.contains("youtube", true) && counts.containsKey(id)) {
+                                item.copy(likeCount = counts.getValue(id))
+                            } else item
+                        }
+                    }
+                } else found
                 val playlistArray = json.optJSONArray("playlists")
                 val foundPlaylists = buildList {
                     if (playlistArray != null) for (i in 0 until playlistArray.length()) {
@@ -337,7 +353,7 @@ fun VideoDiscoverySection(
                     }
                 }
                 if (!append) playlists = foundPlaylists
-                val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
+                val merged = if (append) (videos + enrichedFound).distinctBy { it.url } else enrichedFound.distinctBy { it.url }
                 val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = search.trim().equals("popular videos", true) &&
                     json.optBoolean("has_more", false)
@@ -360,7 +376,9 @@ fun VideoDiscoverySection(
                                 .put("url", item.url).put("thumbnail", item.thumbnail)
                                 .put("uploader", item.uploader).put("duration", item.duration)
                                                             .put("platform", item.platform).put("view_count", item.viewCount)
-                                .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers))
+                                .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers)
+                                .put("channel_id", item.channelId).put("channel_url", item.channelUrl)
+                                .put("creator_avatar", item.creatorAvatar))
                         }
                     }
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
