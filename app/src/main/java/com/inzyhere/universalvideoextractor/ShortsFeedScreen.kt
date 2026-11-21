@@ -491,6 +491,12 @@ private fun ShortVideoPage(
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    var liveViews by remember(video.url) { mutableLongStateOf(video.viewCount) }
+    var liveLikes by remember(video.url) { mutableLongStateOf(video.likeCount) }
+    var liveSubscribers by remember(video.url) { mutableLongStateOf(video.subscriberCount) }
+    var creatorUrl by remember(video.url) { mutableStateOf(video.creatorUrl) }
+    var channelHandle by remember(video.url) { mutableStateOf(video.channelHandle) }
+    var avatarUrl by remember(video.url) { mutableStateOf(video.avatar) }
     var muted by remember(video.url) { mutableStateOf(false) }
     var paused by remember(video.url) { mutableStateOf(false) }
     var showPlaybackControl by remember(video.url) { mutableStateOf(true) }
@@ -565,7 +571,17 @@ private fun ShortVideoPage(
                 }
             }
         ) {
-            ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive && !paused, shouldPrepare, muted, onEnded)
+            ShortInlinePlayer(
+                video, Modifier.fillMaxSize(), isActive && !paused, shouldPrepare, muted, onEnded,
+                onStats = { views, likes, subscribers, handle, avatar, profileUrl ->
+                    if (views > 0L) liveViews = views
+                    if (likes > 0L) liveLikes = likes
+                    if (subscribers > 0L) liveSubscribers = subscribers
+                    if (handle.isNotBlank()) channelHandle = handle
+                    if (avatar.isNotBlank()) avatarUrl = avatar
+                    if (profileUrl.isNotBlank()) creatorUrl = profileUrl
+                }
+            )
         }
         if (showLikeBurst || likeBurstAlpha > 0f) {
             Icon(
@@ -601,8 +617,8 @@ private fun ShortVideoPage(
                 horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = .16f)),
                     contentAlignment = Alignment.Center) {
-                    if (video.avatar.isNotBlank()) {
-                        AsyncImage(model = video.avatar, contentDescription = "Creator avatar",
+                    if (avatarUrl.isNotBlank()) {
+                        AsyncImage(model = avatarUrl, contentDescription = "Creator avatar",
                             modifier = Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
                     } else {
                         Text((video.uploader.ifBlank { "?" }).take(1).uppercase(),
@@ -610,7 +626,7 @@ private fun ShortVideoPage(
                     }
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(video.channelHandle.ifBlank { video.uploader.ifBlank { video.platform } },
+                    Text(channelHandle.ifBlank { video.uploader.ifBlank { video.platform } },
                         color = Color.White, style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(video.platform, color = Color.White.copy(alpha = .72f),
@@ -618,9 +634,9 @@ private fun ShortVideoPage(
                 }
                 Surface(
                     onClick = {
-                        if (video.creatorUrl.startsWith("https://") || video.creatorUrl.startsWith("http://")) {
+                        if (creatorUrl.startsWith("https://") || creatorUrl.startsWith("http://")) {
                             context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-                                putExtra(BrowserActivity.EXTRA_START_URL, video.creatorUrl)
+                                putExtra(BrowserActivity.EXTRA_START_URL, creatorUrl)
                             })
                         } else {
                             Toast.makeText(context, "Creator profile is unavailable for this result.", Toast.LENGTH_SHORT).show()
@@ -638,9 +654,9 @@ private fun ShortVideoPage(
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val metrics = buildList {
-                if (video.viewCount > 0) add("${formatShortMetric(video.viewCount)} views")
-                if (video.likeCount > 0) add("${formatShortMetric(video.likeCount)} likes")
-                if (video.subscriberCount > 0) add("${formatShortMetric(video.subscriberCount)} subscribers")
+                if (liveViews > 0) add("${formatShortMetric(liveViews)} views")
+                if (liveLikes > 0) add("${formatShortMetric(liveLikes)} likes")
+                if (liveSubscribers > 0) add("${formatShortMetric(liveSubscribers)} subscribers")
             }
             if (metrics.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
@@ -716,7 +732,11 @@ private fun ShortActionButton(
 }
 
 @Composable
-private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActive: Boolean, shouldPrepare: Boolean, muted: Boolean, onEnded: () -> Unit) {
+private fun ShortInlinePlayer(
+    video: ShortFeedVideo, modifier: Modifier, isActive: Boolean, shouldPrepare: Boolean,
+    muted: Boolean, onEnded: () -> Unit,
+    onStats: (Long, Long, Long, String, String, String) -> Unit
+) {
     val context = LocalContext.current
     val pageUrl = video.url
     val thumbnail = video.thumbnail
@@ -755,6 +775,14 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 stream = result.optString("url")
                 videoTrack = result.optString("video_url")
                 audioTrack = result.optString("audio_url")
+                onStats(
+                    result.optLong("view_count", video.viewCount),
+                    result.optLong("like_count", video.likeCount),
+                    result.optLong("subscriber_count", video.subscriberCount),
+                    result.optString("channel_handle", video.channelHandle),
+                    result.optString("avatar", video.avatar),
+                    result.optString("creator_url", video.creatorUrl)
+                )
                 streamHeaders = readSafePlaybackHeaders(result.optJSONObject("http_headers"))
                 videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
                 audioHeaders = readSafePlaybackHeaders(result.optJSONObject("audio_headers"))
