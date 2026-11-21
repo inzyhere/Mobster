@@ -477,7 +477,7 @@ private fun YouTubeCustomPlayer(
                           function onYouTubeIframeAPIReady(){
                             mobsterPlayer=new YT.Player('player',{
                               width:'100%',height:'100%',videoId:'$videoId',
-                              playerVars:{playsinline:1,controls:0,disablekb:0,rel:0,enablejsapi:1,
+                              playerVars:{playsinline:1,controls:0,disablekb:0,rel:0,enablejsapi:1,cc_load_policy:1,
                                 origin:'https://www.youtube-nocookie.com'},
                               events:{
                                 onReady:function(){window.mobsterReady=true;},
