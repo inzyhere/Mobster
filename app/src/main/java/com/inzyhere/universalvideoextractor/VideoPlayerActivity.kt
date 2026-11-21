@@ -631,7 +631,8 @@ internal fun ResolvedMediaPlayer(
     onPlaybackStarted: () -> Unit,
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
-    onMetadata: (String) -> Unit = {}
+    onMetadata: (String) -> Unit = {},
+    onStats: (Long, Long, Long) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val hostActivity = context.findActivity()
@@ -761,6 +762,11 @@ internal fun ResolvedMediaPlayer(
                 videoHeaders = readHeaders("video_headers")
                 audioHeaders = readHeaders("audio_headers")
                 onMetadata(json.optString("description"))
+                onStats(
+                    json.optLong("view_count"),
+                    json.optLong("like_count"),
+                    json.optLong("subscriber_count")
+                )
                 val subtitleArray = json.optJSONArray("subtitles")
                 subtitleConfigurations = buildList {
                     if (subtitleArray != null) for (index in 0 until subtitleArray.length()) {
