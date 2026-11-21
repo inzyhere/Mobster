@@ -121,6 +121,7 @@ internal fun ShortsFeedScreen(
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val playbackCoordinator = remember(context) { ShortsPlaybackCoordinator(context) }
     DisposableEffect(playbackCoordinator) {
         onDispose { playbackCoordinator.release() }
@@ -346,12 +347,12 @@ internal fun ShortsFeedScreen(
             VerticalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = playbackCoordinator.preloadDepth,
+                beyondViewportPageCount = playbackTuning.preloadDepth,
                 userScrollEnabled = true,
                 key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
             ) { index ->
                 val video = videos[index]
-                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + playbackCoordinator.preloadDepth
+                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth
                 ShortVideoPage(
                     video = video,
                     index = index,
