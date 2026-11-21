@@ -66,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -138,6 +139,7 @@ fun VideoDiscoverySection(
     onOpenShorts: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
     var query by remember { mutableStateOf("") }
@@ -467,11 +469,10 @@ fun VideoDiscoverySection(
 
     // Resolve the visible item and upcoming items concurrently. The shared
     // resolver cache lets the eventual player reuse the exact fresh result.
-    LaunchedEffect(videos, activePlayer) {
+    LaunchedEffect(videos, activePlayer, playbackTuning.preloadDepth) {
         val activeIndex = activePlayer?.let { active -> videos.indexOfFirst { it.url == active.url } } ?: -1
-        val tuning = MobsterInstantPlaybackEngine.tuning(context)
         val firstIndex = if (activeIndex >= 0) activeIndex + 1 else 0
-        val candidates = (firstIndex until minOf(videos.size, firstIndex + tuning.preloadDepth))
+        val candidates = (firstIndex until minOf(videos.size, firstIndex + playbackTuning.preloadDepth))
             .mapNotNull { index -> videos.getOrNull(index)?.let { index to it } }
         kotlinx.coroutines.coroutineScope {
             candidates.map { (candidateIndex, candidate) ->
