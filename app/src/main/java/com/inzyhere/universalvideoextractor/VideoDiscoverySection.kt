@@ -59,6 +59,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -135,6 +137,52 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
     var manuallyClosedVideo by remember { mutableStateOf("") }
+
+    val searchLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val payload = result.data?.getStringExtra(DiscoverySearchActivity.EXTRA_RESULTS_JSON).orEmpty()
+            val term = result.data?.getStringExtra(DiscoverySearchActivity.EXTRA_RESULT_QUERY).orEmpty()
+            val array = runCatching { org.json.JSONArray(payload) }.getOrNull()
+            val returned = buildList {
+                if (array != null) for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val url = item.optString("url")
+                    if (url.startsWith("https://") || url.startsWith("http://")) {
+                        add(FeedVideo(item.optString("id", url), item.optString("title", "Video"),
+                            url, item.optString("thumbnail"), item.optString("uploader"),
+                            item.optInt("duration"), item.optString("platform", "Video")))
+                    }
+                }
+            }.distinctBy { it.url }
+            if (returned.isNotEmpty()) {
+                requestGeneration += 1
+                loading = false
+                videos = returned
+                playlists = emptyList()
+                page = 0
+                hasMore = false
+                feedQuery = term.ifBlank { "popular videos" }
+                query = feedQuery
+                message = "Search results · ${returned.size} videos"
+                activePlayer = null
+                manuallyClosedVideo = ""
+                val saved = org.json.JSONArray().apply {
+                    returned.forEach { item ->
+                        put(JSONObject().put("id", item.id).put("title", item.title)
+                            .put("url", item.url).put("thumbnail", item.thumbnail)
+                            .put("uploader", item.uploader).put("duration", item.duration)
+                            .put("platform", item.platform))
+                    }
+                }
+                context.getSharedPreferences("mobster_discovery", 0).edit()
+                    .putString("last_query", feedQuery).putInt("last_page", 0)
+                    .putString("feed_items", saved.toString()).apply()
+                scope.launch { listState.scrollToItem(0) }
+            }
+        }
+    }
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
@@ -407,7 +455,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 })
             }
         } else {
-            context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
+            searchLauncher.launch(Intent(context, DiscoverySearchActivity::class.java).apply {
                 putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
             })
         }
@@ -547,7 +595,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     color = MaterialTheme.colorScheme.surfaceVariant) {
                     IconButton(
                         onClick = {
-                            context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
+                            searchLauncher.launch(Intent(context, DiscoverySearchActivity::class.java).apply {
                                 putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")
                             })
                         },
