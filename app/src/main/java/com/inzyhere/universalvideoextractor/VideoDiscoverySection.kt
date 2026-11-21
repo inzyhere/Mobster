@@ -440,7 +440,26 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 }
             }.toString()
             try {
-                PlaybackStreamResolver.resolve(context, candidate.url, headers)
+                val payload = PlaybackStreamResolver.resolve(context, candidate.url, headers)
+                val candidateIndex = videos.indexOfFirst { it.url == candidate.url }
+                if (candidateIndex >= 0) {
+                    // Register a fully configured MediaSource with the service's
+                    // Media3 manager. Its player is built by the same manager
+                    // builder, so the next card can take over the preloaded source.
+                    context.startService(
+                        Intent(context, MobsterPlaybackService::class.java).apply {
+                            action = MobsterPlaybackService.ACTION_PRELOAD_RESOLVED
+                            putExtra(MobsterPlaybackService.EXTRA_PRELOAD_URL, candidate.url)
+                            putExtra(MobsterPlaybackService.EXTRA_PRELOAD_TITLE, candidate.title)
+                            putExtra(MobsterPlaybackService.EXTRA_PRELOAD_PAYLOAD, payload)
+                            putExtra(MobsterPlaybackService.EXTRA_PRELOAD_INDEX, candidateIndex)
+                            putExtra(
+                                MobsterPlaybackService.EXTRA_PRELOAD_CURRENT_INDEX,
+                                if (activeIndex >= 0) activeIndex else candidateIndex
+                            )
+                        }
+                    )
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
