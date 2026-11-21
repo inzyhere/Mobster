@@ -252,6 +252,7 @@ object YouTubeAccountClient {
         val values = (0 until ids.length()).map { ids.optString(it) }.filter { it.isNotBlank() }.toMutableSet()
         if (liked) values.add(videoId) else values.remove(videoId)
         prefs.edit().putString("liked_video_ids", JSONArray(values.toList()).toString()).apply()
+        YouTubeAccountSession.notifyProfileUpdated()
     }
 
     fun isSubscribed(context: Context, channelId: String): Boolean {
@@ -270,6 +271,7 @@ object YouTubeAccountClient {
         val values = (0 until ids.length()).map { ids.optString(it) }.filter { it.isNotBlank() }.toMutableSet()
         if (subscribed) values.add(channelId) else values.remove(channelId)
         prefs.edit().putString("subscribed_channel_ids", JSONArray(values.toList()).toString()).apply()
+        YouTubeAccountSession.notifyProfileUpdated()
     }
 
     suspend fun setSubscription(accessToken: String, channelId: String, subscribe: Boolean) =
