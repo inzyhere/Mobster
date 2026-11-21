@@ -327,6 +327,7 @@ private fun YouTubeAccountSection() {
             context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
                 .edit().putBoolean("connected", false).apply()
             accessToken = null
+            YouTubeAccountSession.updateAccessToken(null)
             snapshot = null
             loading = false
             val missingLabels = missingScopes.joinToString { scope ->
@@ -340,6 +341,7 @@ private fun YouTubeAccountSection() {
         context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
             .edit().putBoolean("connected", true).apply()
         accessToken = token
+        YouTubeAccountSession.updateAccessToken(token)
         refreshAccount(token)
     }
 
@@ -627,6 +629,7 @@ private fun YouTubeAccountSection() {
                                 context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
                                     .edit().putBoolean("connected", false).apply()
                                 accessToken = null
+                                YouTubeAccountSession.updateAccessToken(null)
                                 YouTubeAccountClient.clearRecommendationProfile(context)
                                 snapshot = null
                                 selectedPlaylist = null
