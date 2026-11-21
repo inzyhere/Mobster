@@ -41,6 +41,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -118,10 +121,17 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
             IconButton(onClick = { if (webViewState.value?.canGoForward() == true) webViewState.value?.goForward() }) {
                 Icon(Icons.Outlined.ArrowForward, contentDescription = "Forward")
             }
-            OutlinedTextField(
+            TextField(
                 value = address.value, onValueChange = { address.value = it },
                 modifier = Modifier.weight(1f), singleLine = true,
-                shape = RoundedCornerShape(MobsterCorners.control), placeholder = { Text("Search or enter address") },
+                shape = RoundedCornerShape(MobsterCorners.control),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent
+                ),
+                placeholder = { Text("Search or enter address") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { navigate(address.value) })
             )

@@ -155,8 +155,15 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
             FilterChip(selected = collection == "liked", onClick = { collection = "liked" }, label = { Text("Liked") })
             FilterChip(selected = collection == "saved", onClick = { collection = "saved" }, label = { Text("Saved") })
         }
-        OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, shape = RoundedCornerShape(MobsterCorners.control), placeholder = { Text("Search watch history") },
+        TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+            singleLine = true, shape = RoundedCornerShape(MobsterCorners.control),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent
+                ), placeholder = { Text("Search watch history") },
             leadingIcon = { Icon(Icons.Outlined.Search, null) })
         if (filtered.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
