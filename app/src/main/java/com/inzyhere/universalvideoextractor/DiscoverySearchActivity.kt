@@ -165,6 +165,22 @@ private fun DiscoverySearchScreen(
 
     fun openMedia(item: DiscoverySearchResult) {
         FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
+        if (selectedTab == "Shorts") {
+            val session = JSONArray().apply {
+                results.forEach { result ->
+                    put(JSONObject().put("url", result.url).put("title", result.title)
+                        .put("thumbnail", result.thumbnail).put("uploader", result.uploader)
+                        .put("platform", result.platform).put("duration", result.duration)
+                        .put("channel_follower_count", result.creatorFollowers))
+                }
+            }
+            val startIndex = results.indexOfFirst { it.url == item.url }.coerceAtLeast(0)
+            context.startActivity(Intent(context, ShortsSearchPlayerActivity::class.java).apply {
+                putExtra(ShortsSearchPlayerActivity.EXTRA_ITEMS, session.toString())
+                putExtra(ShortsSearchPlayerActivity.EXTRA_INITIAL_INDEX, startIndex)
+            })
+            return
+        }
         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
