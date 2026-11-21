@@ -288,17 +288,6 @@ private fun PlayerScreen(
                     ) { description = it }
                 }
 
-                if (fullscreen) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.md),
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = .82f)
-                    ) {
-                        IconButton(onClick = { fullscreen = false }) {
-                            Text("×", style = MaterialTheme.typography.titleLarge)
-                        }
-                    }
-                }
             }
 
             if (!fullscreen) {
@@ -597,6 +586,11 @@ private fun YouTubeCustomPlayer(
                     tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.White,
                     modifier = Modifier.size(20.dp)
                 )
+            }
+            IconButton(onClick = onToggleFullscreen) {
+                Icon(Icons.Outlined.FullscreenExit, contentDescription = "Exit fullscreen",
+                    tint = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(20.dp))
             }
         }
 
