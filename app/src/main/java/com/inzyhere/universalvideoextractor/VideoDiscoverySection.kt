@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.animation.animateColorAsState
@@ -951,6 +952,21 @@ private fun fetchWebSuggestions(query: String): List<String> {
     }
 }
 
+private fun homeCreatorKey(video: FeedVideo): String =
+    video.channelId.ifBlank { video.channelUrl }.ifBlank { "${video.platform}:${video.uploader}" }
+
+private fun isHomeCreatorFollowed(context: Context, key: String): Boolean =
+    key.isNotBlank() && context.getSharedPreferences("mobster_creator_follows", 0)
+        .getStringSet("followed", emptySet()).orEmpty().contains(key)
+
+private fun setHomeCreatorFollowed(context: Context, key: String, followed: Boolean) {
+    if (key.isBlank()) return
+    val prefs = context.getSharedPreferences("mobster_creator_follows", 0)
+    val values = prefs.getStringSet("followed", emptySet()).orEmpty().toMutableSet()
+    if (followed) values.add(key) else values.remove(key)
+    prefs.edit().putStringSet("followed", values).apply()
+}
+
 @Composable
 private fun FeedVideoCard(
     video: FeedVideo,
@@ -969,6 +985,8 @@ private fun FeedVideoCard(
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    val creatorKey = homeCreatorKey(video)
+    var creatorFollowed by remember(creatorKey) { mutableStateOf(isHomeCreatorFollowed(context, creatorKey)) }
     var playerFullscreen by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     Surface(
@@ -1081,6 +1099,47 @@ private fun FeedVideoCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                        if (video.creatorAvatar.isNotBlank()) {
+                            AsyncImage(model = video.creatorAvatar, contentDescription = "Creator avatar",
+                                modifier = Modifier.size(34.dp).clip(CircleShape),
+                                contentScale = ContentScale.Crop)
+                        } else {
+                            Surface(modifier = Modifier.size(34.dp), shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(video.uploader.firstOrNull()?.uppercase() ?: "•",
+                                        style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(video.uploader.ifBlank { "Creator unavailable" },
+                                style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            if (video.creatorFollowers > 0) Text(
+                                "${formatFeedCount(video.creatorFollowers)} followers",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(
+                            onClick = {
+                                creatorFollowed = !creatorFollowed
+                                setHomeCreatorFollowed(context, creatorKey, creatorFollowed)
+                            },
+                            enabled = video.uploader.isNotBlank(),
+                            shape = RoundedCornerShape(50),
+                            color = if (creatorFollowed) MaterialTheme.colorScheme.surfaceVariant
+                                else MaterialTheme.colorScheme.primary
+                        ) {
+                            Text(if (creatorFollowed) "Following" else "Follow",
+                                Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (creatorFollowed) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.onPrimary)
+                        }
+                    }
                     val sourceStats = buildList {
                         if (video.viewCount > 0) add("${formatFeedCount(video.viewCount)} views")
                         if (video.likeCount > 0) add("${formatFeedCount(video.likeCount)} likes")
