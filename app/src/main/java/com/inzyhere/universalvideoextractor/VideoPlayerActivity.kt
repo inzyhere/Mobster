@@ -446,7 +446,7 @@ private fun YouTubeCustomPlayer(
                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = true
+                    settings.mediaPlaybackRequiresUserGesture = false
                     webChromeClient = WebChromeClient()
                     webViewClient = WebViewClient()
                     addJavascriptInterface(object {
@@ -778,6 +778,7 @@ internal fun ResolvedMediaPlayer(
                                 .setMimeType(mime)
                                 .setLanguage(language)
                                 .setLabel(label)
+                                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                                 .build())
                         }
                     }
@@ -879,8 +880,24 @@ internal fun ResolvedMediaPlayer(
             }
         }
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
+        var subtitlesEnabled by remember(pageUrl) { mutableStateOf(false) }
+        var subtitleTrackAutoSelected by remember(pageUrl) { mutableStateOf(false) }
         DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt) {
             val listener = object : Player.Listener {
+                override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                    if (subtitleTrackAutoSelected || subtitleConfigurations.isEmpty()) return
+                    val group = tracks.groups.firstOrNull {
+                        it.type == C.TRACK_TYPE_TEXT && it.isSupported && it.length > 0
+                    } ?: return
+                    val index = (0 until group.length).firstOrNull { group.isTrackSupported(it) } ?: return
+                    subtitleTrackAutoSelected = true
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setOverrideForType(androidx.media3.common.TrackSelectionOverride(
+                            group.mediaTrackGroup, listOf(index)
+                        )).build()
+                    subtitlesEnabled = true
+                }
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
                     android.util.Log.i(
@@ -973,7 +990,6 @@ internal fun ResolvedMediaPlayer(
             }
         }
         var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
-        var subtitlesEnabled by remember(pageUrl) { mutableStateOf(false) }
         LaunchedEffect(player, pageUrl, autoplayMuted) {
             muted = autoplayMuted
             // Keep the audio renderer active; mute/unmute is volume-only.
