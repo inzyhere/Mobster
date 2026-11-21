@@ -106,7 +106,7 @@ private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
 }
 
 @Composable
-fun ShortsFeedScreen(
+internal fun ShortsFeedScreen(
     modifier: Modifier = Modifier,
     initialVideos: List<ShortFeedVideo> = emptyList(),
     initialIndex: Int = 0,
