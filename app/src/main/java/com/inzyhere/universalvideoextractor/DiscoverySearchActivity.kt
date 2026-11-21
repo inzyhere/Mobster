@@ -444,6 +444,12 @@ private fun DiscoverySearchScreen(
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { runSearch(query) },
+                            enabled = query.isNotBlank()
+                        ) {
+                            Icon(Icons.Outlined.Search, contentDescription = "Search")
+                        }
                         if (query.isNotBlank()) IconButton(onClick = { query = ""; results = emptyList(); hasSearched = false }) {
                             Icon(Icons.Outlined.Clear, contentDescription = "Clear search")
                         }
