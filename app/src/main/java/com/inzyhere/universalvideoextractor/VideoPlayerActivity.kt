@@ -289,7 +289,8 @@ private fun PlayerScreen(
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
                         onToggleFullscreen = { fullscreen = !fullscreen }
-                    ) { description = it }
+                        onMetadata = { description = it }
+                    )
                 }
 
                 if (fullscreen) {
