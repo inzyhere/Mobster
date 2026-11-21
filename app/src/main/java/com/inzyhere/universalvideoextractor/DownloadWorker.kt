@@ -248,6 +248,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         .putString(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
+        .putString(KEY_THUMBNAIL, inputData.getString(KEY_THUMBNAIL))
         .putLong(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
         .build()
 
@@ -259,6 +260,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         .putString(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
+        .putString(KEY_THUMBNAIL, inputData.getString(KEY_THUMBNAIL))
         .putLong(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
 
     private fun readProgress(file: File): JSONObject = try {
