@@ -952,7 +952,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # Resolve public poster metadata concurrently when search indexes omit images.
     mixed = _enrich_missing_thumbnails(mixed, maximum=min(16, limit))
 
-    if not mixed:
+    if not mixed and not playlists:
         detail = " | ".join(errors[:3]) if errors else "No source returned a playable public video."
         return json.dumps({"ok": False, "query": query,
                            "error": "Video sources are temporarily unavailable. " + detail,
