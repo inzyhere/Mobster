@@ -206,7 +206,7 @@ fun DownloadsScreen() {
             }
         } else {
             torrentDownloads.forEach { torrent ->
-                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.card), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.card), color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, tonalElevation = 0.dp) {
                     Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                         Text(torrent.name, style = MaterialTheme.typography.titleMedium)
                         Text(
@@ -348,7 +348,7 @@ fun DownloadsScreen() {
                 }
                 else -> work.progress.getString("status") ?: work.state.toString().lowercase()
             }
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.panel), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.panel), color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, tonalElevation = 0.dp) {
                 Column(Modifier.fillMaxWidth().padding(MobsterSpacing.lg), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     Text(name, style = MaterialTheme.typography.titleMedium)
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -444,7 +444,9 @@ fun DownloadsScreen() {
                 },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.surfaceVariant
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp,
+                tonalElevation = 0.dp
             ) {
                 Row(Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -1132,7 +1134,7 @@ fun AboutScreen() {
             title = "About Mobster",
             description = "A lightweight video downloader built with Android, Kotlin, Jetpack Compose and yt-dlp."
         )
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.panel), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.panel), color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, tonalElevation = 0.dp) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text("inzyhere", style = MaterialTheme.typography.titleLarge)

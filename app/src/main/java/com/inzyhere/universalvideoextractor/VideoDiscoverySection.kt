@@ -863,7 +863,14 @@ private fun FeedVideoCard(
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var playerFullscreen by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(MobsterCorners.card),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 3.dp,
+        tonalElevation = 0.dp
+    ) {
+        Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
                 val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
                 val headers = JSONObject().apply {
@@ -980,11 +987,24 @@ private fun FeedVideoCard(
                     if (liked) disliked = false
                     onLike()
                 }
+                FeedActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked, MaterialTheme.colorScheme.secondary) {
+                    disliked = !disliked
+                    if (disliked) liked = false
+                    onDislike()
+                }
                 FeedActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, MaterialTheme.colorScheme.primary) {
                     saved = !saved
                     onSave()
                 }
                 FeedActionButton(Icons.Outlined.Download, "Download") { onDownload() }
+                FeedActionButton(Icons.Outlined.Share, "Share") {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, video.url)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share video")) }
+                }
+                FeedActionButton(Icons.Outlined.ContentCopy, "Copy link") { onCopy() }
                 Box {
                     IconButton(onClick = { moreExpanded = true }, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
                         Icon(
@@ -1026,6 +1046,7 @@ private fun FeedVideoCard(
                 }
             }
         }
+    }
 }
 
 @Composable
@@ -1044,9 +1065,16 @@ private fun FeedActionButton(
         targetValue = if (selected) 1.14f else 1f,
         label = "feed-action-scale"
     )
-    IconButton(onClick = onClick, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
-        Icon(icon, contentDescription = description, tint = tint,
-            modifier = Modifier.size(23.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shadowElevation = 1.dp,
+        tonalElevation = 0.dp
+    ) {
+        IconButton(onClick = onClick, modifier = Modifier.size(42.dp)) {
+            Icon(icon, contentDescription = description, tint = tint,
+                modifier = Modifier.size(21.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+        }
     }
 }
 
