@@ -1,0 +1,149 @@
+package com.inzyhere.universalvideoextractor
+
+import android.content.Context
+import android.util.Log
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultPreloadManager
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.preload.TargetPreloadStatusControl
+
+/**
+ * Owns the single Shorts player and its Media3 preload manager.
+ *
+ * Feed pages register resolved MediaSources (including provider-specific headers,
+ * merged audio/video and subtitle tracks) with their stable feed index. The manager
+ * preloads only the adjacent item; the same builder creates the player so Media3 can
+ * hand its preloaded source to playback without preparing a second player.
+ *
+ * All public methods must be called on the player's application looper.
+ */
+@OptIn(UnstableApi::class)
+internal class ShortsPlaybackCoordinator(context: Context) {
+
+    private data class RegisteredSource(
+        val mediaItem: MediaItem,
+        val mediaSource: MediaSource,
+        val index: Int
+    )
+
+    private class FeedPreloadPolicy : TargetPreloadStatusControl<Int, DefaultPreloadManager.PreloadStatus> {
+        @Volatile
+        var currentIndex: Int = C.INDEX_UNSET
+
+        override fun getTargetPreloadStatus(
+            rankingData: Int
+        ): DefaultPreloadManager.PreloadStatus? {
+            val distance = rankingData - currentIndex
+            return when {
+                currentIndex == C.INDEX_UNSET -> null
+                distance == 1 -> DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(NEXT_PRELOAD_MS)
+                distance == -1 -> DefaultPreloadManager.PreloadStatus.PRELOAD_STATUS_SOURCE_PREPARED
+                else -> null
+            }
+        }
+    }
+
+    private val appContext = context.applicationContext
+    private val preloadPolicy = FeedPreloadPolicy()
+    private val registered = LinkedHashMap<String, RegisteredSource>()
+    private var activeMediaId: String? = null
+
+    private val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(3_000, 12_000, 500, 1_000)
+        .setTargetBufferBytes(8 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+
+    private val renderersFactory = DefaultRenderersFactory(appContext)
+        .setEnableDecoderFallback(true)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+
+    private val builder = DefaultPreloadManager.Builder(appContext, preloadPolicy)
+        .setLoadControl(loadControl)
+        .setRenderersFactory(renderersFactory)
+
+    val preloadManager: DefaultPreloadManager = builder.build()
+    val player: ExoPlayer = builder.buildExoPlayer().apply {
+        setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            true
+        )
+        setHandleAudioBecomingNoisy(true)
+    }
+
+    /** Register a fully configured source. Duplicate URLs update their feed ranking. */
+    fun register(mediaItem: MediaItem, mediaSource: MediaSource, index: Int) {
+        val mediaId = mediaItem.mediaId.ifBlank { mediaItem.localConfiguration?.uri?.toString().orEmpty() }
+        if (mediaId.isBlank()) return
+
+        registered[mediaId]?.let { previous ->
+            if (previous.mediaSource !== mediaSource) {
+                preloadManager.remove(previous.mediaSource)
+            }
+        }
+        registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index)
+        preloadManager.add(mediaSource, index)
+        preloadManager.invalidate()
+        trimToWindow(preloadPolicy.currentIndex.takeIf { it != C.INDEX_UNSET } ?: index)
+        Log.d("MobsterPlaybackMetrics", "shorts_source_registered index=$index sources=${preloadManager.sourceCount}")
+    }
+
+    /** Update ranking and hand the manager's already-preloaded source to the one player. */
+    fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean) {
+        preloadPolicy.currentIndex = index
+        preloadManager.setCurrentPlayingIndex(index)
+
+        val entry = registered[mediaId]
+        if (playWhenReady && entry != null && activeMediaId != mediaId) {
+            val handoffSource = preloadManager.getMediaSource(entry.mediaItem) ?: entry.mediaSource
+            player.setMediaSource(handoffSource)
+            player.prepare()
+            activeMediaId = mediaId
+            Log.d("MobsterPlaybackMetrics", "shorts_preloaded_source_handoff index=$index")
+        }
+
+        player.volume = if (muted) 0f else 1f
+        player.playWhenReady = playWhenReady
+        if (playWhenReady) player.play() else player.pause()
+        trimToWindow(index)
+    }
+
+    fun pause() {
+        player.playWhenReady = false
+        player.pause()
+    }
+
+    private fun trimToWindow(centerIndex: Int) {
+        val iterator = registered.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (kotlin.math.abs(entry.value.index - centerIndex) > MAX_RETAINED_DISTANCE) {
+                preloadManager.remove(entry.value.mediaSource)
+                if (activeMediaId == entry.key) activeMediaId = null
+                iterator.remove()
+            }
+        }
+    }
+
+    fun release() {
+        player.playWhenReady = false
+        player.release()
+        preloadManager.release()
+        registered.clear()
+        activeMediaId = null
+    }
+
+    private companion object {
+        const val NEXT_PRELOAD_MS = 3_000L
+        const val MAX_RETAINED_DISTANCE = 1
+    }
+}
