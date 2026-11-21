@@ -1,24 +1,38 @@
 package com.inzyhere.universalvideoextractor
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/**
- * Shared layout tokens. Keep screens visually consistent without runtime work,
- * custom drawing, or heavyweight animation dependencies.
- */
+/** Compact, consistent tokens for a media-first Android interface. */
 internal object MobsterSpacing {
     val xxs: Dp = 4.dp
     val xs: Dp = 8.dp
@@ -30,10 +44,10 @@ internal object MobsterSpacing {
 }
 
 internal object MobsterCorners {
-    val control: Dp = 12.dp
-    val card: Dp = 18.dp
-    val panel: Dp = 22.dp
-    val sheet: Dp = 28.dp
+    val control: Dp = 10.dp
+    val card: Dp = 12.dp
+    val panel: Dp = 14.dp
+    val sheet: Dp = 22.dp
 }
 
 internal object MobsterTouchTarget {
@@ -50,11 +64,18 @@ internal fun MobsterSectionHeading(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)
     ) {
-        Text(title, style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            title.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold
+        )
         if (!description.isNullOrBlank()) {
-            Text(description, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -68,7 +89,7 @@ internal fun MobsterPageHeading(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)
     ) {
         Text(
             kicker.uppercase(),
@@ -107,5 +128,86 @@ internal fun MobsterSettingsPanel(
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
             content = content
         )
+    }
+}
+
+/**
+ * A compact native-feeling destination bar. Selection is expressed through
+ * the icon surface and label rather than a large pill behind the whole item.
+ */
+@Composable
+internal fun MobsterBottomBar(
+    selectedTab: Int,
+    onSelect: (Int) -> Unit
+) {
+    data class Destination(val tab: Int, val label: String, val icon: ImageVector)
+
+    val destinations = listOf(
+        Destination(0, "Home", Icons.Outlined.Home),
+        Destination(2, "Shorts", Icons.Outlined.SmartDisplay),
+        Destination(3, "Downloads", Icons.Outlined.Download),
+        Destination(4, "Settings", Icons.Outlined.Tune),
+        Destination(5, "Me", Icons.Outlined.PersonOutline)
+    )
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp
+    ) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = MobsterSpacing.xs, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                destinations.forEach { destination ->
+                    val selected = when (destination.tab) {
+                        5 -> selectedTab == 5 || selectedTab == 1
+                        else -> selectedTab == destination.tab
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 54.dp)
+                            .clip(RoundedCornerShape(MobsterCorners.control))
+                            .clickable { onSelect(destination.tab) }
+                            .padding(vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surface
+                        ) {
+                            Box(
+                                modifier = Modifier.size(width = 48.dp, height = 30.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = destination.icon,
+                                    contentDescription = destination.label,
+                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            destination.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 }
