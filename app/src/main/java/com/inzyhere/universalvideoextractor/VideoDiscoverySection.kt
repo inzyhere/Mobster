@@ -877,7 +877,8 @@ fun VideoDiscoverySection(
             url = video.url,
             mediaTitle = video.title,
             onDismiss = { downloadTarget = null },
-            headersJson = headers
+            headersJson = headers,
+            thumbnailUrl = video.thumbnail
         )
     }
 }
