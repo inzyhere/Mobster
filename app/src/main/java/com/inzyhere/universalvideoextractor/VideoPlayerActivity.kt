@@ -1080,7 +1080,7 @@ fun ResolvedMediaPlayer(
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
                 Box(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
-                        .pointerInput(player) {
+                        .pointerInput(player, onDoubleTapLike) {
                             detectTapGestures(
                                 onTap = {
                                     if (player.isPlaying) player.pause() else player.play()
