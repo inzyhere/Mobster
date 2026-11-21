@@ -13,6 +13,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.preload.TargetPreloadStatusControl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 /**
  * Owns the single Shorts player and its Media3 preload manager.
@@ -33,7 +39,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val index: Int
     )
 
-    private class FeedPreloadPolicy(private val tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
+    private class FeedPreloadPolicy(@Volatile var tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
         @Volatile
         var currentIndex: Int = C.INDEX_UNSET
 
@@ -58,8 +64,9 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     private val appContext = context.applicationContext
-    private val tuning = MobsterInstantPlaybackEngine.tuning(appContext)
+    @Volatile private var tuning = MobsterInstantPlaybackEngine.tuning(appContext)
     val preloadDepth: Int get() = tuning.preloadDepth
+    private val tuningScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preloadPolicy = FeedPreloadPolicy(tuning)
     private val registered = LinkedHashMap<String, RegisteredSource>()
     private var activeMediaId: String? = null
@@ -96,6 +103,22 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     init {
+        tuningScope.launch {
+            MobsterInstantPlaybackEngine.observeTuning(appContext).collect { updated ->
+                if (updated != tuning) {
+                    tuning = updated
+                    preloadPolicy.tuning = updated
+                    preloadManager.invalidate()
+                    if (preloadPolicy.currentIndex != C.INDEX_UNSET) {
+                        trimToWindow(preloadPolicy.currentIndex)
+                    }
+                    Log.i(
+                        "MobsterPlaybackMetrics",
+                        "surface=shorts preload_policy_updated depth=${updated.preloadDepth}"
+                    )
+                }
+            }
+        }
         Log.i(
             "MobsterPlaybackMetrics",
             "engine=instant surface=shorts preload_depth=${preloadDepth} fast_network=${tuning.fastNetwork} " +
@@ -223,6 +246,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     fun release() {
+        tuningScope.cancel()
         player.playWhenReady = false
         player.pause()
         // Detach the active source before the preload manager releases its
