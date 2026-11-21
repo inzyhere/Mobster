@@ -440,8 +440,16 @@ fun VideoDiscoverySection(
             message = "Restored your feed · finding new videos…"
         }
         loading = false
-        load(savedQuery, if (restored.isNotEmpty() && savedPage >= 0) savedPage + 1 else 0,
-            restored.isNotEmpty() && savedPage >= 0)
+        val nextDiscoveryPage = if (restored.isNotEmpty() && savedPage >= 0) {
+            maxOf(prefs.getInt("home_refresh_seed", 0), savedPage) + 1
+        } else {
+            0
+        }
+        prefs.edit().putInt("home_refresh_seed", nextDiscoveryPage).apply()
+        // Keep the last feed visible while requesting a genuinely new discovery
+        // lane on every fresh Home entry, rather than replaying the same cached page.
+        page = nextDiscoveryPage
+        load(savedQuery, nextDiscoveryPage, false)
     }
 
     // Resolve the first item early, then keep the next item warm while one is playing.
