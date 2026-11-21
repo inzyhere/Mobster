@@ -28,6 +28,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.source.MergingMediaSource
 import org.json.JSONObject
 import androidx.media3.common.util.UnstableApi
@@ -35,6 +36,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
+import androidx.media3.exoplayer.source.preload.PreloadManagerListener
+import androidx.media3.exoplayer.source.preload.TargetPreloadStatusControl
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -45,7 +49,31 @@ import androidx.media3.session.MediaSessionService
  */
 @OptIn(UnstableApi::class)
 class MobsterPlaybackService : MediaSessionService() {
+    private class HomePreloadPolicy : TargetPreloadStatusControl<Int> {
+        @Volatile var currentIndex: Int = C.INDEX_UNSET
+        override fun getTargetPreloadStatus(
+            rankingData: Int
+        ): TargetPreloadStatusControl.PreloadStatus? {
+            return if (currentIndex != C.INDEX_UNSET && rankingData - currentIndex == 1) {
+                DefaultPreloadManager.Status(
+                    DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
+                    3_000L
+                )
+            } else null
+        }
+    }
+
+    private data class HomeRegisteredSource(
+        val item: MediaItem,
+        val source: MediaSource,
+        val index: Int
+    )
+
     private lateinit var player: ExoPlayer
+    private lateinit var preloadManager: DefaultPreloadManager
+    private val homePreloadPolicy = HomePreloadPolicy()
+    private val preloadedHomeSources = LinkedHashMap<String, HomeRegisteredSource>()
+    private var intentCurrentIndex: Int = C.INDEX_UNSET
     private var mediaSession: MediaSession? = null
     private var activePlaybackKey: String? = null
     @Volatile private var prepareStartedAtMs: Long = 0L
@@ -68,7 +96,12 @@ class MobsterPlaybackService : MediaSessionService() {
         val player: ExoPlayer
             get() = this@MobsterPlaybackService.player
 
-        fun play(source: MediaSource, playbackKey: String, restoreDescriptor: String = "") {
+        fun play(
+            source: MediaSource,
+            playbackKey: String,
+            restoreDescriptor: String = "",
+            mediaItem: MediaItem? = null
+        ) {
             restoreJob?.cancel()
             restoreJob = null
             if (activePlaybackKey == playbackKey &&
@@ -83,12 +116,32 @@ class MobsterPlaybackService : MediaSessionService() {
                 state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(restoreDescriptor))
             } else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
             state.putBoolean(KEY_PLAY_WHEN_READY, true).apply()
-            player.setMediaSource(source)
+            val managedSource = mediaItem?.let { item ->
+                if (!preloadedHomeSources.containsKey(item.mediaId)) {
+                    val ranking = homePreloadPolicy.currentIndex.takeIf { it != C.INDEX_UNSET } ?: 0
+                    preloadManager.add(source, ranking)
+                    preloadedHomeSources[item.mediaId] = HomeRegisteredSource(item, source, ranking)
+                    preloadManager.invalidate()
+                }
+                preloadManager.getMediaSource(item)
+            }
+            player.setMediaSource(managedSource ?: source)
+            mediaItem?.let { item ->
+                val index = preloadedHomeSources[item.mediaId]?.index
+                    ?: homePreloadPolicy.currentIndex.takeIf { it != C.INDEX_UNSET } ?: 0
+                homePreloadPolicy.currentIndex = index
+                preloadManager.setCurrentPlayingIndex(index)
+                preloadManager.invalidate()
+            }
             val savedPosition = preferences.getLong(positionKey(playbackKey), 0L)
             if (savedPosition > 0L) player.seekTo(savedPosition)
             prepareStartedAtMs = SystemClock.elapsedRealtime()
             player.prepare()
             player.playWhenReady = true
+        }
+
+        fun preloadResolved(pageUrl: String, title: String, payload: String, index: Int) {
+            registerHomePreload(pageUrl, title, payload, index)
         }
 
         fun pause() = player.pause()
@@ -131,18 +184,30 @@ class MobsterPlaybackService : MediaSessionService() {
         val renderersFactory = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-        player = ExoPlayer.Builder(this, renderersFactory)
+        val preloadBuilder = DefaultPreloadManager.Builder(this, homePreloadPolicy)
             .setLoadControl(loadControl)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setAudioAttributes(
+            .setRenderersFactory(renderersFactory)
+        preloadManager = preloadBuilder.build()
+        player = preloadBuilder.buildExoPlayer().apply {
+            setWakeMode(C.WAKE_MODE_NETWORK)
+            setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                     .build(),
                 true
             )
-            .setHandleAudioBecomingNoisy(true)
-            .build()
+            setHandleAudioBecomingNoisy(true)
+        }
+        preloadManager.addListener(object : PreloadManagerListener {
+            override fun onCompleted(mediaItem: MediaItem) {
+                android.util.Log.d("MobsterPlaybackMetrics",
+                    "surface=home preload_completed media_id=\u0024{mediaItem.mediaId}")
+            }
+            override fun onError(exception: androidx.media3.exoplayer.source.preload.PreloadException) {
+                android.util.Log.w("MobsterPlaybackMetrics", "surface=home preload_error", exception)
+            }
+        })
         val savedSpeed = preferences.getFloat("playback_speed", 1f).coerceIn(0.25f, 3f)
         player.setPlaybackSpeed(savedSpeed)
         mediaSession = MediaSession.Builder(this, player).build()
@@ -293,7 +358,85 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     @OptIn(UnstableApi::class)
-    private fun createResolvedMediaSource(json: JSONObject): MediaSource {
+    private fun createResolvedMediaItem(
+        json: JSONObject,
+        title: String = json.optString("title", "Video"),
+        mediaId: String = json.optString("page_url")
+    ): MediaItem {
+        val videoUrl = json.optString("video_url")
+        val url = videoUrl.ifBlank { json.optString("url").ifBlank { json.optString("stream_url") } }
+        require(url.startsWith("https://") || url.startsWith("http://")) {
+            "Resolved playback URL is invalid"
+        }
+        val subtitles = buildList {
+            val tracks = json.optJSONArray("subtitles") ?: return@buildList
+            for (index in 0 until tracks.length()) {
+                val track = tracks.optJSONObject(index) ?: continue
+                val trackUrl = track.optString("url")
+                val language = track.optString("language")
+                val mime = when (track.optString("ext").lowercase()) {
+                    "vtt" -> MimeTypes.TEXT_VTT
+                    "srt" -> MimeTypes.APPLICATION_SUBRIP
+                    "ttml" -> MimeTypes.APPLICATION_TTML
+                    "ass", "ssa" -> MimeTypes.TEXT_SSA
+                    else -> null
+                }
+                if ((trackUrl.startsWith("https://") || trackUrl.startsWith("http://")) && mime != null) {
+                    add(MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(trackUrl))
+                        .setMimeType(mime)
+                        .setLanguage(language)
+                        .setLabel(track.optString("name").ifBlank { language })
+                        .build())
+                }
+            }
+        }
+        return MediaItem.Builder()
+            .setMediaId(mediaId.ifBlank { url })
+            .setUri(url)
+            .setMediaMetadata(
+                androidx.media3.common.MediaMetadata.Builder()
+                    .setTitle(title).setDisplayTitle(title).build()
+            )
+            .setSubtitleConfigurations(subtitles)
+            .build()
+    }
+
+    private fun registerHomePreload(pageUrl: String, title: String, payload: String, index: Int) {
+        if (!::preloadManager.isInitialized || index < 0) return
+        try {
+            val json = JSONObject(payload)
+            if (!json.optBoolean("ok")) return
+            json.put("page_url", pageUrl)
+            json.put("title", title)
+            val item = createResolvedMediaItem(json, title, pageUrl)
+            val source = createResolvedMediaSource(json, item)
+            preloadedHomeSources.remove(pageUrl)?.let { preloadManager.remove(it.source) }
+            preloadedHomeSources[pageUrl] = HomeRegisteredSource(item, source, index)
+            homePreloadPolicy.currentIndex = intentCurrentIndex.takeIf { it != C.INDEX_UNSET } ?: index
+            preloadManager.add(source, index)
+            preloadManager.setCurrentPlayingIndex(homePreloadPolicy.currentIndex)
+            preloadManager.invalidate()
+            val iterator = preloadedHomeSources.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (kotlin.math.abs(entry.value.index - homePreloadPolicy.currentIndex) > 1 &&
+                    entry.key != activePlaybackKey
+                ) {
+                    preloadManager.remove(entry.value.source)
+                    iterator.remove()
+                }
+            }
+            android.util.Log.d("MobsterPlaybackMetrics",
+                "surface=home source_registered index=\u0024index current=\u0024{homePreloadPolicy.currentIndex} count=\u0024{preloadedHomeSources.size}")
+        } catch (error: Exception) {
+            android.util.Log.w("MobsterPreload", "Unable to register Home media source", error)
+        }
+    }
+
+    private fun createResolvedMediaSource(
+        json: JSONObject,
+        item: MediaItem = createResolvedMediaItem(json)
+    ): MediaSource {
         fun headers(name: String): Map<String, String> {
             val obj = json.optJSONObject(name) ?: return emptyMap()
             val result = linkedMapOf<String, String>()
@@ -308,7 +451,7 @@ class MobsterPlaybackService : MediaSessionService() {
         val audioUrl = json.optString("audio_url")
         return if (videoUrl.isNotBlank() && audioUrl.isNotBlank()) {
             val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"))
-                .createMediaSource(MediaItem.fromUri(videoUrl))
+                .createMediaSource(item)
             val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"))
                 .createMediaSource(MediaItem.fromUri(audioUrl))
             MergingMediaSource(true, video, audio)
@@ -318,7 +461,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 "Resolved playback URL is invalid"
             }
             MediaPlaybackCache.mediaSourceFactory(this, headers("http_headers").ifEmpty { headers("headers") })
-                .createMediaSource(MediaItem.fromUri(url))
+                .createMediaSource(item)
         }
     }
 
@@ -331,6 +474,16 @@ class MobsterPlaybackService : MediaSessionService() {
         if (intent?.action == ACTION_STOP_PLAYBACK) {
             localBinder.stopPlayback()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_PRELOAD_RESOLVED) {
+            val pageUrl = intent.getStringExtra(EXTRA_PRELOAD_URL).orEmpty()
+            val title = intent.getStringExtra(EXTRA_PRELOAD_TITLE).orEmpty()
+            val payload = intent.getStringExtra(EXTRA_PRELOAD_PAYLOAD).orEmpty()
+            val index = intent.getIntExtra(EXTRA_PRELOAD_INDEX, -1)
+            intentCurrentIndex = intent.getIntExtra(EXTRA_PRELOAD_CURRENT_INDEX, C.INDEX_UNSET)
+            if (pageUrl.isNotBlank() && payload.isNotBlank()) {
+                registerHomePreload(pageUrl, title, payload, index)
+            }
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -414,7 +567,13 @@ class MobsterPlaybackService : MediaSessionService() {
         isPlaying = false
         mediaSession?.release()
         mediaSession = null
-        if (::player.isInitialized) player.release()
+        if (::player.isInitialized) {
+            player.stop()
+            player.clearMediaItems()
+            if (::preloadManager.isInitialized) preloadManager.release()
+            player.release()
+        }
+        preloadedHomeSources.clear()
         super.onDestroy()
     }
 
@@ -423,6 +582,12 @@ class MobsterPlaybackService : MediaSessionService() {
             private set
         const val ACTION_LOCAL_BIND = "com.inzyhere.mobster.LOCAL_PLAYBACK_BIND"
         const val ACTION_STOP_PLAYBACK = "com.inzyhere.mobster.STOP_PLAYBACK"
+        const val ACTION_PRELOAD_RESOLVED = "com.inzyhere.mobster.PRELOAD_RESOLVED"
+        const val EXTRA_PRELOAD_URL = "preload_url"
+        const val EXTRA_PRELOAD_TITLE = "preload_title"
+        const val EXTRA_PRELOAD_PAYLOAD = "preload_payload"
+        const val EXTRA_PRELOAD_INDEX = "preload_index"
+        const val EXTRA_PRELOAD_CURRENT_INDEX = "preload_current_index"
         private const val KEY_ACTIVE_PLAYBACK_KEY = "active_playback_key"
         private const val KEY_ACTIVE_PLAYBACK_DESCRIPTOR = "active_playback_descriptor"
         private const val KEY_PLAYBACK_DESCRIPTOR_KEY_ALIAS = "mobster_playback_descriptor_v1"
