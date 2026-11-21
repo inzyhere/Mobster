@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
@@ -565,7 +564,7 @@ private fun ShortVideoPage(
             }
             ShortActionButton(Icons.Outlined.Block, "Not interested", onClick = onNotInterested)
             ShortActionButton(Icons.Outlined.Download, "Download this short", onClick = onDownload)
-            ShortActionButton(Icons.Outlined.OpenInNew, "Open player", onClick = onOpen)
+            ShortActionButton(Icons.Outlined.PlayArrow, "Open player", onClick = onOpen)
         }
     }
 }
