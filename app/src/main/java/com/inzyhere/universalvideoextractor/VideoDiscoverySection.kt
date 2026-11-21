@@ -44,6 +44,9 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -119,7 +122,14 @@ private data class FeedPlaylist(
 
 @OptIn(ExperimentalMaterialApi::class, FlowPreview::class)
 @Composable
-fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 0) {
+fun VideoDiscoverySection(
+    modifier: Modifier = Modifier,
+    homeReselectKey: Int = 0,
+    onSearch: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenHistory: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
@@ -604,61 +614,78 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 Modifier.fillMaxWidth().padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        "MOBSTER  /  VIDEO",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp
-                    )
-                    Text(
-                        "Discover",
-                        style = MaterialTheme.typography.displayMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        "Good videos. Wherever they live.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("MOBSTER", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp)
+                    Text("Discover", style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground)
                 }
-                Surface(
-                    shape = RoundedCornerShape(MobsterCorners.control),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    IconButton(
-                        onClick = {
-                            context.startActivity(Intent(context, BrowserActivity::class.java))
-                        },
-                        modifier = Modifier.size(46.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Public,
-                            contentDescription = "Open browser",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                IconButton(onClick = onOpenDownloads) {
+                    Icon(Icons.Outlined.Download, contentDescription = "Downloads")
+                }
+                IconButton(onClick = onSearch) {
+                    Icon(Icons.Outlined.Search, contentDescription = "Search")
+                }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Outlined.Settings, contentDescription = "Settings")
                 }
             }
         }
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Surface(shape = RoundedCornerShape(MobsterCorners.control),
-                    color = MaterialTheme.colorScheme.surfaceVariant) {
-                    IconButton(
-                        onClick = {
-                            searchLauncher.launch(Intent(context, DiscoverySearchActivity::class.java).apply {
-                                putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")
-                            })
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(Icons.Outlined.Search, contentDescription = "Search videos",
-                            tint = MaterialTheme.colorScheme.onSurface)
+            val recent = remember { WatchHistoryStore.all(context).take(8) }
+            val saved = remember { FeedEngagement.savedEntries(context).size }
+            Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                if (recent.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Pick up where you left off", Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium)
+                        Text("History", Modifier.clickable(onClick = onOpenHistory),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                        recent.forEach { entry ->
+                            Column(Modifier.width(154.dp).clickable {
+                                context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, entry.url)
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, entry.title)
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, entry.uploader)
+                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, entry.platform)
+                                })
+                            }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AsyncImage(model = entry.thumbnail.ifBlank { null }, contentDescription = entry.title,
+                                    modifier = Modifier.fillMaxWidth().height(88.dp)
+                                        .clip(RoundedCornerShape(MobsterCorners.control)),
+                                    contentScale = ContentScale.Crop)
+                                Text(entry.title, style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                    listOf("History" to Icons.Outlined.History, "Downloads" to Icons.Outlined.Download,
+                        "Watch later" to Icons.Outlined.PlayArrow).forEach { (label, icon) ->
+                        Surface(
+                            onClick = when (label) {
+                                "History" -> onOpenHistory
+                                "Downloads" -> onOpenDownloads
+                                else -> onOpenHistory
+                            },
+                            shape = RoundedCornerShape(MobsterCorners.control),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(icon, null, modifier = Modifier.size(17.dp))
+                                Text(if (label == "Watch later") "$label · $saved" else label,
+                                    style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                 }
             }
@@ -671,7 +698,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             val term = if (category == "For you") {
                                 val watched = context.getSharedPreferences("mobster_discovery", 0)
                                     .getString("watched_titles", "").orEmpty()
-                                val topic = watched.split("\n").take(12)
+                                val topic = watched.split("\\n").take(12)
                                     .flatMap { it.lowercase().split(Regex("[^a-z0-9]+")) }
                                     .filter { it.length > 3 }
                                     .groupingBy { it }.eachCount().entries
