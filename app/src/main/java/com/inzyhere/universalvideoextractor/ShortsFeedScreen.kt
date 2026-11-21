@@ -345,7 +345,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         }
                     },
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
-                        surface = "shorts", duration = video.duration.toLong()) },
+                        surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong()) },
                     onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform,
@@ -701,7 +701,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                         ))
                         FeedEngagement.record(context, "watch_start", pageUrl, video.title,
                             video.uploader, video.platform, duration = video.duration.toLong(),
-                            surface = "shorts")
+                            surface = "shorts", thumbnail = thumbnail)
                     }
                     if (playbackState == Player.STATE_ENDED) onEnded()
                 }
