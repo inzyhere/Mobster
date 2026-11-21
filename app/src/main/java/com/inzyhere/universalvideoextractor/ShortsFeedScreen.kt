@@ -219,8 +219,9 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                if (consecutiveEmptyPages < 12) {
+                if (consecutiveEmptyPages < 12 || videos.isNotEmpty()) {
                     consecutiveEmptyPages += 1
+                    if (consecutiveEmptyPages >= 12 && videos.isNotEmpty()) consecutiveEmptyPages = 0
                     page = nextPage
                     retryPage = nextPage + 1
                     hasMore = true
@@ -251,10 +252,12 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 val merged = (if (append) videos + incoming else incoming).distinctBy { it.url }
                 val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = json.optBoolean("has_more", false)
-                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 12) {
-                    // An exhausted/duplicate Shorts lane is not the end of the feed.
-                    // Advance through the next topic/offset lanes automatically.
+                if (addedCount <= 0 && canRotateDiscovery &&
+                    (consecutiveEmptyPages < 12 || videos.isNotEmpty())) {
+                    // An exhausted/duplicate lane is not the end of an already
+                    // populated feed. Keep rotating public topics and offsets.
                     consecutiveEmptyPages += 1
+                    if (consecutiveEmptyPages >= 12 && videos.isNotEmpty()) consecutiveEmptyPages = 0
                     page = nextPage
                     retryPage = nextPage + 1
                     hasMore = true
@@ -263,7 +266,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     if (addedCount > 0) consecutiveEmptyPages = 0
                     videos = merged
                     page = nextPage
-                    hasMore = canRotateDiscovery && (addedCount > 0 || consecutiveEmptyPages < 12)
+                    hasMore = canRotateDiscovery && (addedCount > 0 || merged.isNotEmpty())
                     val durableItems = JSONArray().apply {
                         merged.takeLast(400).forEach { item ->
                             put(JSONObject().put("url", item.url).put("title", item.title)
@@ -280,9 +283,16 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
                     if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 12) {
-                        hasMore = false
-                        error = "You've reached the currently available public Shorts. Pull to refresh."
-                        consecutiveEmptyPages = 0
+                        if (merged.isNotEmpty()) {
+                            // Preserve endless swipe discovery for an active feed,
+                            // even when several consecutive provider pages are duplicates.
+                            consecutiveEmptyPages = 0
+                            retryPage = nextPage + 1
+                        } else {
+                            hasMore = false
+                            error = "No public Shorts are available right now. Pull to refresh."
+                            consecutiveEmptyPages = 0
+                        }
                     }
                 }
             }
@@ -303,7 +313,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 loading = false
                 retryPage?.let { followingPage ->
                     scope.launch {
-                        delay(220)
+                        delay(900)
                         if (requestId == requestGeneration && !loading) load(followingPage, true)
                     }
                 }
