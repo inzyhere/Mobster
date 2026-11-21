@@ -140,6 +140,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
         if (loading && append) return
+        // Claim the loading slot before cache I/O so simultaneous scroll signals
+        // cannot start duplicate requests for the same page.
+        loading = true
         val requestId = if (append) requestGeneration else ++requestGeneration
         if (!append) {
             consecutiveEmptyPages = 0
@@ -193,7 +196,6 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             }
         }
         if (requestId != requestGeneration) return
-        loading = true
         message = if (videos.isEmpty()) "Finding videos across platforms…" else "Updating your feed…"
         try {
             val raw = withContext(Dispatchers.IO) {
@@ -207,7 +209,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
                 val canRotateDiscovery = search.trim().equals("popular videos", true)
-                if (canRotateDiscovery && consecutiveEmptyPages < 12) {
+                if (canRotateDiscovery && consecutiveEmptyPages < 3) {
                     consecutiveEmptyPages += 1
                     retryPage = requestedPage + 1
                     hasMore = true
@@ -251,7 +253,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = search.trim().equals("popular videos", true) &&
                     json.optBoolean("has_more", false)
-                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 12) {
+                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 3) {
                     // Search indexes can exhaust one lane or return duplicates. Move
                     // to the next topic/offset instead of declaring the feed finished.
                     consecutiveEmptyPages += 1
@@ -302,16 +304,22 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             }
                         }
                     }
-                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 12) {
+                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 3) {
                         hasMore = false
                         message = "You've reached the currently available public results. Pull to refresh."
                         consecutiveEmptyPages = 0
                     }
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
-            if (requestId == requestGeneration && videos.isEmpty()) {
-                message = "Feed unavailable. Check your connection and refresh."
+            if (requestId == requestGeneration) {
+                message = if (videos.isEmpty()) {
+                    "Feed unavailable. Check your connection and refresh."
+                } else {
+                    "Couldn't load more videos. Tap Load more to retry."
+                }
             }
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
         } finally {
