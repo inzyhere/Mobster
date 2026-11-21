@@ -217,7 +217,10 @@ internal fun ShortsFeedScreen(
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                if (consecutiveEmptyPages < 3) {
+                // A populated feed should keep searching past sparse/duplicate
+                // provider pages. Only stop initial discovery after repeated
+                // failures when there is nothing to show the user.
+                if (videos.isNotEmpty() || consecutiveEmptyPages < 3) {
                     consecutiveEmptyPages += 1
                     retryPage = nextPage + 1
                     hasMore = true
@@ -271,7 +274,8 @@ internal fun ShortsFeedScreen(
                 val merged = (if (append) videos + enrichedIncoming else enrichedIncoming).distinctBy { it.url }
                 val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = json.optBoolean("has_more", false)
-                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 3) {
+                if (addedCount <= 0 && canRotateDiscovery &&
+                    (videos.isNotEmpty() || consecutiveEmptyPages < 3)) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
                     // Advance through the next topic/offset lanes automatically.
                     consecutiveEmptyPages += 1
@@ -282,7 +286,9 @@ internal fun ShortsFeedScreen(
                     if (addedCount > 0) consecutiveEmptyPages = 0
                     videos = merged
                     page = nextPage
-                    hasMore = canRotateDiscovery && (addedCount > 0 || consecutiveEmptyPages < 3)
+                    hasMore = canRotateDiscovery && (
+                        addedCount > 0 || videos.isNotEmpty() || consecutiveEmptyPages < 3
+                    )
                     val durableItems = JSONArray().apply {
                         merged.takeLast(400).forEach { item ->
                             put(JSONObject().put("url", item.url).put("title", item.title)
@@ -298,10 +304,10 @@ internal fun ShortsFeedScreen(
                         .putString(cacheKey, raw)
                         .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
-                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 3) {
+                    if (addedCount <= 0 && canRotateDiscovery &&
+                        videos.isEmpty() && consecutiveEmptyPages >= 3) {
                         hasMore = false
-                        error = "You've reached the currently available public Shorts. Pull to refresh."
-                        consecutiveEmptyPages = 0
+                        error = "Shorts sources are temporarily returning no new videos. Pull to retry."
                     }
                 }
             }
@@ -317,7 +323,11 @@ internal fun ShortsFeedScreen(
                 loading = false
                 retryPage?.let { followingPage ->
                     scope.launch {
-                        delay(220)
+                        // Back off on repeated empty pages instead of hammering
+                        // public indexes, while keeping a populated feed endless.
+                        val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 4)))
+                            .coerceAtMost(5_000L)
+                        delay(backoffMs)
                         if (requestId == requestGeneration && !loading) load(followingPage, true)
                     }
                 }
