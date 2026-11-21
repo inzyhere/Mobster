@@ -489,8 +489,33 @@ fun ShortsFeedScreen(
                             }
                         }
                     },
-                    onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
-                        surface = "shorts", duration = video.duration.toLong()) },
+                    onDislike = { dislikedNow ->
+                        FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
+                            surface = "shorts", duration = video.duration.toLong())
+                        if (video.platform.equals("YouTube", ignoreCase = true) &&
+                            YouTubeAccountClient.normalizeVideoId(video.url).isNotBlank()) {
+                            val host = activity
+                            if (host != null) {
+                                YouTubeAccountClient.requestActionToken(
+                                    host,
+                                    onToken = { token ->
+                                        scope.launch {
+                                            runCatching { YouTubeAccountClient.setVideoDisliked(token, video.url, dislikedNow) }
+                                                .onFailure {
+                                                    Toast.makeText(context, it.localizedMessage ?: "YouTube dislike could not be synced.", Toast.LENGTH_LONG).show()
+                                                }
+                                        }
+                                    },
+                                    onNeedsConsent = {
+                                        Toast.makeText(context, "Connect YouTube in Me to sync dislikes.", Toast.LENGTH_LONG).show()
+                                    },
+                                    onError = { message ->
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    }
+                                )
+                            }
+                        }
+                    },
                     onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong()) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
@@ -554,7 +579,7 @@ fun ShortsFeedScreen(
 @Composable
 private fun ShortVideoPage(
     video: ShortFeedVideo, isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit, onLike: (Boolean) -> Unit,
-    onFollow: (Boolean, String) -> Unit, onDislike: () -> Unit,
+    onFollow: (Boolean, String) -> Unit, onDislike: (Boolean) -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
@@ -762,7 +787,7 @@ private fun ShortVideoPage(
             ShortActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked, Color(0xFFFFB454)) {
                 disliked = !disliked
                 if (disliked) liked = false
-                onDislike()
+                onDislike(disliked)
             }
             ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, Color(0xFFFFB454)) {
                 saved = !saved
