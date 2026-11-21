@@ -428,23 +428,6 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        floatingActionButton = {
-            if (clipboardUrl?.isNotBlank() == true && activeTab == 0 && !analyzed && !busy && formats.isEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        if (formats.isNotEmpty() && selected.isNotBlank()) startDownload()
-                        else if (!busy) scope.launch { analyze() }
-                    },
-                    icon = {
-                        Icon(Icons.Outlined.Download, contentDescription = null,
-                            modifier = Modifier.size(21.dp))
-                    },
-                    text = { Text(if (busy) "Checking link…" else if (formats.isNotEmpty()) "Download" else "Check link") },
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-        },
         bottomBar = {
             if (activeTab != 2) {
                 MobsterBottomBar(selectedTab = activeTab) { destination ->
@@ -479,6 +462,12 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(onOpenHistory = { activeTab = 1 }, onOpenDownloads = { activeTab = 3 })
             }
+        }
+        if (activeTab == 0 && clipboardUrl?.isNotBlank() == true) {
+            ClipboardDownloadPrompt(
+                url = clipboardUrl,
+                onDismiss = { /* The same clipboard item stays dismissed until the URL changes. */ }
+            )
         }
     }
 }
