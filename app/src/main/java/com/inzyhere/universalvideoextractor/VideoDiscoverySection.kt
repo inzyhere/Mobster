@@ -1118,6 +1118,10 @@ private fun FeedVideoCard(
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(video.uploader.ifBlank { "Creator unavailable" },
+                                modifier = Modifier.clickable(enabled = video.channelUrl.startsWith("https://") ||
+                                    video.channelUrl.startsWith("http://")) {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.channelUrl))) }
+                                },
                                 style = MaterialTheme.typography.labelMedium, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
                             if (video.creatorFollowers > 0) Text(
