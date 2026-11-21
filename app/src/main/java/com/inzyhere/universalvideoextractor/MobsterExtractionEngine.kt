@@ -210,7 +210,17 @@ internal object MobsterExtractionEngine {
                     connection.disconnect()
                 }
 
-                val root = JSONArray(body)
+                // A successful HTTP response can still be a Reddit login/challenge
+                // page or an API error document. Do not pass those pages to yt-dlp:
+                // it cannot make private content public and may misleadingly report
+                // that browser cookies are required.
+                val root = runCatching { JSONArray(body) }.getOrElse {
+                    return@withContext Attempt.Failure(
+                        "reddit_public_metadata_unavailable",
+                        "Reddit did not return public post metadata. Open the original post in Reddit; Mobster will not bypass an account or access restriction.",
+                        retryable = false
+                    )
+                }
                 val listing = root.optJSONObject(0)?.optJSONObject("data")
                 val children = listing?.optJSONArray("children")
                 val post = children?.optJSONObject(0)?.optJSONObject("data")
