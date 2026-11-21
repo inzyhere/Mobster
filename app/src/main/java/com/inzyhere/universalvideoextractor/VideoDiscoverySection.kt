@@ -439,8 +439,13 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     put("cookie", it)
                 }
             }.toString()
-            runCatching { PlaybackStreamResolver.resolve(context, candidate.url, headers) }
-                .onFailure { android.util.Log.d("MobsterPreload", "Next feed item resolution deferred", it) }
+            try {
+                PlaybackStreamResolver.resolve(context, candidate.url, headers)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.d("MobsterPreload", "Next feed item resolution deferred", error)
+            }
         }
     }
 
