@@ -675,7 +675,7 @@ private fun ShortVideoPage(
                         style = MaterialTheme.typography.bodySmall, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                     if (video.creatorFollowers > 0L) Text(
-                        "${formatShortCount(video.creatorFollowers)} followers",
+                        "${formatShortCount(video.creatorFollowers)} ${if (video.platform.contains("youtube", true)) "subscribers" else "followers"}",
                         color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall)
                 }
                 Surface(onClick = {
