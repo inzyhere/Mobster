@@ -731,11 +731,11 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 onNotInterested = {
                     FeedEngagement.record(context, "not_interested", video.url, video.title,
                         video.uploader, video.platform, feedQuery, duration = video.duration.toLong(),
-                        surface = "home", position = videos.indexOf(video))
+                        surface = "home", position = videos.indexOf(video), thumbnail = video.thumbnail)
                     Toast.makeText(context, "Got it · we'll show you less like this", Toast.LENGTH_SHORT).show()
                 },
                 onPlay = {
-                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video))
+                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video), thumbnail = video.thumbnail)
                     rememberWatched(context, video.title)
                     // Reuse the player composable in a full-screen overlay. No
                     // separate Activity is launched, so Home remains underneath.
