@@ -497,12 +497,28 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Mobster", style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold)
-                    Text("Videos from around the web", style = MaterialTheme.typography.bodySmall,
+            Row(
+                Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs, bottom = MobsterSpacing.xs),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("M O B S T E R", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text("Discover", style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
+                    Text("A world of video, in one place", style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    IconButton(onClick = {
+                        context.startActivity(Intent(context, BrowserActivity::class.java))
+                    }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Outlined.Public, contentDescription = "Open browser",
+                            tint = MaterialTheme.colorScheme.onSurface)
+                    }
                 }
             }
         }
@@ -773,12 +789,7 @@ private fun FeedVideoCard(
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(MobsterCorners.card),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column {
+    Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
                 val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
                 val headers = JSONObject().apply {
@@ -818,13 +829,15 @@ private fun FeedVideoCard(
                 AsyncImage(
                     model = video.thumbnail.ifBlank { null },
                     contentDescription = video.title,
-                    modifier = Modifier.fillMaxWidth().height(214.dp)
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable(onClick = onPlay),
                     contentScale = ContentScale.Crop
                 )
                 if (video.thumbnail.isBlank()) {
-                    Box(Modifier.fillMaxWidth().height(214.dp)
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable(onClick = onPlay), contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = "Play video",
