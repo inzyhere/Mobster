@@ -446,7 +446,7 @@ class MobsterPlaybackService : MediaSessionService() {
                         .setLanguage(language)
                         .setLabel(track.optString("name").ifBlank { language })
                         .setRoleFlags(C.ROLE_FLAG_SUBTITLE)
-                    if (!defaultTrackAssigned) {
+                    if (track.optBoolean("is_default", false) && !defaultTrackAssigned) {
                         configuration.setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                         defaultTrackAssigned = true
                     }
