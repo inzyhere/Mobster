@@ -707,6 +707,10 @@ private fun ShortVideoPage(
                 onLike()
                 syncYouTubeRating(if (liked) "like" else "none")
             }
+            if (video.likeCount > 0L) {
+                Text(formatShortCount(video.likeCount), color = Color.White,
+                    style = MaterialTheme.typography.labelSmall)
+            }
             ShortActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked, Color(0xFFFFB454)) {
                 disliked = !disliked
                 if (disliked) liked = false
