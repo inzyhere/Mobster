@@ -622,7 +622,7 @@ def _parse_youtube_playlist_html(html_text, limit=8):
             if in_string:
                 if escaped:
                     escaped = False
-                elif char == "\\\\":
+                elif char == "\\":
                     escaped = True
                 elif char == '"':
                     in_string = False
@@ -650,7 +650,7 @@ def _parse_youtube_playlist_html(html_text, limit=8):
         owner = _youtube_renderer_text(item.get("shortBylineText") or item.get("longBylineText"))
         count_text = _youtube_renderer_text(item.get("videoCountText") or item.get("videoCountShortText"))
         raw_count = item.get("videoCount") or ""
-        match = re.search(r"\\d[\\d,]*", str(raw_count) or count_text)
+        match = re.search(r"\d[\d,]*", str(raw_count) or count_text)
         count = int(match.group(0).replace(",", "")) if match else 0
         thumbnails = ((item.get("thumbnail") or {}).get("thumbnails") or [])
         thumbnail = next((str(row.get("url") or "") for row in reversed(thumbnails)
