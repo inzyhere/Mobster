@@ -1087,7 +1087,7 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
             # normal selection at 720p and prefer broadly hardware-decodable AVC.
             # Progressive formats avoid a second audio request and start sooner;
             # adaptive audio/video pairs are used only when no combined file exists.
-            "format": "best[height<=720][vcodec^=avc1][acodec!=none]/best[height<=720][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/bestvideo[height<=720]+bestaudio/best",
+            "format": "best[height<=720][vcodec^=avc1][acodec!=none]/best[height<=720][vcodec!=none][acodec!=none]/bestvideo[height<=720]+bestaudio/best[vcodec!=none][acodec!=none]/best",
             "socket_timeout": 5,
             "retries": 0,
             "extractor_retries": 0,
