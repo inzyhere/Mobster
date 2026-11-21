@@ -854,7 +854,6 @@ fun SettingsScreen(
             ) {
                 onThemeChange(!darkMode)
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             SettingsPreferenceRow("Language", "System default") { }
         }
 
