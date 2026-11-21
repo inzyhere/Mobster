@@ -269,6 +269,28 @@ object YouTubeAccountClient {
             }
         }
 
+    suspend fun loadLikeCounts(accessToken: String, videoUrls: List<String>): Map<String, Long> =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            val ids = videoUrls.mapNotNull(::normalizeVideoId).distinct().take(50)
+            if (ids.isEmpty()) return@withContext emptyMap()
+            val response = request("GET", "videos", mapOf(
+                "part" to "statistics",
+                "id" to ids.joinToString(","),
+                "maxResults" to ids.size.toString()
+            ), accessToken)
+            val items = response.optJSONArray("items") ?: return@withContext emptyMap()
+            buildMap {
+                for (index in 0 until items.length()) {
+                    val item = items.optJSONObject(index) ?: continue
+                    val statistics = item.optJSONObject("statistics") ?: continue
+                    if (statistics.has("likeCount")) {
+                        put(item.optString("id"), statistics.optLong("likeCount"))
+                    }
+                }
+            }
+        }
+
     suspend fun rateVideo(accessToken: String, videoUrlOrId: String, rating: String) =
         withContext(Dispatchers.IO) {
             requireToken(accessToken)
