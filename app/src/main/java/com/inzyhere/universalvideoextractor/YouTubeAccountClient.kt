@@ -63,7 +63,9 @@ object YouTubeAccountClient {
         }
         val likedTitles = JSONArray()
         val likedChannels = JSONArray()
+        val likedVideoIds = JSONArray()
         snapshot.likedVideos.forEach { video ->
+            if (video.videoId.isNotBlank()) likedVideoIds.put(video.videoId)
             if (video.title.isNotBlank()) likedTitles.put(video.title)
             if (video.channelTitle.isNotBlank()) likedChannels.put(video.channelTitle)
         }
@@ -77,6 +79,7 @@ object YouTubeAccountClient {
             .putString("subscribed_channels", subscriptions.toString())
             .putString("liked_titles", likedTitles.toString())
             .putString("liked_channels", likedChannels.toString())
+            .putString("liked_video_ids", likedVideoIds.toString())
             .putLong("updated_at", System.currentTimeMillis())
             .apply()
     }
@@ -88,6 +91,7 @@ object YouTubeAccountClient {
             .put("youtube_subscribed_channels", JSONArray(prefs.getString("subscribed_channels", "[]")))
             .put("youtube_liked_titles", JSONArray(prefs.getString("liked_titles", "[]")))
             .put("youtube_liked_channels", JSONArray(prefs.getString("liked_channels", "[]")))
+            .put("youtube_liked_video_ids", JSONArray(prefs.getString("liked_video_ids", "[]")))
             .put("youtube_profile_updated_at", prefs.getLong("updated_at", 0L))
     }
 
@@ -229,6 +233,26 @@ object YouTubeAccountClient {
             requireToken(accessToken)
             request("DELETE", "playlists", mapOf("id" to playlistId), accessToken)
         }
+
+    fun isVideoLiked(context: Context, videoUrlOrId: String): Boolean {
+        val videoId = normalizeVideoId(videoUrlOrId)
+        if (videoId.isBlank()) return false
+        val raw = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+            .getString("liked_video_ids", "[]")
+        val ids = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+        return (0 until ids.length()).any { ids.optString(it) == videoId }
+    }
+
+    fun updateLikedVideoCache(context: Context, videoUrlOrId: String, liked: Boolean) {
+        val videoId = normalizeVideoId(videoUrlOrId)
+        if (videoId.isBlank()) return
+        val prefs = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        val ids = runCatching { JSONArray(prefs.getString("liked_video_ids", "[]")) }
+            .getOrDefault(JSONArray())
+        val values = (0 until ids.length()).map { ids.optString(it) }.filter { it.isNotBlank() }.toMutableSet()
+        if (liked) values.add(videoId) else values.remove(videoId)
+        prefs.edit().putString("liked_video_ids", JSONArray(values.toList()).toString()).apply()
+    }
 
     fun isSubscribed(context: Context, channelId: String): Boolean {
         if (channelId.isBlank()) return false
