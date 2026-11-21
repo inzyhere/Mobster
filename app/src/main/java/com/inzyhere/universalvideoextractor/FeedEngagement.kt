@@ -20,7 +20,8 @@ object FeedEngagement {
         value: Long = 0L,
         duration: Long = 0L,
         surface: String = "home",
-        position: Int = -1
+        position: Int = -1,
+        thumbnail: String = ""
     ) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val rows = runCatching { JSONArray(prefs.getString(EVENTS, "[]")) }.getOrElse { JSONArray() }
@@ -48,7 +49,7 @@ object FeedEngagement {
         rows.put(JSONObject().put("type", type).put("url", url).put("title", title)
             .put("creator", creator).put("platform", platform).put("topic", topic)
             .put("query", topic).put("value", value).put("duration", duration)
-            .put("surface", surface).put("position", position).put("at", eventAt))
+            .put("surface", surface).put("position", position).put("thumbnail", thumbnail).put("at", eventAt))
         val bounded = JSONArray()
         for (i in (rows.length() - 1000).coerceAtLeast(0) until rows.length()) {
             bounded.put(rows.getJSONObject(i))
@@ -267,7 +268,8 @@ object FeedEngagement {
 
     fun toggleReaction(context: Context, type: String, url: String, title: String,
                        creator: String = "", platform: String = "", topic: String = "",
-                       surface: String = "home", duration: Long = 0L, position: Int = -1): Boolean {
+                       surface: String = "home", duration: Long = 0L, position: Int = -1,
+                       thumbnail: String = ""): Boolean {
         require(type == "like" || type == "dislike")
         val old = stateStore(context).optJSONObject(url) ?: JSONObject()
         val wasSelected = old.optBoolean(if (type == "like") "liked" else "disliked", false)
@@ -276,21 +278,22 @@ object FeedEngagement {
         val disliked = if (type == "dislike") selected else false
         writeState(context, url, title, creator, platform, liked, disliked, old.optBoolean("saved", false))
         if (selected) record(context, type, url, title, creator, platform, topic,
-            duration = duration, surface = surface, position = position)
+            duration = duration, surface = surface, position = position, thumbnail = thumbnail)
         else record(context, "un$type", url, title, creator, platform, topic,
-            duration = duration, surface = surface, position = position)
+            duration = duration, surface = surface, position = position, thumbnail = thumbnail)
         return selected
     }
 
     fun toggleSaved(context: Context, url: String, title: String,
                     creator: String = "", platform: String = "", topic: String = "",
-                    surface: String = "home", duration: Long = 0L, position: Int = -1): Boolean {
+                    surface: String = "home", duration: Long = 0L, position: Int = -1,
+                    thumbnail: String = ""): Boolean {
         val old = stateStore(context).optJSONObject(url) ?: JSONObject()
         val saved = !old.optBoolean("saved", false)
         writeState(context, url, title, creator, platform,
             old.optBoolean("liked", false), old.optBoolean("disliked", false), saved)
         record(context, if (saved) "save" else "unsave", url, title, creator, platform, topic,
-            duration = duration, surface = surface, position = position)
+            duration = duration, surface = surface, position = position, thumbnail = thumbnail)
         return saved
     }
 
