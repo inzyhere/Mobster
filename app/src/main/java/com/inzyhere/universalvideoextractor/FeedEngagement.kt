@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Bounded local engagement store with opt-in account sync for meaningful activity. */
+/** Bounded, on-device engagement store used for feed ranking and download suggestions. */
 object FeedEngagement {
     private const val PREFS = "mobster_engagement"
     private const val EVENTS = "events"
