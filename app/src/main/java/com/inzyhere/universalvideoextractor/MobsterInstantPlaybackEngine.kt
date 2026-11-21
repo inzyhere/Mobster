@@ -3,6 +3,8 @@ package com.inzyhere.universalvideoextractor
 import android.app.ActivityManager
 import android.content.Context
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
@@ -75,6 +77,13 @@ internal object MobsterInstantPlaybackEngine {
                         IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED),
                         ContextCompat.RECEIVER_NOT_EXPORTED
                     )
+                    app.registerComponentCallbacks(object : ComponentCallbacks2 {
+                        override fun onTrimMemory(level: Int) {
+                            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) refreshTuning(app)
+                        }
+                        override fun onLowMemory() = refreshTuning(app)
+                        override fun onConfigurationChanged(newConfig: Configuration) = Unit
+                    })
                     monitoringStarted = true
                 }.onFailure {
                     Log.w("MobsterPlaybackMetrics", "network_monitor_registration_failed", it)
