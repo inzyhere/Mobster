@@ -11,6 +11,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.LinkedHashMap
 
 /**
@@ -63,8 +65,22 @@ internal object PlaybackStreamResolver {
         val expiries = urls.mapNotNull { raw ->
             runCatching {
                 val uri = Uri.parse(raw)
-                listOf("expire", "expires", "exp").firstNotNullOfOrNull { name ->
-                    uri.getQueryParameter(name)?.toLongOrNull()
+                val queryNames = uri.queryParameterNames.associateBy { it.lowercase() }
+                fun parameter(name: String) = queryNames[name.lowercase()]?.let(uri::getQueryParameter)
+                val absolute = listOf("expire", "expires", "exp")
+                    .firstNotNullOfOrNull { parameter(it)?.toLongOrNull() }
+                if (absolute != null) {
+                    absolute
+                } else {
+                    val signedAt = parameter("x-amz-date")
+                    val lifetimeSeconds = parameter("x-amz-expires")?.toLongOrNull()
+                    if (signedAt != null && lifetimeSeconds != null) {
+                        val formatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+                        val signedInstant = formatter.parse(signedAt).let {
+                            java.time.LocalDateTime.from(it).toInstant(ZoneOffset.UTC)
+                        }
+                        signedInstant.epochSecond + lifetimeSeconds
+                    } else null
                 }
             }.getOrNull()
         }
