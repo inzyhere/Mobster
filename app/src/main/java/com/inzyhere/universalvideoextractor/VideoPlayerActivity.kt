@@ -473,6 +473,7 @@ private fun YouTubeCustomPlayer(
                         <body><div id="player"></div><div id="player-error"></div>
                         <script>
                           var mobsterPlayer;
+                          var mobsterMuted=false;
                           function onYouTubeIframeAPIReady(){
                             mobsterPlayer=new YT.Player('player',{
                               width:'100%',height:'100%',videoId:'$videoId',
@@ -488,7 +489,7 @@ private fun YouTubeCustomPlayer(
                               }
                             });
                           }
-                          function mobsterPlay(){if(mobsterPlayer)mobsterPlayer.playVideo();}
+                          function mobsterPlay(){if(mobsterPlayer){if(!mobsterMuted)mobsterPlayer.unMute();mobsterPlayer.playVideo();}}
                           function mobsterPause(){if(mobsterPlayer)mobsterPlayer.pauseVideo();}
                           function mobsterReplay(){if(mobsterPlayer){mobsterPlayer.seekTo(0,true);mobsterPlayer.playVideo();}}
                           function mobsterSeek(seconds){if(mobsterPlayer)mobsterPlayer.seekTo(Math.max(0,seconds),true);}
@@ -499,8 +500,9 @@ private fun YouTubeCustomPlayer(
                           }
                           function mobsterToggleMute(){
                             if(!mobsterPlayer)return false;
-                            if(mobsterPlayer.isMuted())mobsterPlayer.unMute();else mobsterPlayer.mute();
-                            return mobsterPlayer.isMuted();
+                            mobsterMuted=!mobsterMuted;
+                            if(mobsterMuted)mobsterPlayer.mute();else mobsterPlayer.unMute();
+                            return mobsterMuted;
                           }
                           function mobsterToggleCaptions(){
                             if(!mobsterPlayer)return 'unavailable';
