@@ -419,14 +419,14 @@ fun ShortsFeedScreen(
                     onEnded = {
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
                             video.uploader, video.platform, value = video.duration.toLong(),
-                            duration = video.duration.toLong(), surface = "shorts", position = index)
+                            duration = video.duration.toLong(), surface = "shorts", position = index, thumbnail = video.thumbnail)
                         if (autoScroll && index < videos.lastIndex) {
                             scope.launch { pager.animateScrollToPage(index + 1) }
                         }
                     },
                     onLike = { likedNow ->
                         FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
-                            surface = "shorts", duration = video.duration.toLong())
+                            surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail)
                         if (video.platform.equals("YouTube", ignoreCase = true) &&
                             YouTubeAccountClient.normalizeVideoId(video.url).isNotBlank()) {
                             val host = activity
@@ -491,7 +491,7 @@ fun ShortsFeedScreen(
                     },
                     onDislike = { dislikedNow ->
                         FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
-                            surface = "shorts", duration = video.duration.toLong())
+                            surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail)
                         if (video.platform.equals("YouTube", ignoreCase = true) &&
                             YouTubeAccountClient.normalizeVideoId(video.url).isNotBlank()) {
                             val host = activity
@@ -517,7 +517,7 @@ fun ShortsFeedScreen(
                         }
                     },
                     onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform,
-                        surface = "shorts", duration = video.duration.toLong()) },
+                        surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
                         duration = video.duration.toLong(), surface = "shorts") },
                     onDownload = { downloadTarget = video },
