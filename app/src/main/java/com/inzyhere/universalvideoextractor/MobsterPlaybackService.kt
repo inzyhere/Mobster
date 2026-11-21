@@ -420,14 +420,18 @@ class MobsterPlaybackService : MediaSessionService() {
             json.put("page_url", pageUrl)
             json.put("title", title)
             val item = createResolvedMediaItem(json, title, pageUrl)
+            homePreloadPolicy.currentIndex = intentCurrentIndex.takeIf { it != C.INDEX_UNSET } ?: index
             preloadedHomeSources[pageUrl]?.let { existing ->
-                if (existing.item == item && existing.index == index) return
+                if (existing.item == item && existing.index == index) {
+                    preloadManager.setCurrentPlayingIndex(homePreloadPolicy.currentIndex)
+                    preloadManager.invalidate()
+                    return
+                }
                 preloadManager.remove(existing.source)
                 preloadedHomeSources.remove(pageUrl)
             }
             val source = createResolvedMediaSource(json, item)
             preloadedHomeSources[pageUrl] = HomeRegisteredSource(item, source, index)
-            homePreloadPolicy.currentIndex = intentCurrentIndex.takeIf { it != C.INDEX_UNSET } ?: index
             preloadManager.add(source, index)
             preloadManager.setCurrentPlayingIndex(homePreloadPolicy.currentIndex)
             preloadManager.invalidate()
