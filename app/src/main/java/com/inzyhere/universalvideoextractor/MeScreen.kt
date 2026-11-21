@@ -22,17 +22,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 
 @Composable
 fun MeScreen(
@@ -46,26 +42,7 @@ fun MeScreen(
     var displayName by remember { mutableStateOf(preferences.getString("display_name", "Mobster user") ?: "Mobster user") }
     var showEditName by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf(displayName) }
-    var signedInUser by remember { mutableStateOf(MobsterFirebaseAuth.currentUser()) }
-    var isAdmin by remember { mutableStateOf(false) }
-    var provisioningAdmin by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-
-    DisposableEffect(Unit) {
-        val auth = FirebaseAuth.getInstance()
-        val listener = FirebaseAuth.AuthStateListener { signedInUser = it.currentUser }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
-    }
-
-    LaunchedEffect(signedInUser?.uid) {
-        val user = signedInUser
-        isAdmin = false
-        if (user != null) {
-            isAdmin = runCatching { user.getIdToken(false).await().claims["admin"] as? Boolean == true }.getOrDefault(false)
-            runCatching { MobsterFirebaseAuth.syncLocalLibrary(context, user) }
-        }
-    }
 
     LaunchedEffect(Unit) {
         saved = FeedEngagement.savedEntries(context)
