@@ -56,37 +56,68 @@ fun MeScreen(
     ) {
         item {
             MobsterPageHeading(
-                kicker = "YOUR SPACE",
-                title = "Library",
-                description = "Your saved videos, activity and connected services"
+                kicker = "THE COLLECTION",
+                title = "Your library",
+                description = "Everything you keep, watch and follow."
             )
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(48.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Person, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(26.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(MobsterCorners.panel)
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(MobsterSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("YOUR SPACE", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.1.sp)
+                            Text(displayName, style = MaterialTheme.typography.headlineSmall)
+                            Text("A home for the things worth keeping.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { nameDraft = displayName; showEditName = true }) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "Edit profile name")
+                        }
                     }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Your library, subscriptions and downloads", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = { nameDraft = displayName; showEditName = true }) {
-                    Icon(Icons.Outlined.Edit, contentDescription = "Edit profile name")
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xl)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(saved.size.toString(), style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold)
+                            Text("SAVED", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(liked.size.toString(), style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold)
+                            Text("LIKED", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(
+                            Modifier.clickable(onClick = onOpenDownloads),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = "Open downloads",
+                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                            Text("DOWNLOADS", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
         }
         item { YouTubeAccountSection() }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("Saved", saved.size.toString(), Modifier.weight(1f))
-                StatTile("Liked", liked.size.toString(), Modifier.weight(1f))
-                StatTile("Downloads", "Open", Modifier.weight(1f), onClick = onOpenDownloads)
-            }
-        }
-        item {
-            Text("Your library", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            MobsterPageHeading(
+                kicker = "PICK UP WHERE YOU LEFT OFF",
+                title = "Your shelves"
+            )
         }
         item {
             LibraryAction(Icons.Outlined.Bookmark, "Watch later", "${saved.size} saved videos", onClick = { Toast.makeText(context, "Your Watch Later videos are listed below.", Toast.LENGTH_SHORT).show() })
