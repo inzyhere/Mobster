@@ -176,6 +176,7 @@ class DownloadRecommendationWorker(
                 .setContentText(best.title)
                 .setStyle(NotificationCompat.BigTextStyle().bigText("$detail. Open Mobster to choose a quality and download it."))
                 .setContentIntent(pendingIntent)
+                .addAction(android.R.drawable.stat_sys_download, "Download", pendingIntent)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
