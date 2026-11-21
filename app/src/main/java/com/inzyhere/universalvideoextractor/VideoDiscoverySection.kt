@@ -1033,6 +1033,11 @@ fun VideoDiscoverySection(
         }
     }
     PullRefreshIndicator(refreshing, pullRefreshState, Modifier.align(Alignment.TopCenter))
+    if (refreshing) {
+        androidx.compose.material3.LinearProgressIndicator(
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+        )
+    }
     }
     downloadTarget?.let { video ->
         val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
