@@ -1022,8 +1022,7 @@ private fun FeedVideoCard(
     val creatorKey = homeCreatorKey(video)
     var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
     var liked by remember(video.url) {
-        mutableStateOf(FeedEngagement.isLiked(context, video.url) ||
-            (video.platform.contains("youtube", true) && YouTubeAccountClient.isVideoLiked(context, video.url)))
+        mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
