@@ -219,22 +219,24 @@ class MobsterPlaybackService : MediaSessionService() {
                 }
             }
         }
+        val activeTuning = currentPlaybackTuning()
+        homePreloadPolicy.tuning = activeTuning
         android.util.Log.i(
             "MobsterPlaybackMetrics",
-            "engine=instant surface=home preload_depth=${currentPlaybackTuning().preloadDepth} " +
-                "fast_network=${playbackTuning.fastNetwork} " +
-                "buffer_ms=${playbackTuning.minBufferMs}/${playbackTuning.maxBufferMs}"
+            "engine=instant surface=home preload_depth=${activeTuning.preloadDepth} " +
+                "fast_network=${activeTuning.fastNetwork} " +
+                "buffer_ms=${activeTuning.minBufferMs}/${activeTuning.maxBufferMs}"
         )
         val loadControl = DefaultLoadControl.Builder()
             // Start rendering quickly on mobile networks while retaining
             // enough headroom for ordinary bitrate variation.
             .setBufferDurationsMs(
-                playbackTuning.minBufferMs,
-                playbackTuning.maxBufferMs,
-                playbackTuning.playbackBufferMs,
-                playbackTuning.rebufferMs
+                activeTuning.minBufferMs,
+                activeTuning.maxBufferMs,
+                activeTuning.playbackBufferMs,
+                activeTuning.rebufferMs
             )
-            .setTargetBufferBytes(if (playbackTuning.preloadDepth >= 2) 16 * 1024 * 1024 else 10 * 1024 * 1024)
+            .setTargetBufferBytes(if (activeTuning.preloadDepth >= 2) 16 * 1024 * 1024 else 10 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val renderersFactory = DefaultRenderersFactory(this)
