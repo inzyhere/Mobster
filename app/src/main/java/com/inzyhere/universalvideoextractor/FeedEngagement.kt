@@ -56,9 +56,10 @@ object FeedEngagement {
         prefs.edit().putString(EVENTS, bounded.toString()).apply()
         // Re-check smart download suggestions when meaningful local activity changes.
         // The worker is unique/debounced and never starts a download automatically.
-        if (type in setOf("save", "watch_complete", "replay", "watch_duration")) {
-            DownloadRecommendationWorker.scheduleCheck(context)
-        }
+        val shouldCheckDownloadSuggestion =
+            type in setOf("save", "watch_complete", "replay") ||
+                (type == "watch_duration" && value >= 30L && value % 30L == 0L)
+        if (shouldCheckDownloadSuggestion) DownloadRecommendationWorker.scheduleCheck(context)
     }
 
     fun wasWatched(context: Context, url: String): Boolean {
