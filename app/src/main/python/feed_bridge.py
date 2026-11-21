@@ -155,12 +155,10 @@ def _is_short_candidate(item):
         return False
     if explicit_short_route:
         return True
-    # Public search indexes frequently omit duration entirely. Since this
-    # function is only applied to the Shorts discovery surface (whose queries
-    # are explicitly short-form), keep unknown-duration candidates provisionally
-    # rather than dropping every indexed /watch result and returning an empty feed.
-    # A known duration over three minutes is still rejected above.
-    return duration == 0 or 0 < duration <= 180
+    # Unknown duration is not proof that a generic video is short. Only accept
+    # an explicit Shorts/Reels route without duration metadata; otherwise require
+    # a verified duration in the supported short-form range.
+    return 0 < duration <= 180
 
 
 
@@ -1009,7 +1007,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # A fallback fan-out is expensive. Run it only when the primary search
         # produced no usable Shorts at all; keep its deadline short so an empty
         # primary response does not add several more seconds to cold start.
-        if not videos:
+        if len(videos) < limit:
             fallback_queries = ("viral short videos", "trending reels",
                                 "popular creator clips")
             # Refill Shorts from every eligible video platform, not just YouTube.
@@ -1404,6 +1402,11 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             and f.get("url") != page_url
             and f.get("vcodec") not in (None, "none")
             and f.get("acodec") not in (None, "none")
+            # A manifest may advertise a higher resolution than a progressive
+            # file, but short clips should prefer the direct file for fast start.
+            and "m3u8" not in str(f.get("protocol") or "").lower()
+            and "dash" not in str(f.get("protocol") or "").lower()
+            and not urlparse(str(f.get("url") or "")).path.lower().endswith((".m3u8", ".mpd"))
         ]
         if candidates:
             candidates.sort(key=lambda f: (
