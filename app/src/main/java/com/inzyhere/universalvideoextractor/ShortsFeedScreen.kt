@@ -71,7 +71,10 @@ import java.util.UUID
 internal data class ShortFeedVideo(
     val url: String, val title: String, val thumbnail: String,
     val uploader: String, val platform: String, val duration: Int,
-    val creatorFollowers: Long = 0L
+    val creatorFollowers: Long = 0L,
+    val channelId: String = "",
+    val channelUrl: String = "",
+    val creatorAvatar: String = ""
 )
 
 private fun formatShortCount(value: Long): String = when {
@@ -178,7 +181,8 @@ internal fun ShortsFeedScreen(
                                 add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                     item.optString("thumbnail"), item.optString("uploader"),
                                     item.optString("platform", "Video"), duration,
-                                    item.optLong("channel_follower_count")))
+                                    item.optLong("channel_follower_count"), item.optString("channel_id"),
+                                    item.optString("channel_url"), item.optString("creator_avatar"))
                             }
                         }
                     }
@@ -250,7 +254,8 @@ internal fun ShortsFeedScreen(
                             put(JSONObject().put("url", item.url).put("title", item.title)
                                 .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
                                 .put("platform", item.platform).put("duration", item.duration)
-                                .put("channel_follower_count", item.creatorFollowers))
+                                .put("channel_follower_count", item.creatorFollowers).put("channel_id", item.channelId)
+                                .put("channel_url", item.channelUrl).put("creator_avatar", item.creatorAvatar))
                         }
                     }
                     prefs.edit().putInt("last_page", nextPage)
