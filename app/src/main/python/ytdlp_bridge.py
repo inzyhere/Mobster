@@ -917,8 +917,49 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
         options.update(_js_runtime_options(qjs_path))
         if request_headers:
             options["http_headers"] = request_headers
-        with YoutubeDL(options) as ydl:
-            info = ydl.extract_info(url, download=False)
+        # YouTube playlist URLs can be routed through YoutubeTabIE, whose
+        # page-layout parser occasionally breaks even when the playlist ID is
+        # valid. Retry through yt-dlp's dedicated playlist-ID extractor, and
+        # once without browser headers (some YouTube responses vary by UA).
+        attempts = [(url, request_headers)]
+        parsed_url = urlsplit(url)
+        host = (parsed_url.hostname or "").lower()
+        playlist_id = ""
+        if host == "youtube.com" or host.endswith(".youtube.com") or host == "youtu.be":
+            match = re.search(r"(?:[?&]list=)([A-Za-z0-9_-]{10,80})", url)
+            if match:
+                playlist_id = match.group(1)
+                attempts.extend([
+                    ("https://www.youtube.com/playlist?list=" + playlist_id, {}),
+                    (playlist_id, {}),
+                ])
+
+        info = None
+        last_error = None
+        for candidate_url, candidate_headers in attempts:
+            candidate_options = dict(options)
+            if candidate_headers:
+                candidate_options["http_headers"] = candidate_headers
+            else:
+                candidate_options.pop("http_headers", None)
+            try:
+                with YoutubeDL(candidate_options) as ydl:
+                    info = ydl.extract_info(candidate_url, download=False)
+                if isinstance(info, dict) and info.get("entries") is not None:
+                    break
+            except Exception as error:
+                last_error = error
+                message = str(error).lower()
+                if not any(marker in message for marker in (
+                    "unable to recognize tab page",
+                    "unable to extract yt initial data",
+                    "incomplete yt initial data",
+                    "unable to find selected tab",
+                )):
+                    raise
+
+        if (not isinstance(info, dict) or info.get("entries") is None) and last_error:
+            raise last_error
 
         raw_entries = (info or {}).get("entries")
         if raw_entries is None:
