@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -482,87 +485,104 @@ private fun DiscoverySearchScreen(
                     }
                 }
             }
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs)
-            ) {
-                if (results.isEmpty() && loading) {
-                    items(5) {
-                        Box(Modifier.fillMaxWidth().height(112.dp).background(
-                            MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
+            if (selectedTab == "Shorts") {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm
+                    )
+                ) {
+                    if (results.isEmpty() && loading) {
+                        gridItems(6) { Box(Modifier.fillMaxWidth().height(270.dp).background(
+                            MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card))) }
                     }
-                }
-                if (results.isEmpty() && playlists.isEmpty() && !loading) {
+                    gridItems(results, key = { it.url }) { item ->
+                        ShortsSearchGridCard(item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
+                    }
                     item {
-                        Surface(
-                            onClick = { runSearch(query, selectedTab) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
+                        if (loading && results.isNotEmpty()) CircularProgressIndicator(Modifier.padding(16.dp).size(22.dp))
+                        else if (hasMore && results.isNotEmpty()) TextButton(onClick = { runSearch(query, selectedTab, append = true) }) {
+                            Text("Load more")
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs)
+                ) {
+                    if (results.isEmpty() && loading) {
+                        items(5) {
+                            Box(Modifier.fillMaxWidth().height(112.dp).background(
+                                MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
+                        }
+                    }
+                    if (results.isEmpty() && playlists.isEmpty() && !loading) {
+                        item {
+                            Surface(
+                                onClick = { runSearch(query, selectedTab) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
+                                shape = RoundedCornerShape(MobsterCorners.card),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                                    Text("No results found", style = MaterialTheme.typography.titleMedium)
+                                    Text("Try another search or retry this one.", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Retry search", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                    items(playlists, key = { "playlist:${it.url}" }) { playlist ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                                    putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
+                                    putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
+                                })
+                            },
                             shape = RoundedCornerShape(MobsterCorners.card),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                         ) {
-                            Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                Text("No results found", style = MaterialTheme.typography.titleMedium)
-                                Text("Try another search or retry this one.", style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Retry search", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
+                                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                AsyncImage(model = playlist.thumbnail.ifBlank { null }, contentDescription = playlist.title,
+                                    modifier = Modifier.size(width = 112.dp, height = 76.dp), contentScale = ContentScale.Crop)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("PLAYLIST · ${playlist.platform}", style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary)
+                                    Text(playlist.title, style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text("${playlist.uploader.ifBlank { playlist.platform }} · " +
+                                        (if (playlist.videoCount > 0) "${playlist.videoCount} videos" else "Playlist"),
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
-                }
-                items(playlists, key = { "playlist:${it.url}" }) { playlist ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            context.startActivity(Intent(context, SearchActivity::class.java).apply {
-                                putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
-                                putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
-                            })
-                        },
-                        shape = RoundedCornerShape(MobsterCorners.card),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
-                            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            AsyncImage(model = playlist.thumbnail.ifBlank { null }, contentDescription = playlist.title,
-                                modifier = Modifier.size(width = 112.dp, height = 76.dp),
-                                contentScale = ContentScale.Crop)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text("PLAYLIST · ${playlist.platform}", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary)
-                                Text(playlist.title, style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("${playlist.uploader.ifBlank { playlist.platform }} · " +
-                                    (if (playlist.videoCount > 0) "${playlist.videoCount} videos" else "Playlist"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Tap to download entire playlist", style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary)
+                    items(results, key = { it.url }) { item ->
+                        SearchResultCard(item = item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
+                    }
+                    item {
+                        if (loading && results.isNotEmpty()) {
+                            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
+                                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                             }
-                        }
-                    }
-                }
-                items(results, key = { it.url }) { item ->
-                    SearchResultCard(item = item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
-                }
-                item {
-                    if (loading && results.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        }
-                    } else if (hasMore && results.isNotEmpty()) {
-                        Surface(
-                            onClick = { runSearch(query, selectedTab, append = true) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
-                            shape = RoundedCornerShape(MobsterCorners.control),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text("Load more results", Modifier.padding(MobsterSpacing.md),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
+                        } else if (hasMore && results.isNotEmpty()) {
+                            Surface(
+                                onClick = { runSearch(query, selectedTab, append = true) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
+                                shape = RoundedCornerShape(MobsterCorners.control),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text("Load more results", Modifier.padding(MobsterSpacing.md),
+
             }
         }
     }
