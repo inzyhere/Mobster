@@ -1286,7 +1286,7 @@ class DiscoveryFanoutTests(unittest.TestCase):
                 "id": "short-%d-%d" % (len(calls), index),
                 "webpage_url": "https://www.youtube.com/watch?v=short-%d-%d" % (len(calls), index),
                 "title": "Short clip",
-                "duration": 0,
+                "duration": 30,
                 "extractor_key": "Youtube",
             } for index in range(per_source)]
 
