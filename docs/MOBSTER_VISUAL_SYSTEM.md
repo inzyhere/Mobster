@@ -1,17 +1,18 @@
 # Mobster visual system
 
-This document is the implementation contract for Mobster's Android UI. It exists to keep the product from drifting back into generic dashboard or web-template patterns.
+This document is the implementation contract for Mobster's Android UI. It prevents drift into generic dashboard or web-template patterns.
 
 ## Product direction
 
-Mobster is a media-first Android app, not a dashboard. Content and playback lead; navigation and controls stay quiet and predictable. Use native Android interaction patterns and Compose/Material 3 primitives, but do not treat default Material components as the visual identity.
+Mobster is a native Android, editorial media experience — not a dashboard. Content and playback lead; navigation and controls stay quiet and predictable. Use native Android interaction patterns and Compose/Material 3 primitives without allowing default Material styling to become the visual identity.
 
 ## Locked foundation
 
-- Preserve Palette 01: restrained Mobster red over neutral light and dark surfaces.
+- Preserve Palette 01: warm ivory and parchment, espresso and charcoal, with restrained antique brass and muted oxblood accents.
 - Preserve both light and dark appearance modes and the user's selected mode.
-- Keep the app lightweight. Avoid decorative gradients, large shadows, excessive blur, and motion that competes with playback.
+- Keep the app lightweight and smooth. Avoid decorative gradients, large shadows, excessive blur, and motion that competes with playback.
 - Prefer clear hierarchy and usable touch targets over decorative card layouts.
+- Do not introduce cool white/blue-grey surfaces, bright default-red accents, or a card-everything dashboard.
 
 ## Tokens
 
