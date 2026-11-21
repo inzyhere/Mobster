@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -44,6 +44,7 @@ import org.json.JSONObject
  * Foreground-only clipboard prompt. Android restricts background clipboard reads;
  * this intentionally never requests overlay permission or watches clipboard in background.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ClipboardDownloadPrompt(
     url: String?,
