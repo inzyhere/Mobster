@@ -103,7 +103,9 @@ private data class FeedVideo(
     val thumbnail: String,
     val uploader: String,
     val duration: Int,
-    val platform: String
+    val platform: String,
+    val viewCount: Long = 0L,
+    val uploadDate: String = ""
 )
 
 private data class FeedPlaylist(
@@ -252,7 +254,9 @@ fun VideoDiscoverySection(
                             item.optString("thumbnail"),
                             item.optString("uploader"),
                             item.optInt("duration"),
-                            item.optString("platform", "Video")
+                            item.optString("platform", "Video"),
+                            item.optLong("view_count"),
+                            item.optString("upload_date")
                         ))
                     }
                 }
@@ -970,9 +974,13 @@ private fun FeedVideoCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(video.title, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val metadata = buildList {
+                        add(video.uploader.ifBlank { video.platform })
+                        if (video.viewCount > 0L) add(formatFeedViews(video.viewCount))
+                        if (video.uploadDate.isNotBlank()) add(formatFeedUploadDate(video.uploadDate))
+                    }.distinct().joinToString(" · ")
                     Text(
-                        listOf(video.uploader.ifBlank { video.platform }, video.platform)
-                            .distinct().joinToString(" · "),
+                        metadata,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -1122,3 +1130,16 @@ private fun FeedSkeletonCard() {
         }
     }
 }
+
+
+private fun formatFeedViews(count: Long): String = when {
+    count >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB views", count / 1_000_000_000.0).replace(".0B", "B")
+    count >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM views", count / 1_000_000.0).replace(".0M", "M")
+    count >= 1_000L -> String.format(java.util.Locale.US, "%.1fK views", count / 1_000.0).replace(".0K", "K")
+    else -> "$count views"
+}
+
+private fun formatFeedUploadDate(raw: String): String =
+    if (raw.length == 8 && raw.all(Char::isDigit)) {
+        "${raw.substring(0, 4)}-${raw.substring(4, 6)}-${raw.substring(6, 8)}"
+    } else raw
