@@ -283,6 +283,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         val freshPage = prefs.getInt("refresh_seed", 0) + 1
         prefs.edit().putInt("refresh_seed", freshPage).apply()
         requestGeneration += 1
+        playbackCoordinator.resetFeed()
         videos = emptyList()
         page = freshPage
         hasMore = true
