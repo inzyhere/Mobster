@@ -487,9 +487,15 @@ private data class ExtractorPluginItem(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
+fun SettingsScreen(
+    darkMode: Boolean,
+    onThemeChange: (Boolean) -> Unit,
+    onOpenAccount: () -> Unit = {}
+) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
+    val profilePrefs = remember { context.getSharedPreferences("mobster_profile", 0) }
+    val accountName = remember { profilePrefs.getString("display_name", "Mobster user") ?: "Mobster user" }
     val accountScope = rememberCoroutineScope()
     val pluginDirectory = remember { File(context.filesDir, "yt-dlp-plugins") }
     var pluginItems by remember { mutableStateOf(emptyList<ExtractorPluginItem>()) }
@@ -738,8 +744,49 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             description = "Make Mobster work the way you want."
         )
 
+        Surface(
+            onClick = onOpenAccount,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(MobsterCorners.panel),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 4.dp,
+            tonalElevation = 0.dp
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(MobsterSpacing.lg),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        Text(
+                            accountName.firstOrNull()?.uppercase() ?: "M",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
+                    Text("ACCOUNT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(accountName, style = MaterialTheme.typography.titleMedium)
+                    Text("Profile, saved videos and YouTube account", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("›", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
         SettingsGroup("GENERAL") {
-            SettingsPreferenceRow("Appearance", if (darkMode) "Dark mode" else "Light mode") {
+            SettingsPreferenceRow(
+                "Appearance",
+                if (darkMode) "Dark mode" else "Light mode",
+                trailing = {
+                    Switch(checked = darkMode, onCheckedChange = onThemeChange)
+                }
+            ) {
                 onThemeChange(!darkMode)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))

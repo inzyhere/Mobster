@@ -296,7 +296,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var analyzed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     BackHandler(enabled = true) {
-        if (activeTab == 1 || activeTab == 3) {
+        if (activeTab == 5) {
+            activeTab = 4
+        } else if (activeTab == 1 || activeTab == 3) {
             activeTab = 5
         } else if (activeTab != 0) {
             activeTab = 0
@@ -473,7 +475,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
             2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
-            4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
+            4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange, onOpenAccount = { activeTab = 5 }) }
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(onOpenHistory = { activeTab = 1 }, onOpenDownloads = { activeTab = 3 })
             }
