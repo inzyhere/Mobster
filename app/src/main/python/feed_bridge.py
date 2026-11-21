@@ -890,9 +890,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         while pending and time.monotonic() < deadline:
             remaining = deadline - time.monotonic()
             if first_result_at is not None:
-                # Give slower independent platform indexes time to contribute;
-                # the previous 3-second cutoff often finalized a YouTube-heavy
-                # batch before the other public indexes returned.
+                # Keep a brief aggregation window after the first source returns.
+                # Long waits here delayed the first visible Home/Shorts cards even
+                # when one provider had already produced usable candidates.
                 remaining = min(remaining, max(0.0, first_result_at + 1.1 - time.monotonic()))
             if remaining <= 0:
                 break
@@ -976,8 +976,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # A generic search phrase can return long-form videos. Retry with
         # explicit Shorts-oriented terms before reporting an empty feed.
         # A fallback fan-out is expensive. Run it only when the primary search
-        # produced no usable Shorts at all; a partial feed is better than adding
-        # another 3.5 seconds to every cold start that returned 1–7 clips.
+        # produced no usable Shorts at all; keep its deadline short so an empty
+        # primary response does not add several more seconds to cold start.
         if not videos:
             fallback_queries = ("viral short videos", "trending reels",
                                 "popular creator clips")
