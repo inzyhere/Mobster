@@ -500,6 +500,10 @@ def rank_candidates(videos, profile=None, surface="home"):
     seen_urls = set(profile.get("seen_urls", []) or [])
     blocked_urls = set(profile.get("blocked_urls", []) or [])
     query = str(profile.get("active_query") or "")
+    # Users control the trade-off between broad discovery and personal relevance.
+    # Default to a moderately personalized feed while learning signals accumulate.
+    personalization_strength = max(0.0, min(1.0,
+        _safe_float(profile.get("personalization_strength", 0.65), 0.65)))
     now = datetime.now(timezone.utc)
     exposure_state = _recent_exposure_state(profile, surface)
 
@@ -547,7 +551,9 @@ def rank_candidates(videos, profile=None, surface="home"):
         novelty = 0.0 if url in seen_urls else 0.65
         popularity = features.get("popularity", 0.0) * 0.8
         freshness = features.get("freshness", 0.0) * 0.35
-        exploration = 0.35 / (1.0 + max(0.0, positive))
+        exploration = 0.35 / (
+            1.0 + max(0.0, positive) * personalization_strength
+        )
         surface_bias = 0.2 if surface == "shorts" and 0 < _safe_int(item.get("duration")) <= 180 else 0.0
 
         # Repetition suppression decays over six hours. Channel fatigue is
@@ -568,8 +574,9 @@ def rank_candidates(videos, profile=None, surface="home"):
         # Keep the observed-signal baseline useful on cold start; pairwise and
         # reference weights gradually become more influential as examples grow.
         learned_scale = 0.55 if examples else 0.35
-        score = (positive - negative + novelty + freshness + popularity
-                 + exploration + surface_bias + learned_score * learned_scale
+        score = ((positive - negative) * personalization_strength
+                 + novelty + freshness + popularity + exploration + surface_bias
+                 + learned_score * learned_scale * personalization_strength
                  - repeat_penalty - creator_fatigue - topic_fatigue)
         scored.append((score, index, item))
 
