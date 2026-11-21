@@ -223,6 +223,8 @@ fun VideoDiscoverySection(
             if (returned.isNotEmpty()) {
                 fullscreenPlayerUrl = ""
                 retryScheduled = false
+                refreshing = false
+                refreshMode = false
                 requestGeneration += 1
                 loading = false
                 videos = returned
