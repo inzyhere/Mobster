@@ -201,8 +201,10 @@ class MobsterPlaybackService : MediaSessionService() {
         }
         preloadManager.addListener(object : PreloadManagerListener {
             override fun onCompleted(mediaItem: MediaItem) {
-                android.util.Log.d("MobsterPlaybackMetrics",
-                    "surface=home preload_completed media_id=\u0024{mediaItem.mediaId}")
+                android.util.Log.d(
+                    "MobsterPlaybackMetrics",
+                    "surface=home preload_completed media_id=" + mediaItem.mediaId
+                )
             }
             override fun onError(exception: androidx.media3.exoplayer.source.preload.PreloadException) {
                 android.util.Log.w("MobsterPlaybackMetrics", "surface=home preload_error", exception)
@@ -426,8 +428,12 @@ class MobsterPlaybackService : MediaSessionService() {
                     iterator.remove()
                 }
             }
-            android.util.Log.d("MobsterPlaybackMetrics",
-                "surface=home source_registered index=\u0024index current=\u0024{homePreloadPolicy.currentIndex} count=\u0024{preloadedHomeSources.size}")
+            android.util.Log.d(
+                "MobsterPlaybackMetrics",
+                "surface=home source_registered index=" + index +
+                    " current=" + homePreloadPolicy.currentIndex +
+                    " count=" + preloadedHomeSources.size
+            )
         } catch (error: Exception) {
             android.util.Log.w("MobsterPreload", "Unable to register Home media source", error)
         }
