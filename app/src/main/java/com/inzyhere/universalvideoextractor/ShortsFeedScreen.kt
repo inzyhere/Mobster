@@ -488,6 +488,12 @@ private fun ShortVideoPage(
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
+    val creatorKey = remember(video.platform, video.creatorUrl, video.channelHandle, video.uploader) {
+        CreatorSubscriptions.key(video.platform, video.creatorUrl, video.channelHandle, video.uploader)
+    }
+    var following by remember(creatorKey) {
+        mutableStateOf(CreatorSubscriptions.isFollowing(context, creatorKey))
+    }
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
@@ -633,19 +639,19 @@ private fun ShortVideoPage(
                 }
                 Surface(
                     onClick = {
-                        if (creatorUrl.startsWith("https://") || creatorUrl.startsWith("http://")) {
-                            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-                                putExtra(BrowserActivity.EXTRA_START_URL, creatorUrl)
-                            })
-                        } else {
-                            Toast.makeText(context, "Creator profile is unavailable for this result.", Toast.LENGTH_SHORT).show()
-                        }
+                        following = CreatorSubscriptions.toggle(context, creatorKey)
+                        Toast.makeText(
+                            context,
+                            if (following) "Following in Mobster" else "Unfollowed in Mobster",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     },
-                    shape = RoundedCornerShape(50), color = Color.White
+                    shape = RoundedCornerShape(50),
+                    color = if (following) Color.White.copy(alpha = .18f) else Color.White
                 ) {
-                    Text("Follow",
+                    Text(if (following) "Following" else "Follow",
                         Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                        color = Color.Black,
+                        color = if (following) Color.White else Color.Black,
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
