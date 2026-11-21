@@ -758,10 +758,12 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     player.setMediaSource(factory.createMediaSource(mediaItem))
                 }
                 if (subtitleConfigurations.isNotEmpty()) {
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    val textSelection = player.trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
-                        .setPreferredTextLanguage(subtitleConfigurations.first().language.orEmpty())
-                        .build()
+                    subtitleConfigurations.first().language?.takeIf { it.isNotBlank() }?.let {
+                        textSelection.setPreferredTextLanguage(it)
+                    }
+                    player.trackSelectionParameters = textSelection.build()
                 }
                 player.playWhenReady = false
                 player.prepare()
