@@ -445,8 +445,8 @@ private fun YouTubeAccountSection() {
                 Column(Modifier.weight(1f)) {
                     Text("YouTube account", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (snapshot == null) "Connect YouTube to access your channel and playlists"
-                        else "Connected • Playlist management access",
+                        if (snapshot == null) "Connect YouTube to subscribe, like and manage your playlists"
+                        else "Connected • Subscriptions, likes and playlists",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
