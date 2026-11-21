@@ -824,7 +824,7 @@ private fun isTransientDiscoveryFailure(error: Throwable): Boolean {
         if (listOf(
                 "timed out", "timeout", "connection reset", "connection refused",
                 "temporary failure", "network is unreachable", "502", "503", "504", "429"
-            ).any(message::contains)
+            ).any { message.contains(it) }
         ) return true
         current = cause.cause
     }
