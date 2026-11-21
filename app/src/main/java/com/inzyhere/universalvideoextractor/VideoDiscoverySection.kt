@@ -11,6 +11,7 @@ import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -127,6 +129,13 @@ private data class FeedPlaylist(
     val platform: String
 )
 
+private fun isGenericHomeDiscoveryQuery(value: String): Boolean {
+    val query = value.trim().lowercase()
+    return query in setOf("popular videos", "trending videos", "for you") ||
+        query.startsWith("trending videos in ") ||
+        query.startsWith("popular entertainment videos in ")
+}
+
 @OptIn(ExperimentalMaterialApi::class, FlowPreview::class)
 @Composable
 fun VideoDiscoverySection(
@@ -159,6 +168,34 @@ fun VideoDiscoverySection(
     var refreshing by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
+    var fullscreenPlayerUrl by remember { mutableStateOf("") }
+    val hostActivity = remember(context) { findMobsterActivity(context) }
+    val originalRequestedOrientation = remember(hostActivity) {
+        hostActivity?.requestedOrientation ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    androidx.compose.runtime.DisposableEffect(fullscreenPlayerUrl, hostActivity) {
+        val window = hostActivity?.window
+        val decor = window?.decorView
+        if (fullscreenPlayerUrl.isNotBlank()) {
+            hostActivity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            decor?.systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        } else {
+            hostActivity?.requestedOrientation = originalRequestedOrientation
+            decor?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+        }
+        onDispose {
+            hostActivity?.requestedOrientation = originalRequestedOrientation
+            decor?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+        }
+    }
+    var retryScheduled by remember { mutableStateOf(false) }
     var manuallyClosedVideo by remember { mutableStateOf("") }
 
     val searchLauncher = rememberLauncherForActivityResult(
@@ -183,6 +220,7 @@ fun VideoDiscoverySection(
                 }
             }.distinctBy { it.url }
             if (returned.isNotEmpty()) {
+                fullscreenPlayerUrl = ""
                 requestGeneration += 1
                 loading = false
                 videos = returned
@@ -220,6 +258,7 @@ fun VideoDiscoverySection(
         loading = true
         val requestId = if (append) requestGeneration else ++requestGeneration
         if (!append) {
+            retryScheduled = false
             // A refresh or new query starts a new feed generation. Clear stale
             // MediaSources before the new page indices are registered.
             context.startService(
@@ -292,9 +331,9 @@ fun VideoDiscoverySection(
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
-                val canRotateDiscovery = search.trim().equals("popular videos", true)
-                if (canRotateDiscovery && consecutiveEmptyPages < 3) {
-                    consecutiveEmptyPages += 1
+                val canRotateDiscovery = isGenericHomeDiscoveryQuery(search) && json.optBoolean("has_more", false)
+                if (canRotateDiscovery) {
+                    consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
                     retryPage = requestedPage + 1
                     hasMore = true
                     message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
@@ -364,12 +403,12 @@ fun VideoDiscoverySection(
                 if (!append) playlists = foundPlaylists
                 val merged = if (append) (videos + enrichedFound).distinctBy { it.url } else enrichedFound.distinctBy { it.url }
                 val addedCount = if (append) merged.size - videos.size else merged.size
-                val canRotateDiscovery = search.trim().equals("popular videos", true) &&
+                val canRotateDiscovery = isGenericHomeDiscoveryQuery(search) &&
                     json.optBoolean("has_more", false)
-                if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages < 3) {
-                    // Search indexes can exhaust one lane or return duplicates. Move
-                    // to the next topic/offset instead of declaring the feed finished.
-                    consecutiveEmptyPages += 1
+                if (addedCount <= 0 && canRotateDiscovery) {
+                    // Generic Home discovery keeps rotating regional/topic lanes when
+                    // a provider repeats results. Do not falsely end the feed after 3 pages.
+                    consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
                     retryPage = requestedPage + 1
                     hasMore = true
                     message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
@@ -420,11 +459,6 @@ fun VideoDiscoverySection(
                             }
                         }
                     }
-                    if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 3) {
-                        hasMore = false
-                        message = "You've reached the currently available public results. Pull to refresh."
-                        consecutiveEmptyPages = 0
-                    }
                 }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -441,10 +475,13 @@ fun VideoDiscoverySection(
         } finally {
             if (requestId == requestGeneration) {
                 loading = false
-                retryPage?.let { nextPage ->
+                retryPage?.let {
+                    retryScheduled = true
+                    val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 4)))
+                        .coerceAtMost(5_000L)
                     scope.launch {
-                        delay(220)
-                        if (requestId == requestGeneration && !loading) load(search, nextPage, true)
+                        delay(backoffMs)
+                        if (requestId == requestGeneration) retryScheduled = false
                     }
                 }
             }
@@ -637,7 +674,8 @@ fun VideoDiscoverySection(
 
     // Select the Home card nearest the viewport centre. Only that card owns
     // the shared player, so scrolling replaces the current source.
-    LaunchedEffect(listState, videos) {
+    LaunchedEffect(listState, videos, fullscreenPlayerUrl) {
+        if (fullscreenPlayerUrl.isNotBlank()) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
@@ -684,7 +722,8 @@ fun VideoDiscoverySection(
         }
     }
 
-    LaunchedEffect(listState, videos.size, hasMore, query, loading) {
+    LaunchedEffect(listState, videos.size, hasMore, query, loading, retryScheduled) {
+        if (retryScheduled) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
             .collect { lastVisible ->
@@ -701,7 +740,7 @@ fun VideoDiscoverySection(
             if (!loading) scope.launch {
                 refreshing = true
                 hasMore = true
-                feedQuery = if (query.isBlank()) "popular videos" else query
+                feedQuery = feedQuery.ifBlank { query.ifBlank { "popular videos" } }
                 // Rotate the generic discovery lane on every manual refresh.
                 // Re-requesting page 0 replayed the same lane and its page cache.
                 val prefs = context.getSharedPreferences("mobster_discovery", 0)
@@ -712,8 +751,11 @@ fun VideoDiscoverySection(
                 prefs.edit().putInt("home_refresh_seed", refreshPage).apply()
                 page = refreshPage
                 listState.animateScrollToItem(0)
-                load(feedQuery, refreshPage, false)
-                refreshing = false
+                try {
+                    load(feedQuery, refreshPage, false)
+                } finally {
+                    refreshing = false
+                }
             }
         }
     )
@@ -887,7 +929,10 @@ fun VideoDiscoverySection(
             FeedVideoCard(
                 video = video,
                 isPlaying = activePlayer?.url == video.url,
+                isFullscreen = fullscreenPlayerUrl == video.url,
+                onFullscreenChange = { fullscreenPlayerUrl = if (it) video.url else "" },
                 onClosePlayer = {
+                    fullscreenPlayerUrl = ""
                     context.startService(Intent(context, MobsterPlaybackService::class.java).setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
                     manuallyClosedVideo = activePlayer?.url.orEmpty()
                     activePlayer = null
@@ -943,6 +988,9 @@ fun VideoDiscoverySection(
         item {
             when {
                 loading -> Text("Loading more videos…", Modifier.fillMaxWidth().padding(8.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                retryScheduled -> Text("Finding more videos…", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 hasMore && videos.isNotEmpty() -> Surface(
@@ -1094,6 +1142,8 @@ private fun setHomeCreatorFollowed(context: Context, key: String, followed: Bool
 private fun FeedVideoCard(
     video: FeedVideo,
     isPlaying: Boolean,
+    isFullscreen: Boolean,
+    onFullscreenChange: (Boolean) -> Unit,
     onClosePlayer: () -> Unit,
     onPlay: () -> Unit,
     onLike: () -> Unit,
@@ -1136,31 +1186,27 @@ private fun FeedVideoCard(
             }
         }
     }
-    var playerFullscreen by remember(video.url) { mutableStateOf(false) }
-    val activity = remember(context) { findMobsterActivity(context) }
-    val originalOrientation = remember(activity) {
-        activity?.requestedOrientation ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    }
-    androidx.compose.runtime.DisposableEffect(playerFullscreen, activity) {
-        val window = activity?.window
-        val decor = window?.decorView
-        if (playerFullscreen) {
-            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            decor?.systemUiVisibility = (
-                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                )
-        } else {
-            activity?.requestedOrientation = originalOrientation
-            decor?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
-        }
-        onDispose {
-            activity?.requestedOrientation = originalOrientation
-            decor?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+    fun setLiked(next: Boolean) {
+        if (liked == next) return
+        liked = next
+        if (next) disliked = false
+        onLike()
+        if (video.platform.contains("youtube", true)) {
+            val token = accountToken
+            if (token != null) {
+                val rating = if (next) "like" else "none"
+                actionScope.launch {
+                    runCatching { YouTubeAccountClient.rateVideo(token, video.url, rating) }
+                        .onSuccess {
+                            YouTubeAccountClient.updateLikedVideoCache(context, video.url, rating == "like")
+                        }
+                        .onFailure {
+                            Toast.makeText(context, it.localizedMessage ?: "YouTube like action failed.", Toast.LENGTH_LONG).show()
+                        }
+                }
+            } else if (next) {
+                Toast.makeText(context, "This like is saved in Mobster. Connect YouTube in Me to like on YouTube too.", Toast.LENGTH_LONG).show()
+            }
         }
     }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
@@ -1187,12 +1233,13 @@ private fun FeedVideoCard(
                     uploader = video.uploader,
                     platform = video.platform,
                     recommendationSurface = "home",
-                    isFullscreen = playerFullscreen,
-                    onToggleFullscreen = { playerFullscreen = !playerFullscreen },
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
+                    onDoubleTapLike = { setLiked(true) },
                     // Close the fullscreen Dialog before presenting the feed-owned download sheet;
                     // otherwise the modal sheet is composed underneath the player Dialog.
                     onDownload = {
-                        playerFullscreen = false
+                        onFullscreenChange(false)
                         onDownload()
                     },
                     onPlaybackStarted = {
@@ -1220,14 +1267,18 @@ private fun FeedVideoCard(
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(MobsterCorners.card))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable(onClick = onPlay),
+                        .pointerInput(video.url, liked) {
+                            detectTapGestures(onTap = onPlay, onDoubleTap = { setLiked(true) })
+                        },
                     contentScale = ContentScale.Crop
                 )
                 if (video.thumbnail.isBlank()) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable(onClick = onPlay), contentAlignment = Alignment.Center) {
+                        .pointerInput(video.url, liked) {
+                            detectTapGestures(onTap = onPlay, onDoubleTap = { setLiked(true) })
+                        }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = "Play video",
                             modifier = Modifier.size(54.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -1361,26 +1412,7 @@ private fun FeedVideoCard(
             ) {
                 FeedActionButton(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     "Like", liked, Color(0xFFFF315D), modifier = Modifier.weight(1f)) {
-                    liked = !liked
-                    if (liked) disliked = false
-                    onLike()
-                    if (video.platform.contains("youtube", true)) {
-                        val token = accountToken
-                        if (token != null) {
-                            val rating = if (liked) "like" else "none"
-                            actionScope.launch {
-                            runCatching {
-                                YouTubeAccountClient.rateVideo(token, video.url, rating)
-                            }.onSuccess {
-                                YouTubeAccountClient.updateLikedVideoCache(context, video.url, rating == "like")
-                            }.onFailure {
-                                Toast.makeText(context, it.localizedMessage ?: "YouTube like action failed.", Toast.LENGTH_LONG).show()
-                            }
-                            }
-                        } else {
-                            Toast.makeText(context, "This like is saved in Mobster. Connect YouTube in Me to like on YouTube too.", Toast.LENGTH_LONG).show()
-                        }
-                    }
+                    setLiked(!liked)
                 }
                 FeedActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked,
                     modifier = Modifier.weight(1f)) {
