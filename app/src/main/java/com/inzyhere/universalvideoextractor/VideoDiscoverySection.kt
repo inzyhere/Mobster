@@ -54,7 +54,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.ExperimentalMaterialApi
-import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material3.DropdownMenu
@@ -1130,7 +1129,6 @@ fun VideoDiscoverySection(
             }
         }
     }
-    PullRefreshIndicator(refreshing, pullRefreshState, Modifier.align(Alignment.TopCenter))
     if (refreshing) {
         androidx.compose.material3.LinearProgressIndicator(
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
