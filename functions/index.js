@@ -1,8 +1,22 @@
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
+const { createApiHandler } = require("./api");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 
 initializeApp();
+
+const allowedWebOrigins = String(process.env.MOBSTER_ALLOWED_WEB_ORIGINS || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+exports.mobsterApiV1 = onRequest(
+  { cors: false, timeoutSeconds: 15, memory: "256MiB" },
+  createApiHandler({
+    verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
+    allowedOrigins: allowedWebOrigins
+  })
+);
 
 // Server-side allowlist only. This address is never embedded in the Android APK.
 const mobsterAdminEmail = "mr.inzyhere@gmail.com";
