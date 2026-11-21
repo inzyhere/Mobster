@@ -807,6 +807,7 @@ private fun FeedVideoCard(
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    var playerFullscreen by remember(video.url) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
                 val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
@@ -825,6 +826,8 @@ private fun FeedVideoCard(
                     uploader = video.uploader,
                     platform = video.platform,
                     recommendationSurface = "home",
+                    isFullscreen = playerFullscreen,
+                    onToggleFullscreen = { playerFullscreen = !playerFullscreen },
                     onPlaybackStarted = {
                         WatchHistoryStore.record(context, WatchHistoryEntry(
                             url = video.url, title = video.title, thumbnail = video.thumbnail,
