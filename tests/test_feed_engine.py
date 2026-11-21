@@ -807,14 +807,19 @@ class ShortsFilteringTests(unittest.TestCase):
             "url": "https://www.youtube.com/watch?v=abc", "duration": 420
         }))
 
-    def test_unknown_duration_is_kept_for_shorts_search_candidates(self):
+    def test_unknown_duration_requires_explicit_short_route(self):
         self.assertTrue(feed_bridge._is_short_candidate({
             "url": "https://www.youtube.com/shorts/abc", "duration": 0
         }))
-        # Flat search results often use /watch URLs and omit duration even
-        # when the query itself was Shorts-specific.
         self.assertTrue(feed_bridge._is_short_candidate({
+            "url": "https://www.instagram.com/reel/abc/", "duration": 0
+        }))
+        # Generic watch URLs are ambiguous when flat search omits duration.
+        self.assertFalse(feed_bridge._is_short_candidate({
             "url": "https://www.youtube.com/watch?v=abc", "duration": 0
+        }))
+        self.assertFalse(feed_bridge._is_short_candidate({
+            "url": "https://www.tiktok.com/@creator/video/123", "duration": 0
         }))
 
     def test_long_reel_is_rejected(self):
