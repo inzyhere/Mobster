@@ -55,7 +55,6 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
       throw new IdentityError("profile_not_found", "Complete account setup before choosing a username.");
     }
 
-    const privateProfile = userSnapshot.data() || {};
     const previousProfile = profileSnapshot.exists ? profileSnapshot.data() : {};
     const previousUsername = typeof previousProfile.username === "string"
       ? previousProfile.username
