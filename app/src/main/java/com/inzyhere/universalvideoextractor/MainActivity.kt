@@ -467,6 +467,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                             putExtra(BrowserActivity.EXTRA_START_URL, target)
                         })
                     },
+                    onOpenHistory = { activeTab = 1 },
                     homeReselectKey = homeReselectKey
                 )
             }
