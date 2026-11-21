@@ -598,8 +598,15 @@ def _fetch_youtube_playlists(query, limit=8, offset=0):
     }
     rows = []
     try:
+        # YouTube's search extractor defaults to videos only. Use the
+        # native playlist filter (sp=EgIQAw==) instead of ytsearch, which
+        # cannot discover playlist entities.
+        search_url = "https://www.youtube.com/results?" + urlencode({
+            "search_query": query,
+            "sp": "EgIQAw==",
+        })
         with yt_dlp.YoutubeDL(options) as ydl:
-            result = ydl.extract_info("ytsearchall%d:%s" % (max(20, limit * 4), query), download=False)
+            result = ydl.extract_info(search_url, download=False)
         for entry in (result or {}).get("entries") or []:
             if not isinstance(entry, dict):
                 continue
