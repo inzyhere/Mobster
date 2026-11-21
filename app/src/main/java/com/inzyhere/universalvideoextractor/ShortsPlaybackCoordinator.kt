@@ -111,9 +111,15 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             Log.d("MobsterPlaybackMetrics", "shorts_preloaded_source_handoff index=$index")
         }
 
-        player.volume = if (muted) 0f else 1f
-        player.playWhenReady = playWhenReady
-        if (playWhenReady) player.play() else player.pause()
+        if (playWhenReady) {
+            player.volume = if (muted) 0f else 1f
+            player.playWhenReady = true
+            player.play()
+        } else if (activeMediaId == mediaId) {
+            // An off-screen page must never pause a different page's active video.
+            player.playWhenReady = false
+            player.pause()
+        }
         trimToWindow(index)
     }
 
