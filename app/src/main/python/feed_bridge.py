@@ -1076,10 +1076,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             # final bestvideo+bestaudio fallback could silently select 4K VP9/HEVC
             # after the 720p selectors failed, which MediaCodec often cannot decode.
             "format": "best[height<=1080][vcodec^=avc1]/best[height<=1080]/bestvideo[height<=1080]+bestaudio/best",
-            "socket_timeout": 10,
-            "retries": 1,
-            "extractor_retries": 1,
-            "fragment_retries": 1,
+            "socket_timeout": 8,
+            "retries": 0,
+            "extractor_retries": 0,
+            "fragment_retries": 0,
         }
         if qjs_path and os.path.isfile(qjs_path):
             options["js_runtimes"] = {"quickjs": {"path": qjs_path}}
@@ -1103,7 +1103,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             duration = 0
         # Prefer adaptive manifests for long-form and live playback, while
         # keeping short clips on direct progressive URLs for faster first frame.
-        prefer_adaptive = bool(info.get("is_live")) or duration > 120
+        prefer_adaptive = bool(info.get("is_live"))
         if manifests and prefer_adaptive:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             manifest = manifests[0]
