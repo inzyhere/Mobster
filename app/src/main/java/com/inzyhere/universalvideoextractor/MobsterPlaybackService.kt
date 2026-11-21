@@ -49,7 +49,7 @@ import androidx.media3.session.MediaSessionService
  */
 @OptIn(UnstableApi::class)
 class MobsterPlaybackService : MediaSessionService() {
-    private class HomePreloadPolicy(private val tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
+    private class HomePreloadPolicy(@Volatile var tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
         @Volatile var currentIndex: Int = C.INDEX_UNSET
         override fun getTargetPreloadStatus(
             rankingData: Int
@@ -79,6 +79,8 @@ class MobsterPlaybackService : MediaSessionService() {
     private lateinit var preloadManager: DefaultPreloadManager
     private val playbackTuning by lazy(LazyThreadSafetyMode.NONE) { MobsterInstantPlaybackEngine.tuning(this) }
     private val homePreloadPolicy by lazy(LazyThreadSafetyMode.NONE) { HomePreloadPolicy(playbackTuning) }
+    @Volatile private var adaptiveTuning: MobsterInstantPlaybackEngine.Tuning? = null
+    private fun currentPlaybackTuning() = adaptiveTuning ?: playbackTuning
     private val preloadedHomeSources = LinkedHashMap<String, HomeRegisteredSource>()
     private var intentCurrentIndex: Int = C.INDEX_UNSET
     private var mediaSession: MediaSession? = null
@@ -189,9 +191,36 @@ class MobsterPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        restoreScope.launch {
+            MobsterInstantPlaybackEngine.observeTuning(this@MobsterPlaybackService).collect { updated ->
+                val previous = currentPlaybackTuning()
+                adaptiveTuning = updated
+                if (updated != previous && ::preloadManager.isInitialized) {
+                    homePreloadPolicy.tuning = updated
+                    val center = homePreloadPolicy.currentIndex
+                    if (center != C.INDEX_UNSET) {
+                        val iterator = preloadedHomeSources.entries.iterator()
+                        while (iterator.hasNext()) {
+                            val entry = iterator.next()
+                            if (entry.key != activePlaybackKey &&
+                                kotlin.math.abs(entry.value.index - center) > updated.preloadDepth
+                            ) {
+                                preloadManager.remove(entry.value.source)
+                                iterator.remove()
+                            }
+                        }
+                    }
+                    preloadManager.invalidate()
+                    android.util.Log.i(
+                        "MobsterPlaybackMetrics",
+                        "surface=home preload_policy_updated depth=${updated.preloadDepth}"
+                    )
+                }
+            }
+        }
         android.util.Log.i(
             "MobsterPlaybackMetrics",
-            "engine=instant surface=home preload_depth=${playbackTuning.preloadDepth} " +
+            "engine=instant surface=home preload_depth=${currentPlaybackTuning().preloadDepth} " +
                 "fast_network=${playbackTuning.fastNetwork} " +
                 "buffer_ms=${playbackTuning.minBufferMs}/${playbackTuning.maxBufferMs}"
         )
