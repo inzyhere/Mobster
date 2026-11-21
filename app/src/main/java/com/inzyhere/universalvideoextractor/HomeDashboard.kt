@@ -13,6 +13,7 @@ fun HomeDashboard(
     onToggleTheme: () -> Unit,
     onOpenSource: (String) -> Unit,
     onOpenHistory: () -> Unit = {},
+    onOpenShorts: () -> Unit = {},
     homeReselectKey: Int = 0
 ) {
     VideoDiscoverySection(
@@ -21,6 +22,7 @@ fun HomeDashboard(
         onSearch = onSearch,
         onOpenDownloads = onOpenDownloads,
         onOpenSettings = onOpenSettings,
-        onOpenHistory = onOpenHistory
+        onOpenHistory = onOpenHistory,
+        onOpenShorts = onOpenShorts
     )
 }
