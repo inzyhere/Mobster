@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -435,6 +436,21 @@ internal fun ShortsFeedScreen(
     }
 }
 
+private fun shortsCreatorKey(video: ShortFeedVideo): String =
+    video.channelId.ifBlank { video.channelUrl }.ifBlank { "${video.platform}:${video.uploader}" }
+
+private fun isShortsCreatorFollowed(context: Context, key: String): Boolean =
+    key.isNotBlank() && context.getSharedPreferences("mobster_creator_follows", 0)
+        .getStringSet("followed", emptySet()).orEmpty().contains(key)
+
+private fun setShortsCreatorFollowed(context: Context, key: String, followed: Boolean) {
+    if (key.isBlank()) return
+    val prefs = context.getSharedPreferences("mobster_creator_follows", 0)
+    val values = prefs.getStringSet("followed", emptySet()).orEmpty().toMutableSet()
+    if (followed) values.add(key) else values.remove(key)
+    prefs.edit().putStringSet("followed", values).apply()
+}
+
 @Composable
 private fun ShortVideoPage(
     video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
@@ -442,6 +458,8 @@ private fun ShortVideoPage(
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
+    val creatorKey = shortsCreatorKey(video)
+    var creatorFollowed by remember(creatorKey) { mutableStateOf(isShortsCreatorFollowed(context, creatorKey)) }
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
@@ -554,11 +572,39 @@ private fun ShortVideoPage(
             Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(
-                if (video.creatorFollowers > 0L) "${video.uploader} · ${formatShortCount(video.creatorFollowers)} followers"
-                else video.uploader,
-                color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.bodySmall
-            )
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (video.creatorAvatar.isNotBlank()) {
+                    AsyncImage(model = video.creatorAvatar, contentDescription = "Creator avatar",
+                        modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                } else {
+                    Surface(modifier = Modifier.size(36.dp), shape = CircleShape,
+                        color = Color.White.copy(alpha = .2f)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(video.uploader.firstOrNull()?.uppercase() ?: "•", color = Color.White)
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(video.uploader.ifBlank { "Creator unavailable" }, color = Color.White,
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    if (video.creatorFollowers > 0L) Text(
+                        "${formatShortCount(video.creatorFollowers)} followers",
+                        color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall)
+                }
+                Surface(onClick = {
+                    creatorFollowed = !creatorFollowed
+                    setShortsCreatorFollowed(context, creatorKey, creatorFollowed)
+                }, enabled = video.uploader.isNotBlank(),
+                    shape = RoundedCornerShape(50),
+                    color = if (creatorFollowed) Color.White.copy(alpha = .2f) else Color.White) {
+                    Text(if (creatorFollowed) "Following" else "Follow",
+                        Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        color = if (creatorFollowed) Color.White else Color.Black,
+                        style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
         Column(
             Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
