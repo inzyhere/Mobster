@@ -23,6 +23,8 @@ import androidx.compose.foundation.background
 import coil.compose.AsyncImage
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.work.WorkManager
@@ -475,22 +477,39 @@ fun DownloadsScreen() {
         if (items.isEmpty()) Text("No Mobster downloads found yet.")
         items.forEach { (uri, name) ->
             Surface(
-                onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    try { context.startActivity(intent) } catch (_: Exception) { }
-                },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.card),
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 2.dp,
                 tonalElevation = 0.dp
             ) {
-                Row(Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Text("Open", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Row(
+                    Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                ) {
+                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2)
+                    DownloadQuickAction(Icons.Outlined.PlayArrow, "Play") {
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { context.startActivity(intent) }
+                    }
+                    DownloadQuickAction(Icons.Outlined.Share, "Share") {
+                        val mime = context.contentResolver.getType(uri) ?: "*/*"
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = mime
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share download")) }
+                    }
+                    DownloadQuickAction(Icons.Outlined.Info, "Info") {
+                        val mime = context.contentResolver.getType(uri) ?: "Unknown file type"
+                        Toast.makeText(context, "$name · $mime", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
@@ -1220,4 +1239,25 @@ private fun mobsterDownloadThumbnail(rawUrl: String): String? {
     }
     return id?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,20}")) }
         ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+}
+
+
+@Composable
+private fun DownloadQuickAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shadowElevation = 1.dp,
+        tonalElevation = 0.dp
+    ) {
+        Box(Modifier.size(40.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Icon(icon, contentDescription = description,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
