@@ -140,6 +140,19 @@ class MobsterPlaybackService : MediaSessionService() {
                 "surface=home source_handoff_preloaded=" + (managedSource != null) +
                     " media_id=" + (mediaItem?.mediaId ?: playbackKey)
             )
+            // Reset subtitle auto-selection for every new media item. A manual
+            // language choice on the previous video must not leak into this one.
+            mediaItem?.localConfiguration?.subtitleConfigurations?.let { subtitleTracks ->
+                val defaultSubtitle = subtitleTracks.firstOrNull {
+                    it.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0
+                }
+                val textSelection = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defaultSubtitle == null)
+                defaultSubtitle?.language?.takeIf { it.isNotBlank() }?.let {
+                    textSelection.setPreferredTextLanguage(it)
+                }
+                player.trackSelectionParameters = textSelection.build()
+            }
             player.setMediaSource(managedSource ?: source)
             mediaItem?.let { item ->
                 val index = preloadedHomeSources[item.mediaId]?.index
