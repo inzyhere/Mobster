@@ -7,7 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultPreloadManager
+import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.MediaSource
@@ -157,8 +157,9 @@ internal class ShortsPlaybackCoordinator(context: Context) {
 
     fun release() {
         player.playWhenReady = false
-        player.release()
+        player.pause()
         preloadManager.release()
+        player.release()
         registered.clear()
         activeMediaId = null
     }
