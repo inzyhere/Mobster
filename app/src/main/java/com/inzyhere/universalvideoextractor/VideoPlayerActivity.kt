@@ -613,9 +613,7 @@ private fun YouTubeCustomPlayer(
         }
     }
 }
-@OptIn(UnstableApi::class)
-@Composable
-internal private fun isTransientPlaybackResolutionFailure(message: String): Boolean {
+private fun isTransientPlaybackResolutionFailure(message: String): Boolean {
     val value = message.lowercase()
     return listOf(
         "timed out", "timeout", "connection reset", "connection refused",
@@ -623,6 +621,8 @@ internal private fun isTransientPlaybackResolutionFailure(message: String): Bool
     ).any { value.contains(it) }
 }
 
+@OptIn(UnstableApi::class)
+@Composable
 fun ResolvedMediaPlayer(
     pageUrl: String,
     mediaTitle: String,
