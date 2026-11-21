@@ -328,12 +328,12 @@ internal object MobsterExtractionEngine {
                         }
                         is Attempt.Unsupported -> Unit
                         is Attempt.Failure -> {
-                            recordFailure(adapter.id)
                             lastFailure = result
-                            // A terminal provider denial (for example, Reddit
-                            // requiring an account) must not be retried through
-                            // another extractor that would hit the same gate.
+                            // Terminal provider denials are not transient faults:
+                            // preserve the clear error and do not open a cooldown
+                            // that would let the generic fallback hit the same gate.
                             if (!result.retryable) return@withPermit result
+                            recordFailure(adapter.id)
                         }
                     }
                 }
