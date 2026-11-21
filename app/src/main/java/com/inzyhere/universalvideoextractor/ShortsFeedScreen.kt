@@ -138,6 +138,9 @@ internal fun ShortsFeedScreen(
     var page by remember { mutableIntStateOf(0) }
     var hasMore by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty()) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
+    // Prevent the pager threshold and the delayed empty-page retry from
+    // requesting the same next page at the same time.
+    var retryScheduled by remember { mutableStateOf(false) }
     var autoScroll by remember {
         mutableStateOf(context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
             .getBoolean("auto_scroll", false))
@@ -167,6 +170,12 @@ internal fun ShortsFeedScreen(
         val requestId = if (append) requestGeneration else ++requestGeneration
         if (!append) consecutiveEmptyPages = 0
         var retryPage: Int? = null
+        // Claim the single in-flight slot before the first suspension (cache IO).
+        // Previously two callers could both pass the loading check while reading
+        // cache, then launch duplicate network searches for the same page.
+        loading = true
+        error = ""
+        try {
         val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
         val cacheKey = "shorts_page_$nextPage"
         run {
@@ -203,9 +212,6 @@ internal fun ShortsFeedScreen(
             }.onFailure { android.util.Log.w("MobsterShorts", "Ignoring invalid Shorts cache", it) }
         }
         if (requestId != requestGeneration) return
-        loading = true
-        error = ""
-        try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 val profile = FeedEngagement.profile(context)
@@ -322,12 +328,14 @@ internal fun ShortsFeedScreen(
             if (requestId == requestGeneration) {
                 loading = false
                 retryPage?.let { followingPage ->
+                    retryScheduled = true
                     scope.launch {
                         // Back off on repeated empty pages instead of hammering
                         // public indexes, while keeping a populated feed endless.
                         val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 4)))
                             .coerceAtMost(5_000L)
                         delay(backoffMs)
+                        retryScheduled = false
                         if (requestId == requestGeneration && !loading) load(followingPage, true)
                     }
                 }
@@ -354,7 +362,7 @@ internal fun ShortsFeedScreen(
         scope.launch { runCatching { pager.scrollToPage(0) } }
         load(freshPage, false)
     }
-    LaunchedEffect(pager.currentPage, videos.size, hasMore, loading) {
+    LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, retryScheduled) {
         val current = videos.getOrNull(pager.currentPage)
         if (current != null && lastPage != pager.currentPage) {
             if (lastPage >= 0) videos.getOrNull(lastPage)?.let { previous ->
@@ -367,7 +375,8 @@ internal fun ShortsFeedScreen(
                 surface = "shorts", position = pager.currentPage, thumbnail = current.thumbnail)
             lastPage = pager.currentPage
         }
-        if (videos.isNotEmpty() && pager.currentPage >= videos.size - 4 && hasMore && !loading) {
+        if (videos.isNotEmpty() && pager.currentPage >= videos.size - 4 &&
+            hasMore && !loading && !retryScheduled) {
             load(page + 1, true)
         }
     }
