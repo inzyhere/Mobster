@@ -105,6 +105,14 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val entry = registered[mediaId]
         if (playWhenReady && entry != null && activeMediaId != mediaId) {
             val handoffSource = preloadManager.getMediaSource(entry.mediaItem) ?: entry.mediaSource
+            val preferredTextLanguage = entry.mediaItem.localConfiguration
+                ?.subtitleConfigurations?.firstOrNull()?.language
+            val textSelection = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            preferredTextLanguage?.takeIf { it.isNotBlank() }?.let {
+                textSelection.setPreferredTextLanguage(it)
+            }
+            player.trackSelectionParameters = textSelection.build()
             player.setMediaSource(handoffSource)
             player.prepare()
             activeMediaId = mediaId
