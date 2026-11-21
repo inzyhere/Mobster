@@ -746,7 +746,7 @@ private fun ShortInlinePlayer(
             val mediaSource: androidx.media3.exoplayer.source.MediaSource
             if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
-                    .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrack))
+                    .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrack, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
                 val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders)
                     .createMediaSource(mediaItem)
@@ -755,7 +755,7 @@ private fun ShortInlinePlayer(
                 mediaSource = MergingMediaSource(true, videoSource, audioSource)
             } else if (stream.startsWith("https://") || stream.startsWith("http://")) {
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(stream)
-                    .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(stream))
+                    .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(stream, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
                 mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
                     .createMediaSource(mediaItem)
