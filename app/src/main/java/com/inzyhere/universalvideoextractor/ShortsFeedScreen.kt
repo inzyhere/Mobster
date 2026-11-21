@@ -692,6 +692,8 @@ private fun ShortInlinePlayer(
     LaunchedEffect(prepared, isActive, muted, pageUrl, index) {
         if (prepared) {
             if (isActive) {
+                firstFrameRendered = false
+                buffering = true
                 prepareStartedAt = SystemClock.elapsedRealtime()
                 coordinator.activate(pageUrl, index, true, muted)
             } else {
@@ -723,9 +725,22 @@ private fun ShortInlinePlayer(
             onDispose { }
         } else {
             val player = coordinator.player
+            var bufferingStartedAt = 0L
+            var bufferingEvents = 0
+            var totalBufferingMs = 0L
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     buffering = playbackState == Player.STATE_BUFFERING
+                    if (playbackState == Player.STATE_BUFFERING && bufferingStartedAt == 0L) {
+                        bufferingStartedAt = SystemClock.elapsedRealtime()
+                    } else if (playbackState == Player.STATE_READY && bufferingStartedAt > 0L) {
+                        val elapsed = SystemClock.elapsedRealtime() - bufferingStartedAt
+                        totalBufferingMs += elapsed
+                        bufferingEvents += 1
+                        android.util.Log.d("MobsterPlaybackMetrics",
+                            "surface=shorts rebuffer_ms=$elapsed events=$bufferingEvents total_ms=$totalBufferingMs")
+                        bufferingStartedAt = 0L
+                    }
                     if (playbackState == Player.STATE_READY && !historyRecorded) {
                         historyRecorded = true
                         WatchHistoryStore.record(context, WatchHistoryEntry(
