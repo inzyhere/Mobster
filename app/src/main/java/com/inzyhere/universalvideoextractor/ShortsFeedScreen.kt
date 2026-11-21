@@ -85,7 +85,8 @@ private data class ShortFeedVideo(
     val channelHandle: String = "", val avatar: String = "",
     val viewCount: Long = 0L, val likeCount: Long = 0L,
     val subscriberCount: Long = 0L,
-    val creatorUrl: String = ""
+    val creatorUrl: String = "",
+    val channelId: String = ""
 )
 
 private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
@@ -128,7 +129,8 @@ fun ShortsFeedScreen(
     initialVideoSubscriberCount: Long = 0L,
     initialVideoChannelHandle: String = "",
     initialVideoAvatar: String = "",
-    initialVideoCreatorUrl: String = ""
+    initialVideoCreatorUrl: String = "",
+    initialVideoChannelId: String = ""
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -206,7 +208,8 @@ fun ShortsFeedScreen(
                                     item.optString("platform", "Video"), duration,
                                     item.optString("channel_handle"), item.optString("avatar"),
                                     item.optLong("view_count"), item.optLong("like_count"),
-                                    item.optLong("subscriber_count"), item.optString("creator_url")))
+                                    item.optLong("subscriber_count"), item.optString("creator_url"),
+                                    item.optString("channel_id")))
                             }
                         }
                     }
@@ -261,7 +264,8 @@ fun ShortsFeedScreen(
                                 item.optString("platform", "Video"), duration,
                                     item.optString("channel_handle"), item.optString("avatar"),
                                     item.optLong("view_count"), item.optLong("like_count"),
-                                    item.optLong("subscriber_count"), item.optString("creator_url")))
+                                    item.optLong("subscriber_count"), item.optString("creator_url"),
+                                    item.optString("channel_id")))
                         }
                     }
                 }
@@ -290,7 +294,8 @@ fun ShortsFeedScreen(
                                 .put("platform", item.platform).put("duration", item.duration)
                                 .put("channel_handle", item.channelHandle).put("avatar", item.avatar)
                                 .put("view_count", item.viewCount).put("like_count", item.likeCount)
-                                .put("subscriber_count", item.subscriberCount).put("creator_url", item.creatorUrl))
+                                .put("subscriber_count", item.subscriberCount).put("creator_url", item.creatorUrl)
+                                .put("channel_id", item.channelId))
                         }
                     }
                     prefs.edit().putInt("last_page", nextPage)
@@ -350,7 +355,8 @@ fun ShortsFeedScreen(
                 it, initialVideoTitle.ifBlank { "Short video" }, initialVideoThumbnail,
                 initialVideoUploader, initialVideoPlatform.ifBlank { "Video" }, initialVideoDuration,
                 initialVideoChannelHandle, initialVideoAvatar, initialVideoViewCount,
-                initialVideoLikeCount, initialVideoSubscriberCount, initialVideoCreatorUrl
+                initialVideoLikeCount, initialVideoSubscriberCount, initialVideoCreatorUrl,
+                initialVideoChannelId
             )
         }
         videos = initialVideo?.let { listOf(it) } ?: emptyList()
@@ -491,8 +497,9 @@ private fun ShortVideoPage(
     val creatorKey = remember(video.platform, video.creatorUrl, video.channelHandle, video.uploader) {
         CreatorSubscriptions.key(video.platform, video.creatorUrl, video.channelHandle, video.uploader)
     }
-    var following by remember(creatorKey) {
-        mutableStateOf(CreatorSubscriptions.isFollowing(context, creatorKey))
+    var following by remember(creatorKey, video.channelId) {
+        mutableStateOf(CreatorSubscriptions.isFollowing(context, creatorKey) ||
+            YouTubeAccountClient.isChannelSubscribed(context, video.channelId))
     }
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
