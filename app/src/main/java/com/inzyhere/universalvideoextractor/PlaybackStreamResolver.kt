@@ -70,10 +70,12 @@ internal object PlaybackStreamResolver {
                 val absolute = listOf("expire", "expires", "exp")
                     .firstNotNullOfOrNull { parameter(it)?.toLongOrNull() }
                 if (absolute != null) {
-                    absolute
+                    // Providers use either epoch seconds or epoch milliseconds.
+                    if (absolute > 10_000_000_000L) absolute / 1_000L else absolute
                 } else {
-                    val signedAt = parameter("x-amz-date")
+                    val signedAt = parameter("x-amz-date") ?: parameter("x-goog-date")
                     val lifetimeSeconds = parameter("x-amz-expires")?.toLongOrNull()
+                        ?: parameter("x-goog-expires")?.toLongOrNull()
                     if (signedAt != null && lifetimeSeconds != null) {
                         val formatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
                         val signedInstant = formatter.parse(signedAt).let {
