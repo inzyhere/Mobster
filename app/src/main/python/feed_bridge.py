@@ -101,6 +101,28 @@ def _platform_name(url, extractor="", fallback=""):
     return fallback or "Web video"
 
 
+def _creator_identity(entry):
+    """Expose source-provided creator identity without inventing profile data."""
+    entry = entry if isinstance(entry, dict) else {}
+    channel_id = str(entry.get("channel_id") or entry.get("uploader_id") or "").strip()
+    channel_url = str(
+        entry.get("channel_url") or entry.get("uploader_url") or ""
+    ).strip()
+    avatar = str(
+        entry.get("channel_thumbnail") or entry.get("uploader_thumbnail") or
+        entry.get("channel_avatar") or ""
+    ).strip()
+    if not channel_url.startswith(("https://", "http://")):
+        channel_url = ""
+    if not avatar.startswith(("https://", "http://")):
+        avatar = ""
+    return {
+        "channel_id": channel_id,
+        "channel_url": channel_url,
+        "creator_avatar": avatar,
+    }
+
+
 def _entry_thumbnail(entry, video_id, extractor):
     thumbnail = entry.get("thumbnail") or ""
     if not thumbnail:
@@ -942,6 +964,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                             "view_count": int(entry.get("view_count") or 0),
                             "like_count": int(entry.get("like_count") or 0),
                             "channel_follower_count": int(entry.get("channel_follower_count") or entry.get("follower_count") or 0),
+                            **_creator_identity(entry),
                             "platform": host_platform,
                         })
                 except Exception as exc:
@@ -1043,6 +1066,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                     "view_count": int(entry.get("view_count") or 0),
                                     "like_count": int(entry.get("like_count") or 0),
                                     "channel_follower_count": int(entry.get("channel_follower_count") or entry.get("follower_count") or 0),
+                                    **_creator_identity(entry),
                                     "platform": detected_platform,
                                 }
                                 if _is_short_candidate(item) and not _candidate_was_seen(url, seen, seen_urls):
