@@ -468,6 +468,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                         })
                     },
                     onOpenHistory = { activeTab = 1 },
+                    onOpenShorts = { activeTab = 2 },
                     homeReselectKey = homeReselectKey
                 )
             }
