@@ -1118,8 +1118,6 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
         manifests = [
             f for f in formats
             if f.get("url") and f.get("url") != page_url
-            and f.get("vcodec") not in (None, "none")
-            and f.get("acodec") not in (None, "none")
             and ("m3u8" in str(f.get("protocol", "")).lower() or
                  "dash" in str(f.get("protocol", "")).lower())
         ]
@@ -1129,7 +1127,9 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
             duration = 0
         # Prefer adaptive manifests for long-form and live playback, while
         # keeping short clips on direct progressive URLs for faster first frame.
-        prefer_adaptive = bool(info.get("is_live"))
+        # Live streams and longer videos benefit from adaptive manifests;
+        # short clips keep a combined progressive file for faster startup.
+        prefer_adaptive = bool(info.get("is_live")) or duration >= 60
         if manifests and prefer_adaptive:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             manifest = manifests[0]

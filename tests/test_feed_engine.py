@@ -707,6 +707,12 @@ class MultiConnectionRangeParsingTests(unittest.TestCase):
 
 
 class AdaptivePlaybackSelectionTests(unittest.TestCase):
+    def setUp(self):
+        # Each fixture uses the same synthetic URL but different extractor data.
+        # Prevent the production resolver cache from leaking results between tests.
+        with feed_bridge._PLAYBACK_CACHE_LOCK:
+            feed_bridge._PLAYBACK_CACHE.clear()
+
     def _resolve(self, info):
         class FakeYoutubeDL:
             def __init__(self, options):
@@ -1519,6 +1525,9 @@ class VideoRouteValidationTests(unittest.TestCase):
 
 
 class PlaybackResolverSafetyTests(unittest.TestCase):
+    def setUp(self):
+        with feed_bridge._PLAYBACK_CACHE_LOCK:
+            feed_bridge._PLAYBACK_CACHE.clear()
 
     def test_vimeo_401_returns_actionable_authorization_guidance(self):
         page_url = "https://vimeo.com/1231818556"
