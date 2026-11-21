@@ -33,6 +33,12 @@ This tracker separates code implementation from verified behaviour. A pushed cha
 - A search result is not proof that the source exposes a playable stream. DRM, private/login-gated media, anti-bot challenges and provider changes remain source-controlled.
 - NewPipe Extractor has not been added. Its GPL-3.0 obligations need an explicit licensing decision before it can be linked into the distributed app.
 
+## CI runner allocation status
+
+- The Android workflow now runs on pushes to `feature/mobster-discovery-feed` as well as `main`, and prints the certificate from the APK actually produced after the build.
+- Latest inspected push run: https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/44947400334. Its job completed in about three seconds with `runner_id=0`, an empty runner name and `steps=[]`. No checkout, test or Gradle task ran. This is a hosted-runner allocation/billing/account-policy issue until GitHub provides an annotation or assigns a runner; changing app source cannot fix a job that never starts.
+- Check the account's Actions included compute balance, billing status, repository Actions policy and GitHub Status. If those are clear and runner allocation still fails, send GitHub Support the run and job IDs. Do not add a payment method or increase a spending limit unless the user explicitly chooses to enable paid usage.
+
 ## Still requiring external verification
 
 1. Run a fresh Android build and Python test suite after the latest changes. The latest inspected GitHub Actions job fails before runner allocation and has no steps or log blob; it does not identify a source compilation error. The earlier Codespaces build predates these latest changes.
