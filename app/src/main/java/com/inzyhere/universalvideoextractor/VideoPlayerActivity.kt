@@ -1287,10 +1287,14 @@ private fun showSafeTrackSelectionDialog(
 private fun titleForMedia(value: String): String =
     runCatching { Uri.parse(value).host.orEmpty() }.getOrDefault("").ifBlank { "Mobster video" }
 
-internal fun PlayerView.configureMobsterSubtitleStyle(textSizeSp: Float) {
+internal fun PlayerView.configureMobsterSubtitleStyle(
+    textSizeSp: Float,
+    bottomPaddingFraction: Float = 0.10f
+) {
     subtitleView?.apply {
         setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
         setApplyEmbeddedStyles(false)
+        setApplyEmbeddedFontSizes(false)
         setStyle(CaptionStyleCompat(
             android.graphics.Color.WHITE,
             android.graphics.Color.TRANSPARENT,
@@ -1299,7 +1303,7 @@ internal fun PlayerView.configureMobsterSubtitleStyle(textSizeSp: Float) {
             android.graphics.Color.BLACK,
             null
         ))
-        setBottomPaddingFraction(0.10f)
+        setBottomPaddingFraction(bottomPaddingFraction.coerceIn(0f, 0.25f))
     }
 }
 
