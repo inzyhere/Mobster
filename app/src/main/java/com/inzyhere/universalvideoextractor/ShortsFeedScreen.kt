@@ -72,8 +72,16 @@ import java.util.UUID
 
 private data class ShortFeedVideo(
     val url: String, val title: String, val thumbnail: String,
-    val uploader: String, val platform: String, val duration: Int
+    val uploader: String, val platform: String, val duration: Int,
+    val creatorFollowers: Long = 0L
 )
+
+private fun formatShortCount(value: Long): String = when {
+    value >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB", value / 1_000_000_000.0)
+    value >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", value / 1_000_000.0)
+    value >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", value / 1_000.0)
+    else -> value.toString()
+}
 
 private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
     val normalized = url.lowercase()
@@ -160,7 +168,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                                 isShortFeedCandidate(url, duration)) {
                                 add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                     item.optString("thumbnail"), item.optString("uploader"),
-                                    item.optString("platform", "Video"), duration))
+                                    item.optString("platform", "Video"), duration,
+                                    item.optLong("channel_follower_count")))
                             }
                         }
                     }
@@ -207,7 +216,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                             isShortFeedCandidate(url, duration)) {
                             add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                 item.optString("thumbnail"), item.optString("uploader"),
-                                item.optString("platform", "Video"), duration))
+                                item.optString("platform", "Video"), duration,
+                                item.optLong("channel_follower_count")))
                         }
                     }
                 }
@@ -230,7 +240,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         merged.takeLast(400).forEach { item ->
                             put(JSONObject().put("url", item.url).put("title", item.title)
                                 .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
-                                .put("platform", item.platform).put("duration", item.duration))
+                                .put("platform", item.platform).put("duration", item.duration)
+                                .put("channel_follower_count", item.creatorFollowers))
                         }
                     }
                     prefs.edit().putInt("last_page", nextPage)
@@ -503,7 +514,11 @@ private fun ShortVideoPage(
             Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(video.uploader, color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (video.creatorFollowers > 0L) "${video.uploader} · ${formatShortCount(video.creatorFollowers)} followers"
+                else video.uploader,
+                color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.bodySmall
+            )
         }
         Column(
             Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
