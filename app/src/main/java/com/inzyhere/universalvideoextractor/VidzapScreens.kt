@@ -508,11 +508,13 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val downloadRecommendationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        downloadRecommendations = granted
-        prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, granted).apply()
+        val canNotify = granted && androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+        downloadRecommendations = canNotify
+        prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, canNotify).apply()
+        if (canNotify) DownloadRecommendationWorker.scheduleCheck(context)
         Toast.makeText(
             context,
-            if (granted) "Smart download suggestions enabled" else "Notification permission is needed for download suggestions",
+            if (canNotify) "Smart download suggestions enabled" else "Allow Mobster notifications to receive download suggestions",
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -520,11 +522,19 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         if (!enabled) {
             downloadRecommendations = false
             prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, false).apply()
-        } else if (android.os.Build.VERSION.SDK_INT >= 33) {
+        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
             downloadRecommendationPermissionLauncher.launch("android.permission.POST_NOTIFICATIONS")
+        } else if (!androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            )
         } else {
             downloadRecommendations = true
             prefs.edit().putBoolean(DownloadRecommendationWorker.KEY_ENABLED, true).apply()
+            DownloadRecommendationWorker.scheduleCheck(context)
         }
     }
     fun updateWifiOnlyDownloads(enabled: Boolean) {
