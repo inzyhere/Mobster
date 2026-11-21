@@ -293,6 +293,30 @@ object YouTubeAccountClient {
             }
         }
 
+    suspend fun loadSubscriberCounts(accessToken: String, channelIds: List<String>): Map<String, Long> =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            val ids = channelIds.filter { it.matches(Regex("UC[A-Za-z0-9_-]{20,}")) }.distinct().take(50)
+            if (ids.isEmpty()) return@withContext emptyMap()
+            val response = request("GET", "channels", mapOf(
+                "part" to "statistics",
+                "id" to ids.joinToString(","),
+                "maxResults" to ids.size.toString()
+            ), accessToken)
+            val items = response.optJSONArray("items") ?: return@withContext emptyMap()
+            buildMap {
+                for (index in 0 until items.length()) {
+                    val item = items.optJSONObject(index) ?: continue
+                    val statistics = item.optJSONObject("statistics") ?: continue
+                    if (statistics.has("subscriberCount") &&
+                        !statistics.optBoolean("hiddenSubscriberCount", false)
+                    ) {
+                        put(item.optString("id"), statistics.optLong("subscriberCount"))
+                    }
+                }
+            }
+        }
+
     suspend fun loadLikeCounts(accessToken: String, videoUrls: List<String>): Map<String, Long> =
         withContext(Dispatchers.IO) {
             requireToken(accessToken)
