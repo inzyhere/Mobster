@@ -296,6 +296,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var analyzed by remember { mutableStateOf(false) }
     var dismissedClipboardUrl by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(clipboardUrl) {
+        if (clipboardUrl.isNullOrBlank()) dismissedClipboardUrl = null
+    }
     BackHandler(enabled = true) {
         if (activeTab == 1 || activeTab == 3) {
             activeTab = 5
