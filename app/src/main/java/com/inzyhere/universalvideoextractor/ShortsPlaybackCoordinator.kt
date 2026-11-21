@@ -18,9 +18,9 @@ import androidx.media3.exoplayer.source.preload.TargetPreloadStatusControl
  * Owns the single Shorts player and its Media3 preload manager.
  *
  * Feed pages register resolved MediaSources (including provider-specific headers,
- * merged audio/video and subtitle tracks) with their stable feed index. The manager
- * preloads only the adjacent item; the same builder creates the player so Media3 can
- * hand its preloaded source to playback without preparing a second player.
+ * merged audio/video and subtitle tracks) with their stable feed index. The shared
+ * device/network policy preloads one or two upcoming items; the same builder creates
+ * the player so Media3 can hand preloaded sources to playback without rebuilding them.
  *
  * All public methods must be called on the player's application looper.
  */
