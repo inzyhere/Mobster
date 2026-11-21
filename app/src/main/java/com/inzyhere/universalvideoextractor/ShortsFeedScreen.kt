@@ -1,5 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Environment
@@ -40,6 +41,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.webkit.WebSettings
 import android.webkit.CookieManager
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +115,17 @@ private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
 @Composable
 fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val activity = context as? Activity
+    DisposableEffect(activity) {
+        val window = activity?.window
+        val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
     val scope = rememberCoroutineScope()
     var videos by remember { mutableStateOf(emptyList<ShortFeedVideo>()) }
     var loading by remember { mutableStateOf(true) }
