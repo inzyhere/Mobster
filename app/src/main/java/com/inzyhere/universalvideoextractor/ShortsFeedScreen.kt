@@ -50,7 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -82,7 +84,8 @@ private data class ShortFeedVideo(
     val uploader: String, val platform: String, val duration: Int,
     val channelHandle: String = "", val avatar: String = "",
     val viewCount: Long = 0L, val likeCount: Long = 0L,
-    val subscriberCount: Long = 0L
+    val subscriberCount: Long = 0L,
+    val creatorUrl: String = ""
 )
 
 private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
@@ -112,7 +115,21 @@ private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
 }
 
 @Composable
-fun ShortsFeedScreen(modifier: Modifier = Modifier) {
+fun ShortsFeedScreen(
+    modifier: Modifier = Modifier,
+    initialVideoUrl: String = "",
+    initialVideoTitle: String = "",
+    initialVideoThumbnail: String = "",
+    initialVideoUploader: String = "",
+    initialVideoPlatform: String = "",
+    initialVideoDuration: Int = 0,
+    initialVideoViewCount: Long = 0L,
+    initialVideoLikeCount: Long = 0L,
+    initialVideoSubscriberCount: Long = 0L,
+    initialVideoChannelHandle: String = "",
+    initialVideoAvatar: String = "",
+    initialVideoCreatorUrl: String = ""
+) {
     val context = LocalContext.current
     val activity = context as? Activity
     DisposableEffect(activity) {
@@ -189,7 +206,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                                     item.optString("platform", "Video"), duration,
                                     item.optString("channel_handle"), item.optString("avatar"),
                                     item.optLong("view_count"), item.optLong("like_count"),
-                                    item.optLong("subscriber_count")))
+                                    item.optLong("subscriber_count"), item.optString("creator_url")))
                             }
                         }
                     }
@@ -244,7 +261,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                                 item.optString("platform", "Video"), duration,
                                     item.optString("channel_handle"), item.optString("avatar"),
                                     item.optLong("view_count"), item.optLong("like_count"),
-                                    item.optLong("subscriber_count")))
+                                    item.optLong("subscriber_count"), item.optString("creator_url")))
                         }
                     }
                 }
@@ -273,7 +290,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                                 .put("platform", item.platform).put("duration", item.duration)
                                 .put("channel_handle", item.channelHandle).put("avatar", item.avatar)
                                 .put("view_count", item.viewCount).put("like_count", item.likeCount)
-                                .put("subscriber_count", item.subscriberCount))
+                                .put("subscriber_count", item.subscriberCount).put("creator_url", item.creatorUrl))
                         }
                     }
                     prefs.edit().putInt("last_page", nextPage)
@@ -328,7 +345,15 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         val freshPage = prefs.getInt("refresh_seed", 0) + 1
         prefs.edit().putInt("refresh_seed", freshPage).apply()
         requestGeneration += 1
-        videos = emptyList()
+        val initialVideo = initialVideoUrl.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let {
+            ShortFeedVideo(
+                it, initialVideoTitle.ifBlank { "Short video" }, initialVideoThumbnail,
+                initialVideoUploader, initialVideoPlatform.ifBlank { "Video" }, initialVideoDuration,
+                initialVideoChannelHandle, initialVideoAvatar, initialVideoViewCount,
+                initialVideoLikeCount, initialVideoSubscriberCount, initialVideoCreatorUrl
+            )
+        }
+        videos = initialVideo?.let { listOf(it) } ?: emptyList()
         page = freshPage
         hasMore = true
         consecutiveEmptyPages = 0
@@ -336,7 +361,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         error = "Finding fresh Shorts across platforms…"
         loading = false
         scope.launch { runCatching { pager.scrollToPage(0) } }
-        load(freshPage, false)
+        load(freshPage, initialVideo != null)
     }
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, failedPage) {
         val current = videos.getOrNull(pager.currentPage)
@@ -378,7 +403,9 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
             ) { index ->
                 val video = videos[index]
-                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + 1
+                // Keep the previous page prepared too: otherwise swiping down
+                // returns to a page whose player was released and never recreated.
+                val shouldPrepare = screenResumed && kotlin.math.abs(index - pager.currentPage) <= 1
                 ShortVideoPage(
                     video = video,
                     isActive = index == pager.settledPage && screenResumed,
@@ -474,10 +501,6 @@ private fun ShortVideoPage(
         }
     }
     val followKey = remember(video.uploader) { "following_" + video.uploader.trim().lowercase() }
-    var following by remember(video.uploader) {
-        mutableStateOf(context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
-            .getBoolean(followKey, false))
-    }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
     val likeBurstScale by animateFloatAsState(
         targetValue = if (showLikeBurst) 1.18f else .55f,
@@ -595,15 +618,19 @@ private fun ShortVideoPage(
                 }
                 Surface(
                     onClick = {
-                        following = !following
-                        context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
-                            .edit().putBoolean(followKey, following).apply()
+                        if (video.creatorUrl.startsWith("https://") || video.creatorUrl.startsWith("http://")) {
+                            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                                putExtra(BrowserActivity.EXTRA_START_URL, video.creatorUrl)
+                            })
+                        } else {
+                            Toast.makeText(context, "Creator profile is unavailable for this result.", Toast.LENGTH_SHORT).show()
+                        }
                     },
-                    shape = RoundedCornerShape(50), color = if (following) Color.White.copy(alpha = .18f) else Color.White
+                    shape = RoundedCornerShape(50), color = Color.White
                 ) {
-                    Text(if (following) "Following" else "Follow",
+                    Text("Follow",
                         Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                        color = if (following) Color.White else Color.Black,
+                        color = Color.Black,
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -699,6 +726,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     var streamHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var videoHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var audioHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var subtitleConfigurations by remember(pageUrl) { mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>()) }
     var failure by remember(pageUrl) { mutableStateOf("") }
     val resolverHeadersJson = remember(pageUrl) {
         JSONObject().apply {
@@ -730,6 +758,26 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 streamHeaders = readSafePlaybackHeaders(result.optJSONObject("http_headers"))
                 videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
                 audioHeaders = readSafePlaybackHeaders(result.optJSONObject("audio_headers"))
+                val subtitleArray = result.optJSONArray("subtitles")
+                subtitleConfigurations = buildList {
+                    if (subtitleArray != null) for (index in 0 until subtitleArray.length()) {
+                        val track = subtitleArray.optJSONObject(index) ?: continue
+                        val trackUrl = track.optString("url")
+                        if (!trackUrl.startsWith("https://") && !trackUrl.startsWith("http://")) continue
+                        val language = track.optString("language").ifBlank { "und" }
+                        val mime = when (track.optString("ext").lowercase()) {
+                            "vtt" -> MimeTypes.TEXT_VTT
+                            "srt" -> MimeTypes.APPLICATION_SUBRIP
+                            "ttml" -> MimeTypes.APPLICATION_TTML
+                            "ass", "ssa" -> MimeTypes.TEXT_SSA
+                            else -> continue
+                        }
+                        add(MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(trackUrl))
+                            .setMimeType(mime).setLanguage(language)
+                            .setLabel(track.optString("name").ifBlank { language })
+                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build())
+                    }
+                }
             } else { failure = result.optString("error", "This source did not provide a playable video stream.") }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -799,8 +847,22 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 delay(1000)
             }
         }
-        DisposableEffect(player, stream, videoTrack, audioTrack, streamHeaders, videoHeaders, audioHeaders) {
+        var subtitleTrackSelected by remember(player) { mutableStateOf(false) }
+        DisposableEffect(player, stream, videoTrack, audioTrack, streamHeaders, videoHeaders, audioHeaders, subtitleConfigurations) {
             val listener = object : Player.Listener {
+                override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                    if (subtitleTrackSelected) return
+                    val group = tracks.groups.firstOrNull {
+                        it.type == C.TRACK_TYPE_TEXT && it.isSupported && it.length > 0
+                    } ?: return
+                    val index = (0 until group.length).firstOrNull { group.isTrackSupported(it) } ?: return
+                    subtitleTrackSelected = true
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setOverrideForType(androidx.media3.common.TrackSelectionOverride(
+                            group.mediaTrackGroup, listOf(index)
+                        )).build()
+                }
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     buffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_READY && !historyRecorded) {
@@ -830,14 +892,18 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
                     val videoFactory = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders)
                     val audioFactory = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
+                    val videoItem = MediaItem.Builder().setUri(videoTrack)
+                        .setSubtitleConfigurations(subtitleConfigurations).build()
                     player.setMediaSource(MergingMediaSource(
                         true,
-                        videoFactory.createMediaSource(MediaItem.fromUri(videoTrack)),
+                        videoFactory.createMediaSource(videoItem),
                         audioFactory.createMediaSource(MediaItem.fromUri(audioTrack))
                     ))
                 } else {
                     val factory = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
-                    player.setMediaSource(factory.createMediaSource(MediaItem.fromUri(stream)))
+                    val mediaItem = MediaItem.Builder().setUri(stream)
+                        .setSubtitleConfigurations(subtitleConfigurations).build()
+                    player.setMediaSource(factory.createMediaSource(mediaItem))
                 }
                 player.playWhenReady = false
                 player.prepare()
