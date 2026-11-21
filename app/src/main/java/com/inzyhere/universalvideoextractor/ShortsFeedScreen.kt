@@ -688,10 +688,12 @@ private fun ShortInlinePlayer(
     LaunchedEffect(prepared, isActive, muted, pageUrl, index) {
         if (prepared) {
             if (isActive) {
-                firstFrameRendered = false
-                buffering = true
-                prepareStartedAt = SystemClock.elapsedRealtime()
-                coordinator.activate(pageUrl, index, true, muted)
+                val sourceChanged = coordinator.activate(pageUrl, index, true, muted)
+                if (sourceChanged) {
+                    firstFrameRendered = false
+                    buffering = true
+                    prepareStartedAt = SystemClock.elapsedRealtime()
+                }
             } else {
                 coordinator.deactivate(pageUrl)
             }
