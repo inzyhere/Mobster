@@ -464,7 +464,7 @@ fun ShortsFeedScreen(
                                     onToken = { token ->
                                         scope.launch {
                                             runCatching {
-                                                YouTubeAccountClient.toggleChannelSubscription(token, video.channelId)
+                                                YouTubeAccountClient.setChannelSubscription(token, video.channelId, followingNow)
                                             }.onSuccess { subscribed ->
                                                 YouTubeAccountClient.setChannelSubscribed(context, video.channelId, subscribed)
                                                 if (subscribed != followingNow) {
