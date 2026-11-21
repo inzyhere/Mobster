@@ -606,13 +606,12 @@ def _parse_youtube_playlist_html(html_text, limit=8):
     """Fallback parser for playlistRenderer records in YouTube's embedded initial data."""
     body = html_text or ""
     rows, seen = [], set()
-    marker = '"playlistRenderer":'
     cursor = 0
     while len(rows) < max(1, min(int(limit or 8), 16)):
-        start = body.find(marker, cursor)
-        if start < 0:
+        found = re.search(r'"playlistRenderer"\\s*:\\s*', body[cursor:])
+        if found is None:
             break
-        cursor = start + len(marker)
+        cursor += found.end()
         object_start = body.find("{", cursor)
         if object_start < 0:
             break
