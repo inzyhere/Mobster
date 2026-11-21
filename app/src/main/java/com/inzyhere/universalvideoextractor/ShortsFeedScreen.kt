@@ -84,10 +84,12 @@ private fun formatShortCount(value: Long): String = when {
 private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
     val normalized = url.lowercase()
     val explicitShortRoute = normalized.contains("/shorts/") || normalized.contains("/reel/")
-    // An unknown duration on a generic video URL is ambiguous; do not show it
-    // in the Shorts pager unless the source route itself identifies short-form.
+    // Public search indexes often omit duration. Shorts discovery already uses
+    // short-form queries, so retain unknown-duration candidates provisionally
+    // instead of filtering the entire indexed result set into an empty feed.
+    // Reject any candidate whose known duration exceeds three minutes.
     if (duration > 180) return false
-    return explicitShortRoute || duration in 1..180
+    return explicitShortRoute || duration == 0 || duration in 1..180
 }
 
 private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
