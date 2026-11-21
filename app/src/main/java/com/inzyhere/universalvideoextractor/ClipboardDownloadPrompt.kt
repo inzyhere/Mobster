@@ -84,7 +84,7 @@ internal fun ClipboardDownloadPrompt(
             if (json.optBoolean("ok", false)) {
                 title = json.optString("title").ifBlank { "Video ready to download" }
                 thumbnail = json.optString("thumbnail")
-                source = json.optString("extractor_key").ifBlank {
+                source = json.optString("extractor").ifBlank {
                     Uri.parse(candidate).host.orEmpty().removePrefix("www.")
                 }
                 canDownload = json.optJSONArray("formats")?.length()?.let { it > 0 } == true
