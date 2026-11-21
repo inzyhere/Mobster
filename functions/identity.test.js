@@ -61,7 +61,7 @@ test("first username claim creates a private profile and a server-owned reservat
   const profile = db.documents.get("publicProfiles/user-1");
   assert.deepEqual(result, { username: "alice_1", visibility: "private", discoverable: false });
   assert.equal(db.documents.get("usernameReservations/alice_1").uid, "user-1");
-  assert.equal(profile.displayName, "Alice");
+  assert.equal(profile.displayName, "");
   assert.equal(profile.visibility, "private");
   assert.equal(profile.discoverable, false);
   assert.equal(profile.email, undefined);

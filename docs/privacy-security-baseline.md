@@ -22,7 +22,7 @@ Never copy private account fields into public profile documents or public API re
 ### Public profile data
 Stored separately under `publicProfiles/{uid}`. The initial trusted username-claim operation creates this document with:
 - Unique username and normalized username lookup key
-- Display name copied from the private account profile (or blank)
+- Blank display name until the user explicitly chooses a public display name
 - Empty biography and avatar URL until explicitly chosen
 - `visibility: private` and `discoverable: false` by default
 

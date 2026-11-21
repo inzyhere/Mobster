@@ -82,7 +82,7 @@ function createApiHandler({ verifyIdToken, claimUsername, allowedOrigins = [] })
         const result = await claimUsername({ uid: claims.uid, requestedUsername: req.body.username });
         return json(res, 200, { data: result });
       } catch (error) {
-        if (error instanceof IdentityError || (error && typeof error.code === "string")) {
+        if (error instanceof IdentityError) {
           const statuses = {
             invalid_username: 400,
             reserved_username: 400,

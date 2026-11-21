@@ -81,9 +81,11 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
     }
 
     const serverNow = FieldValue.serverTimestamp();
+    // Never copy private account fields into the public profile implicitly.
+    // A future profile-edit API must require an explicit user choice.
     const displayName = typeof previousProfile.displayName === "string"
-      ? previousProfile.displayName
-      : (typeof privateProfile.displayName === "string" ? privateProfile.displayName.slice(0, 40) : "");
+      ? previousProfile.displayName.slice(0, 40)
+      : "";
 
     if (!reservationSnapshot.exists) {
       transaction.create(reservationRef, { uid, createdAt: serverNow });
