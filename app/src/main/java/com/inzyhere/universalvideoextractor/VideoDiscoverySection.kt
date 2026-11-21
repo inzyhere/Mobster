@@ -1046,7 +1046,9 @@ private suspend fun regionalDiscoveryLabel(context: Context): String =
             android.location.LocationManager.PASSIVE_PROVIDER
         ).mapNotNull { provider ->
             runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-        }.maxByOrNull { it.time } ?: return@withContext country
+        }.maxByOrNull { it.time }?.takeIf {
+            it.time > 0L && System.currentTimeMillis() - it.time <= 7L * 24L * 60L * 60L * 1_000L
+        } ?: return@withContext country
 
         val address = runCatching {
             @Suppress("DEPRECATION")
