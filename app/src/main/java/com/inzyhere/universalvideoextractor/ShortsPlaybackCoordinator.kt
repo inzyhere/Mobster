@@ -32,18 +32,23 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val index: Int
     )
 
-    private class FeedPreloadPolicy : TargetPreloadStatusControl<Int, DefaultPreloadManager.PreloadStatus> {
+    private class FeedPreloadPolicy : TargetPreloadStatusControl<Int> {
         @Volatile
         var currentIndex: Int = C.INDEX_UNSET
 
         override fun getTargetPreloadStatus(
             rankingData: Int
-        ): DefaultPreloadManager.PreloadStatus? {
+        ): TargetPreloadStatusControl.PreloadStatus? {
             val distance = rankingData - currentIndex
             return when {
                 currentIndex == C.INDEX_UNSET -> null
-                distance == 1 -> DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(NEXT_PRELOAD_MS)
-                distance == -1 -> DefaultPreloadManager.PreloadStatus.PRELOAD_STATUS_SOURCE_PREPARED
+                distance == 1 -> DefaultPreloadManager.Status(
+                    DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
+                    NEXT_PRELOAD_MS
+                )
+                distance == -1 -> DefaultPreloadManager.Status(
+                    DefaultPreloadManager.Status.STAGE_SOURCE_PREPARED
+                )
                 else -> null
             }
         }
