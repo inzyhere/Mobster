@@ -114,3 +114,14 @@ test("username changes are rate-limited for 30 days", async () => {
     (error) => error.code === "username_change_cooldown"
   );
 });
+test("initial username claim starts the 30-day change cooldown", async () => {
+  const now = Date.now();
+  const db = fakeDb({
+    "users/user-1": { uid: "user-1", displayName: "Alice" }
+  });
+  await claimUsername({ db, uid: "user-1", requestedUsername: "alice_old", now: () => now });
+  await assert.rejects(
+    claimUsername({ db, uid: "user-1", requestedUsername: "alice_new", now: () => now + 1000 }),
+    (error) => error.code === "username_change_cooldown"
+  );
+});
