@@ -608,7 +608,7 @@ def _parse_youtube_playlist_html(html_text, limit=8):
     rows, seen = [], set()
     cursor = 0
     while len(rows) < max(1, min(int(limit or 8), 16)):
-        found = re.search(r'"playlistRenderer"\\s*:\\s*', body[cursor:])
+        found = re.search(r'"playlistRenderer"\s*:\s*', body[cursor:])
         if found is None:
             break
         cursor += found.end()
