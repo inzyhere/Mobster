@@ -730,11 +730,11 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("Settings", style = MaterialTheme.typography.headlineMedium)
-            Text("Make Mobster work the way you want.", style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        MobsterPageHeading(
+            kicker = "MAKE IT YOURS",
+            title = "Settings",
+            description = "Make Mobster work the way you want."
+        )
 
         SettingsGroup("MOBSTER ACCOUNT · OPTIONAL") {
             Text(
@@ -1099,9 +1099,11 @@ fun AboutScreen() {
         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Text("About", style = MaterialTheme.typography.headlineMedium)
-        Text("Mobster", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-        Text("A lightweight video downloader built with Android, Kotlin, Jetpack Compose and yt-dlp.")
+        MobsterPageHeading(
+            kicker = "THE APP",
+            title = "About Mobster",
+            description = "A lightweight video downloader built with Android, Kotlin, Jetpack Compose and yt-dlp."
+        )
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)

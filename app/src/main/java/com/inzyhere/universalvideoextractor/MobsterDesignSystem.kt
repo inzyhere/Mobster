@@ -102,16 +102,10 @@ internal fun MobsterSettingsPanel(
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
         MobsterSectionHeading(title)
-        Surface(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(MobsterCorners.panel),
-            color = MaterialTheme.colorScheme.surfaceVariant
-        ) {
-            Column(
-                modifier = Modifier.padding(MobsterSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                content = content
-            )
-        }
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+            content = content
+        )
     }
 }
