@@ -785,7 +785,7 @@ private fun isTransientResolverFailure(message: String): Boolean {
     return listOf(
         "timed out", "timeout", "connection reset", "connection refused",
         "temporary failure", "network is unreachable", "502", "503", "504", "429"
-    ).any(value::contains)
+    ).any { value.contains(it) }
 }
 
 private fun shouldRefreshShortStream(error: androidx.media3.common.PlaybackException): Boolean {
