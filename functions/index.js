@@ -1,9 +1,12 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { createApiHandler } = require("./api");
+const { claimUsername } = require("./identity");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
+const { getFirestore } = require("firebase-admin/firestore");
 
 initializeApp();
+const db = getFirestore();
 
 const allowedWebOrigins = String(process.env.MOBSTER_ALLOWED_WEB_ORIGINS || "")
   .split(",")
@@ -14,6 +17,11 @@ exports.mobsterApiV1 = onRequest(
   { cors: false, timeoutSeconds: 15, memory: "256MiB" },
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
+    claimUsername: ({ uid, requestedUsername }) => claimUsername({
+      db,
+      uid,
+      requestedUsername
+    }),
     allowedOrigins: allowedWebOrigins
   })
 );
@@ -24,7 +32,7 @@ const bootstrapAdminUids = new Set(
     .split(",")
     .map((uid) => uid.trim())
     .filter(Boolean)
-  );
+);
 
 exports.claimMobsterAdmin = onCall(
   { enforceAppCheck: false },

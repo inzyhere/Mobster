@@ -20,15 +20,15 @@ Stored under `users/{uid}` and readable only by the authenticated owner:
 Never copy private account fields into public profile documents or public API responses.
 
 ### Public profile data
-Stored separately under `publicProfiles/{uid}`. Only explicitly approved fields may be published:
-- Username and normalized username lookup key (only if required by the lookup design)
-- Display name and avatar selected for the public profile
-- Optional biography and creator links, only when the user chooses to publish them
-- Explicit profile visibility and discoverability settings
+Stored separately under `publicProfiles/{uid}`. The initial trusted username-claim operation creates this document with:
+- Unique username and normalized username lookup key
+- Display name copied from the private account profile (or blank)
+- Empty biography and avatar URL until explicitly chosen
+- `visibility: private` and `discoverable: false` by default
 
-Never include email, phone number, Firebase authentication tokens, provider tokens, private watch history, or private engagement signals.
+Future profile-editing APIs may publish only explicit allowlisted fields. Email, phone, Firebase authentication tokens, provider tokens, private watch history, and private engagement signals are never public fields.
 
-Public profile visibility must be enforced by Firestore rules and trusted backend operations, not merely hidden in the Android UI. Private profiles must not be discoverable through public queries. Username uniqueness/reservation must use a trusted atomic operation; clients must not be allowed to claim or overwrite another user's username.
+Public profile visibility is enforced by Firestore rules and trusted backend operations, not merely hidden in the Android UI. Username uniqueness/reservation uses a trusted Firestore transaction. Clients cannot claim, read, or overwrite reservation records or directly write public profile documents.
 
 ## Contact and discovery rules
 

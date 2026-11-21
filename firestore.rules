@@ -24,8 +24,8 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow read: if signedInAs(uid);
-      // The app can only create its own bounded profile. Privileged fields
-      // and role assignment are server-only.
+      // The app can only create its own bounded private profile. Privileged
+      // fields, usernames, and role assignment are server-controlled.
       allow create: if signedInAs(uid) && validPrivateProfile(uid);
       allow update: if signedInAs(uid)
         && validPrivateProfile(uid)
@@ -44,5 +44,21 @@ service cloud.firestore {
         allow read, write: if signedInAs(uid);
       }
     }
+
+    // Public profile documents are created and changed only by trusted backend
+    // operations. A profile is readable by others only after explicit public
+    // visibility AND discoverability are enabled.
+    match /publicProfiles/{uid} {
+      allow get, list: if signedInAs(uid)
+        || (resource.data.visibility == 'public' && resource.data.discoverable == true);
+      allow create, update, delete: if false;
+    }
+
+    // Reservation keys must never be readable or writable by clients.
+    match /usernameReservations/{username} {
+      allow read, write: if false;
+    }
+
+    // Default deny for every collection not explicitly covered above.
   }
 }

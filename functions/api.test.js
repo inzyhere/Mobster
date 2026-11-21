@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createApiHandler } = require("./api");
+const { IdentityError } = require("./identity");
 
 function response() {
   return {
@@ -13,9 +14,9 @@ function response() {
   };
 }
 
-async function invoke(handler, { method = "GET", path = "/v1/health", headers = {} } = {}) {
+async function invoke(handler, { method = "GET", path = "/v1/health", headers = {}, body } = {}) {
   const res = response();
-  await handler({ method, path, headers }, res);
+  await handler({ method, path, headers, body }, res);
   return { ...res, json: res.body ? JSON.parse(res.body) : null };
 }
 
@@ -59,6 +60,71 @@ test("identity endpoint rejects invalid tokens", async () => {
     headers: { authorization: "Bearer bad-token" }
   });
   assert.equal(result.statusCode, 401);
+});
+
+test("username claim requires authentication", async () => {
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "unexpected" }),
+    claimUsername: async () => ({ username: "unexpected" })
+  });
+  const result = await invoke(handler, {
+    method: "POST",
+    path: "/v1/me/username",
+    body: { username: "alice_1" }
+  });
+  assert.equal(result.statusCode, 401);
+});
+
+test("username claim passes only the verified UID and requested handle to the service", async () => {
+  let args;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-uid", email: "private@example.invalid" }),
+    claimUsername: async (value) => {
+      args = value;
+      return { username: "alice_1", visibility: "private", discoverable: false };
+    }
+  });
+  const result = await invoke(handler, {
+    method: "POST",
+    path: "/v1/me/username",
+    headers: { authorization: "Bearer valid-token" },
+    body: { username: "Alice_1" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(args, { uid: "verified-uid", requestedUsername: "Alice_1" });
+  assert.deepEqual(result.json.data, { username: "alice_1", visibility: "private", discoverable: false });
+  assert.equal(JSON.stringify(result.json).includes("private@example.invalid"), false);
+});
+
+test("username claim rejects extra request fields", async () => {
+  let called = false;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-uid" }),
+    claimUsername: async () => { called = true; }
+  });
+  const result = await invoke(handler, {
+    method: "POST",
+    path: "/v1/me/username",
+    headers: { authorization: "Bearer valid-token" },
+    body: { username: "alice_1", email: "private@example.invalid" }
+  });
+  assert.equal(result.statusCode, 400);
+  assert.equal(called, false);
+});
+
+test("username conflicts return a stable conflict response", async () => {
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-uid" }),
+    claimUsername: async () => { throw new IdentityError("username_taken", "That username is already taken."); }
+  });
+  const result = await invoke(handler, {
+    method: "POST",
+    path: "/v1/me/username",
+    headers: { authorization: "Bearer valid-token" },
+    body: { username: "alice_1" }
+  });
+  assert.equal(result.statusCode, 409);
+  assert.equal(result.json.error.code, "username_taken");
 });
 
 test("unknown routes return a stable not-found error", async () => {

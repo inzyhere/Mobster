@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: >
     Initial platform-neutral API contract. This specification documents only
-    the endpoints currently implemented in the Firebase HTTP function.
+    endpoints implemented in the Firebase HTTP function.
 servers:
   - url: https://us-central1-mobster-cac5b.cloudfunctions.net/mobsterApiV1
     description: Firebase Functions v2 deployment target (not yet deployed)
@@ -66,6 +66,79 @@ paths:
                         const: true
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+  /v1/me/username:
+    post:
+      operationId: claimCurrentUsername
+      summary: Atomically reserve the authenticated user's Mobster username
+      description: >
+        The server derives the account UID from the verified bearer token.
+        Username reservations and public profile writes are server-only.
+        A newly claimed profile is private and undiscoverable by default.
+        Email, phone, and provider credentials are never accepted or returned.
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username]
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 21
+                  description: 3–20 lowercase letters, digits, or underscores; optional leading @ is accepted.
+      responses:
+        "200":
+          description: Username reserved successfully (also returned for an idempotent retry)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [username, visibility, discoverable]
+                    properties:
+                      username:
+                        type: string
+                      visibility:
+                        type: string
+                        enum: [private, public]
+                      discoverable:
+                        type: boolean
+        "400":
+          description: Invalid or reserved username
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: Private account profile has not been initialized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Username is already reserved by another account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Username change cooldown has not elapsed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
 components:
