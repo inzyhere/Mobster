@@ -484,6 +484,7 @@ private fun ShortVideoPage(
 ) {
     val context = LocalContext.current
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
+    val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
     val creatorKey = shortsCreatorKey(video)
     var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
@@ -498,7 +499,7 @@ private fun ShortVideoPage(
         mutableStateOf(FeedEngagement.isLiked(context, video.url) ||
             (video.platform.contains("youtube", true) && YouTubeAccountClient.isVideoLiked(context, video.url)))
     }
-    LaunchedEffect(accountToken, creatorKey, video.url) {
+    LaunchedEffect(accountToken, accountProfileRevision, creatorKey, video.url) {
         if (video.platform.contains("youtube", true) && accountToken != null) {
             if (video.channelId.isNotBlank()) {
                 creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
