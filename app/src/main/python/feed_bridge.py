@@ -1201,10 +1201,36 @@ def _media_headers(media_format, info, context_headers=None):
     return merged
 
 
+def _direct_media_playback(page_url, request_headers):
+    """Fast path for links that already point to a playable media resource."""
+    parsed = urlparse(page_url or "")
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    extension = os.path.splitext(parsed.path.lower())[1]
+    if extension not in (".mp4", ".m4v", ".webm", ".mov", ".mkv", ".m3u8", ".mpd"):
+        return None
+    title = os.path.basename(parsed.path) or "Video"
+    return {
+        "ok": True,
+        "url": page_url,
+        "video_url": "",
+        "audio_url": "",
+        "title": title,
+        "description": "",
+        "subtitles": [],
+        "http_headers": request_headers,
+        "mode": "manifest" if extension in (".m3u8", ".mpd") else "direct",
+        "resolution_path": "direct_url_fast_path",
+    }
+
+
 def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
         request_headers = _safe_context_headers(headers_json)
+        direct_media = _direct_media_playback(page_url, request_headers)
+        if direct_media:
+            return json.dumps(direct_media)
         # Vimeo and several other providers reject extraction requests that
         # arrive without the originating page context. Preserve any browser
         # supplied values, but provide a conservative source-page fallback.
