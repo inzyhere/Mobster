@@ -479,8 +479,8 @@ fun VideoDiscoverySection(
                 loading = false
                 retryPage?.let {
                     retryScheduled = true
-                    val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 4)))
-                        .coerceAtMost(5_000L)
+                    val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 6)))
+                        .coerceAtMost(30_000L)
                     scope.launch {
                         delay(backoffMs)
                         if (requestId == requestGeneration) retryScheduled = false
