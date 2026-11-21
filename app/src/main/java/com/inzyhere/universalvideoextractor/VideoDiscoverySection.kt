@@ -600,10 +600,16 @@ fun VideoDiscoverySection(
         onRefresh = {
             if (!loading) scope.launch {
                 refreshing = true
-                page = 0
                 hasMore = true
                 feedQuery = if (query.isBlank()) "popular videos" else query
-                load(feedQuery, 0, false)
+                // Rotate the generic discovery lane on every manual refresh.
+                // Re-requesting page 0 replayed the same lane and its page cache.
+                val prefs = context.getSharedPreferences("mobster_discovery", 0)
+                val refreshPage = prefs.getInt("home_refresh_seed", 0) + 1
+                prefs.edit().putInt("home_refresh_seed", refreshPage).apply()
+                page = refreshPage
+                listState.animateScrollToItem(0)
+                load(feedQuery, refreshPage, false)
                 refreshing = false
             }
         }
