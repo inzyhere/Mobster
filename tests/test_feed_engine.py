@@ -22,6 +22,46 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class PlaylistDiscoveryTests(unittest.TestCase):
+    def test_youtube_playlist_filter_returns_playlist_entities_only(self):
+        from urllib.parse import urlparse, parse_qs
+        captured = {}
+
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                captured["options"] = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, url, download=False):
+                captured["url"] = url
+                return {"entries": [
+                    {
+                        "id": "PL_public123",
+                        "url": "https://www.youtube.com/playlist?list=PL_public123",
+                        "title": "Public playlist",
+                        "uploader": "Creator",
+                        "playlist_count": 42,
+                    },
+                    {"id": "video123", "url": "https://www.youtube.com/watch?v=video123"},
+                ]}
+
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", FakeYoutubeDL):
+            rows = feed_bridge._fetch_youtube_playlists("ambient music", 8)
+
+        params = parse_qs(urlparse(captured["url"]).query)
+        self.assertEqual(params.get("search_query"), ["ambient music"])
+        self.assertEqual(params.get("sp"), ["EgIQAw=="])
+        self.assertEqual(captured["options"]["extract_flat"], "in_playlist")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], "PL_public123")
+        self.assertEqual(rows[0]["playlist_count"], 42)
+
+
 class PersistentDiscoveryDeduplicationTests(unittest.TestCase):
     def test_seen_candidates_are_filtered_even_on_first_page(self):
         url = "https://example.com/video"
