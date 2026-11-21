@@ -579,7 +579,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             Text(message, style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (videos.isEmpty() && loading) {
+        if (videos.isEmpty() && playlists.isEmpty() && loading) {
             items(4, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
         }
         items(playlists, key = { "playlist:${it.url}" }) { playlist ->
@@ -686,7 +686,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
-                videos.isNotEmpty() -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
+                videos.isNotEmpty() || playlists.isNotEmpty() -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 !loading -> Surface(
