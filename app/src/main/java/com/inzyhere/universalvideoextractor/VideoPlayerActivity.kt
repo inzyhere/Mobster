@@ -241,7 +241,9 @@ private fun PlayerScreen(
                         Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { fullscreen = true }) { Text("⛶", style = MaterialTheme.typography.titleLarge) }
+                    IconButton(onClick = { fullscreen = true }) {
+                        Icon(Icons.Outlined.Fullscreen, contentDescription = "Enter fullscreen")
+                    }
                 }
             }
 
