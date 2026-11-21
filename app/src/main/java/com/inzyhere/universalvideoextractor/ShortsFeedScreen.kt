@@ -1145,7 +1145,7 @@ private class SwipeThroughPlayerView(context: Context) : PlayerView(context) {
         isClickable = false
         isFocusable = false
         isFocusableInTouchMode = false
-        configureMobsterSubtitleStyle(16f)
+        configureMobsterSubtitleStyle(12f, 0.045f)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean = false
