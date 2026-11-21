@@ -6,6 +6,7 @@ import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.util.Rational
+import android.util.TypedValue
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -97,6 +98,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.TrackSelectionDialogBuilder
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
@@ -175,7 +177,7 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 }
 
-private fun youtubeVideoId(raw: String): String? {
+internal fun youtubeVideoId(raw: String): String? {
     val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return null
     val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
     val isYouTubeHost = host == "youtube.com" || host.endsWith(".youtube.com") ||
@@ -374,13 +376,14 @@ private fun PlayerScreen(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubeCustomPlayer(
+internal fun YouTubeCustomPlayer(
     videoId: String,
     modifier: Modifier = Modifier,
     onPlaybackStarted: () -> Unit,
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    onDoubleTapLike: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
@@ -501,8 +504,9 @@ private fun YouTubeCustomPlayer(
                               var applyFirstTrack=function(){
                                 try {
                                   var tracks=mobsterPlayer.getOption('captions','tracklist')||[];
-                                  if(tracks.length){
-                                    mobsterPlayer.setOption('captions','track',tracks[0]);
+                                  var preferred=tracks.find(function(track){return track&&track.isDefault===true;});
+                                  if(preferred){
+                                    mobsterPlayer.setOption('captions','track',preferred);
                                     MobsterBridge.onCaptionsChanged(true);
                                     return true;
                                   }
@@ -538,8 +542,12 @@ private fun YouTubeCustomPlayer(
                         }
                     },
                     onDoubleTap = { point ->
-                        val delta = if (point.x >= size.width / 2f) 10 else -10
-                        webView?.evaluateJavascript("mobsterSeekRelative($delta)", null)
+                        if (onDoubleTapLike != null) {
+                            onDoubleTapLike.invoke()
+                        } else {
+                            val delta = if (point.x >= size.width / 2f) 10 else -10
+                            webView?.evaluateJavascript("mobsterSeekRelative($delta)", null)
+                        }
                     }
                 )
             }
@@ -637,6 +645,7 @@ fun ResolvedMediaPlayer(
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
     onDownload: () -> Unit = {},
+    onDoubleTapLike: (() -> Unit)? = null,
     onMetadata: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -749,10 +758,9 @@ fun ResolvedMediaPlayer(
                                 .setLanguage(language)
                                 .setLabel(label)
                                 .setRoleFlags(C.ROLE_FLAG_SUBTITLE)
-                            // Make the first available external caption track the default.
-                            // Media3 can expose a track in its selector while leaving
-                            // every external track disabled by default.
-                            if (!defaultTrackAssigned) {
+                            // Only auto-select the track yt-dlp identified as matching
+                            // the source audio language. Never default an unrelated translation.
+                            if (track.optBoolean("is_default", false) && !defaultTrackAssigned) {
                                 configuration.setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                                 defaultTrackAssigned = true
                             }
@@ -995,7 +1003,7 @@ fun ResolvedMediaPlayer(
                 }
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
-                        .pointerInput(player) {
+                        .pointerInput(player, onDoubleTapLike) {
                             var startX = 0f
                             var totalX = 0f
                             var totalY = 0f
@@ -1045,6 +1053,7 @@ fun ResolvedMediaPlayer(
                         },
                     factory = { ctx -> PlayerView(ctx).apply {
                         this.player = player
+                        configureMobsterSubtitleStyle(18f)
                         useController = false
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -1077,12 +1086,16 @@ fun ResolvedMediaPlayer(
                                     if (player.isPlaying) player.pause() else player.play()
                                 },
                                 onDoubleTap = { point ->
-                                    val forward = point.x >= size.width / 2f
-                                    val target = if (forward) player.currentPosition + 10_000L
-                                        else (player.currentPosition - 10_000L).coerceAtLeast(0L)
-                                    player.seekTo(target)
-                                    currentPosition = target
+                                    if (onDoubleTapLike != null) {
+                                        onDoubleTapLike.invoke()
+                                    } else {
+                                        val forward = point.x >= size.width / 2f
+                                        val target = if (forward) player.currentPosition + 10_000L
+                                            else (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                                        player.seekTo(target)
+                                        currentPosition = target
                                     }
+                                }
                             )
                         }
                 )
@@ -1249,6 +1262,22 @@ private fun showSafeTrackSelectionDialog(
 
 private fun titleForMedia(value: String): String =
     runCatching { Uri.parse(value).host.orEmpty() }.getOrDefault("").ifBlank { "Mobster video" }
+
+internal fun PlayerView.configureMobsterSubtitleStyle(textSizeSp: Float) {
+    subtitleView?.apply {
+        setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+        setApplyEmbeddedStyles(false)
+        setStyle(CaptionStyleCompat(
+            android.graphics.Color.WHITE,
+            android.graphics.Color.TRANSPARENT,
+            android.graphics.Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            android.graphics.Color.BLACK,
+            null
+        ))
+        setBottomPaddingFraction(0.10f)
+    }
+}
 
 private fun isValidPlayerUrl(value: String): Boolean {
     val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return false
