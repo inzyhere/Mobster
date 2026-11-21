@@ -256,7 +256,7 @@ fun VideoDiscoverySection(
     }
 
     suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
-        if (loading && append) return
+        if (loading && append && !refreshMode) return
         // Claim the loading slot before cache I/O so simultaneous scroll signals
         // cannot start duplicate requests for the same page.
         loading = true
@@ -776,6 +776,7 @@ fun VideoDiscoverySection(
             if (!loading) scope.launch {
                 refreshing = true
                 refreshMode = true
+                loading = true
                 consecutiveEmptyPages = 0
                 retryScheduled = false
                 requestGeneration += 1
@@ -790,7 +791,7 @@ fun VideoDiscoverySection(
                 ) + 1
                 prefs.edit().putInt("home_refresh_seed", refreshPage).apply()
                 page = refreshPage
-                listState.animateScrollToItem(0)
+                scope.launch { listState.animateScrollToItem(0) }
                 try {
                     load(feedQuery, refreshPage, true)
                 } finally {
