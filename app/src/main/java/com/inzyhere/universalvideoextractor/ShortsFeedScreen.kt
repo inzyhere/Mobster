@@ -67,7 +67,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.util.UUID
 
-private data class ShortFeedVideo(
+internal data class ShortFeedVideo(
     val url: String, val title: String, val thumbnail: String,
     val uploader: String, val platform: String, val duration: Int,
     val creatorFollowers: Long = 0L
@@ -106,25 +106,30 @@ private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
 }
 
 @Composable
-fun ShortsFeedScreen(modifier: Modifier = Modifier) {
+fun ShortsFeedScreen(
+    modifier: Modifier = Modifier,
+    initialVideos: List<ShortFeedVideo> = emptyList(),
+    initialIndex: Int = 0,
+    onBack: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     val playbackCoordinator = remember(context) { ShortsPlaybackCoordinator(context) }
     DisposableEffect(playbackCoordinator) {
         onDispose { playbackCoordinator.release() }
     }
     val scope = rememberCoroutineScope()
-    var videos by remember { mutableStateOf(emptyList<ShortFeedVideo>()) }
-    var loading by remember { mutableStateOf(true) }
+    var videos by remember(initialVideos) { mutableStateOf(initialVideos) }
+    var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty()) }
     // Ignore stale network completions after a refresh or a newer feed request.
     var requestGeneration by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(0) }
-    var hasMore by remember { mutableStateOf(true) }
+    var hasMore by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty()) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     var autoScroll by remember {
         mutableStateOf(context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
             .getBoolean("auto_scroll", false))
     }
-    val pager = rememberPagerState(pageCount = { videos.size })
+    val pager = rememberPagerState(initialPage = initialIndex.coerceAtLeast(0), pageCount = { videos.size })
     val lifecycleOwner = LocalLifecycleOwner.current
     var screenResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -275,8 +280,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    LaunchedEffect(screenResumed) {
-        if (!screenResumed) return@LaunchedEffect
+    LaunchedEffect(screenResumed, initialVideos) {
+        if (!screenResumed || initialVideos.isNotEmpty()) return@LaunchedEffect
         val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
         // A fresh activity/resume starts a new discovery lane instead of
         // replaying the same persisted 8–20 items from the previous session.
@@ -382,9 +387,15 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Shorts", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Outlined.OpenInNew, contentDescription = "Back to search", tint = Color.White)
+                }
+            }
+            Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Shorts",
+                color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (initialVideos.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Auto-scroll", color = Color.White, style = MaterialTheme.typography.labelMedium)
                 Switch(checked = autoScroll, onCheckedChange = {
                     autoScroll = it
