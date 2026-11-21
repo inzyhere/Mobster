@@ -320,8 +320,19 @@ internal fun ShortsFeedScreen(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
-            if (requestId == requestGeneration && videos.isEmpty()) {
-                error = "Discovery failed (${t.javaClass.simpleName}): ${t.message ?: "No additional details"}"
+            if (requestId == requestGeneration) {
+                if (videos.isEmpty()) {
+                    error = "Discovery failed (${t.javaClass.simpleName}): ${t.message ?: "No additional details"}"
+                }
+                if (isTransientDiscoveryFailure(t) &&
+                    (videos.isNotEmpty() || consecutiveEmptyPages < 3)
+                ) {
+                    consecutiveEmptyPages += 1
+                    retryPage = nextPage + 1
+                    hasMore = true
+                } else if (videos.isEmpty()) {
+                    hasMore = false
+                }
             }
             android.util.Log.e("MobsterShorts", "Short feed failed", t)
         } finally {
@@ -798,6 +809,26 @@ private fun ShortActionButton(
             }
         )
     }
+}
+
+private fun isTransientDiscoveryFailure(error: Throwable): Boolean {
+    var current: Throwable? = error
+    repeat(10) {
+        val cause = current ?: return false
+        if (cause.javaClass.simpleName in setOf(
+                "UnknownHostException", "SocketTimeoutException", "ConnectException",
+                "NoRouteToHostException", "EOFException", "InterruptedIOException"
+            )
+        ) return true
+        val message = cause.message.orEmpty().lowercase()
+        if (listOf(
+                "timed out", "timeout", "connection reset", "connection refused",
+                "temporary failure", "network is unreachable", "502", "503", "504", "429"
+            ).any(message::contains)
+        ) return true
+        current = cause.cause
+    }
+    return false
 }
 
 private fun isTransientResolverFailure(message: String): Boolean {
