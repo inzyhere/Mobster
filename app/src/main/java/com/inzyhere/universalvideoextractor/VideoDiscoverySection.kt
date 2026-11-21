@@ -959,12 +959,12 @@ private fun homeCreatorKey(video: FeedVideo): String =
 
 private fun isHomeCreatorFollowed(context: Context, key: String): Boolean =
     key.isNotBlank() && context.getSharedPreferences("mobster_creator_follows", 0)
-        .getStringSet("followed", emptySet()).orEmpty().contains(key)
+        .getStringSet("followed", mutableSetOf<String>()).orEmpty().contains(key)
 
 private fun setHomeCreatorFollowed(context: Context, key: String, followed: Boolean) {
     if (key.isBlank()) return
     val prefs = context.getSharedPreferences("mobster_creator_follows", 0)
-    val values = prefs.getStringSet("followed", emptySet()).orEmpty().toMutableSet()
+    val values = prefs.getStringSet("followed", mutableSetOf<String>()).orEmpty().toMutableSet()
     if (followed) values.add(key) else values.remove(key)
     prefs.edit().putStringSet("followed", values).apply()
 }
