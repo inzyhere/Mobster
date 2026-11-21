@@ -104,7 +104,8 @@ class SearchActivity : ComponentActivity() {
                 var playlistNextStart by remember { mutableIntStateOf(31) }
                 var playlistHasMore by remember { mutableStateOf(false) }
                 var playlistLoadingMore by remember { mutableStateOf(false) }
-                var autoQueuePlaylist by remember { mutableStateOf(intent.getBooleanExtra(EXTRA_AUTO_QUEUE_PLAYLIST, false)) }
+                var showPlaylistQuality by remember { mutableStateOf(false) }
+                var playlistQuality by remember { mutableStateOf(getSharedPreferences("vidzap_settings", 0).getString("default_quality", "Best available") ?: "Best available") }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
                 var scheduledAtMillis by remember { mutableStateOf<Long?>(null) }
@@ -164,7 +165,7 @@ class SearchActivity : ComponentActivity() {
                     finishAffinity()
                 }
 
-                fun queueSelectedPlaylist() {
+                fun queueSelectedPlaylist(quality: String = playlistQuality) {
                     val selectedEntries = playlistEntries.filter { it.url in selectedPlaylistUrls }
                     if (selectedEntries.isEmpty() || playlistQueueing) return
                     scope.launch {
@@ -188,9 +189,7 @@ class SearchActivity : ComponentActivity() {
                                                     requestHeaders
                                                 ).toString()
                                                 val result = JSONObject(raw)
-                                                val preferredQuality = getSharedPreferences("vidzap_settings", 0)
-                                                    .getString("default_quality", "Best available") ?: "Best available"
-                                                val formatId = selectPlaylistFormatId(result, preferredQuality)
+                                                val formatId = selectPlaylistFormatId(result, quality)
                                                 if (result.optBoolean("ok", true) && formatId.isNotBlank()) {
                                                     Triple(entry, formatId, result.optString("title", entry.title))
                                                 } else null
@@ -237,8 +236,15 @@ class SearchActivity : ComponentActivity() {
                             status = if (prepared.isEmpty()) {
                                 "None of the selected playlist items exposed downloadable formats."
                             } else {
-                                "Queued ${prepared.size} of ${selectedEntries.size} selected videos. Downloads will run in the background."
+                                "Downloading started · ${prepared.size} of ${selectedEntries.size} videos queued."
                             }
+                            Toast.makeText(
+                                this@SearchActivity,
+                                if (prepared.isEmpty()) "No videos could be queued"
+                                else if (prepared.size < selectedEntries.size) "Downloading started · ${prepared.size}/${selectedEntries.size} queued"
+                                else "Downloading started",
+                                if (prepared.size < selectedEntries.size) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                            ).show()
                         } catch (error: Exception) {
                             status = "Could not queue playlist: ${error.message ?: "unknown error"}"
                         } finally {
@@ -444,20 +450,6 @@ class SearchActivity : ComponentActivity() {
                     if (incoming.isNotBlank() || incomingMedia.isNotBlank()) analyzeLink()
                 }
 
-                // Playlist cards use a one-tap path: analyze, page through every
-                // available entry, then queue the whole playlist at default quality.
-                LaunchedEffect(autoQueuePlaylist, analyzing, playlistEntries.size, playlistHasMore,
-                    playlistLoadingMore, playlistQueueing) {
-                    if (!autoQueuePlaylist || analyzing || playlistEntries.isEmpty() || playlistQueueing) return@LaunchedEffect
-                    if (playlistHasMore) {
-                        if (!playlistLoadingMore) loadMorePlaylist()
-                    } else {
-                        selectedPlaylistUrls = playlistEntries.map { it.url }.toSet()
-                        autoQueuePlaylist = false
-                        queueSelectedPlaylist()
-                    }
-                }
-
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(
                         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -535,6 +527,46 @@ class SearchActivity : ComponentActivity() {
                         }
                         if (playlistEntries.isNotEmpty()) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Button(
+                                onClick = {
+                                    selectedPlaylistUrls = playlistEntries.map { it.url }.toSet()
+                                    showPlaylistQuality = true
+                                },
+                                enabled = !playlistQueueing && !analyzing,
+                                modifier = Modifier.fillMaxWidth().height(54.dp)
+                            ) {
+                                Icon(Icons.Outlined.Download, null)
+                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Text("Download all (${if (playlistTotalCount > 0) playlistTotalCount else playlistEntries.size})")
+                            }
+                            if (showPlaylistQuality) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(MobsterCorners.card),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                                        Text("Choose download quality", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only").forEach { quality ->
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                RadioButton(selected = playlistQuality == quality, onClick = { playlistQuality = quality })
+                                                Text(quality, style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        }
+                                        Button(
+                                            onClick = { queueSelectedPlaylist(playlistQuality); showPlaylistQuality = false },
+                                            enabled = selectedPlaylistUrls.isNotEmpty() && !playlistQueueing,
+                                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                                        ) {
+                                            if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                                            else Icon(Icons.Outlined.Download, null)
+                                            Spacer(Modifier.padding(horizontal = 4.dp))
+                                            Text("Download ${selectedPlaylistUrls.size} videos")
+                                        }
+                                        OutlinedButton(onClick = { showPlaylistQuality = false }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                                    }
+                                }
+                            }
                             Text(
                                 if (playlistTotalCount > playlistEntries.size) {
                                     "Showing first ${playlistEntries.size} of ${playlistTotalCount} videos · ${selectedPlaylistUrls.size} selected"
