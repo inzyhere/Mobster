@@ -379,7 +379,7 @@ def _enrich_missing_thumbnails(items, maximum=12):
     pool = ThreadPoolExecutor(max_workers=min(8, len(targets)))
     futures = {pool.submit(_fetch_open_graph_thumbnail, item["url"]): item for item in targets}
     try:
-        done, _pending = wait(set(futures), timeout=1.45)
+        done, _pending = wait(set(futures), timeout=0.35)
         for future in done:
             item = futures[future]
             try:
@@ -881,7 +881,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         pending.add(playlist_future)
     # Cold-start discovery is deliberately bounded; cached results render
     # immediately while this request replenishes the next batch.
-    deadline = time.monotonic() + (7.5 if surface in ("home", "search") else (7.0 if surface == "shorts" else 4.5))
+    deadline = time.monotonic() + (6.0 if surface in ("home", "search") else (5.5 if surface == "shorts" else 4.5))
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
@@ -893,7 +893,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 # Give slower independent platform indexes time to contribute;
                 # the previous 3-second cutoff often finalized a YouTube-heavy
                 # batch before the other public indexes returned.
-                remaining = min(remaining, max(0.0, first_result_at + 4.8 - time.monotonic()))
+                remaining = min(remaining, max(0.0, first_result_at + 1.1 - time.monotonic()))
             if remaining <= 0:
                 break
             done, pending = wait(
@@ -997,7 +997,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 for index, (prefix, label, domain) in enumerate(fallback_sources)
             }
             fallback_pending = set(fallback_futures)
-            fallback_deadline = time.monotonic() + 3.5
+            fallback_deadline = time.monotonic() + 2.0
             try:
                 # Collect the full short deadline rather than stopping after
                 # the first platform supplies eight clips. Otherwise one fast
