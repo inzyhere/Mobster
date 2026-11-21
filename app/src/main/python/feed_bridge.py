@@ -585,6 +585,61 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
 
 
 
+def _fetch_youtube_playlists(query, limit=8, offset=0):
+    """Discover public YouTube playlist pages separately from video search."""
+    query = (query or "").strip() or "popular videos"
+    limit = max(1, min(int(limit or 8), 16))
+    offset = max(0, int(offset or 0))
+    options = {
+        "quiet": True, "no_warnings": True, "skip_download": True,
+        "extract_flat": "in_playlist", "noplaylist": False,
+        "playliststart": offset + 1, "playlistend": offset + limit,
+        "socket_timeout": 5.0, "retries": 0, "extractor_retries": 0,
+    }
+    rows = []
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            result = ydl.extract_info("ytsearchall%d:%s" % (max(20, limit * 4), query), download=False)
+        for entry in (result or {}).get("entries") or []:
+            if not isinstance(entry, dict):
+                continue
+            candidate = (entry.get("webpage_url") or entry.get("url") or "")
+            playlist_id = str(entry.get("id") or "")
+            if not candidate.startswith(("https://", "http://")) and playlist_id:
+                candidate = "https://www.youtube.com/playlist?list=" + playlist_id
+            parsed = urlparse(candidate)
+            query_values = parse_qs(parsed.query)
+            if not (parsed.hostname or "").lower().endswith("youtube.com"):
+                continue
+            if not (parsed.path.rstrip("/") == "/playlist" and query_values.get("list")):
+                continue
+            playlist_id = query_values["list"][0]
+            count = entry.get("playlist_count") or entry.get("n_entries") or 0
+            try:
+                count = max(0, int(count))
+            except (TypeError, ValueError):
+                count = 0
+            thumbnail = entry.get("thumbnail") or ""
+            thumbnails = entry.get("thumbnails") or []
+            if not thumbnail and thumbnails:
+                thumbnail = thumbnails[-1].get("url") or thumbnails[0].get("url") or ""
+            rows.append({
+                "id": playlist_id, "url": candidate, "title": entry.get("title") or "YouTube playlist",
+                "thumbnail": thumbnail, "uploader": entry.get("uploader") or entry.get("channel") or "",
+                "playlist_count": count, "platform": "YouTube",
+            })
+            if len(rows) >= limit:
+                break
+    except Exception:
+        return []
+    unique, seen = [], set()
+    for row in rows:
+        if row["url"] not in seen:
+            seen.add(row["url"])
+            unique.append(row)
+    return unique
+
+
 def _candidate_was_seen(url, request_seen, persistent_seen):
     """Apply the same cross-session deduplication rule on every feed page."""
     return bool(url) and (url in request_seen or url in persistent_seen)
@@ -667,6 +722,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # so one slow Google-indexed source held the entire Home feed hostage.
     pool = ThreadPoolExecutor(max_workers=min(10, len(search_sources)))
     futures = {}
+    playlist_future = None
+    playlists = []
     cooling_providers = []
     for source_index, (prefix, label, domain) in enumerate(search_sources):
         if _provider_is_cooling_down(label, domain):
@@ -693,7 +750,11 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             _fetch_platform_page, prefix, label, domain, effective_query,
             surface, effective_offset, per_source
         )] = (label, domain, prefix)
+    if surface in ("home", "search", "videos") and page == 0:
+        playlist_future = pool.submit(_fetch_youtube_playlists, query, min(8, limit), 0)
     pending = set(futures)
+    if playlist_future is not None:
+        pending.add(playlist_future)
     # Cold-start discovery is deliberately bounded; cached results render
     # immediately while this request replenishes the next batch.
     deadline = time.monotonic() + (7.5 if surface in ("home", "search") else (7.0 if surface == "shorts" else 4.5))
@@ -719,6 +780,12 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             if not done:
                 continue
             for future in done:
+                if future is playlist_future:
+                    try:
+                        playlists.extend(future.result() or [])
+                    except Exception as exc:
+                        errors.append("YouTube playlists: %s" % str(exc)[:120])
+                    continue
                 label, domain, prefix = futures[future]
                 try:
                     entries = future.result()
@@ -759,6 +826,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     finally:
         # Do not block this request while slow providers finish in the background.
         pool.shutdown(wait=False, cancel_futures=True)
+    if playlist_future is not None and playlist_future in pending:
+        # Playlist discovery is best-effort and must never hold up video results.
+        pending.discard(playlist_future)
     if pending:
         # A timed-out provider is not evidence that another page exists.
         # Keep the timeout visible, but only a full result page or a rotating
@@ -891,6 +961,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                            )})
     return json.dumps({
         "ok": True, "query": query, "videos": mixed[:limit],
+        "playlists": playlists[:8],
         "sources": sorted(source_counts),
         "source_counts": source_counts,
         # Keep provider failures visible when some platforms returned results.
