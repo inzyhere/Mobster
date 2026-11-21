@@ -49,6 +49,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -674,6 +675,18 @@ private fun ShortActionButton(
     }
 }
 
+private fun hasExpiredStreamResponse(error: androidx.media3.common.PlaybackException): Boolean {
+    var cause: Throwable? = error
+    repeat(10) {
+        val current = cause ?: return false
+        if (current is HttpDataSource.InvalidResponseCodeException) {
+            return current.responseCode == 401 || current.responseCode == 403 || current.responseCode == 410
+        }
+        cause = current.cause
+    }
+    return false
+}
+
 @Composable
 private fun ShortInlinePlayer(
     video: ShortFeedVideo,
@@ -694,6 +707,7 @@ private fun ShortInlinePlayer(
     var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
     var historyRecorded by remember(pageUrl) { mutableStateOf(false) }
     var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
+    var resolverRefreshToken by remember(pageUrl) { mutableIntStateOf(0) }
 
     val resolverHeadersJson = remember(pageUrl) {
         JSONObject().apply {
@@ -705,10 +719,12 @@ private fun ShortInlinePlayer(
         }.toString()
     }
 
-    LaunchedEffect(pageUrl, shouldPrepare) {
+    LaunchedEffect(pageUrl, shouldPrepare, resolverRefreshToken) {
         if (!shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
         try {
-            val raw = PlaybackStreamResolver.resolve(context, pageUrl, resolverHeadersJson)
+            val raw = PlaybackStreamResolver.resolve(
+                context, pageUrl, resolverHeadersJson, forceRefresh = resolverRefreshToken > 0
+            )
             val result = JSONObject(raw)
             if (!result.optBoolean("ok")) {
                 failure = result.optString("error", "This source did not provide a playable video stream.")
@@ -854,7 +870,17 @@ private fun ShortInlinePlayer(
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
                     buffering = false
-                    failure = error.message ?: "This video format is not supported."
+                    if (resolverRefreshToken == 0 && hasExpiredStreamResponse(error)) {
+                        android.util.Log.w(
+                            "MobsterPlaybackMetrics",
+                            "surface=shorts signed_url_refresh_retry page=$pageUrl"
+                        )
+                        resolverRefreshToken = 1
+                        prepared = false
+                        failure = ""
+                    } else {
+                        failure = error.message ?: "This video format is not supported."
+                    }
                 }
             }
             player.addListener(listener)
