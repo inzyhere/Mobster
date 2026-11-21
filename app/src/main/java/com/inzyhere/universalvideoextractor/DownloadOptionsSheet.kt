@@ -181,8 +181,8 @@ fun DownloadOptionsSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                         ) {
-                            RadioButton(selected = isSelected, onClick = {
-                                selected = if (isSelected) selected - format.id else selected + format.id
+                            Checkbox(checked = isSelected, onCheckedChange = { checked ->
+                                selected = if (checked) selected + format.id else selected - format.id
                             })
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(format.resolution, style = MaterialTheme.typography.titleSmall,
