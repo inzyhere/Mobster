@@ -54,13 +54,10 @@ object FeedEngagement {
             bounded.put(rows.getJSONObject(i))
         }
         prefs.edit().putString(EVENTS, bounded.toString()).apply()
-        // Sync meaningful account activity only; impressions stay on-device.
-        // A periodic playback checkpoint is useful locally, but it does not
-        // need a cloud write every second. Sync at most every ten seconds.
-        if (type != "watch_duration" || value % 10L == 0L) runCatching {
-            MobsterFirebaseAuth.syncEngagementEvent(
-                context, type, url, title, creator, platform, topic, value, eventAt
-            )
+        // Re-check smart download suggestions when meaningful local activity changes.
+        // The worker is unique/debounced and never starts a download automatically.
+        if (type in setOf("save", "watch_complete", "replay", "watch_duration")) {
+            DownloadRecommendationWorker.scheduleCheck(context)
         }
     }
 
