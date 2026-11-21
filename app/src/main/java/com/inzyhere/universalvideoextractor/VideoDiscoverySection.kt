@@ -178,7 +178,8 @@ fun VideoDiscoverySection(
                                 if (url.startsWith("https://") || url.startsWith("http://")) add(
                                     FeedVideo(item.optString("id", url), item.optString("title", "Video"),
                                         url, item.optString("thumbnail"), item.optString("uploader"),
-                                        item.optInt("duration"), item.optString("platform", "Video"))
+                                        item.optInt("duration"), item.optString("platform", "Video"),
+                                        item.optLong("view_count"), item.optString("upload_date"))
                                 )
                             }
                         }
@@ -296,7 +297,8 @@ fun VideoDiscoverySection(
                             put(JSONObject().put("id", item.id).put("title", item.title)
                                 .put("url", item.url).put("thumbnail", item.thumbnail)
                                 .put("uploader", item.uploader).put("duration", item.duration)
-                                .put("platform", item.platform))
+                                .put("platform", item.platform).put("view_count", item.viewCount)
+                                .put("upload_date", item.uploadDate))
                         }
                     }
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
@@ -373,7 +375,8 @@ fun VideoDiscoverySection(
                         if (url.startsWith("https://") || url.startsWith("http://")) add(
                             FeedVideo(item.optString("id", url), item.optString("title", "Video"),
                                 url, item.optString("thumbnail"), item.optString("uploader"),
-                                item.optInt("duration"), item.optString("platform", "Video"))
+                                item.optInt("duration"), item.optString("platform", "Video"),
+                                item.optLong("view_count"), item.optString("upload_date"))
                         )
                     }
                 }
