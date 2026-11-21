@@ -1,0 +1,106 @@
+openapi: 3.1.0
+info:
+  title: Mobster API
+  version: 1.0.0
+  description: >
+    Initial platform-neutral API contract. This specification documents only
+    the endpoints currently implemented in the Firebase HTTP function.
+servers:
+  - url: https://us-central1-mobster-cac5b.cloudfunctions.net/mobsterApiV1
+    description: Firebase Functions v2 deployment target (not yet deployed)
+paths:
+  /v1/health:
+    get:
+      operationId: getApiHealth
+      summary: Check API liveness
+      security: []
+      responses:
+        "200":
+          description: API process is responding
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [status, apiVersion]
+                    properties:
+                      status:
+                        type: string
+                        const: ok
+                      apiVersion:
+                        type: string
+                        const: v1
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+  /v1/me:
+    get:
+      operationId: getCurrentPrincipal
+      summary: Verify the caller's Mobster identity
+      description: >
+        Requires a Firebase ID token. The server verifies the token and its
+        revocation status. The response intentionally excludes email, phone,
+        profile data, and authorization grants.
+      security:
+        - firebaseBearer: []
+      responses:
+        "200":
+          description: Authenticated Mobster principal
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [principalId, authenticated]
+                    properties:
+                      principalId:
+                        type: string
+                        description: Stable Mobster principal identifier
+                      authenticated:
+                        type: boolean
+                        const: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+components:
+  securitySchemes:
+    firebaseBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: Firebase ID Token
+  responses:
+    Unauthenticated:
+      description: Missing, invalid, or revoked Firebase ID token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    MethodNotAllowed:
+      description: HTTP method is not supported for this route
+      headers:
+        Allow:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
