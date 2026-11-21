@@ -149,6 +149,10 @@ class MobsterPlaybackService : MediaSessionService() {
             registerHomePreload(pageUrl, title, payload, index)
         }
 
+        fun resetHomePreloads() {
+            resetHomePreloadWindow()
+        }
+
         fun pause() = player.pause()
         fun resume() = player.play()
         fun setAudioOnly(enabled: Boolean) {
@@ -412,6 +416,32 @@ class MobsterPlaybackService : MediaSessionService() {
             .build()
     }
 
+    /**
+     * Drop stale entries when Home starts a fresh query/refresh. Keep the
+     * currently playing managed source attached; removing it mid-playback can
+     * interrupt the active player. All other entries belong to the old feed.
+     */
+    private fun resetHomePreloadWindow() {
+        if (!::preloadManager.isInitialized) return
+        val iterator = preloadedHomeSources.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key != activePlaybackKey) {
+                preloadManager.remove(entry.value.source)
+                iterator.remove()
+            }
+        }
+        val activeIndex = activePlaybackKey?.let { preloadedHomeSources[it]?.index }
+        homePreloadPolicy.currentIndex = activeIndex ?: C.INDEX_UNSET
+        if (activeIndex != null) preloadManager.setCurrentPlayingIndex(activeIndex)
+        preloadManager.invalidate()
+        android.util.Log.d(
+            "MobsterPlaybackMetrics",
+            "surface=home preload_window_reset retained_active=" + (activeIndex != null) +
+                " count=" + preloadedHomeSources.size
+        )
+    }
+
     private fun registerHomePreload(pageUrl: String, title: String, payload: String, index: Int) {
         if (!::preloadManager.isInitialized || index < 0) return
         try {
@@ -497,6 +527,9 @@ class MobsterPlaybackService : MediaSessionService() {
         if (intent?.action == ACTION_STOP_PLAYBACK) {
             localBinder.stopPlayback()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_RESET_HOME_PRELOADS) {
+            resetHomePreloadWindow()
         }
         if (intent?.action == ACTION_PRELOAD_RESOLVED) {
             val pageUrl = intent.getStringExtra(EXTRA_PRELOAD_URL).orEmpty()
@@ -606,6 +639,7 @@ class MobsterPlaybackService : MediaSessionService() {
         const val ACTION_LOCAL_BIND = "com.inzyhere.mobster.LOCAL_PLAYBACK_BIND"
         const val ACTION_STOP_PLAYBACK = "com.inzyhere.mobster.STOP_PLAYBACK"
         const val ACTION_PRELOAD_RESOLVED = "com.inzyhere.mobster.PRELOAD_RESOLVED"
+        const val ACTION_RESET_HOME_PRELOADS = "com.inzyhere.mobster.RESET_HOME_PRELOADS"
         const val EXTRA_PRELOAD_URL = "preload_url"
         const val EXTRA_PRELOAD_TITLE = "preload_title"
         const val EXTRA_PRELOAD_PAYLOAD = "preload_payload"
