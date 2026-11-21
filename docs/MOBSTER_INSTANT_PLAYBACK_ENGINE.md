@@ -70,8 +70,8 @@ Then test on a physical device:
 4. Replay the same video and confirm resolver/cache hits where the source URL and headers
    remain valid.
 5. Test direct MP4, HLS master playlist, DASH manifest, and provider page URLs separately.
-6. Test a source whose signed URL expires or returns 401/403/410 and confirm only one
-   forced re-resolution attempt is made.
+6. Test a source whose signed URL expires or returns 401/403/410, plus a transient
+   timeout/disconnect, and confirm only one forced re-resolution attempt is made.
 7. Repeat with low available memory and Data Saver enabled.
 
 Performance targets are provisional until measurements are collected across devices,
