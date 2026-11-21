@@ -390,30 +390,9 @@ fun VideoDiscoverySection(
                         ))
                     }
                 }
-                val enrichedFound = if (accountToken != null) {
-                    val youtubeUrls = found.filter { it.platform.contains("youtube", true) }.map { it.url }
-                    if (youtubeUrls.isEmpty()) found else {
-                        val counts = runCatching {
-                            YouTubeAccountClient.loadLikeCounts(accountToken!!, youtubeUrls)
-                        }.onFailure {
-                            android.util.Log.w("MobsterFeed", "Unable to refresh YouTube like counts", it)
-                        }.getOrDefault(emptyMap())
-                        val channelIds = found.filter { it.platform.contains("youtube", true) }
-                            .map { it.channelId }
-                        val subscriberCounts = runCatching {
-                            YouTubeAccountClient.loadSubscriberCounts(accountToken!!, channelIds)
-                        }.onFailure {
-                            android.util.Log.w("MobsterFeed", "Unable to refresh YouTube subscriber counts", it)
-                        }.getOrDefault(emptyMap())
-                        found.map { item ->
-                            val id = YouTubeAccountClient.videoIdFromUrl(item.url)
-                            if (item.platform.contains("youtube", true)) item.copy(
-                                likeCount = counts[id] ?: item.likeCount,
-                                creatorFollowers = subscriberCounts[item.channelId] ?: item.creatorFollowers
-                            ) else item
-                        }
-                    }
-                } else found
+                // Render provider results immediately. Account statistics are useful
+                // decoration, not a prerequisite for showing or starting the video.
+                val enrichedFound = found
                 val playlistArray = json.optJSONArray("playlists")
                 val foundPlaylists = buildList {
                     if (playlistArray != null) for (i in 0 until playlistArray.length()) {
@@ -451,6 +430,34 @@ fun VideoDiscoverySection(
                     hasMore = json.optBoolean("has_more", false) &&
                         (!append || addedCount > 0 || canRotateDiscovery)
                     videos = merged
+                    val enrichmentToken = accountToken
+                    val youtubeItems = found.filter { it.platform.contains("youtube", true) }
+                    if (enrichmentToken != null && youtubeItems.isNotEmpty()) {
+                        scope.launch {
+                            val urls = youtubeItems.map { it.url }
+                            val channelIds = youtubeItems.map { it.channelId }
+                            val counts = runCatching {
+                                YouTubeAccountClient.loadLikeCounts(enrichmentToken, urls)
+                            }.onFailure {
+                                android.util.Log.w("MobsterFeed", "Unable to refresh YouTube like counts", it)
+                            }.getOrDefault(emptyMap())
+                            val subscriberCounts = runCatching {
+                                YouTubeAccountClient.loadSubscriberCounts(enrichmentToken, channelIds)
+                            }.onFailure {
+                                android.util.Log.w("MobsterFeed", "Unable to refresh YouTube subscriber counts", it)
+                            }.getOrDefault(emptyMap())
+                            if (requestId == requestGeneration && accountToken == enrichmentToken) {
+                                val enrichedByUrl = youtubeItems.associate { item ->
+                                    val id = YouTubeAccountClient.videoIdFromUrl(item.url)
+                                    item.url to item.copy(
+                                        likeCount = counts[id] ?: item.likeCount,
+                                        creatorFollowers = subscriberCounts[item.channelId] ?: item.creatorFollowers
+                                    )
+                                }
+                                videos = videos.map { current -> enrichedByUrl[current.url] ?: current }
+                            }
+                        }
+                    }
                     if (refreshMode && addedCount > 0) {
                         refreshing = false
                         refreshMode = false
