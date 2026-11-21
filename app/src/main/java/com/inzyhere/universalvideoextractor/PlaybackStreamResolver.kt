@@ -37,6 +37,67 @@ internal object PlaybackStreamResolver {
     }
     private val keyLocks = object : LinkedHashMap<String, Mutex>(MAX_LOCKS, 0.75f, true) {}
 
+    /**
+     * The extraction engine owns resolution order. Direct media is handled natively;
+     * provider pages use the existing yt-dlp bridge only as the final fallback until
+     * their dedicated, policy-compliant adapters are implemented.
+     */
+    private val extractionEngine by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        MobsterExtractionEngine.Engine(
+            MobsterExtractionEngine.defaultRegistry { request ->
+                ensureVidzapPython(appContextForExtraction)
+                val rawHeaders = JSONObject(request.headers as Map<*, *>)
+                val payload = Python.getInstance().getModule("feed_bridge").callAttr(
+                    "resolve_playback_url",
+                    request.sourceUrl,
+                    appContextForExtraction.applicationInfo.nativeLibraryDir + "/libqjs.so",
+                    rawHeaders.toString()
+                ).toString()
+                val json = runCatching { JSONObject(payload) }.getOrNull()
+                    ?: return@defaultRegistry MobsterExtractionEngine.Attempt.Failure(
+                        "invalid_provider_response", "The provider returned invalid extraction data"
+                    )
+                if (!json.optBoolean("ok")) {
+                    return@defaultRegistry MobsterExtractionEngine.Attempt.Failure(
+                        "extraction_failed",
+                        json.optString("error", "The provider could not resolve this media"),
+                        retryable = true
+                    )
+                }
+                val mediaUrl = json.optString("url")
+                val videoUrl = json.optString("video_url")
+                val audioUrl = json.optString("audio_url")
+                val mime = json.optString("mime_type").takeIf { it.isNotBlank() }
+                val delivery = when {
+                    videoUrl.startsWith("https://") || videoUrl.startsWith("http://") ->
+                        MobsterExtractionEngine.DeliveryType.SEPARATE_TRACKS
+                    mime?.contains("mpegurl", true) == true ->
+                        MobsterExtractionEngine.DeliveryType.HLS
+                    mime?.contains("dash", true) == true ->
+                        MobsterExtractionEngine.DeliveryType.DASH
+                    else -> MobsterExtractionEngine.DeliveryType.PROGRESSIVE
+                }
+                MobsterExtractionEngine.Attempt.Success(
+                    MobsterExtractionEngine.Descriptor(
+                        providerId = "yt-dlp",
+                        sourcePageUrl = request.sourceUrl,
+                        mediaUrl = mediaUrl,
+                        videoUrl = videoUrl,
+                        audioUrl = audioUrl,
+                        mimeType = mime,
+                        deliveryType = delivery,
+                        title = json.optString("title"),
+                        providerPayload = payload
+                    )
+                )
+            }
+        )
+    }
+
+    // Set immediately before the engine is first used; kept separate from the
+    // calling Activity so the singleton never retains an Activity context.
+    @Volatile private var appContextForExtraction: Context = android.app.Application()
+
     private fun keyFor(pageUrl: String, headersJson: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest((pageUrl + "\u0000" + headersJson).toByteArray(Charsets.UTF_8))
@@ -116,13 +177,49 @@ internal object PlaybackStreamResolver {
             }
 
             val startedAt = SystemClock.elapsedRealtime()
-            ensureVidzapPython(context.applicationContext)
-            val payload = Python.getInstance().getModule("feed_bridge").callAttr(
-                "resolve_playback_url",
-                pageUrl,
-                context.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                headersJson
-            ).toString()
+            appContextForExtraction = context.applicationContext
+            val requestHeaders = runCatching {
+                val source = JSONObject(headersJson.ifBlank { "{}" })
+                buildMap {
+                    val keys = source.keys()
+                    while (keys.hasNext()) {
+                        val name = keys.next()
+                        val value = source.optString(name)
+                        if (value.isNotBlank()) put(name, value)
+                    }
+                }
+            }.getOrDefault(emptyMap())
+            val payload = when (val result = extractionEngine.resolve(
+                MobsterExtractionEngine.Request(pageUrl, requestHeaders, forceRefresh)
+            )) {
+                is MobsterExtractionEngine.Attempt.Success -> {
+                    val descriptor = result.descriptor
+                    descriptor.providerPayload.ifBlank {
+                        val mode = when (descriptor.deliveryType) {
+                            MobsterExtractionEngine.DeliveryType.HLS,
+                            MobsterExtractionEngine.DeliveryType.DASH -> "manifest"
+                            MobsterExtractionEngine.DeliveryType.SEPARATE_TRACKS -> "merged_tracks"
+                            else -> "direct"
+                        }
+                        JSONObject()
+                            .put("ok", true)
+                            .put("url", descriptor.mediaUrl)
+                            .put("video_url", descriptor.videoUrl)
+                            .put("audio_url", descriptor.audioUrl)
+                            .put("title", descriptor.title)
+                            .put("mime_type", descriptor.mimeType ?: "")
+                            .put("http_headers", JSONObject(descriptor.headers))
+                            .put("mode", mode)
+                            .put("resolution_path", "native_extraction_engine")
+                            .toString()
+                    }
+                }
+                is MobsterExtractionEngine.Attempt.Failure ->
+                    JSONObject().put("ok", false).put("error", result.message)
+                        .put("error_code", result.code).toString()
+                is MobsterExtractionEngine.Attempt.Unsupported ->
+                    JSONObject().put("ok", false).put("error", result.reason).toString()
+            }
 
             val json = runCatching { JSONObject(payload) }.getOrNull()
             val hasPlayableUrl = json?.let { parsed ->
