@@ -67,8 +67,13 @@ object YouTubeAccountClient {
             if (video.title.isNotBlank()) likedTitles.put(video.title)
             if (video.channelTitle.isNotBlank()) likedChannels.put(video.channelTitle)
         }
+        val channelIds = JSONArray()
+        snapshot.subscriptions.forEach { channel ->
+            if (channel.channelId.isNotBlank()) channelIds.put(channel.channelId)
+        }
         context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("connected", true)
+            .putString("subscribed_channel_ids", channelIds.toString())
             .putString("subscribed_channels", subscriptions.toString())
             .putString("liked_titles", likedTitles.toString())
             .putString("liked_channels", likedChannels.toString())
@@ -223,6 +228,54 @@ object YouTubeAccountClient {
         withContext(Dispatchers.IO) {
             requireToken(accessToken)
             request("DELETE", "playlists", mapOf("id" to playlistId), accessToken)
+        }
+
+    fun isSubscribed(context: Context, channelId: String): Boolean {
+        if (channelId.isBlank()) return false
+        val stored = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+            .getString("subscribed_channel_ids", "[]")
+        val ids = runCatching { JSONArray(stored) }.getOrDefault(JSONArray())
+        return (0 until ids.length()).any { ids.optString(it) == channelId }
+    }
+
+    fun updateSubscriptionCache(context: Context, channelId: String, subscribed: Boolean) {
+        if (channelId.isBlank()) return
+        val prefs = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        val ids = runCatching { JSONArray(prefs.getString("subscribed_channel_ids", "[]")) }
+            .getOrDefault(JSONArray())
+        val values = (0 until ids.length()).map { ids.optString(it) }.filter { it.isNotBlank() }.toMutableSet()
+        if (subscribed) values.add(channelId) else values.remove(channelId)
+        prefs.edit().putString("subscribed_channel_ids", JSONArray(values.toList()).toString()).apply()
+    }
+
+    suspend fun setSubscription(accessToken: String, channelId: String, subscribe: Boolean) =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            require(channelId.matches(Regex("UC[A-Za-z0-9_-]{20,}"))) {
+                "This result does not include a valid YouTube channel ID."
+            }
+            val existing = getAllItems("subscriptions", mapOf(
+                "part" to "id,snippet",
+                "mine" to "true",
+                "forChannelId" to channelId,
+                "maxResults" to "1"
+            ), accessToken).firstOrNull()
+            if (subscribe && existing == null) {
+                val body = JSONObject().put("snippet", JSONObject().put("resourceId",
+                    JSONObject().put("kind", "youtube#channel").put("channelId", channelId)))
+                request("POST", "subscriptions", mapOf("part" to "snippet"), accessToken, body)
+            } else if (!subscribe && existing != null) {
+                request("DELETE", "subscriptions", mapOf("id" to existing.optString("id")), accessToken)
+            }
+        }
+
+    suspend fun rateVideo(accessToken: String, videoUrlOrId: String, rating: String) =
+        withContext(Dispatchers.IO) {
+            requireToken(accessToken)
+            require(rating in setOf("like", "dislike", "none")) { "Unsupported YouTube rating." }
+            val videoId = normalizeVideoId(videoUrlOrId)
+            require(videoId.isNotBlank()) { "This result does not include a valid YouTube video ID." }
+            request("POST", "videos/rate", mapOf("id" to videoId, "rating" to rating), accessToken)
         }
 
     private fun normalizeVideoId(input: String): String {
