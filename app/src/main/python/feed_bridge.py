@@ -993,9 +993,22 @@ def _subtitle_tracks(info):
     for source in sources:
         for language, entries in source.items():
             for entry in entries or []:
-                url = entry.get("url")
+                url = str(entry.get("url") or "")
                 ext = str(entry.get("ext") or "").lower()
-                if not url or ext not in ("vtt", "ttml", "srt", "ass", "ssa"):
+                if not url:
+                    continue
+                # YouTube commonly exposes automatic captions as json3/srv*
+                # timed-text tracks. Ask that same public caption URL for VTT,
+                # which Media3 can render natively instead of hiding the track.
+                if ext in ("json3", "srv1", "srv2", "srv3") and (
+                    "youtube.com/api/timedtext" in url or "youtube.com" in url
+                ):
+                    if re.search(r"([?&])fmt=", url):
+                        url = re.sub(r"([?&])fmt=[^&]*", r"\1fmt=vtt", url, count=1)
+                    else:
+                        url += ("&" if "?" in url else "?") + "fmt=vtt"
+                    ext = "vtt"
+                if ext not in ("vtt", "ttml", "srt", "ass", "ssa"):
                     continue
                 if url in seen_urls:
                     continue
@@ -1053,7 +1066,7 @@ def _media_headers(media_format, info, context_headers=None):
     return merged
 
 
-def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
+def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
         request_headers = _safe_context_headers(headers_json)
@@ -1070,13 +1083,12 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
             "cachedir": False,
-            # A short-form feed should start quickly on mobile networks; 720p
-            # is sufficient for portrait playback and avoids slow huge variants.
-            # Prefer broadly hardware-decodable AVC at up to 1080p. The old
-            # final bestvideo+bestaudio fallback could silently select 4K VP9/HEVC
-            # after the 720p selectors failed, which MediaCodec often cannot decode.
-            "format": "best[height<=1080][vcodec^=avc1]/best[height<=1080]/bestvideo[height<=1080]+bestaudio/best",
-            "socket_timeout": 8,
+            # A short-form feed should start quickly on mobile networks; cap
+            # normal selection at 720p and prefer broadly hardware-decodable AVC.
+            # Progressive formats avoid a second audio request and start sooner;
+            # adaptive audio/video pairs are used only when no combined file exists.
+            "format": "best[height<=720][vcodec^=avc1][acodec!=none]/best[height<=720][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/bestvideo[height<=720]+bestaudio/best",
+            "socket_timeout": 5,
             "retries": 0,
             "extractor_retries": 0,
             "fragment_retries": 0,
@@ -1093,9 +1105,11 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         formats = info.get("formats") or []
         manifests = [
             f for f in formats
-            if f.get("url") and f.get("url") != page_url and
-            ("m3u8" in str(f.get("protocol", "")).lower() or
-             "dash" in str(f.get("protocol", "")).lower())
+            if f.get("url") and f.get("url") != page_url
+            and f.get("vcodec") not in (None, "none")
+            and f.get("acodec") not in (None, "none")
+            and ("m3u8" in str(f.get("protocol", "")).lower() or
+                 "dash" in str(f.get("protocol", "")).lower())
         ]
         try:
             duration = float(info.get("duration") or 0)
@@ -1178,7 +1192,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
                 "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
             })
         if (info.get("url") and info.get("url") != page_url
-                and info.get("vcodec") != "none" and info.get("acodec") != "none"):
+                and info.get("vcodec") not in (None, "none")
+                and info.get("acodec") not in (None, "none")):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
@@ -1225,3 +1240,38 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             )
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                            "error": detail[:600]})
+
+
+# Cache only successful resolved streams briefly. This makes a quick revisit or
+# a feed-card recompose reuse the extractor result, while short TTLs avoid stale
+# signed CDN URLs. Cookie material is included only inside a one-way cache key.
+_PLAYBACK_CACHE = {}
+_PLAYBACK_CACHE_LOCK = threading.Lock()
+
+
+def resolve_playback_url(page_url, qjs_path=None, headers_json=None, force_refresh=False):
+    safe_headers = _safe_context_headers(headers_json)
+    cache_material = str(page_url or "") + "\n" + json.dumps(
+        safe_headers, sort_keys=True, separators=(",", ":")
+    )
+    cache_key = hashlib.sha256(cache_material.encode("utf-8")).hexdigest()
+    now = time.monotonic()
+    if not force_refresh:
+        with _PLAYBACK_CACHE_LOCK:
+            cached = _PLAYBACK_CACHE.get(cache_key)
+            if cached and cached[0] > now:
+                return cached[1]
+            if cached:
+                _PLAYBACK_CACHE.pop(cache_key, None)
+
+    result = _resolve_playback_url_uncached(page_url, qjs_path, headers_json)
+    try:
+        payload = json.loads(result)
+    except (TypeError, ValueError):
+        payload = {}
+    if payload.get("ok"):
+        with _PLAYBACK_CACHE_LOCK:
+            if len(_PLAYBACK_CACHE) >= 96:
+                _PLAYBACK_CACHE.pop(next(iter(_PLAYBACK_CACHE)))
+            _PLAYBACK_CACHE[cache_key] = (time.monotonic() + 45.0, result)
+    return result

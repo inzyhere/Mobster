@@ -92,6 +92,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import org.json.JSONObject
 
@@ -130,6 +131,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     // cannot overwrite the feed the user most recently requested.
     var requestGeneration by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(0) }
+    var failedPage by remember { mutableIntStateOf(-1) }
     var hasMore by remember { mutableStateOf(true) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
@@ -200,22 +202,34 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         if (requestId != requestGeneration) return
         message = if (videos.isEmpty()) "Finding videos across platforms…" else "Updating your feed…"
         try {
-            val raw = withContext(Dispatchers.IO) {
-                ensureVidzapPython(context)
-                val profile = FeedEngagement.profile(context)
-                FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
-                Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", search, 24, requestedPage, profile.toString(), "home").toString()
-            }
+            val raw = withTimeoutOrNull(18_000L) {
+                withContext(Dispatchers.IO) {
+                    ensureVidzapPython(context)
+                    val profile = FeedEngagement.profile(context)
+                    FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
+                    Python.getInstance().getModule("feed_bridge")
+                        .callAttr("search_videos", search, 24, requestedPage, profile.toString(), "home").toString()
+                }
+            } ?: throw IllegalStateException("Feed sources took too long to respond. Tap Load more to retry.")
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
+            if (json.optBoolean("ok")) failedPage = -1
             if (!json.optBoolean("ok")) {
                 val canRotateDiscovery = search.trim().equals("popular videos", true)
                 if (canRotateDiscovery && consecutiveEmptyPages < 3) {
                     consecutiveEmptyPages += 1
+                    page = requestedPage
                     retryPage = requestedPage + 1
                     hasMore = true
                     message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
+                } else if (videos.isNotEmpty() && canRotateDiscovery) {
+                    // Don't declare a generic discovery feed exhausted after one
+                    // short run of duplicate/empty lanes. Pause automatic retries
+                    // and let the user explicitly request the next topic batch.
+                    hasMore = true
+                    page = requestedPage
+                    failedPage = requestedPage + 1
+                    message = "No new results in this batch. Tap Load more to explore another set of topics."
                 } else {
                     hasMore = false
                     if (videos.isEmpty()) message = json.optString("error", "Couldn't load the feed.")
@@ -259,6 +273,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     // Search indexes can exhaust one lane or return duplicates. Move
                     // to the next topic/offset instead of declaring the feed finished.
                     consecutiveEmptyPages += 1
+                    page = requestedPage
                     retryPage = requestedPage + 1
                     hasMore = true
                     message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
@@ -307,9 +322,9 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         }
                     }
                     if (addedCount <= 0 && canRotateDiscovery && consecutiveEmptyPages >= 3) {
-                        hasMore = false
-                        message = "You've reached the currently available public results. Pull to refresh."
-                        consecutiveEmptyPages = 0
+                        hasMore = true
+                        failedPage = requestedPage + 1
+                        message = "No new results in this batch. Tap Load more to explore another set of topics."
                     }
                 }
             }
@@ -317,6 +332,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             throw cancelled
         } catch (error: Exception) {
             if (requestId == requestGeneration) {
+                if (append) failedPage = requestedPage
                 message = if (videos.isEmpty()) {
                     "Feed unavailable. Check your connection and refresh."
                 } else {
@@ -476,12 +492,13 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         }
     }
 
-    LaunchedEffect(listState, videos.size, hasMore, query, loading) {
+    LaunchedEffect(listState, videos.size, hasMore, feedQuery, loading, failedPage) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
             .collect { lastVisible ->
                 val total = listState.layoutInfo.totalItemsCount
-                if (!loading && hasMore && videos.isNotEmpty() && total > 0 && lastVisible >= total - 6) {
+                if (!loading && hasMore && videos.isNotEmpty() && total > 0 &&
+                    page + 1 != failedPage && lastVisible >= total - 6) {
                     load(feedQuery, page + 1, true)
                 }
             }
@@ -492,6 +509,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         onRefresh = {
             if (!loading) scope.launch {
                 refreshing = true
+                failedPage = -1
+                consecutiveEmptyPages = 0
                 page = 0
                 hasMore = true
                 feedQuery = if (query.isBlank()) "popular videos" else query
@@ -621,6 +640,8 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                             } else "$category videos"
                             query = term
                             feedQuery = term
+                            failedPage = -1
+                            consecutiveEmptyPages = 0
                             FeedEngagement.record(context, "search", "", term)
                             page = 0; hasMore = true
                             scope.launch { load(term, 0, false) }
@@ -741,7 +762,11 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 hasMore && videos.isNotEmpty() -> Surface(
-                    onClick = { scope.launch { load(query, page + 1, true) } },
+                    onClick = {
+                        failedPage = -1
+                        consecutiveEmptyPages = 0
+                        scope.launch { load(feedQuery, page + 1, true) }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant

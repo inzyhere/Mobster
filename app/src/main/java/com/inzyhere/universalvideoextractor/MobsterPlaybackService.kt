@@ -78,6 +78,12 @@ class MobsterPlaybackService : MediaSessionService() {
                 state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(restoreDescriptor))
             } else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
             state.putBoolean(KEY_PLAY_WHEN_READY, true).apply()
+            // Do not let a stale track-selection state from an earlier item
+            // leave Home playback video-only or silently suppress its audio.
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .build()
+            player.volume = 1f
             player.setMediaSource(source)
             val savedPosition = preferences.getLong(positionKey(playbackKey), 0L)
             if (savedPosition > 0L) player.seekTo(savedPosition)

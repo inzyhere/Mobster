@@ -894,6 +894,229 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
 
 
 
+
+
+def _json_object_after(source, marker):
+    """Decode one balanced JSON object following a JavaScript assignment marker."""
+    marker_index = source.find(marker)
+    if marker_index < 0:
+        return None
+    start = source.find("{", marker_index + len(marker))
+    if start < 0:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(source)):
+        char = source[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    return json.loads(source[start:index + 1])
+                except (TypeError, ValueError):
+                    return None
+    return None
+
+
+def _walk_json_nodes(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _walk_json_nodes(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk_json_nodes(child)
+
+
+def _youtube_playlist_renderers(data):
+    renderers = []
+    seen = set()
+    continuation = None
+    metadata = None
+    for node in _walk_json_nodes(data):
+        renderer = node.get("playlistVideoRenderer")
+        if isinstance(renderer, dict):
+            video_id = str(renderer.get("videoId") or "")
+            if video_id and video_id not in seen:
+                seen.add(video_id)
+                renderers.append(renderer)
+        if metadata is None and isinstance(node.get("playlistMetadataRenderer"), dict):
+            metadata = node["playlistMetadataRenderer"]
+        command = node.get("continuationCommand")
+        if isinstance(command, dict) and command.get("token"):
+            continuation = command["token"]
+    return renderers, continuation, metadata
+
+
+def _youtube_playlist_html_fallback(playlist_id, headers, start, limit):
+    """Read the public playlist page when yt-dlp's YoutubeTab page parser fails."""
+    page_url = "https://www.youtube.com/playlist?list=" + playlist_id
+    request_headers = dict(headers or {})
+    request_headers.setdefault(
+        "User-Agent",
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    )
+    response = requests.get(page_url, headers=request_headers, timeout=(5, 8))
+    try:
+        html = response.text or ""
+        status_code = response.status_code
+    finally:
+        response.close()
+
+    lowered = html.lower()
+    if any(marker in lowered for marker in (
+        "confirm you're not a bot", "confirm you’re not a bot",
+        "verify you are human", "complete the captcha",
+        "unusual traffic", "captcha required"
+    )):
+        raise RuntimeError(
+            "YouTube is asking for anti-bot verification. Open the playlist in "
+            "Mobster Browser, complete YouTube's verification yourself if offered, "
+            "return here, and tap Retry playlist. Mobster will not bypass the check."
+        )
+
+    if status_code >= 400:
+        raise RuntimeError("YouTube playlist request failed (HTTP %s)." % status_code)
+
+    initial = _json_object_after(html, "ytInitialData")
+    if not isinstance(initial, dict):
+        raise RuntimeError(
+            "YouTube changed its playlist page layout. Open this playlist in "
+            "Mobster Browser, complete any verification YouTube shows, then tap "
+            "Retry playlist. If the public page still exposes no playlist data, "
+            "the source-side layout change must be handled by an extractor update."
+        )
+
+    config = _json_object_after(html, "ytcfg.set(") or {}
+    api_key = str(config.get("INNERTUBE_API_KEY") or "")
+    context = config.get("INNERTUBE_CONTEXT")
+    client = context.get("client", {}) if isinstance(context, dict) else {}
+    client_version = str(client.get("clientVersion") or "")
+    renderers, continuation, metadata = _youtube_playlist_renderers(initial)
+    all_renderers = list(renderers)
+    seen_ids = {str(item.get("videoId") or "") for item in renderers}
+    calls = 0
+
+    # YouTube's public browse continuation is used only for the playlist page
+    # the user requested. A verification/challenge response stops the fallback.
+    while len(all_renderers) < start + limit - 1 and continuation and api_key and context and calls < 4:
+        calls += 1
+        endpoint = "https://www.youtube.com/youtubei/v1/browse?key=" + api_key
+        api_headers = dict(request_headers)
+        api_headers.update({
+            "Content-Type": "application/json",
+            "X-YouTube-Client-Name": "1",
+        })
+        if client_version:
+            api_headers["X-YouTube-Client-Version"] = client_version
+        page_response = requests.post(
+            endpoint,
+            headers=api_headers,
+            json={"context": context, "continuation": continuation},
+            timeout=(5, 8)
+        )
+        try:
+            body = page_response.text or ""
+            if page_response.status_code >= 400:
+                raise RuntimeError("YouTube playlist continuation failed (HTTP %s)." % page_response.status_code)
+            if any(marker in body.lower() for marker in (
+                "confirm you're not a bot", "verify you are human",
+                "complete the captcha", "unusual traffic"
+            )):
+                raise RuntimeError(
+                    "YouTube is asking for anti-bot verification. Open the playlist in "
+                    "Mobster Browser, complete YouTube's verification yourself if offered, "
+                    "return here, and tap Retry playlist."
+                )
+            next_data = page_response.json()
+        finally:
+            page_response.close()
+        next_renderers, next_continuation, _next_metadata = _youtube_playlist_renderers(next_data)
+        added = 0
+        for renderer in next_renderers:
+            video_id = str(renderer.get("videoId") or "")
+            if video_id and video_id not in seen_ids:
+                seen_ids.add(video_id)
+                all_renderers.append(renderer)
+                added += 1
+        continuation = next_continuation
+        if added == 0:
+            break
+
+    def text_value(value):
+        if not isinstance(value, dict):
+            return ""
+        if value.get("simpleText"):
+            return str(value["simpleText"])
+        runs = value.get("runs") or []
+        return "".join(str(run.get("text") or "") for run in runs if isinstance(run, dict))
+
+    entries = []
+    for renderer in all_renderers:
+        video_id = str(renderer.get("videoId") or "")
+        if not video_id:
+            continue
+        title = text_value(renderer.get("title")) or "Untitled video"
+        thumbnail_node = renderer.get("thumbnail") or {}
+        thumbnails = thumbnail_node.get("thumbnails") or []
+        thumbnail = str((thumbnails[-1].get("url") if thumbnails else "") or "")
+        owner = text_value(renderer.get("shortBylineText") or renderer.get("ownerText"))
+        length = text_value(renderer.get("lengthText"))
+        duration = 0
+        if length:
+            try:
+                parts = [int(part) for part in length.split(":")]
+                for part in parts:
+                    duration = duration * 60 + part
+            except (TypeError, ValueError):
+                duration = 0
+        entries.append({
+            "id": video_id,
+            "url": "https://www.youtube.com/watch?v=" + video_id + "&list=" + playlist_id,
+            "title": title,
+            "thumbnail": thumbnail,
+            "duration": duration,
+            "extractor": "youtube",
+            "uploader": owner,
+        })
+
+    page_entries = entries[start - 1:start - 1 + limit]
+    if not page_entries:
+        raise RuntimeError("No additional public videos were returned for this playlist page.")
+    playlist_title = str((metadata or {}).get("title") or "YouTube playlist")
+    count_text = text_value((metadata or {}).get("numVideosText"))
+    count_match = re.search(r"[\d,]+", count_text)
+    playlist_count = int(count_match.group(0).replace(",", "")) if count_match else 0
+    next_start = start + len(page_entries)
+    has_more = bool(continuation) or (playlist_count > 0 and next_start <= playlist_count)
+    return {
+        "ok": True,
+        "is_playlist": True,
+        "title": playlist_title,
+        "playlist_id": playlist_id,
+        "playlist_count": playlist_count,
+        "playlist_start": start,
+        "next_start": next_start,
+        "has_more": has_more,
+        "entries": page_entries,
+        "extractor_fallback": "youtube_public_playlist_page",
+    }
+
+
 def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
     """Return one bounded playlist page without downloading its media."""
     try:
@@ -909,18 +1132,17 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             "playliststart": start,
             "playlistend": start + limit - 1,
             "ignoreerrors": True,
-            "socket_timeout": 18,
-            "retries": 1,
-            "extractor_retries": 1,
+            "socket_timeout": 6,
+            "retries": 0,
+            "extractor_retries": 0,
             "cachedir": False,
         }
         options.update(_js_runtime_options(qjs_path))
         if request_headers:
             options["http_headers"] = request_headers
-        # YouTube playlist URLs can be routed through YoutubeTabIE, whose
-        # page-layout parser occasionally breaks even when the playlist ID is
-        # valid. Retry through yt-dlp's dedicated playlist-ID extractor, and
-        # once without browser headers (some YouTube responses vary by UA).
+        # YouTube playlist URLs can be routed through YoutubeTabIE, whose page-layout
+        # parser can fail on a valid ID. Retry the canonical URL with the same
+        # user-authorized browser session before using the public-page fallback.
         attempts = [(url, request_headers)]
         parsed_url = urlsplit(url)
         host = (parsed_url.hostname or "").lower()
@@ -929,10 +1151,9 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             match = re.search(r"(?:[?&]list=)([A-Za-z0-9_-]{10,80})", url)
             if match:
                 playlist_id = match.group(1)
-                attempts.extend([
-                    ("https://www.youtube.com/playlist?list=" + playlist_id, {}),
-                    (playlist_id, {}),
-                ])
+                canonical = "https://www.youtube.com/playlist?list=" + playlist_id
+                if canonical != url:
+                    attempts.append((canonical, request_headers))
 
         info = None
         last_error = None
@@ -958,6 +1179,10 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
                 )):
                     raise
 
+        if (not isinstance(info, dict) or info.get("entries") is None) and playlist_id:
+            return json.dumps(_youtube_playlist_html_fallback(
+                playlist_id, request_headers, start, limit
+            ))
         if (not isinstance(info, dict) or info.get("entries") is None) and last_error:
             raise last_error
 
@@ -966,6 +1191,10 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             return json.dumps({"ok": True, "is_playlist": False, "entries": []})
 
         raw_entries = list(raw_entries)
+        if not raw_entries and playlist_id:
+            return json.dumps(_youtube_playlist_html_fallback(
+                playlist_id, request_headers, start, limit
+            ))
         raw_page_count = len(raw_entries)
         entries = []
         for entry in raw_entries:
@@ -1001,6 +1230,10 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             if len(entries) >= limit:
                 break
 
+        if not entries and playlist_id:
+            return json.dumps(_youtube_playlist_html_fallback(
+                playlist_id, request_headers, start, limit
+            ))
         if not entries:
             return json.dumps({"ok": True, "is_playlist": False, "entries": []})
         try:
@@ -1025,11 +1258,24 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             "entries": entries,
         })
     except Exception as exc:
+        detail = str(exc) or exc.__class__.__name__
+        lowered = detail.lower()
+        if any(marker in lowered for marker in (
+            "confirm you're not a bot", "confirm you’re not a bot",
+            "verify you're human", "verify you are human",
+            "automated queries", "unusual traffic", "complete the captcha",
+            "captcha required", "not a robot"
+        )):
+            detail = (
+                "YouTube is asking for anti-bot verification. Open the playlist in "
+                "Mobster Browser, complete YouTube's verification yourself if offered, "
+                "return here, and tap Retry playlist. Mobster will not bypass the check."
+            )
         return json.dumps({
             "ok": False,
             "is_playlist": False,
             "entries": [],
-            "error": str(exc)[:240],
+            "error": detail[:500],
         })
 
 

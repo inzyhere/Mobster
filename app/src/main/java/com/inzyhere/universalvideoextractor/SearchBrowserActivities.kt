@@ -377,6 +377,13 @@ class SearchActivity : ComponentActivity() {
                                         }
                                     } else if (playlistJson.optString("error").isNotBlank()) {
                                         lastError = playlistJson.optString("error")
+                                        // A playlist parser failure is actionable on its own.
+                                        // Don't overwrite it with a generic single-video error.
+                                        if (lastError.contains("YouTube", ignoreCase = true) &&
+                                            (lastError.contains("playlist", ignoreCase = true) ||
+                                                lastError.contains("verification", ignoreCase = true))) {
+                                            break
+                                        }
                                     }
                                 }
                                 val raw = withContext(Dispatchers.IO) {
@@ -511,7 +518,11 @@ class SearchActivity : ComponentActivity() {
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (
-                            !analyzing && status.contains("anti-bot verification", ignoreCase = true) &&
+                            !analyzing &&
+                            (status.contains("anti-bot verification", ignoreCase = true) ||
+                                (status.contains("YouTube", ignoreCase = true) &&
+                                    status.contains("playlist", ignoreCase = true)) ||
+                                status.contains("No additional public videos", ignoreCase = true)) &&
                             (link.contains("youtube.com", ignoreCase = true) || link.contains("youtu.be", ignoreCase = true))
                         ) {
                             OutlinedButton(
@@ -522,7 +533,14 @@ class SearchActivity : ComponentActivity() {
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Open in Mobster Browser")
+                                Text("Open playlist in Mobster Browser")
+                            }
+                            OutlinedButton(
+                                onClick = { analyzeLink() },
+                                enabled = !analyzing,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Retry playlist")
                             }
                         }
                         if (sourceLocatorStatus.isNotBlank()) {

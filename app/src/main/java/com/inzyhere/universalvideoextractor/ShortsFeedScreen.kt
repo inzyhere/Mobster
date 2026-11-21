@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -56,6 +57,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import androidx.work.Data
@@ -108,6 +110,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     // Ignore stale network completions after a refresh or a newer feed request.
     var requestGeneration by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(0) }
+    var failedPage by remember { mutableIntStateOf(-1) }
     var hasMore by remember { mutableStateOf(true) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     var autoScroll by remember {
@@ -137,7 +140,10 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
-        if (!append) consecutiveEmptyPages = 0
+        if (!append) {
+            consecutiveEmptyPages = 0
+            failedPage = -1
+        }
         var retryPage: Int? = null
         val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
         val cacheKey = "shorts_page_$nextPage"
@@ -175,19 +181,22 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         loading = true
         error = ""
         try {
-            val raw = withContext(Dispatchers.IO) {
-                ensureVidzapPython(context)
-                val profile = FeedEngagement.profile(context)
-                FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
-                Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", "popular short videos reels shorts", 12, nextPage,
-                        profile.toString(), "shorts").toString()
-            }
+            val raw = withTimeoutOrNull(18_000L) {
+                withContext(Dispatchers.IO) {
+                    ensureVidzapPython(context)
+                    val profile = FeedEngagement.profile(context)
+                    FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
+                    Python.getInstance().getModule("feed_bridge")
+                        .callAttr("search_videos", "popular short videos reels shorts", 12, nextPage,
+                            profile.toString(), "shorts").toString()
+                }
+            } ?: throw IllegalStateException("Shorts sources took too long to respond. Pull to refresh and retry.")
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
             if (!json.optBoolean("ok")) {
                 if (consecutiveEmptyPages < 12) {
                     consecutiveEmptyPages += 1
+                    page = nextPage
                     retryPage = nextPage + 1
                     hasMore = true
                     error = if (videos.isEmpty()) "Searching more short-video sources…" else ""
@@ -196,6 +205,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     if (videos.isEmpty()) error = json.optString("error", "Short videos are temporarily unavailable.")
                 }
             } else {
+                failedPage = -1
                 val array = json.optJSONArray("videos")
                 val incoming = buildList {
                     if (array != null) for (i in 0 until array.length()) {
@@ -217,6 +227,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
                     // Advance through the next topic/offset lanes automatically.
                     consecutiveEmptyPages += 1
+                    page = nextPage
                     retryPage = nextPage + 1
                     hasMore = true
                     error = if (videos.isEmpty()) "Finding more short videos…" else ""
@@ -247,7 +258,14 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
-            if (requestId == requestGeneration && videos.isEmpty()) error = "Couldn't load short videos. Check your connection and retry."
+            if (requestId == requestGeneration) {
+                if (append) failedPage = nextPage
+                error = if (videos.isEmpty()) {
+                    "Couldn't load short videos. Check your connection and retry."
+                } else {
+                    "Couldn't load more Shorts. Tap to retry."
+                }
+            }
             android.util.Log.e("MobsterShorts", "Short feed failed", t)
         } finally {
             if (requestId == requestGeneration) {
@@ -280,7 +298,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
         scope.launch { runCatching { pager.scrollToPage(0) } }
         load(freshPage, false)
     }
-    LaunchedEffect(pager.currentPage, videos.size, hasMore, loading) {
+    LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, failedPage) {
         val current = videos.getOrNull(pager.currentPage)
         if (current != null && lastPage != pager.currentPage) {
             if (lastPage >= 0) videos.getOrNull(lastPage)?.let { previous ->
@@ -293,7 +311,8 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                 surface = "shorts", position = pager.currentPage)
             lastPage = pager.currentPage
         }
-        if (videos.isNotEmpty() && pager.currentPage >= videos.size - 4 && hasMore && !loading) {
+        if (videos.isNotEmpty() && pager.currentPage >= videos.size - 4 && hasMore &&
+            !loading && page + 1 != failedPage) {
             load(page + 1, true)
         }
     }
@@ -362,6 +381,20 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             }
         }
 
+        if (error.isNotBlank() && videos.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 76.dp)
+                    .clickable {
+                        failedPage = -1
+                        scope.launch { load(page + 1, true) }
+                    },
+                shape = RoundedCornerShape(MobsterCorners.control),
+                color = Color.DarkGray.copy(alpha = .94f)
+            ) {
+                Text(error, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    color = Color.White, style = MaterialTheme.typography.labelMedium)
+            }
+        }
         Row(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
             verticalAlignment = Alignment.CenterVertically
@@ -576,14 +609,16 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     LaunchedEffect(pageUrl, shouldPrepare) {
         if (!shouldPrepare || stream.isNotBlank() || videoTrack.isNotBlank()) return@LaunchedEffect
         try {
-            val raw = withContext(Dispatchers.IO) {
-                ensureVidzapPython(context)
-                Python.getInstance().getModule("feed_bridge").callAttr(
-                    "resolve_playback_url", pageUrl,
-                    context.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                    resolverHeadersJson
-                ).toString()
-            }
+            val raw = withTimeoutOrNull(10_000L) {
+                withContext(Dispatchers.IO) {
+                    ensureVidzapPython(context)
+                    Python.getInstance().getModule("feed_bridge").callAttr(
+                        "resolve_playback_url", pageUrl,
+                        context.applicationInfo.nativeLibraryDir + "/libqjs.so",
+                        resolverHeadersJson
+                    ).toString()
+                }
+            } ?: throw IllegalStateException("This short is taking too long to resolve. Swipe to another video and retry later.")
             val result = JSONObject(raw)
             if (result.optBoolean("ok")) {
                 stream = result.optString("url")
@@ -717,6 +752,11 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
             }
         }
         LaunchedEffect(player, muted) {
+            // Shorts must always keep an audio renderer selected; mute is a
+            // volume control only and must never disable the actual audio track.
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false)
+                .build()
             player.volume = if (muted) 0f else 1f
         }
         LaunchedEffect(player, isActive) {

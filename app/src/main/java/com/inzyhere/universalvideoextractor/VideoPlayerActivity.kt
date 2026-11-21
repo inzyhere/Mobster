@@ -8,6 +8,7 @@ import android.os.Build
 import android.util.Rational
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
@@ -15,6 +16,7 @@ import android.view.View
 import android.net.Uri
 import android.media.AudioManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.Toast
 import android.webkit.WebChromeClient
@@ -101,6 +103,7 @@ import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.json.JSONObject
@@ -172,6 +175,15 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
 }
 
 private fun youtubeVideoId(raw: String): String? {
@@ -620,6 +632,33 @@ internal fun ResolvedMediaPlayer(
     onMetadata: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val hostActivity = context.findActivity()
+    val originalOrientation = remember(hostActivity) {
+        hostActivity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    val originalSystemUi = remember(hostActivity) {
+        hostActivity?.window?.decorView?.systemUiVisibility ?: View.SYSTEM_UI_FLAG_VISIBLE
+    }
+    DisposableEffect(hostActivity, isFullscreen) {
+        hostActivity?.requestedOrientation = if (isFullscreen) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            originalOrientation
+        }
+        hostActivity?.window?.decorView?.systemUiVisibility = if (isFullscreen) {
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        } else {
+            originalSystemUi
+        }
+        onDispose {
+            if (isFullscreen) {
+                hostActivity?.requestedOrientation = originalOrientation
+                hostActivity?.window?.decorView?.systemUiVisibility = originalSystemUi
+            }
+        }
+    }
     var playbackBinder by remember { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
     DisposableEffect(context) {
         val appContext = context.applicationContext
@@ -644,6 +683,7 @@ internal fun ResolvedMediaPlayer(
         }
     }
     var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
+    var resolveStartedAt by remember(pageUrl) { mutableStateOf(0L) }
     var automaticRefreshAttempted by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
@@ -666,6 +706,7 @@ internal fun ResolvedMediaPlayer(
         audioHeaders = emptyMap()
         subtitleConfigurations = emptyList()
         error = ""
+        resolveStartedAt = SystemClock.elapsedRealtime()
         try {
             // Reuse cookies from Mobster Browser when the user has signed in to
             // a source such as Vimeo. The cookie stays on-device and is passed
@@ -682,15 +723,22 @@ internal fun ResolvedMediaPlayer(
                 }
                 headers.toString()
             }.getOrDefault(requestHeadersJson)
-            val raw = withContext(Dispatchers.IO) {
-                ensureVidzapPython(context)
-                Python.getInstance().getModule("feed_bridge")
-                    .callAttr(
-                        "resolve_playback_url", pageUrl,
-                        context.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                        resolverHeaders
-                    ).toString()
-            }
+            val raw = withTimeoutOrNull(10_000L) {
+                withContext(Dispatchers.IO) {
+                    ensureVidzapPython(context)
+                    Python.getInstance().getModule("feed_bridge")
+                        .callAttr(
+                            "resolve_playback_url", pageUrl,
+                            context.applicationInfo.nativeLibraryDir + "/libqjs.so",
+                            resolverHeaders,
+                            resolveAttempt > 0
+                        ).toString()
+                }
+            } ?: throw IllegalStateException("This source is taking too long to resolve. Retry or open it in Mobster Browser.")
+            android.util.Log.i(
+                "MobsterPlayerTiming",
+                "resolve_ms=${SystemClock.elapsedRealtime() - resolveStartedAt} surface=$recommendationSurface"
+            )
             val json = JSONObject(raw)
             if (json.optBoolean("ok")) {
                 streamUrl = json.optString("url")
@@ -716,7 +764,7 @@ internal fun ResolvedMediaPlayer(
                     if (subtitleArray != null) for (index in 0 until subtitleArray.length()) {
                         val track = subtitleArray.optJSONObject(index) ?: continue
                         val trackUrl = track.optString("url")
-                        val language = track.optString("language")
+                        val language = track.optString("language").ifBlank { "und" }
                         val mime = when (track.optString("ext").lowercase()) {
                             "vtt" -> MimeTypes.TEXT_VTT
                             "srt" -> MimeTypes.APPLICATION_SUBRIP
@@ -835,6 +883,10 @@ internal fun ResolvedMediaPlayer(
             val listener = object : Player.Listener {
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
+                    android.util.Log.i(
+                        "MobsterPlayerTiming",
+                        "first_frame_after_ms=${if (resolveStartedAt > 0L) SystemClock.elapsedRealtime() - resolveStartedAt else -1L} surface=$recommendationSurface"
+                    )
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) onPlaybackStarted()
@@ -921,8 +973,13 @@ internal fun ResolvedMediaPlayer(
             }
         }
         var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
+        var subtitlesEnabled by remember(pageUrl) { mutableStateOf(false) }
         LaunchedEffect(player, pageUrl, autoplayMuted) {
             muted = autoplayMuted
+            // Keep the audio renderer active; mute/unmute is volume-only.
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .build()
             player.volume = if (autoplayMuted) 0f else 1f
         }
         val playerContent: @Composable (Modifier) -> Unit = { surfaceModifier ->
@@ -1062,14 +1119,25 @@ internal fun ResolvedMediaPlayer(
                         )
                     }
                     IconButton(onClick = {
-                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                        if (player.playbackState != Player.STATE_READY) {
+                            Toast.makeText(context, "Subtitles are still loading. Try again shortly.",
+                                Toast.LENGTH_SHORT).show()
+                        } else {
+                            val enabled = toggleSubtitleTrack(player)
+                            if (enabled == null) {
+                                Toast.makeText(context, "No subtitles available for this video", Toast.LENGTH_SHORT).show()
+                            } else {
+                                subtitlesEnabled = enabled
+                                Toast.makeText(context, if (enabled) "Subtitles on" else "Subtitles off",
+                                    Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }) {
                         Icon(
                             Icons.Outlined.ClosedCaption,
-                            contentDescription = "Subtitles",
-                            tint = androidx.compose.ui.graphics.Color.White,
+                            contentDescription = if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
+                            tint = if (subtitlesEnabled) MaterialTheme.colorScheme.primary
+                                else androidx.compose.ui.graphics.Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1167,6 +1235,34 @@ private fun formatPlayerTime(milliseconds: Long): String {
     val seconds = totalSeconds % 60L
     return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
     else "%d:%02d".format(minutes, seconds)
+}
+
+private fun toggleSubtitleTrack(player: Player): Boolean? {
+    val textGroups = player.currentTracks.groups.filter { group ->
+        group.type == C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
+    }
+    val currentlySelected = textGroups.any { group ->
+        (0 until group.length).any { index -> group.isTrackSelected(index) }
+    }
+    val parameters = player.trackSelectionParameters.buildUpon()
+    return if (currentlySelected) {
+        player.trackSelectionParameters = parameters
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
+        false
+    } else {
+        val group = textGroups.firstOrNull() ?: return null
+        val index = (0 until group.length).firstOrNull { group.isTrackSupported(it) } ?: return null
+        val override = androidx.media3.common.TrackSelectionOverride(
+            group.mediaTrackGroup, listOf(index)
+        )
+        player.trackSelectionParameters = parameters
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(override)
+            .build()
+        true
+    }
 }
 
 private fun showSafeTrackSelectionDialog(
