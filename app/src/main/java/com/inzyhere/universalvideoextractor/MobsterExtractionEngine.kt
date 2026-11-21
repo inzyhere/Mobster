@@ -2,10 +2,15 @@ package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 /** Provider-neutral contracts; adapters must use permitted public access paths. */
@@ -125,6 +130,144 @@ internal object MobsterExtractionEngine {
         }
     }
 
+    /**
+     * Resolves public Reddit-hosted video posts from Reddit's public JSON representation.
+     * This adapter never imports browser cookies or attempts to bypass account gates.
+     */
+    class RedditPublicMediaAdapter : ProviderAdapter {
+        override val id = "reddit-public"
+        override val priority = 10
+        private val userAgent = "Mobster/1.0 (Android; public media resolver)"
+
+        override fun canHandle(uri: Uri): Boolean {
+            val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
+            return host == "reddit.com" || host == "redd.it"
+        }
+
+        override suspend fun extract(request: Request): Attempt = withContext(Dispatchers.IO) {
+            val original = runCatching { URL(request.sourceUrl) }.getOrNull()
+                ?: return@withContext Attempt.Failure("reddit_invalid_url", "Invalid Reddit URL")
+            val host = original.host.lowercase().removePrefix("www.")
+            if (host != "reddit.com" && host != "redd.it") {
+                return@withContext Attempt.Unsupported()
+            }
+
+            fun open(url: URL): HttpURLConnection =
+                (url.openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 4_500
+                    readTimeout = 4_500
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", userAgent)
+                    setRequestProperty("Accept", "application/json")
+                }
+
+            try {
+                val cleanPage = original.toString().substringBefore('#').substringBefore('?').trimEnd('/')
+                val resolvedPage = if (host == "redd.it") {
+                    val redirect = open(URL(cleanPage))
+                    try {
+                        if (redirect.responseCode !in 200..399) {
+                            return@withContext Attempt.Failure(
+                                "reddit_redirect_failed",
+                                "Reddit short link could not be resolved (" + redirect.responseCode + ")",
+                                retryable = true
+                            )
+                        }
+                        redirect.url.toString().substringBefore('#').substringBefore('?').trimEnd('/')
+                    } finally {
+                        redirect.disconnect()
+                    }
+                } else cleanPage
+
+                val jsonUrl = URL(resolvedPage + ".json?raw_json=1")
+                val connection = open(jsonUrl)
+                val body = try {
+                    val status = connection.responseCode
+                    if (status == 401 || status == 403) {
+                        return@withContext Attempt.Failure(
+                            "reddit_auth_required",
+                            "Reddit did not expose this post publicly. Open the original post in Reddit if it requires an account; Mobster will not bypass that restriction.",
+                            retryable = false
+                        )
+                    }
+                    if (status == 429) {
+                        return@withContext Attempt.Failure(
+                            "reddit_rate_limited",
+                            "Reddit is temporarily rate-limiting public media metadata.",
+                            retryable = true
+                        )
+                    }
+                    if (status !in 200..299) {
+                        return@withContext Attempt.Failure(
+                            "reddit_metadata_unavailable",
+                            "Reddit public metadata request failed (" + status + ")",
+                            retryable = true
+                        )
+                    }
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    connection.disconnect()
+                }
+
+                val root = JSONArray(body)
+                val listing = root.optJSONObject(0)?.optJSONObject("data")
+                val children = listing?.optJSONArray("children")
+                val post = children?.optJSONObject(0)?.optJSONObject("data")
+                    ?: return@withContext Attempt.Unsupported("Reddit response contains no public post")
+
+                val mediaCandidates = buildList {
+                    post.optJSONObject("secure_media")?.optJSONObject("reddit_video")?.let(::add)
+                    post.optJSONObject("media")?.optJSONObject("reddit_video")?.let(::add)
+                    val crossposts = post.optJSONArray("crosspost_parent_list")
+                    if (crossposts != null) for (index in 0 until crossposts.length()) {
+                        val parent = crossposts.optJSONObject(index) ?: continue
+                        parent.optJSONObject("secure_media")?.optJSONObject("reddit_video")?.let(::add)
+                        parent.optJSONObject("media")?.optJSONObject("reddit_video")?.let(::add)
+                    }
+                }
+                val video = mediaCandidates.firstOrNull()
+                    ?: return@withContext Attempt.Unsupported("Reddit post does not expose a Reddit-hosted video")
+
+                val duration = video.optLong("duration", 0L)
+                val hls = video.optString("hls_url").takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                val dash = video.optString("dash_url").takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                val progressive = video.optString("fallback_url").takeIf {
+                    it.startsWith("https://") || it.startsWith("http://")
+                }
+                val selected = (if (duration > 180L) hls ?: dash ?: progressive else progressive ?: hls ?: dash)
+                    ?: return@withContext Attempt.Unsupported("Reddit video has no public playable URL")
+                val delivery = when {
+                    selected.substringBefore('?').endsWith(".m3u8", true) -> DeliveryType.HLS
+                    selected.substringBefore('?').endsWith(".mpd", true) -> DeliveryType.DASH
+                    else -> DeliveryType.PROGRESSIVE
+                }
+                val mime = when (delivery) {
+                    DeliveryType.HLS -> "application/x-mpegURL"
+                    DeliveryType.DASH -> "application/dash+xml"
+                    else -> "video/mp4"
+                }
+                Attempt.Success(
+                    Descriptor(
+                        providerId = id,
+                        sourcePageUrl = request.sourceUrl,
+                        mediaUrl = selected,
+                        mimeType = mime,
+                        deliveryType = delivery,
+                        headers = mapOf("Referer" to resolvedPage, "User-Agent" to userAgent),
+                        title = post.optString("title", "Reddit video")
+                    )
+                )
+            } catch (error: Exception) {
+                Attempt.Failure(
+                    "reddit_public_extraction_failed",
+                    error.message?.take(240) ?: "Reddit public media extraction failed",
+                    retryable = true
+                )
+            }
+        }
+    }
+
     /** Keeps the existing yt-dlp bridge behind the same adapter contract. */
     class YtDlpFallbackAdapter(
         private val resolver: suspend (Request) -> Attempt
@@ -187,6 +330,10 @@ internal object MobsterExtractionEngine {
                         is Attempt.Failure -> {
                             recordFailure(adapter.id)
                             lastFailure = result
+                            // A terminal provider denial (for example, Reddit
+                            // requiring an account) must not be retried through
+                            // another extractor that would hit the same gate.
+                            if (!result.retryable) return@withPermit result
                         }
                     }
                 }
@@ -213,7 +360,11 @@ internal object MobsterExtractionEngine {
     }
 
     fun defaultRegistry(resolver: suspend (Request) -> Attempt): ProviderRegistry =
-        ProviderRegistry(listOf(DirectMediaAdapter(), YtDlpFallbackAdapter(resolver)))
+        ProviderRegistry(listOf(
+            DirectMediaAdapter(),
+            RedditPublicMediaAdapter(),
+            YtDlpFallbackAdapter(resolver)
+        ))
 
     fun isHttpUrl(raw: String): Boolean = parsePublicUri(raw) != null
 
