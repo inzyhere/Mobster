@@ -139,6 +139,7 @@ fun VideoDiscoverySection(
     onOpenShorts: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
