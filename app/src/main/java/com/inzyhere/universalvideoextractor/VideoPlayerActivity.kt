@@ -81,6 +81,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
@@ -916,8 +918,9 @@ internal fun ResolvedMediaPlayer(
                 // The service owns the player; keep it alive for background playback.
             }
         }
+        val playerContent: @Composable (Modifier) -> Unit = { surfaceModifier ->
         if (playerFailure.isNotBlank()) {
-            Box(modifier, contentAlignment = Alignment.Center) {
+            Box(surfaceModifier, contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(playerFailure, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = {
@@ -941,7 +944,7 @@ internal fun ResolvedMediaPlayer(
                     delay(250)
                 }
             }
-            Box(modifier) {
+            Box(surfaceModifier) {
                 if (gestureMessage.isNotBlank()) {
                     Text(gestureMessage, Modifier.align(Alignment.Center).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 8.dp), color = androidx.compose.ui.graphics.Color.White)
                 }
