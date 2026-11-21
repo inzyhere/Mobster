@@ -462,7 +462,7 @@ fun VideoDiscoverySection(
 
     // Select the Home card nearest the viewport centre. Only that card owns
     // the shared player, so scrolling replaces the current source.
-    LaunchedEffect(listState, videos, playerFullscreen) {
+    LaunchedEffect(listState, videos, playlists, playerFullscreen) {
         // Keep the selected source stable while the full-screen dialog rotates.
         // The underlying LazyColumn must not switch cards during orientation change.
         if (playerFullscreen) return@LaunchedEffect
@@ -470,7 +470,7 @@ fun VideoDiscoverySection(
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
             layout.visibleItemsInfo.mapNotNull { info ->
-                val video = videos.getOrNull(info.index - 4) ?: return@mapNotNull null
+                val video = videos.getOrNull(info.index - 4 - playlists.size) ?: return@mapNotNull null
                 video to abs((info.offset + info.size / 2) - center)
             }.minByOrNull { it.second }?.first
         }.distinctUntilChanged().debounce(180).collect { candidate ->
@@ -491,7 +491,7 @@ fun VideoDiscoverySection(
     LaunchedEffect(listState, videos, feedQuery) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-            videos.getOrNull(info.index - 4)?.let { video -> (info.index - 4) to video }
+            videos.getOrNull(info.index - 4 - playlists.size)?.let { video -> (info.index - 4 - playlists.size) to video }
         } }.collect { visible ->
             val currentUrls = visible.map { it.second.url }.toSet()
             visible.forEach { (position, video) ->
@@ -513,7 +513,7 @@ fun VideoDiscoverySection(
         }
     }
 
-    LaunchedEffect(listState, videos.size, hasMore, feedQuery, loading, failedPage) {
+    LaunchedEffect(listState, videos.size, playlists.size, hasMore, feedQuery, loading, failedPage) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
             .collect { lastVisible ->
@@ -554,28 +554,7 @@ fun VideoDiscoverySection(
                 Modifier.fillMaxWidth().padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        "MOBSTER  /  VIDEO",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp
-                    )
-                    Text(
-                        "Trending",
-                        style = MaterialTheme.typography.displayMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        "Good videos. Wherever they live.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Spacer(Modifier.weight(1f))
                 Surface(
                     shape = RoundedCornerShape(MobsterCorners.control),
                     color = MaterialTheme.colorScheme.surfaceVariant
@@ -594,57 +573,8 @@ fun VideoDiscoverySection(
             }
         }
         item {
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(50),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
-                ),
-                placeholder = { Text("Search videos or enter a web address") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    IconButton(enabled = query.isNotBlank(),
-                        onClick = { submitFeedSearch(query) }) {
-                        Icon(Icons.Outlined.Search, contentDescription = "Search")
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    if (query.isNotBlank()) submitFeedSearch(query)
-                })
-            )
-            if (suggestions.isNotEmpty()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
-                    shape = RoundedCornerShape(MobsterCorners.card),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Column {
-                        suggestions.take(6).forEach { suggestion ->
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { submitFeedSearch(suggestion) }
-                                    .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(suggestion, Modifier.padding(start = MobsterSpacing.sm), maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("For you", "Music", "Gaming", "Sports", "Technology", "Comedy").forEach { category ->
+                personalizedInterestTabs(context).forEach { category ->
                     Surface(
                         onClick = {
                             val term = if (category == "For you") {
@@ -1055,7 +985,7 @@ private fun FeedVideoCard(
                     val metadata = buildList {
                         add(video.uploader.ifBlank { video.platform })
                         if (video.viewCount > 0L) add(formatFeedViews(video.viewCount))
-                        if (video.likeCount > 0L) add(formatFeedViews(video.likeCount) + " likes")
+                        if (video.likeCount > 0L) add(formatFeedCount(video.likeCount) + " likes")
                         if (video.uploadDate.isNotBlank()) add(formatFeedUploadDate(video.uploadDate))
                     }.distinct().joinToString(" · ")
                     Text(
@@ -1081,10 +1011,6 @@ private fun FeedVideoCard(
                     if (disliked) liked = false
                     onDislike()
                 }
-                FeedActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, MaterialTheme.colorScheme.primary) {
-                    saved = !saved
-                    onSave()
-                }
                 FeedActionButton(Icons.Outlined.Download, "Download") { onDownload() }
                 FeedActionButton(Icons.Outlined.Share, "Share") {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -1093,7 +1019,6 @@ private fun FeedVideoCard(
                     }
                     runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share video")) }
                 }
-                FeedActionButton(Icons.Outlined.ContentCopy, "Copy link") { onCopy() }
                 Box {
                     IconButton(onClick = { moreExpanded = true }, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
                         Icon(
@@ -1107,14 +1032,9 @@ private fun FeedVideoCard(
                         onDismissRequest = { moreExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Dislike") },
-                            leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
-                            onClick = {
-                                moreExpanded = false
-                                disliked = !disliked
-                                if (disliked) liked = false
-                                onDislike()
-                            }
+                            text = { Text(if (saved) "Remove from saved" else "Save") },
+                            leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
+                            onClick = { moreExpanded = false; saved = !saved; onSave() }
                         )
                         DropdownMenuItem(
                             text = { Text("Not interested") },
@@ -1210,6 +1130,43 @@ private fun FeedSkeletonCard() {
     }
 }
 
+
+private fun formatFeedCount(count: Long): String = when {
+    count >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB", count / 1_000_000_000.0).replace(".0B", "B")
+    count >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", count / 1_000_000.0).replace(".0M", "M")
+    count >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", count / 1_000.0).replace(".0K", "K")
+    else -> count.toString()
+}
+
+private fun personalizedInterestTabs(context: Context): List<String> {
+    val profile = FeedEngagement.profile(context)
+    val weights = linkedMapOf<String, Int>()
+    val categories = linkedMapOf(
+        "Music" to listOf("music", "song", "singer", "concert", "album", "rap"),
+        "Gaming" to listOf("gaming", "game", "gamer", "gameplay", "esports"),
+        "Sports" to listOf("sports", "cricket", "football", "basketball", "tennis", "match"),
+        "Technology" to listOf("technology", "tech", "android", "phone", "coding", "ai", "computer"),
+        "Comedy" to listOf("comedy", "funny", "jokes", "standup", "memes"),
+        "Movies" to listOf("movie", "film", "trailer", "cinema", "actor"),
+        "Education" to listOf("learn", "tutorial", "education", "science", "history"),
+        "Travel" to listOf("travel", "tour", "places", "vlog", "adventure"),
+        "Food" to listOf("food", "recipe", "cooking", "restaurant")
+    )
+    val fields = listOf("watched_titles", "liked_titles", "searched_queries", "saved_titles")
+    fields.forEach { field ->
+        val values = profile.optJSONArray(field) ?: return@forEach
+        for (index in 0 until values.length()) {
+            val tokens = values.optString(index).lowercase().split(Regex("[^a-z0-9]+")).toSet()
+            categories.forEach { (category, keywords) ->
+                val matches = keywords.count { it in tokens }
+                if (matches > 0) weights[category] = (weights[category] ?: 0) + matches
+            }
+        }
+    }
+    val ranked = weights.entries.sortedByDescending { it.value }.map { it.key }.take(5)
+    val fallback = listOf("Music", "Gaming", "Sports", "Technology", "Comedy")
+    return listOf("For you") + (ranked + fallback).distinct().take(5)
+}
 
 private fun formatFeedViews(count: Long): String = when {
     count >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB views", count / 1_000_000_000.0).replace(".0B", "B")
