@@ -60,6 +60,7 @@ private data class SheetDownloadFormat(
     val ext: String,
     val bytes: Long,
     val bitrate: Long,
+    val sizeEstimated: Boolean,
     val audioOnly: Boolean,
     val separate: Boolean
 )
@@ -96,6 +97,7 @@ fun DownloadOptionsSheet(
             }
             val json = JSONObject(raw)
             val array = json.optJSONArray("formats")
+            val durationSeconds = json.optDouble("duration", 0.0).coerceAtLeast(0.0)
             val found = buildList {
                 if (array != null) for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue
@@ -103,10 +105,19 @@ fun DownloadOptionsSheet(
                     if (id.isBlank()) continue
                     val resolution = item.optString("resolution", "Original quality")
                     val ext = item.optString("ext", "media")
-                    val bytes = item.optLong("filesize", 0L).takeIf { it > 0L }
-                        ?: item.optLong("filesize_approx", 0L)
+                    val reportedBytes = item.optLong("filesize", 0L).takeIf { it > 0L }
+                        ?: item.optLong("filesize_approx", 0L).takeIf { it > 0L }
+                    val bitrateKbps = item.optDouble("tbr", item.optDouble("abr", 0.0))
+                        .coerceAtLeast(0.0)
+                    // yt-dlp often has no byte count for adaptive formats. Use
+                    // duration × bitrate as a clearly marked estimate, never
+                    // present it as a provider-reported exact size.
+                    val estimatedBytes = if (reportedBytes == null && durationSeconds > 0.0 && bitrateKbps > 0.0) {
+                        (durationSeconds * bitrateKbps * 1000.0 / 8.0).toLong()
+                    } else null
                     add(SheetDownloadFormat(
-                        id, resolution, ext, bytes, item.optLong("tbr", item.optLong("abr", 0L)).toLong(),
+                        id, resolution, ext, reportedBytes ?: estimatedBytes ?: 0L,
+                        bitrateKbps.toLong(), reportedBytes == null && estimatedBytes != null,
                         resolution.startsWith("Audio only", ignoreCase = true),
                         item.optBoolean("separate", false)
                     ))
@@ -199,10 +210,16 @@ fun DownloadOptionsSheet(
                             }
                             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    if (format.bytes > 0L) String.format(java.util.Locale.US, "%.1f MB", format.bytes / 1048576.0)
+                                    if (format.bytes > 0L) (if (format.sizeEstimated) "~" else "") +
+                                        String.format(java.util.Locale.US, "%.1f MB", format.bytes / 1048576.0)
                                     else "Size unknown",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
+                                )
+                                if (format.sizeEstimated) Text(
+                                    "ESTIMATED",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(if (format.audioOnly) "AUDIO" else "VIDEO",
                                     style = MaterialTheme.typography.labelSmall,
