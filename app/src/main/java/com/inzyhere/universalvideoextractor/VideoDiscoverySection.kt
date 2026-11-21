@@ -1225,7 +1225,6 @@ private fun FeedVideoCard(
                     val sourceStats = buildList {
                         if (video.viewCount > 0) add("${formatFeedCount(video.viewCount)} views")
                         if (video.likeCount > 0) add("${formatFeedCount(video.likeCount)} likes")
-                        if (video.creatorFollowers > 0) add("${formatFeedCount(video.creatorFollowers)} ${if (video.platform.contains("youtube", true)) "subscribers" else "followers"}")
                     }
                     if (sourceStats.isNotEmpty()) {
                         Text(sourceStats.joinToString(" · "), style = MaterialTheme.typography.labelSmall,
