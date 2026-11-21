@@ -320,8 +320,7 @@ private fun YouTubeAccountSection() {
         if (token.isNullOrBlank()) {
             accessToken = null
             YouTubeAccountSession.updateAccessToken(null)
-            context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
-                .edit().putBoolean("connected", false).apply()
+            YouTubeAccountClient.clearRecommendationProfile(context)
             loading = false
             errorMessage = "Google did not return a YouTube access token. Try connecting again."
             return
