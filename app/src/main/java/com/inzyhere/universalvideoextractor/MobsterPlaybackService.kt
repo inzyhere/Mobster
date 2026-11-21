@@ -450,7 +450,7 @@ class MobsterPlaybackService : MediaSessionService() {
         return MediaItem.Builder()
             .setMediaId(mediaId.ifBlank { url })
             .setUri(url)
-            .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(url))
+            .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(url, json.optString("mime_type")))
             .setMediaMetadata(
                 androidx.media3.common.MediaMetadata.Builder()
                     .setTitle(title).setDisplayTitle(title).build()
