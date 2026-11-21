@@ -768,7 +768,7 @@ private class SwipeThroughPlayerView(context: Context) : PlayerView(context) {
 @Composable
 private fun ShortsVideoLoader() {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(MobsterCorners.card),
         color = Color.Black.copy(alpha = .62f)
     ) {
         Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
