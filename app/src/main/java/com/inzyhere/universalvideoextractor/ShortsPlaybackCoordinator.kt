@@ -96,6 +96,11 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     init {
+        Log.i(
+            "MobsterPlaybackMetrics",
+            "engine=instant surface=shorts preload_depth=${preloadDepth} fast_network=${tuning.fastNetwork} " +
+                "buffer_ms=${tuning.minBufferMs}/${tuning.maxBufferMs}"
+        )
         preloadManager.addListener(object : PreloadManagerListener {
             override fun onCompleted(mediaItem: MediaItem) {
                 Log.d(
