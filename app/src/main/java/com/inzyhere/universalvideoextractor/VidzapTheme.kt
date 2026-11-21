@@ -14,47 +14,50 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Palette 01 — keep the restrained Mobster red and neutral foundations intact.
-private val MobsterAccent = Color(0xFFFA233B)
-private val MobsterAccentStrong = Color(0xFFD91D32)
-private val LightCanvas = Color(0xFFFFFFFF)
-private val LightSurface = Color(0xFFF9FAFB)
-private val LightRaised = Color(0xFFFFFFFF)
-private val LightInk = Color(0xFF111318)
-private val LightMuted = Color(0xFF68707C)
-private val DarkCanvas = Color(0xFF0D0F14)
-private val DarkSurface = Color(0xFF181B22)
-private val DarkRaised = Color(0xFF20242E)
-private val DarkInk = Color(0xFFF5F7FA)
-private val DarkMuted = Color(0xFF9AA2B1)
+// Palette 01 — warm editorial: parchment, espresso, charcoal and restrained brass.
+private val Brass = Color(0xFF9B753B)
+private val BrassDeep = Color(0xFF765323)
+private val Oxblood = Color(0xFF8E4038)
+
+private val LightCanvas = Color(0xFFF4F0E7)
+private val LightSurface = Color(0xFFECE6DA)
+private val LightRaised = Color(0xFFFAF7F0)
+private val LightInk = Color(0xFF2B251F)
+private val LightMuted = Color(0xFF756B60)
+
+private val DarkCanvas = Color(0xFF171614)
+private val DarkSurface = Color(0xFF211F1B)
+private val DarkRaised = Color(0xFF2A2722)
+private val DarkInk = Color(0xFFF2EDE3)
+private val DarkMuted = Color(0xFFB7AA98)
 
 private val MobsterLightColors = lightColorScheme(
-    primary = MobsterAccentStrong, onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE7EA), onPrimaryContainer = Color(0xFF5D0715),
-    secondary = Color(0xFF68707C), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF0F2F5), onSecondaryContainer = LightInk,
-    tertiary = Color(0xFF68707C),
+    primary = BrassDeep, onPrimary = Color.White,
+    primaryContainer = Color(0xFFE7D9BE), onPrimaryContainer = Color(0xFF382A17),
+    secondary = Oxblood, onSecondary = Color.White,
+    secondaryContainer = Color(0xFFF0DDD7), onSecondaryContainer = Color(0xFF48231F),
+    tertiary = Brass,
     background = LightCanvas, onBackground = LightInk,
     surface = LightRaised, onSurface = LightInk,
     surfaceVariant = LightSurface, onSurfaceVariant = LightMuted,
-    outline = Color(0x1F68707C), outlineVariant = Color(0x1477808D),
-    inverseSurface = LightInk, inverseOnSurface = LightCanvas, inversePrimary = MobsterAccent
+    outline = Color(0x33756B60), outlineVariant = Color(0x1F756B60),
+    inverseSurface = LightInk, inverseOnSurface = LightCanvas, inversePrimary = Color(0xFFD9BD8C)
 )
 
 private val MobsterDarkColors = darkColorScheme(
-    primary = MobsterAccentStrong, onPrimary = Color.White,
-    primaryContainer = Color(0xFF4A1720), onPrimaryContainer = Color(0xFFFFDADF),
-    secondary = DarkMuted, onSecondary = DarkCanvas,
-    secondaryContainer = Color(0xFF292E39), onSecondaryContainer = DarkInk,
-    tertiary = Color(0xFFB7C0CE),
+    primary = Color(0xFFD0AD72), onPrimary = Color(0xFF2D2110),
+    primaryContainer = Color(0xFF514027), onPrimaryContainer = Color(0xFFF0DDBB),
+    secondary = Color(0xFFD29A8E), onSecondary = Color(0xFF321B18),
+    secondaryContainer = Color(0xFF49302B), onSecondaryContainer = Color(0xFFF3DCD5),
+    tertiary = Color(0xFFD0AD72),
     background = DarkCanvas, onBackground = DarkInk,
     surface = DarkSurface, onSurface = DarkInk,
     surfaceVariant = DarkRaised, onSurfaceVariant = DarkMuted,
-    outline = Color(0x26FFFFFF), outlineVariant = Color(0x14FFFFFF),
-    inverseSurface = DarkInk, inverseOnSurface = DarkCanvas, inversePrimary = MobsterAccent
+    outline = Color(0x407F7669), outlineVariant = Color(0x267F7669),
+    inverseSurface = DarkInk, inverseOnSurface = DarkCanvas, inversePrimary = BrassDeep
 )
 
-// Editorial serif for display moments; clean sans-serif for controls and reading.
+// Restrained serif display moments; clear sans-serif for reading and controls.
 private val MobsterTypography = Typography().copy(
     displayLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-1.1).sp),
     displayMedium = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.9).sp),
