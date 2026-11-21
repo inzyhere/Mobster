@@ -1250,7 +1250,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             # Prefer broadly hardware-decodable AVC at up to 1080p. The old
             # final bestvideo+bestaudio fallback could silently select 4K VP9/HEVC
             # after the 720p selectors failed, which MediaCodec often cannot decode.
-            "format": "best[height<=1080][vcodec^=avc1]/best[height<=1080]/bestvideo[height<=1080]+bestaudio/best",
+            "format": "best[height<=1080][vcodec^=avc1]/bestvideo[height<=1080][vcodec^=avc1]+bestaudio/best[height<=1080]/bestvideo[height<=1080]+bestaudio/best",
             "socket_timeout": 8,
             "retries": 0,
             "extractor_retries": 0,
@@ -1327,7 +1327,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             and f.get("vcodec") in (None, "none")
         ]
         if video_only and audio_only:
-            video_only.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
+            video_only.sort(key=lambda f: (
+                str(f.get("vcodec") or "").startswith("avc1"),
+                f.get("height") or 0, f.get("tbr") or 0
+            ), reverse=True)
             audio_only.sort(key=lambda f: (f.get("abr") or 0, f.get("tbr") or 0), reverse=True)
             video, audio = video_only[0], audio_only[0]
             return json.dumps({
@@ -1346,7 +1349,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             and f.get("acodec") not in (None, "none")
         ]
         if candidates:
-            candidates.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
+            candidates.sort(key=lambda f: (
+                str(f.get("vcodec") or "").startswith("avc1"),
+                f.get("height") or 0, f.get("tbr") or 0
+            ), reverse=True)
             direct = candidates[0]["url"]
             return json.dumps({"ok": True, "url": direct, "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
