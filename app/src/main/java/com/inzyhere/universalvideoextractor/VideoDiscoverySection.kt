@@ -1195,7 +1195,7 @@ private fun FeedVideoCard(
                                             creatorActionBusy = true
                                             try {
                                                 YouTubeAccountClient.setSubscription(token, video.channelId, next)
-                                                YouTubeAccountClient.updateSubscriptionCache(context, video.channelId, next)
+                                                YouTubeAccountClient.updateSubscriptionCache(context, video.channelId, next, video.uploader)
                                                 creatorFollowed = next
                                                 Toast.makeText(context, if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube", Toast.LENGTH_SHORT).show()
                                             } catch (error: Exception) {
