@@ -615,7 +615,15 @@ private fun YouTubeCustomPlayer(
 }
 @OptIn(UnstableApi::class)
 @Composable
-internal fun ResolvedMediaPlayer(
+internal private fun isTransientPlaybackResolutionFailure(message: String): Boolean {
+    val value = message.lowercase()
+    return listOf(
+        "timed out", "timeout", "connection reset", "connection refused",
+        "temporary failure", "network is unreachable", "502", "503", "504", "429"
+    ).any { value.contains(it) }
+}
+
+fun ResolvedMediaPlayer(
     pageUrl: String,
     mediaTitle: String,
     requestHeadersJson: String,
@@ -741,14 +749,28 @@ internal fun ResolvedMediaPlayer(
                     }
                 }
             } else {
-                error = json.optString("error", "This source did not expose a playable stream.")
+                val detail = json.optString("error", "This source did not expose a playable stream.")
+                if (!automaticRefreshAttempted && isTransientPlaybackResolutionFailure(detail)) {
+                    automaticRefreshAttempted = true
+                    error = "Retrying stream resolution…"
+                    resolveAttempt += 1
+                    return@LaunchedEffect
+                }
+                error = detail
                 // Never load the source webpage as a substitute for a video stream.
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             android.util.Log.e("MobsterPlayer", "Playback URL resolution failed: $pageUrl", e)
-            error = e.message ?: "Could not resolve this video."
+            val detail = e.message ?: "Could not resolve this video."
+            if (!automaticRefreshAttempted && isTransientPlaybackResolutionFailure(detail)) {
+                automaticRefreshAttempted = true
+                error = "Retrying stream resolution…"
+                resolveAttempt += 1
+                return@LaunchedEffect
+            }
+            error = detail
             // Keep the failure visible; a webpage is not a playable video.
         }
     }
