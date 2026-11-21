@@ -298,11 +298,11 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
             if (lastPage >= 0) videos.getOrNull(lastPage)?.let { previous ->
                 FeedEngagement.record(context, "swipe_away", previous.url, previous.title,
                     previous.uploader, previous.platform, duration = previous.duration.toLong(),
-                    surface = "shorts", position = lastPage)
+                    surface = "shorts", position = lastPage, thumbnail = previous.thumbnail)
             }
             FeedEngagement.record(context, "impression", current.url, current.title,
                 current.uploader, current.platform, duration = current.duration.toLong(),
-                surface = "shorts", position = pager.currentPage)
+                surface = "shorts", position = pager.currentPage, thumbnail = current.thumbnail)
             lastPage = pager.currentPage
         }
         if (videos.isNotEmpty() && pager.currentPage >= videos.size - 4 && hasMore && !loading) {
@@ -339,7 +339,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     onEnded = {
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
                             video.uploader, video.platform, value = video.duration.toLong(),
-                            duration = video.duration.toLong(), surface = "shorts", position = index)
+                            duration = video.duration.toLong(), surface = "shorts", position = index, thumbnail = video.thumbnail)
                         if (autoScroll && index < videos.lastIndex) {
                             scope.launch { pager.animateScrollToPage(index + 1) }
                         }
@@ -351,7 +351,7 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     onSave = { FeedEngagement.toggleSaved(context, video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong()) },
                     onNotInterested = { FeedEngagement.record(context, "not_interested", video.url, video.title, video.uploader, video.platform,
-                        duration = video.duration.toLong(), surface = "shorts") },
+                        duration = video.duration.toLong(), surface = "shorts", thumbnail = video.thumbnail) },
                     onDownload = { downloadTarget = video },
                     onOpen = {
                         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
