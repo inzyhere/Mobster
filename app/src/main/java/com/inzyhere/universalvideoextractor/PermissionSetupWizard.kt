@@ -56,7 +56,10 @@ internal fun PermissionSetupWizard(onFinish: () -> Unit) {
     var showDisclosure by remember { mutableStateOf(false) }
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { refreshKey++ }
+    ) { granted ->
+        if (granted) DownloadRecommendationWorker.scheduleCheck(context)
+        refreshKey++
+    }
 
     fun status(): SetupPermissionStatus = SetupPermissionStatus(
         notifications = Build.VERSION.SDK_INT < 33 ||
@@ -106,7 +109,7 @@ internal fun PermissionSetupWizard(onFinish: () -> Unit) {
             ) {
                 SetupPermissionRow(
                     title = "Notifications",
-                    detail = "Show download progress and completion alerts.",
+                    detail = "Show download progress, completion alerts and smart offline-download suggestions.",
                     enabled = current.notifications,
                     actionLabel = if (current.notifications) "Allowed" else "Allow",
                     onClick = {
