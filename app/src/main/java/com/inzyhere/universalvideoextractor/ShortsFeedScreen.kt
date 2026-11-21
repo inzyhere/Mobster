@@ -506,7 +506,6 @@ private fun ShortVideoPage(
             showPlaybackControl = false
         }
     }
-    val followKey = remember(video.uploader) { "following_" + video.uploader.trim().lowercase() }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
     val likeBurstScale by animateFloatAsState(
         targetValue = if (showLikeBurst) 1.18f else .55f,
