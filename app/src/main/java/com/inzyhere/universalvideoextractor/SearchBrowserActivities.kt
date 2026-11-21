@@ -282,7 +282,7 @@ class SearchActivity : ComponentActivity() {
                             selectedPlaylistUrls = selectedPlaylistUrls + added.map { it.url }
                             playlistNextStart = json.optInt("next_start", start + 30).coerceAtLeast(start + 1)
                             playlistTotalCount = maxOf(playlistTotalCount, json.optInt("playlist_count", 0))
-                            playlistHasMore = json.optBoolean("has_more", false)
+                            playlistHasMore = json.optBoolean("has_more", false) && added.isNotEmpty()
                             status = if (added.isEmpty()) {
                                 "No additional unique videos were returned. Try loading the next page again."
                             } else {
@@ -448,6 +448,13 @@ class SearchActivity : ComponentActivity() {
 
                 LaunchedEffect(incoming, incomingMedia) {
                     if (incoming.isNotBlank() || incomingMedia.isNotBlank()) analyzeLink()
+                }
+
+                // Populate the complete playlist for review; this never starts downloads.
+                LaunchedEffect(playlistEntries.size, playlistHasMore, playlistLoadingMore, analyzing) {
+                    if (!analyzing && playlistEntries.isNotEmpty() && playlistHasMore && !playlistLoadingMore) {
+                        loadMorePlaylist()
+                    }
                 }
 
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -626,7 +633,7 @@ class SearchActivity : ComponentActivity() {
                                 }
                             }
                             Button(
-                                onClick = { queueSelectedPlaylist() },
+                                onClick = { showPlaylistQuality = true },
                                 enabled = selectedPlaylistUrls.isNotEmpty() && !playlistQueueing && !analyzing,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
