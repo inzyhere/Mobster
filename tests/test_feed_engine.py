@@ -155,6 +155,30 @@ class PlaybackAudioPairTests(unittest.TestCase):
         self.assertFalse(result["ok"])
 
 
+    def test_direct_mp4_url_skips_extractor_and_uses_fast_path(self):
+        class UnexpectedYoutubeDL:
+            def __init__(self, _options):
+                raise AssertionError("yt-dlp must not run for a direct media URL")
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", UnexpectedYoutubeDL):
+            result = json.loads(feed_bridge.resolve_playback_url(
+                "https://cdn.example.test/video.mp4?token=temporary"
+            ))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "direct")
+        self.assertEqual(result["resolution_path"], "direct_url_fast_path")
+        self.assertEqual(result["url"], "https://cdn.example.test/video.mp4?token=temporary")
+
+    def test_direct_hls_and_dash_urls_are_classified_as_manifests(self):
+        for url in (
+            "https://cdn.example.test/master.m3u8?token=temporary",
+            "https://cdn.example.test/manifest.mpd?token=temporary",
+        ):
+            with self.subTest(url=url):
+                result = json.loads(feed_bridge.resolve_playback_url(url))
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["mode"], "manifest")
+                self.assertEqual(result["resolution_path"], "direct_url_fast_path")
+
     def test_long_form_prefers_adaptive_manifest_when_available(self):
         class FakeYoutubeDL:
             def __init__(self, _options):
