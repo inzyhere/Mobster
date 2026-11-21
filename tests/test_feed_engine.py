@@ -54,6 +54,32 @@ class ShortsCandidateFilterTests(unittest.TestCase):
         }))
 
 
+class CreatorIdentityTests(unittest.TestCase):
+    def test_source_creator_identity_is_preserved(self):
+        identity = feed_bridge._creator_identity({
+            "channel_id": "UC123",
+            "channel_url": "https://www.youtube.com/@creator",
+            "channel_thumbnail": "https://cdn.example.test/avatar.jpg",
+        })
+        self.assertEqual(identity, {
+            "channel_id": "UC123",
+            "channel_url": "https://www.youtube.com/@creator",
+            "creator_avatar": "https://cdn.example.test/avatar.jpg",
+        })
+
+    def test_invalid_creator_image_and_profile_urls_are_not_exposed(self):
+        identity = feed_bridge._creator_identity({
+            "channel_id": "UC123",
+            "channel_url": "javascript:alert(1)",
+            "uploader_thumbnail": "data:image/png;base64,AAAA",
+        })
+        self.assertEqual(identity, {
+            "channel_id": "UC123",
+            "channel_url": "",
+            "creator_avatar": "",
+        })
+
+
 class SubtitleTrackTests(unittest.TestCase):
     def test_manual_and_automatic_caption_tracks_are_both_exposed(self):
         info = {
