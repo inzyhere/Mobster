@@ -49,17 +49,23 @@ import androidx.media3.session.MediaSessionService
  */
 @OptIn(UnstableApi::class)
 class MobsterPlaybackService : MediaSessionService() {
-    private class HomePreloadPolicy : TargetPreloadStatusControl<Int> {
+    private class HomePreloadPolicy(private val tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
         @Volatile var currentIndex: Int = C.INDEX_UNSET
         override fun getTargetPreloadStatus(
             rankingData: Int
         ): TargetPreloadStatusControl.PreloadStatus? {
-            return if (currentIndex != C.INDEX_UNSET && rankingData - currentIndex == 1) {
-                DefaultPreloadManager.Status(
+            if (currentIndex == C.INDEX_UNSET) return null
+            return when (rankingData - currentIndex) {
+                1 -> DefaultPreloadManager.Status(
                     DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
-                    3_000L
+                    tuning.nextPreloadMs
                 )
-            } else null
+                2 -> if (tuning.preloadDepth >= 2) DefaultPreloadManager.Status(
+                    DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
+                    tuning.secondPreloadMs
+                ) else null
+                else -> null
+            }
         }
     }
 
@@ -71,7 +77,8 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private lateinit var player: ExoPlayer
     private lateinit var preloadManager: DefaultPreloadManager
-    private val homePreloadPolicy = HomePreloadPolicy()
+    private val playbackTuning by lazy(LazyThreadSafetyMode.NONE) { MobsterInstantPlaybackEngine.tuning(this) }
+    private val homePreloadPolicy by lazy(LazyThreadSafetyMode.NONE) { HomePreloadPolicy(playbackTuning) }
     private val preloadedHomeSources = LinkedHashMap<String, HomeRegisteredSource>()
     private var intentCurrentIndex: Int = C.INDEX_UNSET
     private var mediaSession: MediaSession? = null
@@ -186,12 +193,12 @@ class MobsterPlaybackService : MediaSessionService() {
             // Start rendering quickly on mobile networks while retaining
             // enough headroom for ordinary bitrate variation.
             .setBufferDurationsMs(
-                3_000,
-                20_000,
-                350,
-                900
+                playbackTuning.minBufferMs,
+                playbackTuning.maxBufferMs,
+                playbackTuning.playbackBufferMs,
+                playbackTuning.rebufferMs
             )
-            .setTargetBufferBytes(16 * 1024 * 1024)
+            .setTargetBufferBytes(if (playbackTuning.preloadDepth >= 2) 16 * 1024 * 1024 else 10 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val renderersFactory = DefaultRenderersFactory(this)
@@ -408,6 +415,7 @@ class MobsterPlaybackService : MediaSessionService() {
         return MediaItem.Builder()
             .setMediaId(mediaId.ifBlank { url })
             .setUri(url)
+            .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(url))
             .setMediaMetadata(
                 androidx.media3.common.MediaMetadata.Builder()
                     .setTitle(title).setDisplayTitle(title).build()
@@ -468,7 +476,7 @@ class MobsterPlaybackService : MediaSessionService() {
             val iterator = preloadedHomeSources.entries.iterator()
             while (iterator.hasNext()) {
                 val entry = iterator.next()
-                if (kotlin.math.abs(entry.value.index - homePreloadPolicy.currentIndex) > 1 &&
+                if (kotlin.math.abs(entry.value.index - homePreloadPolicy.currentIndex) > playbackTuning.preloadDepth &&
                     entry.key != activePlaybackKey
                 ) {
                     preloadManager.remove(entry.value.source)
