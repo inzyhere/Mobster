@@ -178,7 +178,7 @@ fun VideoDiscoverySection(
                             item.optInt("duration"), item.optString("platform", "Video"),
                             item.optLong("view_count"), item.optLong("like_count"),
                             item.optLong("channel_follower_count"), item.optString("channel_id"),
-                            item.optString("channel_url"), item.optString("creator_avatar"))
+                            item.optString("channel_url"), item.optString("creator_avatar")))
                     }
                 }
             }.distinctBy { it.url }
