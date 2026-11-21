@@ -392,9 +392,9 @@ fun VideoDiscoverySection(
         } catch (error: Exception) {
             if (requestId == requestGeneration) {
                 message = if (videos.isEmpty()) {
-                    "Feed unavailable. Check your connection and refresh."
+                    "Discovery failed (${error.javaClass.simpleName}): ${error.message ?: "No additional details"}"
                 } else {
-                    "Couldn't load more videos. Tap Load more to retry."
+                    "Couldn't load more videos (${error.javaClass.simpleName}): ${error.message ?: "Unknown error"}"
                 }
             }
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
@@ -879,8 +879,11 @@ fun VideoDiscoverySection(
                 ) {
                     Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                         Text("No videos loaded", style = MaterialTheme.typography.titleMedium)
-                        Text("Check your connection or try discovery again.", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            message.ifBlank { "Discovery returned no videos. Check your connection and retry." },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text("Retry discovery", style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary)
                     }
