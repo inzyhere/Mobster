@@ -649,8 +649,14 @@ def _parse_youtube_playlist_html(html_text, limit=8):
         owner = _youtube_renderer_text(item.get("shortBylineText") or item.get("longBylineText"))
         count_text = _youtube_renderer_text(item.get("videoCountText") or item.get("videoCountShortText"))
         raw_count = item.get("videoCount") or ""
-        match = re.search(r"\d[\d,]*", str(raw_count) or count_text)
-        count = int(match.group(0).replace(",", "")) if match else 0
+        count_source = str(raw_count) if raw_count else count_text
+        match = re.search(r"(\d[\d,]*(?:\.\d+)?)\s*([KMB]?)", count_source, re.IGNORECASE)
+        if match:
+            numeric = float(match.group(1).replace(",", ""))
+            multiplier = {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}.get(match.group(2).upper(), 1)
+            count = int(numeric * multiplier)
+        else:
+            count = 0
         thumbnails = ((item.get("thumbnail") or {}).get("thumbnails") or [])
         thumbnail = next((str(row.get("url") or "") for row in reversed(thumbnails)
                           if isinstance(row, dict) and str(row.get("url") or "").startswith(("https://", "http://"))), "")
