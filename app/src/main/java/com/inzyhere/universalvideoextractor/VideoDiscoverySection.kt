@@ -991,11 +991,11 @@ private fun FeedVideoCard(
     val context = LocalContext.current
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val actionScope = rememberCoroutineScope()
-    var creatorActionBusy by remember(creatorKey = homeCreatorKey(video)) { mutableStateOf(false) }
+    val creatorKey = homeCreatorKey(video)
+    var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
-    val creatorKey = homeCreatorKey(video)
     var creatorFollowed by remember(creatorKey) {
         mutableStateOf(
             if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
