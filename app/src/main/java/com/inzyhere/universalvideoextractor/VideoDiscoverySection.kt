@@ -426,6 +426,24 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             restored.isNotEmpty() && savedPage >= 0)
     }
 
+    // Resolve the first item early, then keep the next item warm while one is playing.
+    // PlaybackStreamResolver shares this short-lived result with the actual player.
+    LaunchedEffect(videos, activePlayer) {
+        val activeIndex = activePlayer?.let { active -> videos.indexOfFirst { it.url == active.url } } ?: -1
+        val candidate = if (activeIndex >= 0) videos.getOrNull(activeIndex + 1) else videos.firstOrNull()
+        if (candidate != null) {
+            val headers = JSONObject().apply {
+                put("referer", candidate.url)
+                put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+                CookieManager.getInstance().getCookie(candidate.url)?.takeIf { it.isNotBlank() }?.let {
+                    put("cookie", it)
+                }
+            }.toString()
+            runCatching { PlaybackStreamResolver.resolve(context, candidate.url, headers) }
+                .onFailure { android.util.Log.d("MobsterPreload", "Next feed item resolution deferred", it) }
+        }
+    }
+
     LaunchedEffect(homeReselectKey) {
         if (homeReselectKey > 0) listState.animateScrollToItem(0)
     }
