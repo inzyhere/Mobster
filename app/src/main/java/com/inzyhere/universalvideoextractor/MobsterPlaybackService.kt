@@ -359,14 +359,12 @@ class MobsterPlaybackService : MediaSessionService() {
                         }.getOrNull().orEmpty()
                         if (cookie.isNotBlank()) put("Cookie", cookie)
                     }
-                    val raw = withContext(Dispatchers.IO) {
-                        ensureVidzapPython(this@MobsterPlaybackService)
-                        Python.getInstance().getModule("feed_bridge").callAttr(
-                            "resolve_playback_url", pageUrl,
-                            applicationInfo.nativeLibraryDir + "/libqjs.so",
-                            JSONObject(resolverHeaders).toString()
-                        ).toString()
-                    }
+                    val raw = PlaybackStreamResolver.resolve(
+                        this@MobsterPlaybackService,
+                        pageUrl,
+                        JSONObject(resolverHeaders).toString(),
+                        forceRefresh = true
+                    )
                     val fresh = JSONObject(raw)
                     require(fresh.optBoolean("ok")) {
                         fresh.optString("error", "The source could not provide a fresh stream.")
@@ -429,6 +427,7 @@ class MobsterPlaybackService : MediaSessionService() {
             "Resolved playback URL is invalid"
         }
         val subtitles = buildList {
+            var defaultTrackAssigned = false
             val tracks = json.optJSONArray("subtitles") ?: return@buildList
             for (index in 0 until tracks.length()) {
                 val track = tracks.optJSONObject(index) ?: continue
@@ -442,11 +441,15 @@ class MobsterPlaybackService : MediaSessionService() {
                     else -> null
                 }
                 if ((trackUrl.startsWith("https://") || trackUrl.startsWith("http://")) && mime != null) {
-                    add(MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(trackUrl))
+                    val configuration = MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(trackUrl))
                         .setMimeType(mime)
                         .setLanguage(language)
                         .setLabel(track.optString("name").ifBlank { language })
-                        .build())
+                    if (!defaultTrackAssigned) {
+                        configuration.setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        defaultTrackAssigned = true
+                    }
+                    add(configuration.build())
                 }
             }
         }
