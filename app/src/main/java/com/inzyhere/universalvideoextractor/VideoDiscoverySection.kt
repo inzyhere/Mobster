@@ -371,7 +371,7 @@ fun VideoDiscoverySection(
             val json = JSONObject(raw)
             page = requestedPage
             if (!json.optBoolean("ok")) {
-                val canRotateDiscovery = isGenericHomeDiscoveryQuery(search) && json.optBoolean("has_more", false)
+                val canRotateDiscovery = isGenericHomeDiscoveryQuery(search)
                 if (canRotateDiscovery) {
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
                     hasMore = true
@@ -434,8 +434,7 @@ fun VideoDiscoverySection(
                     (if (refreshMode) enrichedFound + videos else videos + enrichedFound).distinctBy { it.url }
                 } else enrichedFound.distinctBy { it.url }
                 val addedCount = if (append) merged.size - videos.size else merged.size
-                val canRotateDiscovery = isGenericHomeDiscoveryQuery(search) &&
-                    json.optBoolean("has_more", false)
+                val canRotateDiscovery = isGenericHomeDiscoveryQuery(search)
                 if (addedCount <= 0 && canRotateDiscovery) {
                     // Generic Home discovery keeps rotating regional/topic lanes when
                     // a provider repeats results. Do not falsely end the feed after 3 pages.
@@ -451,8 +450,7 @@ fun VideoDiscoverySection(
                     }
                 } else {
                     if (addedCount > 0) consecutiveEmptyPages = 0
-                    hasMore = json.optBoolean("has_more", false) &&
-                        (!append || addedCount > 0 || canRotateDiscovery)
+                    hasMore = json.optBoolean("has_more", false) || canRotateDiscovery
                     videos = merged
                     val enrichmentToken = accountToken
                     val youtubeItems = found.filter { it.platform.contains("youtube", true) }
