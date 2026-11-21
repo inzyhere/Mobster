@@ -703,13 +703,15 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 onDislike = {
                     val selected = FeedEngagement.toggleReaction(context, "dislike", video.url, video.title,
                         video.uploader, video.platform, feedQuery, surface = "home",
-                        duration = video.duration.toLong(), position = videos.indexOf(video))
+                        duration = video.duration.toLong(), position = videos.indexOf(video),
+                        thumbnail = video.thumbnail)
                     Toast.makeText(context, if (selected) "Feedback saved · showing less like this" else "Dislike removed", Toast.LENGTH_SHORT).show()
                 },
                 onSave = {
                     val saved = FeedEngagement.toggleSaved(context, video.url, video.title,
                         video.uploader, video.platform, feedQuery, surface = "home",
-                        duration = video.duration.toLong(), position = videos.indexOf(video))
+                        duration = video.duration.toLong(), position = videos.indexOf(video),
+                        thumbnail = video.thumbnail)
                     Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
                 },
                 onNotInterested = {
