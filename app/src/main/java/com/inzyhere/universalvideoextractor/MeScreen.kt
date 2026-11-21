@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import com.google.firebase.auth.FirebaseAuth
 
 @Composable
 fun MeScreen(
@@ -113,6 +114,7 @@ fun MeScreen(
                 }
             }
         }
+        item { MobsterAccountSection(displayName) }
         item { YouTubeAccountSection() }
         item { FeedPersonalizationCard() }
         item {
@@ -194,11 +196,107 @@ fun MeScreen(
                     val clean = nameDraft.trim().ifBlank { "Mobster user" }
                     displayName = clean
                     preferences.edit().putString("display_name", clean).apply()
+                    MobsterBackend.currentUser?.let { signedInUser ->
+                        scope.launch {
+                            runCatching { MobsterBackend.syncProfile(signedInUser, clean) }
+                        }
+                    }
                     showEditName = false
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showEditName = false }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun MobsterAccountSection(displayName: String) {
+    val context = LocalContext.current
+    val auth = remember { FirebaseAuth.getInstance() }
+    val scope = rememberCoroutineScope()
+    var user by remember { mutableStateOf(auth.currentUser) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { state -> user = state.currentUser }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(MobsterCorners.panel),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(MobsterSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+        ) {
+            Text("MOBSTER ACCOUNT", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                letterSpacing = 1.1.sp)
+            Text("Your account, your community.", style = MaterialTheme.typography.titleMedium)
+            if (user == null) {
+                Text(
+                    "Sign in to back up your profile and use Mobster features across devices. YouTube connection is separate.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            message = null
+                            try {
+                                val signedIn = MobsterBackend.signIn(context)
+                                MobsterBackend.syncProfile(signedIn, displayName)
+                                message = "Mobster account connected."
+                            } catch (error: Exception) {
+                                message = error.localizedMessage ?: "Could not sign in to Mobster."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (busy) CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    ) else Icon(Icons.Outlined.AccountCircle, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (busy) "Connecting…" else "Continue with Google")
+                }
+            } else {
+                Text(user?.displayName ?: displayName, style = MaterialTheme.typography.titleSmall)
+                Text(user?.email.orEmpty(), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            message = null
+                            try {
+                                MobsterBackend.signOut(context)
+                                message = "Signed out of Mobster."
+                            } catch (error: Exception) {
+                                message = error.localizedMessage ?: "Could not sign out."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (busy) "Please wait…" else "Sign out") }
+            }
+            message?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
