@@ -276,7 +276,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                             providerErrors.optString(index).takeIf { it.isNotBlank() }?.let(::add)
                         }
                     }
-                    status = if (results.isEmpty()) "No results found. Try a different phrase."
+                    status = if (results.isEmpty() && playlists.isEmpty()) "No results found. Try a different phrase."
                         else buildString {
                             append("${results.size} results · ")
                             append(sourceSummary.size)
@@ -442,7 +442,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                             MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                     }
                 }
-                if (results.isEmpty() && !loading) {
+                if (results.isEmpty() && playlists.isEmpty() && !loading) {
                     item {
                         Surface(
                             onClick = { runSearch(query, selectedTab) },
