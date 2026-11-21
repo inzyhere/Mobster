@@ -255,6 +255,58 @@ class PlaybackAudioPairTests(unittest.TestCase):
         self.assertEqual(result["url"], "https://cdn.example.test/video.mp4")
 
 
+class PlaybackCodecPreferenceTests(unittest.TestCase):
+    def test_avc_video_track_is_preferred_over_higher_resolution_vp9(self):
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                self.options = options
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, _url, download=False):
+                return {
+                    "title": "Codec preference test",
+                    "formats": [
+                        {"url": "https://cdn.example.test/vp9-1080.webm", "vcodec": "vp09.00.40.08",
+                         "acodec": "none", "height": 1080, "tbr": 4000},
+                        {"url": "https://cdn.example.test/avc-720.mp4", "vcodec": "avc1.64001f",
+                         "acodec": "none", "height": 720, "tbr": 1800},
+                        {"url": "https://cdn.example.test/audio.m4a", "vcodec": "none",
+                         "acodec": "mp4a.40.2", "abr": 128, "tbr": 128},
+                    ],
+                }
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(feed_bridge.resolve_playback_url("https://example.test/watch/codec"))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "merged_tracks")
+        self.assertEqual(result["video_url"], "https://cdn.example.test/avc-720.mp4")
+
+    def test_combined_avc_is_preferred_over_higher_resolution_vp9(self):
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                self.options = options
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, _url, download=False):
+                return {
+                    "title": "Combined codec preference test",
+                    "formats": [
+                        {"url": "https://cdn.example.test/vp9-1080.webm", "vcodec": "vp09.00.40.08",
+                         "acodec": "opus", "height": 1080, "tbr": 4000},
+                        {"url": "https://cdn.example.test/avc-720.mp4", "vcodec": "avc1.64001f",
+                         "acodec": "mp4a.40.2", "height": 720, "tbr": 1800},
+                    ],
+                }
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(feed_bridge.resolve_playback_url("https://example.test/watch/codec-combined"))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "combined")
+        self.assertEqual(result["url"], "https://cdn.example.test/avc-720.mp4")
+
+
 class PlaylistDiscoveryTests(unittest.TestCase):
     def test_youtube_playlist_filter_returns_playlist_entities_only(self):
         from urllib.parse import urlparse, parse_qs
