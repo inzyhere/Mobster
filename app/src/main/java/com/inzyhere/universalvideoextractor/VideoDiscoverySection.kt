@@ -1233,13 +1233,16 @@ private fun FeedVideoCard(
                     onLike()
                     if (video.platform.contains("youtube", true)) {
                         val token = accountToken
-                        if (token != null) actionScope.launch {
+                        if (token != null) {
+                            val rating = if (liked) "like" else "none"
+                            actionScope.launch {
                             runCatching {
-                                YouTubeAccountClient.rateVideo(token, video.url, if (liked) "like" else "none")
+                                YouTubeAccountClient.rateVideo(token, video.url, rating)
                             }.onSuccess {
-                                YouTubeAccountClient.updateLikedVideoCache(context, video.url, liked)
+                                YouTubeAccountClient.updateLikedVideoCache(context, video.url, rating == "like")
                             }.onFailure {
                                 Toast.makeText(context, it.localizedMessage ?: "YouTube like action failed.", Toast.LENGTH_LONG).show()
+                            }
                             }
                         } else {
                             Toast.makeText(context, "This like is saved in Mobster. Connect YouTube in Me to like on YouTube too.", Toast.LENGTH_LONG).show()
@@ -1253,13 +1256,16 @@ private fun FeedVideoCard(
                     onDislike()
                     if (video.platform.contains("youtube", true)) {
                         val token = accountToken
-                        if (token != null) actionScope.launch {
+                        if (token != null) {
+                            val rating = if (disliked) "dislike" else "none"
+                            actionScope.launch {
                             runCatching {
-                                YouTubeAccountClient.rateVideo(token, video.url, if (disliked) "dislike" else "none")
+                                YouTubeAccountClient.rateVideo(token, video.url, rating)
                             }.onSuccess {
                                 YouTubeAccountClient.updateLikedVideoCache(context, video.url, false)
                             }.onFailure {
                                 Toast.makeText(context, it.localizedMessage ?: "YouTube rating action failed.", Toast.LENGTH_LONG).show()
+                            }
                             }
                         }
                     }
