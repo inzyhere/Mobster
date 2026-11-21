@@ -52,6 +52,51 @@ class SubtitleTrackTests(unittest.TestCase):
         self.assertEqual(len(tracks), 1)
 
 
+class PlaybackAudioPairTests(unittest.TestCase):
+    def test_separate_audio_and_video_formats_are_paired_without_requested_formats(self):
+        class FakeYoutubeDL:
+            def __init__(self, _options):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, _url, download=False):
+                return {
+                    "title": "Test clip",
+                    "formats": [
+                        {"url": "https://cdn.example.test/video.mp4", "vcodec": "avc1", "acodec": "none", "height": 720, "tbr": 1200},
+                        {"url": "https://cdn.example.test/audio.m4a", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 128, "tbr": 128},
+                    ],
+                }
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(feed_bridge.resolve_playback_url("https://example.test/watch/clip"))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "merged_tracks")
+        self.assertEqual(result["video_url"], "https://cdn.example.test/video.mp4")
+        self.assertEqual(result["audio_url"], "https://cdn.example.test/audio.m4a")
+
+    def test_video_only_info_url_is_not_reported_as_audible_playback(self):
+        class FakeYoutubeDL:
+            def __init__(self, _options):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, _url, download=False):
+                return {
+                    "url": "https://cdn.example.test/video-only.mp4",
+                    "vcodec": "avc1", "acodec": "none",
+                    "formats": [
+                        {"url": "https://cdn.example.test/video-only.mp4", "vcodec": "avc1", "acodec": "none"}
+                    ],
+                }
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(feed_bridge.resolve_playback_url("https://example.test/watch/silent"))
+        self.assertFalse(result["ok"])
+
+
 class PlaylistDiscoveryTests(unittest.TestCase):
     def test_youtube_playlist_filter_returns_playlist_entities_only(self):
         from urllib.parse import urlparse, parse_qs
