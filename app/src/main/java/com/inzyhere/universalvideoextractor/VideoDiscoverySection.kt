@@ -881,7 +881,7 @@ private fun FeedVideoCard(
                     model = video.thumbnail.ifBlank { null },
                     contentDescription = video.title,
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(MobsterCorners.card))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable(onClick = onPlay),
                     contentScale = ContentScale.Crop
@@ -895,9 +895,23 @@ private fun FeedVideoCard(
                             modifier = Modifier.size(54.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                if (video.duration > 0) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.78f)
+                    ) {
+                        Text(
+                            "${video.duration / 60}:${(video.duration % 60).toString().padStart(2, '0')}",
+                            Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            color = androidx.compose.ui.graphics.Color.White,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
                 Surface(
                     modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.75f)
                 ) {
                     Text(video.platform, Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -1029,7 +1043,7 @@ private fun copyFeedLink(context: Context, url: String) {
 
 @Composable
 private fun FeedSkeletonCard() {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(MobsterCorners.card)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = shape,
