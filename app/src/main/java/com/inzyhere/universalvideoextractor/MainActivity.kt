@@ -42,6 +42,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.grid.items
 import androidx.activity.compose.BackHandler
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -235,6 +237,9 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
         val payload = SharePayloadInspector.inspect(this, intent, referrer)
         val sharedLinkIntent = createSharedLinkIntent(payload)
         importSharedMedia(payload)
@@ -253,6 +258,15 @@ private fun ExtractorApp(initialAnalyzeUrl: String? = null, clipboardUrl: String
         mutableStateOf(!setupPrefs.getBoolean("permission_setup_seen", false))
     }
     VidzapTheme(darkMode) {
+        SideEffect {
+            val activity = context as? Activity
+            activity?.window?.let { window ->
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkMode
+                    isAppearanceLightNavigationBars = !darkMode
+                }
+            }
+        }
         Box(Modifier.fillMaxSize()) {
             ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() }, initialAnalyzeUrl = initialAnalyzeUrl, clipboardUrl = clipboardUrl)
             if (showPermissionSetup) {
@@ -433,49 +447,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
         },
         bottomBar = {
             if (activeTab != 2) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.background,
-                    shadowElevation = 8.dp
-                ) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        tonalElevation = 0.dp
-                    ) {
-                        val navColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == 0,
-                            onClick = { if (activeTab == 0) homeReselectKey++ else activeTab = 0 },
-                            icon = { Icon(Icons.Outlined.Home, contentDescription = null) },
-                            label = { Text("Home", maxLines = 1) }, colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == 2, onClick = { activeTab = 2 },
-                            icon = { Icon(Icons.Outlined.SmartDisplay, contentDescription = null) },
-                            label = { Text("Shorts", maxLines = 1) }, colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == 3, onClick = { activeTab = 3 },
-                            icon = { Icon(Icons.Outlined.Download, contentDescription = null) },
-                            label = { Text("Downloads", maxLines = 1) }, colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == 4, onClick = { activeTab = 4 },
-                            icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                            label = { Text("Settings", maxLines = 1) }, colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == 5 || activeTab == 1, onClick = { activeTab = 5 },
-                            icon = { Icon(Icons.Outlined.PersonOutline, contentDescription = null) },
-                            label = { Text("Me", maxLines = 1) }, colors = navColors
-                        )
-                    }
+                MobsterBottomBar(selectedTab = activeTab) { destination ->
+                    if (destination == 0 && activeTab == 0) homeReselectKey++
+                    else activeTab = destination
                 }
             }
         }
