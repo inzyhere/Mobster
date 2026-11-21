@@ -881,7 +881,7 @@ internal fun ResolvedMediaPlayer(
                 if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
                     val videoFactory = mediaSourceFactory(videoHeaders)
                     val audioFactory = mediaSourceFactory(audioHeaders)
-                    val videoItem = MediaItem.Builder().setUri(videoTrackUrl)
+                    val videoItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrackUrl)
                         .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(mediaTitle).setDisplayTitle(mediaTitle).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     val videoSource = videoFactory.createMediaSource(videoItem)
@@ -894,17 +894,18 @@ internal fun ResolvedMediaPlayer(
                     playbackBinder?.play(
                         MergingMediaSource(true, videoSource, audioSource),
                         pageUrl,
-                        restoreDescriptor
+                        restoreDescriptor,
+                        videoItem
                     )
                 } else {
                     val factory = mediaSourceFactory(httpHeaders)
-                    val item = MediaItem.Builder().setUri(streamUrl)
+                    val item = MediaItem.Builder().setMediaId(pageUrl).setUri(streamUrl)
                         .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(mediaTitle).setDisplayTitle(mediaTitle).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     val restoreDescriptor = JSONObject()
                         .put("page_url", pageUrl)
                         .put("stream_url", streamUrl).put("headers", JSONObject(httpHeaders)).toString()
-                    playbackBinder?.play(factory.createMediaSource(item), pageUrl, restoreDescriptor)
+                    playbackBinder?.play(factory.createMediaSource(item), pageUrl, restoreDescriptor, item)
                 }
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source: $pageUrl", playbackError)
