@@ -1220,6 +1220,8 @@ def _direct_media_playback(page_url, request_headers):
         "subtitles": [],
         "http_headers": request_headers,
         "mode": "manifest" if extension in (".m3u8", ".mpd") else "direct",
+        "mime_type": ("application/x-mpegURL" if extension == ".m3u8" else
+                      "application/dash+xml" if extension == ".mpd" else ""),
         "resolution_path": "direct_url_fast_path",
     }
 
@@ -1283,11 +1285,19 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         if manifests and prefer_adaptive:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             manifest = manifests[0]
+            manifest_url = info.get("manifest_url") or manifest.get("manifest_url") or manifest["url"]
+            manifest_protocol = str(manifest.get("protocol") or "").lower()
+            manifest_mime = (
+                "application/dash+xml" if "dash" in manifest_protocol or
+                urlparse(manifest_url).path.lower().endswith(".mpd")
+                else "application/x-mpegURL"
+            )
             return json.dumps({
-                "ok": True, "url": manifest["url"], "video_url": "", "audio_url": "",
+                "ok": True, "url": manifest_url, "video_url": "", "audio_url": "",
                 "title": info.get("title") or "", "description": info.get("description") or "",
                 "subtitles": _subtitle_tracks(info),
-                "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
+                "http_headers": _media_headers(manifest, info, request_headers),
+                "mode": "manifest", "mime_type": manifest_mime,
             })
         requested = info.get("requested_formats") or []
         if len(requested) >= 2:
@@ -1347,11 +1357,19 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         if manifests:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             manifest = manifests[0]
+            manifest_url = info.get("manifest_url") or manifest.get("manifest_url") or manifest["url"]
+            manifest_protocol = str(manifest.get("protocol") or "").lower()
+            manifest_mime = (
+                "application/dash+xml" if "dash" in manifest_protocol or
+                urlparse(manifest_url).path.lower().endswith(".mpd")
+                else "application/x-mpegURL"
+            )
             return json.dumps({
-                "ok": True, "url": manifest["url"], "video_url": "", "audio_url": "",
+                "ok": True, "url": manifest_url, "video_url": "", "audio_url": "",
                 "title": info.get("title") or "", "description": info.get("description") or "",
                 "subtitles": _subtitle_tracks(info),
-                "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
+                "http_headers": _media_headers(manifest, info, request_headers),
+                "mode": "manifest", "mime_type": manifest_mime,
             })
         if (info.get("url") and info.get("url") != page_url
                 and info.get("vcodec") != "none" and info.get("acodec") != "none"):
