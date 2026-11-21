@@ -72,7 +72,7 @@ fi
 
 echo
 echo "=== Android debug APK build ==="
-gradle :app:assembleDebug --no-daemon --max-workers=2 --stacktrace || fail "Gradle assembleDebug failed"
+gradle :app:assembleDebug --no-daemon --max-workers=2 --info --stacktrace || fail "Gradle assembleDebug failed"
 
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 [[ -s "$APK" ]] || fail "Gradle completed but APK was not found at $APK"
