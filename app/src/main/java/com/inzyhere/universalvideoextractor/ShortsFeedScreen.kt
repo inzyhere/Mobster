@@ -18,7 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -389,7 +389,7 @@ fun ShortsFeedScreen(
         ) {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Outlined.OpenInNew, contentDescription = "Back to search", tint = Color.White)
+                    Icon(Icons.Outlined.ArrowBack, contentDescription = "Back to search", tint = Color.White)
                 }
             }
             Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Shorts",
