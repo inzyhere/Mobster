@@ -819,7 +819,13 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # by Home and Shorts, not a fabricated engagement metric.
     profile["active_query"] = query
     seen_urls = set(profile.get("seen_urls", []) or [])
-    generic_home = query.lower() in {"popular videos", "trending videos", "for you"}
+    normalized_query = query.lower()
+    home_region = ""
+    for regional_prefix in ("trending videos in ", "popular entertainment videos in "):
+        if normalized_query.startswith(regional_prefix):
+            home_region = query[len(regional_prefix):].strip()
+            break
+    generic_home = normalized_query in {"popular videos", "trending videos", "for you"} or bool(home_region)
     generic_shorts = surface == "shorts" and query.lower() in {
         "popular short videos reels shorts", "popular shorts", "trending shorts"
     }
@@ -882,7 +888,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             # the per-lane offset, so a sparse provider cannot strand Home at
             # its first eight results.
             lane_index = (rotation_epoch + (page % 3) * 4 + source_index * 3) % len(home_lanes)
-            effective_query = home_lanes[lane_index]
+            effective_query = home_lanes[lane_index] + ((" in " + home_region) if home_region else "")
             effective_offset = (page // 3) * per_source
         elif generic_shorts:
             # Rotate each platform through distinct short-form topics. Web
@@ -903,7 +909,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         pending.add(playlist_future)
     # Cold-start discovery is deliberately bounded; cached results render
     # immediately while this request replenishes the next batch.
-    deadline = time.monotonic() + (6.0 if surface in ("home", "search") else (5.5 if surface == "shorts" else 4.5))
+    deadline = time.monotonic() + (4.8 if surface in ("home", "search") else (4.5 if surface == "shorts" else 4.0))
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
@@ -915,7 +921,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 # Keep a brief aggregation window after the first source returns.
                 # Long waits here delayed the first visible Home/Shorts cards even
                 # when one provider had already produced usable candidates.
-                remaining = min(remaining, max(0.0, first_result_at + 1.1 - time.monotonic()))
+                remaining = min(remaining, max(0.0, first_result_at + 0.7 - time.monotonic()))
             if remaining <= 0:
                 break
             done, pending = wait(
@@ -1130,17 +1136,49 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
 
 
 
+def _subtitle_language_code(value):
+    """Normalize a provider language tag for matching caption and audio languages."""
+    value = str(value or "").strip().lower().replace("_", "-")
+    if not value or value in ("und", "unknown", "none"):
+        return ""
+    return value.split("-", 1)[0]
+
+
 def _subtitle_tracks(info):
-    """Expose both manual and automatic caption URLs supported by Media3."""
+    """Expose caption tracks and default only one matching the source audio language."""
+    audio_languages = []
+    for key in ("language", "original_language", "audio_language"):
+        value = info.get(key)
+        if isinstance(value, str) and value.strip():
+            audio_languages.append(value)
+    declared_audio = info.get("audio_languages") or []
+    if isinstance(declared_audio, str):
+        audio_languages.append(declared_audio)
+    elif isinstance(declared_audio, (list, tuple, set)):
+        audio_languages.extend(value for value in declared_audio if isinstance(value, str))
+    for media_format in info.get("requested_formats") or []:
+        if isinstance(media_format, dict):
+            value = media_format.get("language")
+            if isinstance(value, str) and value.strip():
+                audio_languages.append(value)
+    source_languages = {
+        code for code in (_subtitle_language_code(value) for value in audio_languages) if code
+    }
+
     tracks = []
     seen_urls = set()
     sources = (
-        info.get("subtitles") or {},
-        info.get("automatic_captions") or {},
+        ("manual", info.get("subtitles") or {}),
+        ("automatic", info.get("automatic_captions") or {}),
     )
-    for source in sources:
+    for source_kind, source in sources:
+        if not isinstance(source, dict):
+            continue
         for language, entries in source.items():
+            normalized_language = _subtitle_language_code(language)
             for entry in entries or []:
+                if not isinstance(entry, dict):
+                    continue
                 url = entry.get("url")
                 ext = str(entry.get("ext") or "").lower()
                 if not url or ext not in ("vtt", "ttml", "srt", "ass", "ssa"):
@@ -1153,10 +1191,21 @@ def _subtitle_tracks(info):
                     "language": str(language),
                     "ext": ext,
                     "name": str(entry.get("name") or language),
+                    "_matches_audio": bool(normalized_language and normalized_language in source_languages),
+                    "_manual": source_kind == "manual",
                 })
-                if len(tracks) >= 12:
-                    return tracks
-    return tracks
+
+    # Prefer an exact source-language caption and manual captions over translated
+    # or auto-generated alternatives. Never default an unrelated language.
+    tracks.sort(key=lambda track: (not track["_matches_audio"], not track["_manual"]))
+    default_assigned = False
+    for track in tracks:
+        track["is_default"] = bool(track["_matches_audio"] and not default_assigned)
+        if track["is_default"]:
+            default_assigned = True
+        track.pop("_matches_audio", None)
+        track.pop("_manual", None)
+    return tracks[:12]
 
 def _safe_context_headers(headers_json):
     """Parse browser request context locally; cookies are never logged or cloud-synced."""
