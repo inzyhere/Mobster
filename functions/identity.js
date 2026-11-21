@@ -105,10 +105,10 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
       createdAt: previousProfile.createdAt || serverNow,
       updatedAt: serverNow
     };
-    if (isChanging) publicProfile.lastUsernameChangeAt = serverNow;
-    else if (previousProfile.lastUsernameChangeAt) {
-      publicProfile.lastUsernameChangeAt = previousProfile.lastUsernameChangeAt;
-    }
+    // The initial claim starts the same 30-day cooldown as a later change.
+    publicProfile.lastUsernameChangeAt = isChanging
+      ? serverNow
+      : (previousProfile.lastUsernameChangeAt || serverNow);
 
     transaction.set(publicProfileRef, publicProfile);
     return {
