@@ -14,6 +14,8 @@ import androidx.core.content.ContextCompat
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.WorkManager
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -195,9 +197,24 @@ class DownloadRecommendationWorker(
         private const val KEY_RECENT_URLS = "recent_urls"
         private const val CHANNEL_ID = "mobster_download_suggestions"
         private const val NOTIFICATION_ID = 0x4D0B
-        private const val MIN_SCORE = 5
-        private const val COOLDOWN_MS = 36L * 60L * 60L * 1000L
+        private const val MIN_SCORE = 4
+        private const val COOLDOWN_MS = 24L * 60L * 60L * 1000L
         private const val MAX_EVENT_AGE_MS = 30L * 24L * 60L * 60L * 1000L
         const val UNIQUE_WORK_NAME = "mobster-smart-download-suggestions"
+
+        private const val CHECK_WORK_NAME = "mobster-smart-download-suggestions-check"
+
+        /** Debounced one-shot check after a meaningful local engagement event. */
+        fun scheduleCheck(context: Context) {
+            val enabled = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
+                .getBoolean(KEY_ENABLED, true)
+            if (!enabled) return
+            val request = OneTimeWorkRequestBuilder<DownloadRecommendationWorker>().build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                CHECK_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                request
+            )
+        }
     }
 }
