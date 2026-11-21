@@ -22,6 +22,36 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class SubtitleTrackTests(unittest.TestCase):
+    def test_manual_and_automatic_caption_tracks_are_both_exposed(self):
+        info = {
+            "subtitles": {
+                "en": [{"url": "https://cdn.example.test/manual.vtt", "ext": "vtt", "name": "English"}]
+            },
+            "automatic_captions": {
+                "en": [{"url": "https://cdn.example.test/auto.vtt", "ext": "vtt", "name": "English auto"}],
+                "hi": [{"url": "https://cdn.example.test/hindi.vtt", "ext": "vtt", "name": "Hindi"}],
+            },
+        }
+        tracks = feed_bridge._subtitle_tracks(info)
+        self.assertEqual(
+            {track["url"] for track in tracks},
+            {
+                "https://cdn.example.test/manual.vtt",
+                "https://cdn.example.test/auto.vtt",
+                "https://cdn.example.test/hindi.vtt",
+            },
+        )
+
+    def test_duplicate_caption_url_is_returned_once(self):
+        url = "https://cdn.example.test/shared.vtt"
+        tracks = feed_bridge._subtitle_tracks({
+            "subtitles": {"en": [{"url": url, "ext": "vtt"}]},
+            "automatic_captions": {"en": [{"url": url, "ext": "vtt"}]},
+        })
+        self.assertEqual(len(tracks), 1)
+
+
 class PlaylistDiscoveryTests(unittest.TestCase):
     def test_youtube_playlist_filter_returns_playlist_entities_only(self):
         from urllib.parse import urlparse, parse_qs
