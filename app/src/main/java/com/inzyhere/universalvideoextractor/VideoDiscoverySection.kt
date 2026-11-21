@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import java.net.HttpURLConnection
+import java.net.URL
 import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.compose.foundation.background
