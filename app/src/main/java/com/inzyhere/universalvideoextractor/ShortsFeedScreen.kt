@@ -609,14 +609,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     LaunchedEffect(pageUrl, shouldPrepare) {
         if (!shouldPrepare || stream.isNotBlank() || videoTrack.isNotBlank()) return@LaunchedEffect
         try {
-            val raw = withContext(Dispatchers.IO) {
-                ensureVidzapPython(context)
-                Python.getInstance().getModule("feed_bridge").callAttr(
-                    "resolve_playback_url", pageUrl,
-                    context.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                    resolverHeadersJson
-                ).toString()
-            }
+            val raw = PlaybackStreamResolver.resolve(context, pageUrl, resolverHeadersJson)
             val result = JSONObject(raw)
             if (result.optBoolean("ok")) {
                 stream = result.optString("url")
