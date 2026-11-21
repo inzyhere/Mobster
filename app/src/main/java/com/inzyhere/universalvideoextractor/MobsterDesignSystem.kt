@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
@@ -44,10 +43,10 @@ internal object MobsterSpacing {
 }
 
 internal object MobsterCorners {
-    val control: Dp = 10.dp
-    val card: Dp = 12.dp
-    val panel: Dp = 14.dp
-    val sheet: Dp = 22.dp
+    val control: Dp = 14.dp
+    val card: Dp = 18.dp
+    val panel: Dp = 22.dp
+    val sheet: Dp = 28.dp
 }
 
 internal object MobsterTouchTarget {
@@ -118,22 +117,30 @@ internal fun MobsterSettingsPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Column(
+    Surface(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+        shape = RoundedCornerShape(MobsterCorners.panel),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 3.dp,
+        tonalElevation = 0.dp
     ) {
-        MobsterSectionHeading(title)
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-            content = content
-        )
+            modifier = Modifier.fillMaxWidth().padding(MobsterSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+        ) {
+            MobsterSectionHeading(title)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                content = content
+            )
+        }
     }
 }
 
 /**
- * A compact native-feeling destination bar. Selection is expressed through
- * the icon surface and label rather than a large pill behind the whole item.
+ * Floating four-destination navigation. The raised pill is the only persistent
+ * elevated navigation surface; the screen canvas remains visually quiet.
  */
 @Composable
 internal fun MobsterBottomBar(
@@ -146,66 +153,66 @@ internal fun MobsterBottomBar(
         Destination(0, "Home", Icons.Outlined.Home),
         Destination(2, "Shorts", Icons.Outlined.SmartDisplay),
         Destination(3, "Downloads", Icons.Outlined.Download),
-        Destination(4, "Settings", Icons.Outlined.Tune),
-        Destination(5, "Me", Icons.Outlined.PersonOutline)
+        Destination(4, "Settings", Icons.Outlined.Tune)
     )
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs)
+            .navigationBarsPadding(),
+        shape = RoundedCornerShape(30.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        shadowElevation = 8.dp,
         tonalElevation = 0.dp
     ) {
-        Column {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = MobsterSpacing.xs, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                destinations.forEach { destination ->
-                    val selected = when (destination.tab) {
-                        5 -> selectedTab == 5 || selectedTab == 1
-                        else -> selectedTab == destination.tab
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 54.dp)
-                            .clip(RoundedCornerShape(MobsterCorners.control))
-                            .clickable { onSelect(destination.tab) }
-                            .padding(vertical = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xs),
+            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            destinations.forEach { destination ->
+                val selected = when (destination.tab) {
+                    4 -> selectedTab == 4 || selectedTab == 5 || selectedTab == 1
+                    else -> selectedTab == destination.tab
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable { onSelect(destination.tab) }
+                        .padding(vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surface.copy(alpha = 0f)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surface
+                        Box(
+                            modifier = Modifier.size(width = 54.dp, height = 32.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier.size(width = 48.dp, height = 30.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = destination.icon,
-                                    contentDescription = destination.label,
-                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Icon(
+                                imageVector = destination.icon,
+                                contentDescription = destination.label,
+                                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        Text(
-                            destination.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1
-                        )
                     }
+                    Text(
+                        destination.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1
+                    )
                 }
             }
         }
