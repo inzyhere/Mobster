@@ -668,6 +668,7 @@ fun ResolvedMediaPlayer(
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
+    var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var httpHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
     var videoHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
     var audioHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
@@ -681,6 +682,7 @@ fun ResolvedMediaPlayer(
         streamUrl = ""
         videoTrackUrl = ""
         audioTrackUrl = ""
+        resolvedMimeType = ""
         httpHeaders = emptyMap()
         videoHeaders = emptyMap()
         audioHeaders = emptyMap()
@@ -710,6 +712,7 @@ fun ResolvedMediaPlayer(
                 streamUrl = json.optString("url")
                 videoTrackUrl = json.optString("video_url")
                 audioTrackUrl = json.optString("audio_url")
+                resolvedMimeType = json.optString("mime_type")
                 fun readHeaders(key: String): Map<String, String> {
                     val source = json.optJSONObject(key) ?: return emptyMap()
                     val result = linkedMapOf<String, String>()
@@ -923,6 +926,7 @@ fun ResolvedMediaPlayer(
                     val videoFactory = mediaSourceFactory(videoHeaders)
                     val audioFactory = mediaSourceFactory(audioHeaders)
                     val videoItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrackUrl)
+                        .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrackUrl, resolvedMimeType))
                         .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(mediaTitle).setDisplayTitle(mediaTitle).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     val videoSource = videoFactory.createMediaSource(videoItem)
@@ -941,6 +945,7 @@ fun ResolvedMediaPlayer(
                 } else {
                     val factory = mediaSourceFactory(httpHeaders)
                     val item = MediaItem.Builder().setMediaId(pageUrl).setUri(streamUrl)
+                        .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(streamUrl, resolvedMimeType))
                         .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(mediaTitle).setDisplayTitle(mediaTitle).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     val restoreDescriptor = JSONObject()
