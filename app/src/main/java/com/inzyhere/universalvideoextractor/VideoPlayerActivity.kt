@@ -748,6 +748,7 @@ fun ResolvedMediaPlayer(
                                 .setMimeType(mime)
                                 .setLanguage(language)
                                 .setLabel(label)
+                                .setRoleFlags(C.ROLE_FLAG_SUBTITLE)
                             // Make the first available external caption track the default.
                             // Media3 can expose a track in its selector while leaving
                             // every external track disabled by default.
