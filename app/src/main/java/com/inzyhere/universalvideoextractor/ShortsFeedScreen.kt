@@ -439,7 +439,7 @@ internal fun ShortsFeedScreen(
 }
 
 private fun shortsCreatorKey(video: ShortFeedVideo): String =
-    video.channelId.ifBlank { video.channelUrl }.ifBlank { "${video.platform}:${video.uploader}" }
+    "${video.platform}:" + video.channelId.ifBlank { video.channelUrl }.ifBlank { video.uploader }
 
 private fun isShortsCreatorFollowed(context: Context, key: String): Boolean =
     key.isNotBlank() && context.getSharedPreferences("mobster_creator_follows", 0)
