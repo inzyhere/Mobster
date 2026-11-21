@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
@@ -50,6 +51,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.ui.PlayerView
@@ -749,6 +751,9 @@ private fun ShortVideoPage(
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            ShortActionButton(Icons.Outlined.ClosedCaption, "Subtitles", onClick = {
+                showShortsSubtitleSelectionDialog(context, playbackCoordinator.player)
+            })
             ShortActionButton(
                 if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
                 if (muted) "Unmute" else "Mute",
@@ -779,6 +784,25 @@ private fun ShortVideoPage(
             ShortActionButton(Icons.Outlined.Download, "Download this short", onClick = onDownload)
             ShortActionButton(Icons.Outlined.PlayArrow, "Open player", onClick = onOpen)
         }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) {
+    val available = player.currentTracks.groups.any { group ->
+        group.type == androidx.media3.common.C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
+    }
+    if (!available) {
+        Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    runCatching {
+        androidx.media3.ui.TrackSelectionDialogBuilder(
+            context, "Subtitles", player, androidx.media3.common.C.TRACK_TYPE_TEXT
+        ).build().show()
+    }.onFailure {
+        android.util.Log.e("MobsterShorts", "Could not open subtitle selector", it)
+        Toast.makeText(context, "Couldn't open subtitle options.", Toast.LENGTH_SHORT).show()
     }
 }
 
