@@ -727,6 +727,7 @@ fun ResolvedMediaPlayer(
                 onMetadata(json.optString("description"))
                 val subtitleArray = json.optJSONArray("subtitles")
                 subtitleConfigurations = buildList {
+                    var defaultTrackAssigned = false
                     if (subtitleArray != null) for (index in 0 until subtitleArray.length()) {
                         val track = subtitleArray.optJSONObject(index) ?: continue
                         val trackUrl = track.optString("url")
@@ -740,11 +741,18 @@ fun ResolvedMediaPlayer(
                         }
                         if ((trackUrl.startsWith("https://") || trackUrl.startsWith("http://")) && mime != null) {
                             val label = track.optString("name").ifBlank { language }
-                            add(MediaItem.SubtitleConfiguration.Builder(Uri.parse(trackUrl))
+                            val configuration = MediaItem.SubtitleConfiguration.Builder(Uri.parse(trackUrl))
                                 .setMimeType(mime)
                                 .setLanguage(language)
                                 .setLabel(label)
-                                .build())
+                            // Make the first available external caption track the default.
+                            // Media3 can expose a track in its selector while leaving
+                            // every external track disabled by default.
+                            if (!defaultTrackAssigned) {
+                                configuration.setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                                defaultTrackAssigned = true
+                            }
+                            add(configuration.build())
                         }
                     }
                 }
