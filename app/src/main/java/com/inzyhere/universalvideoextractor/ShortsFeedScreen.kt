@@ -691,8 +691,12 @@ private fun ShortInlinePlayer(
 
     LaunchedEffect(prepared, isActive, muted, pageUrl, index) {
         if (prepared) {
-            if (isActive) prepareStartedAt = SystemClock.elapsedRealtime()
-            coordinator.activate(pageUrl, index, isActive, muted)
+            if (isActive) {
+                prepareStartedAt = SystemClock.elapsedRealtime()
+                coordinator.activate(pageUrl, index, true, muted)
+            } else {
+                coordinator.deactivate(pageUrl)
+            }
         }
     }
 
