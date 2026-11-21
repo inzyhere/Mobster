@@ -270,7 +270,7 @@ private fun MobsterAccountSection(displayName: String) {
                     Text(if (busy) "Connecting…" else "Continue with Google")
                 }
             } else {
-                Text(user?.displayName ?: displayName, style = MaterialTheme.typography.titleSmall)
+                Text(displayName, style = MaterialTheme.typography.titleSmall)
                 Text(user?.email.orEmpty(), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(
