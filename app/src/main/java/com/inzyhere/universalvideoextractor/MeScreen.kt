@@ -277,6 +277,7 @@ private fun YouTubeAccountSection() {
                 val loadedAccount = YouTubeAccountClient.loadAccount(token)
                 snapshot = loadedAccount
                 YouTubeAccountClient.saveRecommendationProfile(context, loadedAccount)
+                YouTubeAccountSession.notifyProfileUpdated()
                 val selectedId = selectedPlaylist?.id
                 if (selectedId != null) {
                     selectedPlaylist = snapshot?.playlists?.firstOrNull { it.id == selectedId }
