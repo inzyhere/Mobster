@@ -691,6 +691,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         "comedy clips", "technology videos", "movie trailers",
         "dance videos", "viral creator videos", "documentary clips",
         "food and travel videos", "live events", "animation videos",
+        "viral short videos and reels", "funny creator shorts",
+        "sports shorts highlights", "music shorts and dance reels",
     )
     shorts_lanes = (
         "viral dance shorts", "funny comedy shorts", "gaming shorts",
@@ -741,12 +743,11 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         effective_query = query
         effective_offset = offset
         if generic_home:
-            # Three pages rotate through all 12 topic lanes before advancing
-            # the per-lane offset, so a sparse provider cannot strand Home at
-            # its first eight results.
-            lane_index = (rotation_epoch + (page % 3) * 4 + source_index * 3) % len(home_lanes)
+            # Four pages rotate through the full mix of regular-video and
+            # short-form topic lanes before advancing each lane's offset.
+            lane_index = (rotation_epoch + (page % 4) * 4 + source_index * 3) % len(home_lanes)
             effective_query = home_lanes[lane_index]
-            effective_offset = (page // 3) * per_source
+            effective_offset = (page // 4) * per_source
         elif generic_shorts:
             # Rotate each platform through distinct short-form topics. Web
             # providers use public-index results; YouTube uses its own Shorts
