@@ -164,30 +164,32 @@ object YouTubeAccountClient {
             ), accessToken)
         }
 
-    /** Toggle a real YouTube subscription; returns the new subscribed state. */
-    suspend fun toggleChannelSubscription(accessToken: String, channelId: String): Boolean =
-        withContext(Dispatchers.IO) {
-            requireToken(accessToken)
-            require(channelId.isNotBlank()) { "This creator has no YouTube channel ID." }
-            val existing = getAllItems("subscriptions", mapOf(
-                "part" to "id,snippet",
-                "mine" to "true",
-                "maxResults" to "50"
-            ), accessToken).firstOrNull { item ->
-                item.optJSONObject("snippet")?.optJSONObject("resourceId")
-                    ?.optString("channelId") == channelId
-            }
-            if (existing != null) {
-                request("DELETE", "subscriptions", mapOf("id" to existing.optString("id")), accessToken)
-                false
-            } else {
-                val body = JSONObject().put("snippet", JSONObject().put(
-                    "resourceId", JSONObject().put("kind", "youtube#channel").put("channelId", channelId)
-                ))
-                request("POST", "subscriptions", mapOf("part" to "snippet"), accessToken, body)
-                true
-            }
+    /** Set a real YouTube subscription to the requested state; safe to retry. */
+    suspend fun setChannelSubscription(
+        accessToken: String,
+        channelId: String,
+        subscribed: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        requireToken(accessToken)
+        require(channelId.isNotBlank()) { "This creator has no YouTube channel ID." }
+        val existing = getAllItems("subscriptions", mapOf(
+            "part" to "id,snippet",
+            "mine" to "true",
+            "maxResults" to "50"
+        ), accessToken).firstOrNull { item ->
+            item.optJSONObject("snippet")?.optJSONObject("resourceId")
+                ?.optString("channelId") == channelId
         }
+        if (subscribed && existing == null) {
+            val body = JSONObject().put("snippet", JSONObject().put(
+                "resourceId", JSONObject().put("kind", "youtube#channel").put("channelId", channelId)
+            ))
+            request("POST", "subscriptions", mapOf("part" to "snippet"), accessToken, body)
+        } else if (!subscribed && existing != null) {
+            request("DELETE", "subscriptions", mapOf("id" to existing.optString("id")), accessToken)
+        }
+        subscribed
+    }
 
     suspend fun loadAccount(accessToken: String): YouTubeAccountSnapshot = withContext(Dispatchers.IO) {
         requireToken(accessToken)
