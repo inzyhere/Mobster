@@ -107,7 +107,15 @@ class DiscoverySearchActivity : ComponentActivity() {
         setContent {
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             VidzapTheme(dark) {
-                DiscoverySearchScreen(initialQuery = initialQuery, onBack = { finish() })
+                DiscoverySearchScreen(
+                    initialQuery = initialQuery,
+                    onBack = { finish() },
+                    onReturnResults = { term, payload ->
+                        setResult(RESULT_OK, Intent().putExtra(EXTRA_RESULTS_JSON, payload)
+                            .putExtra(EXTRA_RESULT_QUERY, term))
+                        finish()
+                    }
+                )
             }
         }
     }
@@ -120,7 +128,11 @@ class DiscoverySearchActivity : ComponentActivity() {
 }
 
 @Composable
-private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
+private fun DiscoverySearchScreen(
+    initialQuery: String,
+    onBack: () -> Unit,
+    onReturnResults: (String, String) -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -171,9 +183,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                     .put("platform", item.platform))
             }
         }
-        setResult(RESULT_OK, Intent().putExtra(EXTRA_RESULTS_JSON, payload.toString())
-            .putExtra(EXTRA_RESULT_QUERY, query))
-        finish()
+        onReturnResults(query, payload.toString())
     }
 
 
