@@ -18,8 +18,13 @@ exports.mobsterApiV1 = onRequest(
   })
 );
 
-// Server-side allowlist only. This address is never embedded in the Android APK.
-const mobsterAdminEmail = "mr.inzyhere@gmail.com";
+// Server-side UID allowlist. Configure MOBSTER_BOOTSTRAP_ADMIN_UIDS outside source control.
+const bootstrapAdminUids = new Set(
+  String(process.env.MOBSTER_BOOTSTRAP_ADMIN_UIDS || "")
+    .split(",")
+    .map((uid) => uid.trim())
+    .filter(Boolean)
+  );
 
 exports.claimMobsterAdmin = onCall(
   { enforceAppCheck: false },
@@ -28,12 +33,8 @@ exports.claimMobsterAdmin = onCall(
       throw new HttpsError("unauthenticated", "Sign in with Google first.");
     }
 
-    const tokenEmail = String(request.auth.token.email || "").trim().toLowerCase();
-    const configuredEmail = String(mobsterAdminEmail || "").trim().toLowerCase();
-    const emailVerified = request.auth.token.email_verified === true;
-
-    if (!configuredEmail || !emailVerified || !tokenEmail || tokenEmail !== configuredEmail) {
-      throw new HttpsError("permission-denied", "This Google account is not authorized for Mobster administration.");
+    if (!bootstrapAdminUids.has(request.auth.uid)) {
+      throw new HttpsError("permission-denied", "This account is not authorized for Mobster administration.");
     }
 
     const user = await getAuth().getUser(request.auth.uid);
