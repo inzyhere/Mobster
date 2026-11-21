@@ -8,6 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.net.URL
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -34,7 +37,8 @@ class DownloadRecommendationWorker(
         var platform: String,
         var score: Int = 0,
         var lastEngagedAt: Long = 0L,
-        var reason: String = ""
+        var reason: String = "",
+        var thumbnail: String = ""
     )
 
     override fun doWork(): Result {
@@ -104,6 +108,7 @@ class DownloadRecommendationWorker(
                 candidate.lastEngagedAt = at
                 candidate.title = event.optString("title").ifBlank { candidate.title }
                 candidate.platform = event.optString("platform").ifBlank { candidate.platform }
+                candidate.thumbnail = event.optString("thumbnail").ifBlank { candidate.thumbnail }
                 candidate.reason = when (type) {
                     "save" -> "You saved this video"
                     "watch_complete" -> "You watched this all the way through"
@@ -162,16 +167,27 @@ class DownloadRecommendationWorker(
             )
             val detail = listOf(best.reason, best.platform.takeIf(String::isNotBlank))
                 .filterNotNull().joinToString(" · ")
-            val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            val thumbnailBitmap = loadNotificationThumbnail(best.thumbnail, best.url)
+            val notificationBuilder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("Keep this video for offline viewing?")
-                .setContentText(best.title)
-                .setStyle(NotificationCompat.BigTextStyle().bigText("$detail. Open Mobster to choose a quality and download it."))
+                .setContentTitle(best.title)
+                .setContentText("Recommended for offline viewing · ${best.platform}")
                 .setContentIntent(pendingIntent)
+                .addAction(android.R.drawable.stat_sys_download, "Download", pendingIntent)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .build()
+            if (thumbnailBitmap != null) {
+                notificationBuilder.setLargeIcon(thumbnailBitmap)
+                    .setStyle(NotificationCompat.BigPictureStyle()
+                        .bigPicture(thumbnailBitmap)
+                        .setSummaryText("$detail · Tap Download to choose quality."))
+            } else {
+                notificationBuilder.setStyle(
+                    NotificationCompat.BigTextStyle().bigText("$detail. Tap Download to choose a quality.")
+                )
+            }
+            val notification = notificationBuilder.build()
             NotificationManagerCompat.from(applicationContext).notify(NOTIFICATION_ID, notification)
 
             val history = JSONArray()
@@ -188,6 +204,23 @@ class DownloadRecommendationWorker(
             android.util.Log.e("MobsterDownloadTips", "Could not post download suggestion.", error)
             Result.retry()
         }
+    }
+
+    private fun loadNotificationThumbnail(candidateUrl: String, videoUrl: String): Bitmap? {
+        val resolvedUrl = candidateUrl.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            ?: run {
+                val id = Regex("(?:/shorts/|/watch\\?(?:[^#]*&)?v=|youtu\\.be/)([A-Za-z0-9_-]{6,})")
+                    .find(videoUrl)?.groupValues?.getOrNull(1)
+                id?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+            } ?: return null
+        return runCatching {
+            val connection = URL(resolvedUrl).openConnection().apply {
+                connectTimeout = 2500
+                readTimeout = 2500
+                setRequestProperty("User-Agent", "Mobster/1.0")
+            }
+            connection.getInputStream().use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
     }
 
     companion object {
