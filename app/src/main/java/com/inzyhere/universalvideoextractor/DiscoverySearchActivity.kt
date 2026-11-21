@@ -92,7 +92,8 @@ private data class DiscoverySearchResult(
     val subscriberCount: Long = 0L,
     val channelHandle: String = "",
     val avatar: String = "",
-    val creatorUrl: String = ""
+    val creatorUrl: String = "",
+    val channelId: String = ""
 )
 
 private data class DiscoveryPlaylistResult(
@@ -165,6 +166,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                 putExtra(ShortsPlayerActivity.EXTRA_VIDEO_CHANNEL_HANDLE, item.channelHandle)
                 putExtra(ShortsPlayerActivity.EXTRA_VIDEO_AVATAR, item.avatar)
                 putExtra(ShortsPlayerActivity.EXTRA_VIDEO_CREATOR_URL, item.creatorUrl)
+                putExtra(ShortsPlayerActivity.EXTRA_VIDEO_CHANNEL_ID, item.channelId)
             })
         } else {
             context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
@@ -281,7 +283,8 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                                 item.optLong("subscriber_count"),
                                 item.optString("channel_handle"),
                                 item.optString("avatar"),
-                                item.optString("creator_url")
+                                item.optString("creator_url"),
+                                item.optString("channel_id")
                             ))
                         }
                     }
