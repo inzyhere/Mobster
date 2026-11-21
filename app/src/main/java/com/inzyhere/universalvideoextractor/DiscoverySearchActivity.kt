@@ -49,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -113,6 +114,8 @@ class DiscoverySearchActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_QUERY = "com.inzyhere.mobster.DISCOVERY_QUERY"
+        const val EXTRA_RESULTS_JSON = "com.inzyhere.mobster.DISCOVERY_RESULTS_JSON"
+        const val EXTRA_RESULT_QUERY = "com.inzyhere.mobster.DISCOVERY_RESULT_QUERY"
     }
 }
 
@@ -158,6 +161,21 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
             putExtra(SearchActivity.EXTRA_TITLE, item.title)
         })
     }
+
+    fun returnResultsToHome() {
+        val payload = JSONArray().apply {
+            results.forEach { item ->
+                put(JSONObject().put("id", item.id).put("title", item.title)
+                    .put("url", item.url).put("thumbnail", item.thumbnail)
+                    .put("uploader", item.uploader).put("duration", item.duration)
+                    .put("platform", item.platform))
+            }
+        }
+        setResult(RESULT_OK, Intent().putExtra(EXTRA_RESULTS_JSON, payload.toString())
+            .putExtra(EXTRA_RESULT_QUERY, query))
+        finish()
+    }
+
 
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false) {
         val clean = term.trim()
@@ -439,6 +457,14 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
             Text(status, Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xxs),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (results.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                    horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { returnResultsToHome() }) {
+                        Text("Show ${results.size} results in Home")
+                    }
+                }
+            }
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
