@@ -16,6 +16,7 @@ class VidzapApplication : Application(), Configuration.Provider {
         // The recommendation worker only reads local engagement and posts an
         // occasional suggestion; it never downloads media or uploads history.
         runCatching {
+            DownloadRecommendationWorker.scheduleCheck(this)
             val recommendationWork = PeriodicWorkRequestBuilder<DownloadRecommendationWorker>(
                 24, TimeUnit.HOURS
             ).build()
