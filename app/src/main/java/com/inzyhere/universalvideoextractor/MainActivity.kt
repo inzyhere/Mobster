@@ -294,6 +294,7 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     var diagnostics by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var analyzed by remember { mutableStateOf(false) }
+    var dismissedClipboardUrl by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     BackHandler(enabled = true) {
         if (activeTab == 1 || activeTab == 3) {
@@ -455,10 +456,12 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
                 MeScreen(onOpenHistory = { activeTab = 1 }, onOpenDownloads = { activeTab = 3 })
             }
         }
-        if (activeTab == 0 && clipboardUrl?.isNotBlank() == true) {
+        if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
+            clipboardUrl != dismissedClipboardUrl
+        ) {
             ClipboardDownloadPrompt(
                 url = clipboardUrl,
-                onDismiss = { /* The same clipboard item stays dismissed until the URL changes. */ }
+                onDismiss = { dismissedClipboardUrl = clipboardUrl }
             )
         }
     }
