@@ -442,6 +442,13 @@ private fun ShortVideoPage(
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var muted by remember(video.url) { mutableStateOf(false) }
     var paused by remember(video.url) { mutableStateOf(false) }
+    var showPlaybackControl by remember(video.url) { mutableStateOf(true) }
+    LaunchedEffect(showPlaybackControl, paused) {
+        if (showPlaybackControl && !paused) {
+            delay(900)
+            showPlaybackControl = false
+        }
+    }
     val followKey = remember(video.uploader) { "following_" + video.uploader.trim().lowercase() }
     var following by remember(video.uploader) {
         mutableStateOf(context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
@@ -526,14 +533,19 @@ private fun ShortVideoPage(
             )
         }
         // Central transport control remains reachable without exposing the full player chrome.
-        Surface(
-            modifier = Modifier.align(Alignment.Center).size(58.dp).clickable { paused = !paused },
-            shape = CircleShape, color = Color.Black.copy(alpha = .38f)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                    contentDescription = if (paused) "Play" else "Pause",
-                    tint = Color.White, modifier = Modifier.size(32.dp))
+        if (paused || showPlaybackControl) {
+            Surface(
+                modifier = Modifier.align(Alignment.Center).size(62.dp).clickable {
+                    paused = !paused
+                    showPlaybackControl = true
+                },
+                shape = CircleShape, color = Color.Black.copy(alpha = .42f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                        contentDescription = if (paused) "Play" else "Pause",
+                        tint = Color.White, modifier = Modifier.size(34.dp))
+                }
             }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
