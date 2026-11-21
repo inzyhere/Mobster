@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collect
@@ -474,7 +475,7 @@ fun VideoDiscoverySection(
             .mapNotNull { index -> videos.getOrNull(index)?.let { index to it } }
         kotlinx.coroutines.coroutineScope {
             candidates.map { (candidateIndex, candidate) ->
-                kotlinx.coroutines.async {
+                async {
                     try {
                         val headers = JSONObject().apply {
                             put("referer", candidate.url)
