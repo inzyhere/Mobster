@@ -28,7 +28,8 @@ class ShortsPlayerActivity : ComponentActivity() {
                     initialVideoSubscriberCount = extras.getLongExtra(EXTRA_VIDEO_SUBSCRIBERS, 0L),
                     initialVideoChannelHandle = extras.getStringExtra(EXTRA_VIDEO_CHANNEL_HANDLE).orEmpty(),
                     initialVideoAvatar = extras.getStringExtra(EXTRA_VIDEO_AVATAR).orEmpty(),
-                    initialVideoCreatorUrl = extras.getStringExtra(EXTRA_VIDEO_CREATOR_URL).orEmpty()
+                    initialVideoCreatorUrl = extras.getStringExtra(EXTRA_VIDEO_CREATOR_URL).orEmpty(),
+                    initialVideoChannelId = extras.getStringExtra(EXTRA_VIDEO_CHANNEL_ID).orEmpty()
                 )
             }
         }
@@ -47,5 +48,6 @@ class ShortsPlayerActivity : ComponentActivity() {
         const val EXTRA_VIDEO_CHANNEL_HANDLE = "com.inzyhere.mobster.SHORT_CHANNEL_HANDLE"
         const val EXTRA_VIDEO_AVATAR = "com.inzyhere.mobster.SHORT_AVATAR"
         const val EXTRA_VIDEO_CREATOR_URL = "com.inzyhere.mobster.SHORT_CREATOR_URL"
+        const val EXTRA_VIDEO_CHANNEL_ID = "com.inzyhere.mobster.SHORT_CHANNEL_ID"
     }
 }
