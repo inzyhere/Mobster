@@ -918,6 +918,11 @@ internal fun ResolvedMediaPlayer(
                 // The service owns the player; keep it alive for background playback.
             }
         }
+        var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
+        LaunchedEffect(player, pageUrl, autoplayMuted) {
+            muted = autoplayMuted
+            player.volume = if (autoplayMuted) 0f else 1f
+        }
         val playerContent: @Composable (Modifier) -> Unit = { surfaceModifier ->
         if (playerFailure.isNotBlank()) {
             Box(surfaceModifier, contentAlignment = Alignment.Center) {
@@ -932,11 +937,6 @@ internal fun ResolvedMediaPlayer(
         } else {
             var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
             var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
-            var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
-            LaunchedEffect(player, pageUrl, autoplayMuted) {
-                muted = autoplayMuted
-                player.volume = if (autoplayMuted) 0f else 1f
-            }
             LaunchedEffect(player) {
                 while (true) {
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
