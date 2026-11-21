@@ -104,6 +104,7 @@ class SearchActivity : ComponentActivity() {
                 var playlistNextStart by remember { mutableIntStateOf(31) }
                 var playlistHasMore by remember { mutableStateOf(false) }
                 var playlistLoadingMore by remember { mutableStateOf(false) }
+                var autoQueuePlaylist by remember { mutableStateOf(intent.getBooleanExtra(EXTRA_AUTO_QUEUE_PLAYLIST, false)) }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
                 var scheduledAtMillis by remember { mutableStateOf<Long?>(null) }
@@ -443,6 +444,20 @@ class SearchActivity : ComponentActivity() {
                     if (incoming.isNotBlank() || incomingMedia.isNotBlank()) analyzeLink()
                 }
 
+                // Playlist cards use a one-tap path: analyze, page through every
+                // available entry, then queue the whole playlist at default quality.
+                LaunchedEffect(autoQueuePlaylist, analyzing, playlistEntries.size, playlistHasMore,
+                    playlistLoadingMore, playlistQueueing) {
+                    if (!autoQueuePlaylist || analyzing || playlistEntries.isEmpty() || playlistQueueing) return@LaunchedEffect
+                    if (playlistHasMore) {
+                        if (!playlistLoadingMore) loadMorePlaylist()
+                    } else {
+                        selectedPlaylistUrls = playlistEntries.map { it.url }.toSet()
+                        autoQueuePlaylist = false
+                        queueSelectedPlaylist()
+                    }
+                }
+
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(
                         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -625,6 +640,7 @@ class SearchActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_ANALYZE_URL = "com.inzyhere.vidzap.ANALYZE_URL"
+        const val EXTRA_AUTO_QUEUE_PLAYLIST = "com.inzyhere.mobster.AUTO_QUEUE_PLAYLIST"
         const val EXTRA_MEDIA_URL = "com.inzyhere.vidzap.MEDIA_URL"
         const val EXTRA_TITLE = "com.inzyhere.vidzap.MEDIA_TITLE"
         const val EXTRA_REQUEST_HEADERS = "com.inzyhere.vidzap.REQUEST_HEADERS"
