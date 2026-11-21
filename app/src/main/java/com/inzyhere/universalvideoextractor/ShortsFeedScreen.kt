@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -592,6 +593,9 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
     var streamHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var videoHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var audioHeaders by remember(pageUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var subtitleConfigurations by remember(pageUrl) {
+        mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
+    }
     var failure by remember(pageUrl) { mutableStateOf("") }
     val resolverHeadersJson = remember(pageUrl) {
         JSONObject().apply {
@@ -621,6 +625,26 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 streamHeaders = readSafePlaybackHeaders(result.optJSONObject("http_headers"))
                 videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
                 audioHeaders = readSafePlaybackHeaders(result.optJSONObject("audio_headers"))
+                val subtitleArray = result.optJSONArray("subtitles")
+                subtitleConfigurations = buildList {
+                    if (subtitleArray != null) for (index in 0 until subtitleArray.length()) {
+                        val track = subtitleArray.optJSONObject(index) ?: continue
+                        val trackUrl = track.optString("url")
+                        val language = track.optString("language")
+                        val mime = when (track.optString("ext").lowercase()) {
+                            "vtt" -> MimeTypes.TEXT_VTT
+                            "srt" -> MimeTypes.APPLICATION_SUBRIP
+                            "ttml" -> MimeTypes.APPLICATION_TTML
+                            "ass", "ssa" -> MimeTypes.TEXT_SSA
+                            else -> null
+                        }
+                        if ((trackUrl.startsWith("https://") || trackUrl.startsWith("http://")) && mime != null) {
+                            add(MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(trackUrl))
+                                .setMimeType(mime).setLanguage(language)
+                                .setLabel(track.optString("name").ifBlank { language }).build())
+                        }
+                    }
+                }
             } else { failure = result.optString("error", "This source did not provide a playable video stream.") }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -690,7 +714,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 delay(1000)
             }
         }
-        DisposableEffect(player, stream, videoTrack, audioTrack, streamHeaders, videoHeaders, audioHeaders) {
+        DisposableEffect(player, stream, videoTrack, audioTrack, streamHeaders, videoHeaders, audioHeaders, subtitleConfigurations) {
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     buffering = playbackState == Player.STATE_BUFFERING
@@ -723,12 +747,21 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     val audioFactory = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
                     player.setMediaSource(MergingMediaSource(
                         true,
-                        videoFactory.createMediaSource(MediaItem.fromUri(videoTrack)),
+                        videoFactory.createMediaSource(MediaItem.Builder().setUri(videoTrack)
+                            .setSubtitleConfigurations(subtitleConfigurations).build()),
                         audioFactory.createMediaSource(MediaItem.fromUri(audioTrack))
                     ))
                 } else {
                     val factory = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
-                    player.setMediaSource(factory.createMediaSource(MediaItem.fromUri(stream)))
+                    val mediaItem = MediaItem.Builder().setUri(stream)
+                        .setSubtitleConfigurations(subtitleConfigurations).build()
+                    player.setMediaSource(factory.createMediaSource(mediaItem))
+                }
+                if (subtitleConfigurations.isNotEmpty()) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                        .setPreferredTextLanguage(subtitleConfigurations.first().language.orEmpty())
+                        .build()
                 }
                 player.playWhenReady = false
                 player.prepare()
