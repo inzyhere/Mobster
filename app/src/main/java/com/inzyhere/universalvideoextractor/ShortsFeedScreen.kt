@@ -453,8 +453,8 @@ fun ShortsFeedScreen(
                             }
                         }
                     },
-                    onFollow = { followingNow ->
-                        if (video.platform.equals("YouTube", ignoreCase = true) && video.channelId.isNotBlank()) {
+                    onFollow = { followingNow, channelId ->
+                        if (video.platform.equals("YouTube", ignoreCase = true) && channelId.isNotBlank()) {
                             val host = activity
                             if (host == null) {
                                 Toast.makeText(context, "Open YouTube connection from Me first.", Toast.LENGTH_SHORT).show()
@@ -464,9 +464,9 @@ fun ShortsFeedScreen(
                                     onToken = { token ->
                                         scope.launch {
                                             runCatching {
-                                                YouTubeAccountClient.setChannelSubscription(token, video.channelId, followingNow)
+                                                YouTubeAccountClient.setChannelSubscription(token, channelId, followingNow)
                                             }.onSuccess { subscribed ->
-                                                YouTubeAccountClient.setChannelSubscribed(context, video.channelId, subscribed)
+                                                YouTubeAccountClient.setChannelSubscribed(context, channelId, subscribed)
                                                 if (subscribed != followingNow) {
                                                     CreatorSubscriptions.setFollowing(
                                                         context,
@@ -554,7 +554,7 @@ fun ShortsFeedScreen(
 @Composable
 private fun ShortVideoPage(
     video: ShortFeedVideo, isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit, onLike: (Boolean) -> Unit,
-    onFollow: (Boolean) -> Unit, onDislike: () -> Unit,
+    onFollow: (Boolean, String) -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
@@ -571,6 +571,7 @@ private fun ShortVideoPage(
     var liveViews by remember(video.url) { mutableLongStateOf(video.viewCount) }
     var liveLikes by remember(video.url) { mutableLongStateOf(video.likeCount) }
     var liveSubscribers by remember(video.url) { mutableLongStateOf(video.subscriberCount) }
+    var liveChannelId by remember(video.url) { mutableStateOf(video.channelId) }
     var creatorUrl by remember(video.url) { mutableStateOf(video.creatorUrl) }
     var channelHandle by remember(video.url) { mutableStateOf(video.channelHandle) }
     var avatarUrl by remember(video.url) { mutableStateOf(video.avatar) }
@@ -649,13 +650,14 @@ private fun ShortVideoPage(
         ) {
             ShortInlinePlayer(
                 video, Modifier.fillMaxSize(), isActive && !paused, shouldPrepare, muted, onEnded,
-                onStats = { views, likes, subscribers, handle, avatar, profileUrl ->
+                onStats = { views, likes, subscribers, handle, avatar, profileUrl, resolvedChannelId ->
                     if (views > 0L) liveViews = views
                     if (likes > 0L) liveLikes = likes
                     if (subscribers > 0L) liveSubscribers = subscribers
                     if (handle.isNotBlank()) channelHandle = handle
                     if (avatar.isNotBlank()) avatarUrl = avatar
                     if (profileUrl.isNotBlank()) creatorUrl = profileUrl
+                    if (resolvedChannelId.isNotBlank()) liveChannelId = resolvedChannelId
                 }
             )
         }
@@ -711,7 +713,7 @@ private fun ShortVideoPage(
                 Surface(
                     onClick = {
                         following = CreatorSubscriptions.toggle(context, creatorKey)
-                        onFollow(following)
+                        onFollow(following, liveChannelId)
                         Toast.makeText(
                             context,
                             if (following) "Following in Mobster" else "Unfollowed in Mobster",
@@ -812,7 +814,7 @@ private fun ShortActionButton(
 private fun ShortInlinePlayer(
     video: ShortFeedVideo, modifier: Modifier, isActive: Boolean, shouldPrepare: Boolean,
     muted: Boolean, onEnded: () -> Unit,
-    onStats: (Long, Long, Long, String, String, String) -> Unit
+    onStats: (Long, Long, Long, String, String, String, String) -> Unit
 ) {
     val context = LocalContext.current
     val pageUrl = video.url
@@ -858,7 +860,8 @@ private fun ShortInlinePlayer(
                     result.optLong("subscriber_count", video.subscriberCount),
                     result.optString("channel_handle", video.channelHandle),
                     result.optString("avatar", video.avatar),
-                    result.optString("creator_url", video.creatorUrl)
+                    result.optString("creator_url", video.creatorUrl),
+                    result.optString("channel_id", video.channelId)
                 )
                 streamHeaders = readSafePlaybackHeaders(result.optJSONObject("http_headers"))
                 videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
