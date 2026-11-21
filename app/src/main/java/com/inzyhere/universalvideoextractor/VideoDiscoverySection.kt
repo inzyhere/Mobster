@@ -194,6 +194,10 @@ fun VideoDiscoverySection(
     val originalRequestedOrientation = remember(hostActivity) {
         hostActivity?.requestedOrientation ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
+    val originalSystemUiVisibility = remember(hostActivity) {
+        hostActivity?.window?.decorView?.systemUiVisibility
+            ?: android.view.View.SYSTEM_UI_FLAG_VISIBLE
+    }
     androidx.compose.runtime.DisposableEffect(fullscreenPlayerUrl, hostActivity) {
         val window = hostActivity?.window
         val decor = window?.decorView
@@ -209,11 +213,11 @@ fun VideoDiscoverySection(
                 )
         } else {
             hostActivity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+            decor?.systemUiVisibility = originalSystemUiVisibility
         }
         onDispose {
             hostActivity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+            decor?.systemUiVisibility = originalSystemUiVisibility
         }
     }
     var retryScheduled by remember { mutableStateOf(false) }
