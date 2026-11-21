@@ -107,6 +107,7 @@ private data class FeedVideo(
     val duration: Int,
     val platform: String,
     val viewCount: Long = 0L,
+    val likeCount: Long = 0L,
     val uploadDate: String = ""
 )
 
@@ -183,7 +184,7 @@ fun VideoDiscoverySection(
                                     FeedVideo(item.optString("id", url), item.optString("title", "Video"),
                                         url, item.optString("thumbnail"), item.optString("uploader"),
                                         item.optInt("duration"), item.optString("platform", "Video"),
-                                        item.optLong("view_count"), item.optString("upload_date"))
+                                        item.optLong("view_count"), item.optLong("like_count"), item.optString("upload_date"))
                                 )
                             }
                         }
@@ -261,6 +262,7 @@ fun VideoDiscoverySection(
                             item.optInt("duration"),
                             item.optString("platform", "Video"),
                             item.optLong("view_count"),
+                            item.optLong("like_count"),
                             item.optString("upload_date")
                         ))
                     }
@@ -302,7 +304,7 @@ fun VideoDiscoverySection(
                                 .put("url", item.url).put("thumbnail", item.thumbnail)
                                 .put("uploader", item.uploader).put("duration", item.duration)
                                 .put("platform", item.platform).put("view_count", item.viewCount)
-                                .put("upload_date", item.uploadDate))
+                                .put("like_count", item.likeCount).put("upload_date", item.uploadDate))
                         }
                     }
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
@@ -380,7 +382,7 @@ fun VideoDiscoverySection(
                             FeedVideo(item.optString("id", url), item.optString("title", "Video"),
                                 url, item.optString("thumbnail"), item.optString("uploader"),
                                 item.optInt("duration"), item.optString("platform", "Video"),
-                                item.optLong("view_count"), item.optString("upload_date"))
+                                item.optLong("view_count"), item.optLong("like_count"), item.optString("upload_date"))
                         )
                     }
                 }
@@ -1038,6 +1040,7 @@ private fun FeedVideoCard(
                     val metadata = buildList {
                         add(video.uploader.ifBlank { video.platform })
                         if (video.viewCount > 0L) add(formatFeedViews(video.viewCount))
+                        if (video.likeCount > 0L) add(formatFeedViews(video.likeCount) + " likes")
                         if (video.uploadDate.isNotBlank()) add(formatFeedUploadDate(video.uploadDate))
                     }.distinct().joinToString(" · ")
                     Text(
