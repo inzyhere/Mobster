@@ -15,6 +15,14 @@ This tracker separates code implementation from verified behaviour. A pushed cha
 - Playback telemetry records resolver latency, cache/preload events, first-frame timing and rebuffering.
 - Durable downloads include queue controls, scheduling, Wi-Fi transport constraints, resumable range downloads and the native BitTorrent engine.
 
+## Extraction engine foundation added
+
+- Added a provider-neutral Kotlin extraction contract with request/descriptor models, adapter interface, deterministic registry, and direct-media adapter.
+- Added bounded extraction concurrency (default 3), per-adapter timeout (12 seconds), coroutine cancellation propagation, invalid descriptor rejection, and per-provider circuit-breaker cooldown.
+- Added a yt-dlp fallback adapter boundary so native provider adapters can be prioritized without coupling provider code to Chaquopy.
+- Added architecture documentation and explicit public/non-DRM access boundaries.
+- This foundation is not yet wired into PlaybackStreamResolver. Existing resolver and Python feed bridge remain active until integration and tests are complete.
+
 ## External/platform limitations
 
 - Instagram, Facebook, TikTok and other platforms do not share a common public follow/like API. Their generic Mobster Follow and Like actions remain local unless a platform-specific approved API integration is added.
