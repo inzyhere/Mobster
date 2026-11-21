@@ -824,7 +824,7 @@ internal fun ResolvedMediaPlayer(
                         FeedEngagement.record(context, "watch_duration", pageUrl, mediaTitle,
                             uploader, platform, value = second,
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
-                            surface = recommendationSurface)
+                            surface = recommendationSurface, thumbnail = thumbnailUrl)
                         lastRecordedSecond = second
                     }
                 }
@@ -845,7 +845,7 @@ internal fun ResolvedMediaPlayer(
                         FeedEngagement.record(context, "watch_complete", pageUrl, mediaTitle,
                             uploader, platform, value = (player.duration / 1000L).coerceAtLeast(0L),
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
-                            surface = recommendationSurface)
+                            surface = recommendationSurface, thumbnail = thumbnailUrl)
                     }
                 }
                 override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
