@@ -989,11 +989,25 @@ private fun FeedVideoCard(
     onCopy: () -> Unit
 ) {
     val context = LocalContext.current
+    val accountToken by YouTubeAccountSession.accessToken.collectAsState()
+    val actionScope = rememberCoroutineScope()
+    var creatorActionBusy by remember(creatorKey = homeCreatorKey(video)) { mutableStateOf(false) }
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     val creatorKey = homeCreatorKey(video)
-    var creatorFollowed by remember(creatorKey) { mutableStateOf(isHomeCreatorFollowed(context, creatorKey)) }
+    var creatorFollowed by remember(creatorKey) {
+        mutableStateOf(
+            if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
+                YouTubeAccountClient.isSubscribed(context, video.channelId)
+            else isHomeCreatorFollowed(context, creatorKey)
+        )
+    }
+    LaunchedEffect(accountToken, creatorKey) {
+        if (video.platform.contains("youtube", true) && video.channelId.isNotBlank() && accountToken != null) {
+            creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+        }
+    }
     var playerFullscreen by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     Surface(
@@ -1132,15 +1146,37 @@ private fun FeedVideoCard(
                         }
                         Surface(
                             onClick = {
-                                creatorFollowed = !creatorFollowed
-                                setHomeCreatorFollowed(context, creatorKey, creatorFollowed)
+                                if (video.platform.contains("youtube", true)) {
+                                    val token = accountToken
+                                    if (token.isNullOrBlank()) {
+                                        Toast.makeText(context, "Connect YouTube in Me to subscribe to this channel.", Toast.LENGTH_LONG).show()
+                                    } else if (!creatorActionBusy) {
+                                        val next = !creatorFollowed
+                                        actionScope.launch {
+                                            creatorActionBusy = true
+                                            try {
+                                                YouTubeAccountClient.setSubscription(token, video.channelId, next)
+                                                YouTubeAccountClient.updateSubscriptionCache(context, video.channelId, next)
+                                                creatorFollowed = next
+                                                Toast.makeText(context, if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube", Toast.LENGTH_SHORT).show()
+                                            } catch (error: Exception) {
+                                                Toast.makeText(context, error.localizedMessage ?: "YouTube subscription failed.", Toast.LENGTH_LONG).show()
+                                            } finally {
+                                                creatorActionBusy = false
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    creatorFollowed = !creatorFollowed
+                                    setHomeCreatorFollowed(context, creatorKey, creatorFollowed)
+                                }
                             },
-                            enabled = video.uploader.isNotBlank(),
+                            enabled = video.uploader.isNotBlank() && !creatorActionBusy,
                             shape = RoundedCornerShape(50),
                             color = if (creatorFollowed) MaterialTheme.colorScheme.surfaceVariant
                                 else MaterialTheme.colorScheme.primary
                         ) {
-                            Text(if (creatorFollowed) "Following" else "Follow",
+                            Text(if (creatorActionBusy) "…" else if (creatorFollowed) "Following" else if (video.platform.contains("youtube", true)) "Subscribe" else "Follow",
                                 Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (creatorFollowed) MaterialTheme.colorScheme.onSurfaceVariant
