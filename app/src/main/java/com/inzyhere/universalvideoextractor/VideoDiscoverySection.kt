@@ -127,8 +127,9 @@ fun VideoDiscoverySection(
     onSearch: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
-    onOpenHistory: () -> Unit = {}
-) {
+    onOpenHistory: () -> Unit = {},
+    onOpenShorts: () -> Unit = {}
+)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
@@ -633,7 +634,6 @@ fun VideoDiscoverySection(
         }
         item {
             val recent = remember { WatchHistoryStore.all(context).take(8) }
-            val saved = remember { FeedEngagement.savedEntries(context).size }
             Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                 if (recent.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -667,7 +667,7 @@ fun VideoDiscoverySection(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     listOf("History" to Icons.Outlined.History, "Downloads" to Icons.Outlined.Download,
-                        "Watch later" to Icons.Outlined.PlayArrow).forEach { (label, icon) ->
+                        "Shorts" to Icons.Outlined.PlayArrow).forEach { (label, icon) ->
                         Surface(
                             onClick = when (label) {
                                 "History" -> onOpenHistory
@@ -681,7 +681,7 @@ fun VideoDiscoverySection(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Icon(icon, null, modifier = Modifier.size(17.dp))
-                                Text(if (label == "Watch later") "$label · $saved" else label,
+                                Text(label,
                                     style = MaterialTheme.typography.labelMedium)
                             }
                         }
