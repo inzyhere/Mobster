@@ -823,6 +823,10 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                             "duration": int(entry.get("duration") or 0),
                             "upload_date": entry.get("upload_date") or "",
                             "view_count": int(entry.get("view_count") or 0),
+                            "like_count": int(entry.get("like_count") or 0),
+                            "subscriber_count": int(entry.get("channel_follower_count") or entry.get("subscriber_count") or 0),
+                            "channel_handle": entry.get("uploader_id") or entry.get("channel_id") or "",
+                            "avatar": entry.get("channel_thumbnail") or entry.get("uploader_thumbnail") or entry.get("channel_avatar") or "",
                             "platform": host_platform,
                         })
                 except Exception as exc:

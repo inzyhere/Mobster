@@ -15,8 +15,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -72,7 +76,10 @@ import java.util.UUID
 
 private data class ShortFeedVideo(
     val url: String, val title: String, val thumbnail: String,
-    val uploader: String, val platform: String, val duration: Int
+    val uploader: String, val platform: String, val duration: Int,
+    val channelHandle: String = "", val avatar: String = "",
+    val viewCount: Long = 0L, val likeCount: Long = 0L,
+    val subscriberCount: Long = 0L
 )
 
 private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
@@ -165,7 +172,10 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                                 isShortFeedCandidate(url, duration)) {
                                 add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                     item.optString("thumbnail"), item.optString("uploader"),
-                                    item.optString("platform", "Video"), duration))
+                                    item.optString("platform", "Video"), duration,
+                                    item.optString("channel_handle"), item.optString("avatar"),
+                                    item.optLong("view_count"), item.optLong("like_count"),
+                                    item.optLong("subscriber_count")))
                             }
                         }
                     }
@@ -216,7 +226,10 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                             isShortFeedCandidate(url, duration)) {
                             add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                 item.optString("thumbnail"), item.optString("uploader"),
-                                item.optString("platform", "Video"), duration))
+                                item.optString("platform", "Video"), duration,
+                                    item.optString("channel_handle"), item.optString("avatar"),
+                                    item.optLong("view_count"), item.optLong("like_count"),
+                                    item.optLong("subscriber_count")))
                         }
                     }
                 }
@@ -240,7 +253,10 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                         merged.takeLast(400).forEach { item ->
                             put(JSONObject().put("url", item.url).put("title", item.title)
                                 .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
-                                .put("platform", item.platform).put("duration", item.duration))
+                                .put("platform", item.platform).put("duration", item.duration)
+                                .put("channel_handle", item.channelHandle).put("avatar", item.avatar)
+                                .put("view_count", item.viewCount).put("like_count", item.likeCount)
+                                .put("subscriber_count", item.subscriberCount))
                         }
                     }
                     prefs.edit().putInt("last_page", nextPage)
@@ -395,21 +411,6 @@ fun ShortsFeedScreen(modifier: Modifier = Modifier) {
                     color = Color.White, style = MaterialTheme.typography.labelMedium)
             }
         }
-        Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Shorts", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Auto-scroll", color = Color.White, style = MaterialTheme.typography.labelMedium)
-                Switch(checked = autoScroll, onCheckedChange = {
-                    autoScroll = it
-                    context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
-                        .edit().putBoolean("auto_scroll", it).apply()
-                })
-            }
-        }
         if (loading && videos.isNotEmpty()) {
             LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth())
         }
@@ -440,6 +441,12 @@ private fun ShortVideoPage(
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var muted by remember(video.url) { mutableStateOf(false) }
+    var paused by remember(video.url) { mutableStateOf(false) }
+    val followKey = remember(video.uploader) { "following_" + video.uploader.trim().lowercase() }
+    var following by remember(video.uploader) {
+        mutableStateOf(context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
+            .getBoolean(followKey, false))
+    }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
     val likeBurstScale by animateFloatAsState(
         targetValue = if (showLikeBurst) 1.18f else .55f,
@@ -504,7 +511,7 @@ private fun ShortVideoPage(
                 }
             }
         ) {
-            ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive, shouldPrepare, muted, onEnded)
+            ShortInlinePlayer(video, Modifier.fillMaxSize(), isActive && !paused, shouldPrepare, muted, onEnded)
         }
         if (showLikeBurst || likeBurstAlpha > 0f) {
             Icon(
@@ -518,11 +525,65 @@ private fun ShortVideoPage(
                 }
             )
         }
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl)) {
-            Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
+        // Central transport control remains reachable without exposing the full player chrome.
+        Surface(
+            modifier = Modifier.align(Alignment.Center).size(58.dp).clickable { paused = !paused },
+            shape = CircleShape, color = Color.Black.copy(alpha = .38f)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                    contentDescription = if (paused) "Play" else "Pause",
+                    tint = Color.White, modifier = Modifier.size(32.dp))
+            }
+        }
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+            .padding(start = MobsterSpacing.md, end = 86.dp, bottom = MobsterSpacing.xxl)) {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = .16f)),
+                    contentAlignment = Alignment.Center) {
+                    if (video.avatar.isNotBlank()) {
+                        AsyncImage(model = video.avatar, contentDescription = "Creator avatar",
+                            modifier = Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+                    } else {
+                        Text((video.uploader.ifBlank { "?" }).take(1).uppercase(),
+                            color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(video.channelHandle.ifBlank { video.uploader.ifBlank { video.platform } },
+                        color = Color.White, style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(video.platform, color = Color.White.copy(alpha = .72f),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                Surface(
+                    onClick = {
+                        following = !following
+                        context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
+                            .edit().putBoolean(followKey, following).apply()
+                    },
+                    shape = RoundedCornerShape(50), color = if (following) Color.White.copy(alpha = .18f) else Color.White
+                ) {
+                    Text(if (following) "Following" else "Follow",
+                        Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        color = if (following) Color.White else Color.Black,
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.height(9.dp))
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(video.uploader, color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.bodySmall)
+                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val metrics = buildList {
+                if (video.viewCount > 0) add("${formatShortMetric(video.viewCount)} views")
+                if (video.likeCount > 0) add("${formatShortMetric(video.likeCount)} likes")
+                if (video.subscriberCount > 0) add("${formatShortMetric(video.subscriberCount)} subscribers")
+            }
+            if (metrics.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(metrics.joinToString("  ·  "), color = Color.White.copy(alpha = .78f),
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         Column(
             Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
@@ -551,9 +612,15 @@ private fun ShortVideoPage(
             }
             ShortActionButton(Icons.Outlined.Block, "Not interested", onClick = onNotInterested)
             ShortActionButton(Icons.Outlined.Download, "Download this short", onClick = onDownload)
-            ShortActionButton(Icons.Outlined.OpenInNew, "Open player", onClick = onOpen)
         }
     }
+}
+
+private fun formatShortMetric(value: Long): String = when {
+    value >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1fB", value / 1_000_000_000.0)
+    value >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", value / 1_000_000.0)
+    value >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", value / 1_000.0)
+    else -> value.toString()
 }
 
 @Composable
