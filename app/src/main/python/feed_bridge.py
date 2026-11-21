@@ -909,7 +909,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         pending.add(playlist_future)
     # Cold-start discovery is deliberately bounded; cached results render
     # immediately while this request replenishes the next batch.
-    deadline = time.monotonic() + (4.8 if surface in ("home", "search") else (4.5 if surface == "shorts" else 4.0))
+    # Keep first paint inside a mobile-friendly budget. Slow providers are
+    # abandoned for this batch and can compete again on the next page.
+    deadline = time.monotonic() + (3.0 if surface in ("home", "search") else (2.8 if surface == "shorts" else 3.0))
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
@@ -921,7 +923,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 # Keep a brief aggregation window after the first source returns.
                 # Long waits here delayed the first visible Home/Shorts cards even
                 # when one provider had already produced usable candidates.
-                remaining = min(remaining, max(0.0, first_result_at + 0.7 - time.monotonic()))
+                remaining = min(remaining, max(0.0, first_result_at + 0.35 - time.monotonic()))
             if remaining <= 0:
                 break
             done, pending = wait(
