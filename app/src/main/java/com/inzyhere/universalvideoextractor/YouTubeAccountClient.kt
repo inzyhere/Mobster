@@ -95,8 +95,13 @@ object YouTubeAccountClient {
             .put("youtube_profile_updated_at", prefs.getLong("updated_at", 0L))
     }
 
+    fun isAccountConnected(context: Context): Boolean =
+        context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+            .getBoolean("connected", false)
+
     fun clearRecommendationProfile(context: Context) {
         context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        YouTubeAccountSession.notifyProfileUpdated()
     }
 
     const val READ_ONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
