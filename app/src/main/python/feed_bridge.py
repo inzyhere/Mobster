@@ -1219,7 +1219,9 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             duration = 0
         # Prefer adaptive manifests for long-form and live playback, while
         # keeping short clips on direct progressive URLs for faster first frame.
-        prefer_adaptive = bool(info.get("is_live"))
+        # Adaptive manifests avoid binding long-form playback to one fixed bitrate.
+        # Short clips keep progressive delivery for a quicker first frame.
+        prefer_adaptive = bool(info.get("is_live")) or duration > 180
         if manifests and prefer_adaptive:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             manifest = manifests[0]
