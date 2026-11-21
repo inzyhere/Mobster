@@ -919,14 +919,14 @@ private fun FeedVideoCard(
                     model = video.thumbnail.ifBlank { null },
                     contentDescription = video.title,
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(MobsterCorners.card))
+                        .clip(RoundedCornerShape(topStart = MobsterCorners.card, topEnd = MobsterCorners.card))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable(onClick = onPlay),
                     contentScale = ContentScale.Crop
                 )
                 if (video.thumbnail.isBlank()) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(topStart = MobsterCorners.card, topEnd = MobsterCorners.card))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable(onClick = onPlay), contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = "Play video",
