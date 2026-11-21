@@ -164,6 +164,17 @@ class YouTubePlaylistHtmlFallbackTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
 
 
+    def test_abbreviated_playlist_counts_are_expanded(self):
+        html = r'''
+        "playlistRenderer":{"playlistId":"PL_count_k","title":{"simpleText":"K"},"videoCountText":{"simpleText":"1.2K videos"}}
+        "playlistRenderer":{"playlistId":"PL_count_m","title":{"simpleText":"M"},"videoCountText":{"simpleText":"2.5M videos"}}
+        '''
+        rows = feed_bridge._parse_youtube_playlist_html(html, 8)
+        counts = {row["id"]: row["playlist_count"] for row in rows}
+        self.assertEqual(counts["PL_count_k"], 1200)
+        self.assertEqual(counts["PL_count_m"], 2_500_000)
+
+
 class PersistentDiscoveryDeduplicationTests(unittest.TestCase):
     def test_seen_candidates_are_filtered_even_on_first_page(self):
         url = "https://example.com/video"
