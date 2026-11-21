@@ -82,20 +82,29 @@ internal object MobsterInstantPlaybackEngine {
 
     fun tuning(context: Context): Tuning {
         val app = context.applicationContext
-        val memoryClass = runCatching {
-            (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).memoryClass
-        }.getOrDefault(192)
+        val activityManager = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memoryClass = runCatching { activityManager.memoryClass }.getOrDefault(192)
+        val memoryInfo = ActivityManager.MemoryInfo()
+        runCatching { activityManager.getMemoryInfo(memoryInfo) }
         val capabilities = runCatching {
             val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             manager.activeNetwork?.let(manager::getNetworkCapabilities)
         }.getOrNull()
         val downstreamKbps = capabilities?.linkDownstreamBandwidthKbps ?: 0
         val unmetered = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
-        val connected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        val fastNetwork = connected && (unmetered || downstreamKbps >= 8_000)
-        // Two ahead is deliberately reserved for devices with enough memory and
-        // a fast/unmetered connection. Everyone else prepares only the next item.
-        val depth = if (memoryClass >= 256 && fastNetwork) 2 else 1
+        val connected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val backgroundRestricted = runCatching {
+            val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            manager.restrictBackgroundStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
+        }.getOrDefault(false)
+        val networkThreshold = if (unmetered) 5_000 else 8_000
+        val fastNetwork = connected && downstreamKbps >= networkThreshold && !backgroundRestricted
+        val enoughMemory = memoryClass >= 256 && !memoryInfo.lowMemory &&
+            memoryInfo.availMem >= 300L * 1024L * 1024L
+        // Two ahead is reserved for devices with memory headroom and measured
+        // network capacity. Metered/data-saver/low-memory conditions stay conservative.
+        val depth = if (enoughMemory && fastNetwork) 2 else 1
         return if (depth == 2) {
             Tuning(
                 preloadDepth = 2,
