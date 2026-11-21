@@ -451,6 +451,24 @@ fun VideoDiscoverySection(
         }
     }
 
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        context.getSharedPreferences("mobster_discovery", 0).edit()
+            .putBoolean("location_permission_granted", granted).apply()
+        if (granted) scope.launch {
+            val region = regionalDiscoveryLabel(context)
+            val regionalQuery = "trending videos in " + region
+            val entertainmentQuery = "popular entertainment videos in " + region
+            query = regionalQuery
+            feedQuery = regionalQuery
+            page = 0
+            hasMore = true
+            load(regionalQuery, 0, false)
+            load(entertainmentQuery, 0, true)
+        }
+    }
+
     LaunchedEffect(Unit) {
         val prefs = context.getSharedPreferences("mobster_discovery", 0)
         val restored = withContext(Dispatchers.IO) {
@@ -482,6 +500,32 @@ fun VideoDiscoverySection(
             message = "Restored your feed · finding new videos…"
         }
         loading = false
+
+        val isFirstDiscovery = restored.isEmpty() &&
+            !prefs.getBoolean("cold_start_recommendations_initialized", false)
+        if (isFirstDiscovery) {
+            prefs.edit().putBoolean("cold_start_recommendations_initialized", true).apply()
+            val hasCoarseLocation = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasCoarseLocation && !prefs.getBoolean("location_permission_prompted", false)) {
+                prefs.edit().putBoolean("location_permission_prompted", true).apply()
+                // Approximate location only. Country-level discovery still works
+                // when the user declines or Android has no recent location fix.
+                locationPermissionLauncher.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            val region = regionalDiscoveryLabel(context)
+            val regionalQuery = "trending videos in " + region
+            val entertainmentQuery = "popular entertainment videos in " + region
+            query = regionalQuery
+            feedQuery = regionalQuery
+            page = 0
+            hasMore = true
+            load(regionalQuery, 0, false)
+            load(entertainmentQuery, 0, true)
+            return@LaunchedEffect
+        }
+
         val nextDiscoveryPage = if (restored.isNotEmpty() && savedPage >= 0) {
             maxOf(prefs.getInt("home_refresh_seed", 0), savedPage) + 1
         } else {
@@ -985,6 +1029,36 @@ private fun fetchWebSuggestions(query: String): List<String> {
         connection.disconnect()
     }
 }
+
+private suspend fun regionalDiscoveryLabel(context: Context): String =
+    withContext(Dispatchers.IO) {
+        val country = java.util.Locale.getDefault()
+            .getDisplayCountry(java.util.Locale.ENGLISH).ifBlank { "India" }
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) return@withContext country
+
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            ?: return@withContext country
+        val location = listOf(
+            android.location.LocationManager.NETWORK_PROVIDER,
+            android.location.LocationManager.PASSIVE_PROVIDER
+        ).mapNotNull { provider ->
+            runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+        }.maxByOrNull { it.time } ?: return@withContext country
+
+        val address = runCatching {
+            @Suppress("DEPRECATION")
+            android.location.Geocoder(context, java.util.Locale.getDefault())
+                .getFromLocation(location.latitude, location.longitude, 1)
+                ?.firstOrNull()
+        }.getOrNull()
+        val locality = address?.locality ?: address?.subAdminArea ?: address?.adminArea
+        listOf(locality, address?.adminArea, country)
+            .filterNotNull().map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            .joinToString(" ").ifBlank { country }
+    }
 
 private fun findMobsterActivity(context: Context): android.app.Activity? {
     var current: android.content.Context = context
