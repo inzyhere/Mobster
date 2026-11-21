@@ -155,6 +155,57 @@ class PlaybackAudioPairTests(unittest.TestCase):
         self.assertFalse(result["ok"])
 
 
+    def test_long_form_prefers_adaptive_manifest_when_available(self):
+        class FakeYoutubeDL:
+            def __init__(self, _options):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, _url, download=False):
+                return {
+                    "title": "Long-form test",
+                    "duration": 900,
+                    "formats": [
+                        {"url": "https://cdn.example.test/master.m3u8", "protocol": "m3u8_native",
+                         "height": 1080, "tbr": 5000, "vcodec": "avc1", "acodec": "mp4a"},
+                        {"url": "https://cdn.example.test/video.mp4", "protocol": "https",
+                         "height": 720, "vcodec": "avc1", "acodec": "mp4a"},
+                    ],
+                }
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(feed_bridge.resolve_playback_url("https://example.test/watch/long"))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "manifest")
+        self.assertEqual(result["url"], "https://cdn.example.test/master.m3u8")
+
+    def test_short_clip_prefers_progressive_stream_for_fast_start(self):
+        class FakeYoutubeDL:
+            def __init__(self, _options):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, _url, download=False):
+                return {
+                    "title": "Short test",
+                    "duration": 24,
+                    "formats": [
+                        {"url": "https://cdn.example.test/master.m3u8", "protocol": "m3u8_native",
+                         "height": 1080, "tbr": 5000, "vcodec": "avc1", "acodec": "mp4a"},
+                        {"url": "https://cdn.example.test/video.mp4", "protocol": "https",
+                         "height": 720, "vcodec": "avc1", "acodec": "mp4a"},
+                    ],
+                }
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(feed_bridge.resolve_playback_url("https://example.test/watch/short"))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "combined")
+        self.assertEqual(result["url"], "https://cdn.example.test/video.mp4")
+
+
 class PlaylistDiscoveryTests(unittest.TestCase):
     def test_youtube_playlist_filter_returns_playlist_entities_only(self):
         from urllib.parse import urlparse, parse_qs
