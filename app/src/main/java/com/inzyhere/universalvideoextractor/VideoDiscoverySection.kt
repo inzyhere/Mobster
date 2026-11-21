@@ -221,6 +221,7 @@ fun VideoDiscoverySection(
             }.distinctBy { it.url }
             if (returned.isNotEmpty()) {
                 fullscreenPlayerUrl = ""
+                retryScheduled = false
                 requestGeneration += 1
                 loading = false
                 videos = returned
