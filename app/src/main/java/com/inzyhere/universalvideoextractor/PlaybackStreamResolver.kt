@@ -45,12 +45,15 @@ internal object PlaybackStreamResolver {
     private val extractionEngine by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         MobsterExtractionEngine.Engine(
             MobsterExtractionEngine.defaultRegistry { request ->
-                ensureVidzapPython(appContextForExtraction)
-                val rawHeaders = JSONObject(request.headers as Map<*, *>)
+                val appContext = requireNotNull(appContextForExtraction) {
+                    "Playback extraction context was not initialized"
+                }
+                ensureVidzapPython(appContext)
+                val rawHeaders = JSONObject(request.headers)
                 val payload = Python.getInstance().getModule("feed_bridge").callAttr(
                     "resolve_playback_url",
                     request.sourceUrl,
-                    appContextForExtraction.applicationInfo.nativeLibraryDir + "/libqjs.so",
+                    appContext.applicationInfo.nativeLibraryDir + "/libqjs.so",
                     rawHeaders.toString()
                 ).toString()
                 val json = runCatching { JSONObject(payload) }.getOrNull()
@@ -96,7 +99,7 @@ internal object PlaybackStreamResolver {
 
     // Set immediately before the engine is first used; kept separate from the
     // calling Activity so the singleton never retains an Activity context.
-    @Volatile private var appContextForExtraction: Context = android.app.Application()
+    @Volatile private var appContextForExtraction: Context? = null
 
     private fun keyFor(pageUrl: String, headersJson: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
