@@ -7,6 +7,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import android.util.Log
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.cronet.CronetDataSource
@@ -45,7 +46,10 @@ object MediaPlaybackCache {
                 File(context.applicationContext.cacheDir, "mobster_media"),
                 LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES),
                 StandaloneDatabaseProvider(context.applicationContext)
-            ).also { instance = it }
+            ).also {
+                instance = it
+                Log.i("MobsterPlaybackMetrics", "media_cache_initialized max_bytes=$MAX_CACHE_BYTES")
+            }
         }
     }
 
@@ -96,6 +100,18 @@ object MediaPlaybackCache {
             .setCache(cache(context))
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .setEventListener(object : CacheDataSource.EventListener {
+                override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
+                    Log.d(
+                        "MobsterPlaybackMetrics",
+                        "media_cache_hit bytes=$cachedBytesRead cache_bytes=$cacheSizeBytes"
+                    )
+                }
+
+                override fun onCacheIgnored(reason: Int) {
+                    Log.w("MobsterPlaybackMetrics", "media_cache_ignored reason=$reason")
+                }
+            })
     }
 
     fun mediaSourceFactory(context: Context, headers: Map<String, String> = emptyMap()) =
