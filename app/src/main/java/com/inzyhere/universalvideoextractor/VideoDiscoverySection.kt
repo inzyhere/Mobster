@@ -865,7 +865,12 @@ private fun FeedVideoCard(
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var playerFullscreen by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(MobsterCorners.card),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
                 val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
                 val headers = JSONObject().apply {
@@ -1057,6 +1062,7 @@ private fun FeedVideoCard(
                 }
             }
         }
+    }
 }
 
 @Composable
