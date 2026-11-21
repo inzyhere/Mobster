@@ -330,6 +330,7 @@ fun VideoDiscoverySection(
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
+            page = requestedPage
             if (!json.optBoolean("ok")) {
                 val canRotateDiscovery = isGenericHomeDiscoveryQuery(search) && json.optBoolean("has_more", false)
                 if (canRotateDiscovery) {
@@ -722,7 +723,7 @@ fun VideoDiscoverySection(
         }
     }
 
-    LaunchedEffect(listState, videos.size, hasMore, query, loading, retryScheduled) {
+    LaunchedEffect(listState, videos.size, hasMore, feedQuery, loading, retryScheduled) {
         if (retryScheduled) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
@@ -1268,7 +1269,7 @@ private fun FeedVideoCard(
                         .clip(RoundedCornerShape(MobsterCorners.card))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .pointerInput(video.url, liked) {
-                            detectTapGestures(onTap = onPlay, onDoubleTap = { setLiked(true) })
+                            detectTapGestures(onTap = { onPlay() }, onDoubleTap = { setLiked(true) })
                         },
                     contentScale = ContentScale.Crop
                 )
@@ -1277,7 +1278,7 @@ private fun FeedVideoCard(
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .pointerInput(video.url, liked) {
-                            detectTapGestures(onTap = onPlay, onDoubleTap = { setLiked(true) })
+                            detectTapGestures(onTap = { onPlay() }, onDoubleTap = { setLiked(true) })
                         }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = "Play video",
                             modifier = Modifier.size(54.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
