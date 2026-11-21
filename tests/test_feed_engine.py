@@ -1867,6 +1867,39 @@ class PlaybackResolverSafetyTests(unittest.TestCase):
         self.assertIn("channel or playlist", result["error"])
 
 class RecommendationLearningTests(unittest.TestCase):
+    def test_personalization_strength_controls_relevance_vs_broad_discovery(self):
+        now = int(__import__("time").time() * 1000)
+        candidates = [
+            {"url": "https://example.com/cooking", "title": "Cooking recipes for beginners",
+             "uploader": "Kitchen Daily", "platform": "YouTube", "duration": 300,
+             "view_count": 1000000000},
+            {"url": "https://example.com/space", "title": "Space launch exploration explained",
+             "uploader": "Orbital Lab", "platform": "YouTube", "duration": 300,
+             "view_count": 100},
+        ]
+        profile = {
+            "liked_titles": ["Space launch exploration explained"],
+            "disliked_titles": ["Cooking recipes for beginners"],
+            "feedback_events": [
+                {"type": "like", "surface": "home", "url": "https://example.com/space",
+                 "title": "Space launch exploration explained", "creator": "Orbital Lab",
+                 "platform": "YouTube", "duration": 300, "at": now},
+                {"type": "dislike", "surface": "home", "url": "https://example.com/cooking",
+                 "title": "Cooking recipes for beginners", "creator": "Kitchen Daily",
+                 "platform": "YouTube", "duration": 300, "at": now + 1},
+            ],
+        }
+        personal = dict(profile, personalization_strength=1.0)
+        explore = dict(profile, personalization_strength=0.0)
+        self.assertEqual(
+            recommendation_engine.rank_candidates(candidates, personal, "home")[0]["url"],
+            "https://example.com/space",
+        )
+        self.assertEqual(
+            recommendation_engine.rank_candidates(candidates, explore, "home")[0]["url"],
+            "https://example.com/cooking",
+        )
+
     def test_feedback_model_learns_from_likes_and_not_interested_events(self):
         now = int(__import__("time").time() * 1000)
         profile = {
