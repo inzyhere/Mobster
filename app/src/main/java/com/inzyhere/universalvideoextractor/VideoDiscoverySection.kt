@@ -782,7 +782,8 @@ fun VideoDiscoverySection(
     val pullRefreshState = rememberPullRefreshState(
         refreshing = refreshing,
         onRefresh = {
-            if (!loading) scope.launch {
+            // A pull gesture must supersede an in-flight page request, not silently do nothing.
+            scope.launch {
                 refreshing = true
                 refreshMode = true
                 loading = true
