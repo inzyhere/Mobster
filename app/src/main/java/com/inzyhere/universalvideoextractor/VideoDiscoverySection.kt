@@ -118,7 +118,11 @@ private data class FeedPlaylist(
 
 @OptIn(ExperimentalMaterialApi::class, FlowPreview::class)
 @Composable
-fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 0) {
+fun VideoDiscoverySection(
+    modifier: Modifier = Modifier,
+    homeReselectKey: Int = 0,
+    onSearch: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
@@ -545,7 +549,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         letterSpacing = 1.2.sp
                     )
                     Text(
-                        "Discover",
+                        "Trending",
                         style = MaterialTheme.typography.displayMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -560,14 +564,12 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     IconButton(
-                        onClick = {
-                            context.startActivity(Intent(context, BrowserActivity::class.java))
-                        },
+                        onClick = onSearch,
                         modifier = Modifier.size(46.dp)
                     ) {
                         Icon(
-                            Icons.Outlined.Public,
-                            contentDescription = "Open browser",
+                            Icons.Outlined.Search,
+                            contentDescription = "Search",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -580,7 +582,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                shape = RoundedCornerShape(MobsterCorners.control),
+                shape = RoundedCornerShape(50),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -978,8 +980,8 @@ private fun FeedVideoCard(
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xxs),
-                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.xs, vertical = MobsterSpacing.xxs),
+                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FeedActionButton(Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF4F79)) {
