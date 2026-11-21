@@ -28,7 +28,9 @@ internal object MobsterExtractionEngine {
         val deliveryType: DeliveryType = DeliveryType.UNKNOWN,
         val headers: Map<String, String> = emptyMap(),
         val title: String = "",
-        val expiresAtEpochMs: Long? = null
+        val expiresAtEpochMs: Long? = null,
+        /** Original provider payload preserves captions, descriptions and provider metadata. */
+        val providerPayload: String = ""
     ) {
         fun isPlayable(): Boolean = when (deliveryType) {
             DeliveryType.SEPARATE_TRACKS -> isHttpUrl(videoUrl) && isHttpUrl(audioUrl)
