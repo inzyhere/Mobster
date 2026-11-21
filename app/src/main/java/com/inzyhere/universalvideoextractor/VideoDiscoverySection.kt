@@ -591,7 +591,6 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                     context.startActivity(Intent(context, SearchActivity::class.java).apply {
                         putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
                         putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
-                        putExtra(SearchActivity.EXTRA_AUTO_QUEUE_PLAYLIST, true)
                     })
                 },
                 shape = RoundedCornerShape(MobsterCorners.card),
