@@ -189,6 +189,12 @@ class MobsterPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        android.util.Log.i(
+            "MobsterPlaybackMetrics",
+            "engine=instant surface=home preload_depth=${playbackTuning.preloadDepth} " +
+                "fast_network=${playbackTuning.fastNetwork} " +
+                "buffer_ms=${playbackTuning.minBufferMs}/${playbackTuning.maxBufferMs}"
+        )
         val loadControl = DefaultLoadControl.Builder()
             // Start rendering quickly on mobile networks while retaining
             // enough headroom for ordinary bitrate variation.
