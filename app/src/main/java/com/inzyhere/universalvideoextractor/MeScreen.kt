@@ -317,6 +317,8 @@ private fun YouTubeAccountSection() {
         )
         val missingScopes = requiredScopes - grantedScopes.toSet()
         if (token.isNullOrBlank()) {
+            accessToken = null
+            YouTubeAccountSession.updateAccessToken(null)
             context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
                 .edit().putBoolean("connected", false).apply()
             loading = false
