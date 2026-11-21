@@ -63,12 +63,14 @@ internal object PlaybackStreamResolver {
         ).toString()
 
         val json = runCatching { JSONObject(payload) }.getOrNull()
-        val hasPlayableUrl = json?.optBoolean("ok") == true && (
-            json.optString("url").startsWith("https://") ||
-                json.optString("url").startsWith("http://") ||
-                (json.optString("video_url").startsWith("https://") &&
-                    json.optString("audio_url").startsWith("https://"))
-            )
+        val hasPlayableUrl = json?.let { parsed ->
+            parsed.optBoolean("ok") && (
+                parsed.optString("url").startsWith("https://") ||
+                    parsed.optString("url").startsWith("http://") ||
+                    (parsed.optString("video_url").startsWith("https://") &&
+                        parsed.optString("audio_url").startsWith("https://"))
+                )
+        } == true
         if (hasPlayableUrl) {
             synchronized(lock) {
                 entries[key] = Entry(payload, SystemClock.elapsedRealtime() + TTL_MS)
