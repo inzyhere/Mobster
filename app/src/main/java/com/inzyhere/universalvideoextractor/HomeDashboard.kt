@@ -14,5 +14,12 @@ fun HomeDashboard(
     onOpenSource: (String) -> Unit,
     homeReselectKey: Int = 0
 ) {
-    VideoDiscoverySection(modifier = Modifier.fillMaxSize(), homeReselectKey = homeReselectKey)
+    VideoDiscoverySection(
+        modifier = Modifier.fillMaxSize(),
+        homeReselectKey = homeReselectKey,
+        onSearch = onSearch,
+        onOpenDownloads = onOpenDownloads,
+        onOpenSettings = onOpenSettings,
+        onOpenHistory = { onOpenSource("history") }
+    )
 }
