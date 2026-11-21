@@ -266,7 +266,9 @@ internal fun ShortsFeedScreen(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
-            if (requestId == requestGeneration && videos.isEmpty()) error = "Couldn't load short videos. Check your connection and retry."
+            if (requestId == requestGeneration && videos.isEmpty()) {
+                error = "Discovery failed (${t.javaClass.simpleName}): ${t.message ?: "No additional details"}"
+            }
             android.util.Log.e("MobsterShorts", "Short feed failed", t)
         } finally {
             if (requestId == requestGeneration) {
