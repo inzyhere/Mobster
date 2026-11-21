@@ -268,14 +268,30 @@ object YouTubeAccountClient {
         return (0 until ids.length()).any { ids.optString(it) == channelId }
     }
 
-    fun updateSubscriptionCache(context: Context, channelId: String, subscribed: Boolean) {
+    fun updateSubscriptionCache(
+        context: Context,
+        channelId: String,
+        subscribed: Boolean,
+        channelTitle: String = ""
+    ) {
         if (channelId.isBlank()) return
         val prefs = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
         val ids = runCatching { JSONArray(prefs.getString("subscribed_channel_ids", "[]")) }
             .getOrDefault(JSONArray())
         val values = (0 until ids.length()).map { ids.optString(it) }.filter { it.isNotBlank() }.toMutableSet()
         if (subscribed) values.add(channelId) else values.remove(channelId)
-        prefs.edit().putString("subscribed_channel_ids", JSONArray(values.toList()).toString()).apply()
+        val titles = runCatching { JSONArray(prefs.getString("subscribed_channels", "[]")) }
+            .getOrDefault(JSONArray())
+        val titleValues = (0 until titles.length()).map { titles.optString(it) }
+            .filter { it.isNotBlank() }.toMutableSet()
+        if (channelTitle.isNotBlank()) {
+            if (subscribed) titleValues.add(channelTitle) else titleValues.remove(channelTitle)
+        }
+        prefs.edit()
+            .putString("subscribed_channel_ids", JSONArray(values.toList()).toString())
+            .putString("subscribed_channels", JSONArray(titleValues.toList()).toString())
+            .putLong("updated_at", System.currentTimeMillis())
+            .apply()
         YouTubeAccountSession.notifyProfileUpdated()
     }
 
