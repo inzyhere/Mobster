@@ -830,6 +830,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                             "subscriber_count": int(entry.get("channel_follower_count") or entry.get("subscriber_count") or 0),
                             "channel_handle": entry.get("channel_handle") or entry.get("uploader_handle") or "",
                             "avatar": entry.get("channel_thumbnail") or entry.get("uploader_thumbnail") or entry.get("channel_avatar") or "",
+                            "creator_url": entry.get("channel_url") or entry.get("uploader_url") or "",
                             "platform": host_platform,
                         })
                 except Exception as exc:
@@ -926,6 +927,11 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                                     "duration": int(entry.get("duration") or 0),
                                     "upload_date": entry.get("upload_date") or "",
                                     "view_count": int(entry.get("view_count") or 0),
+                                    "like_count": int(entry.get("like_count") or 0),
+                                    "subscriber_count": int(entry.get("channel_follower_count") or entry.get("subscriber_count") or 0),
+                                    "channel_handle": entry.get("channel_handle") or entry.get("uploader_handle") or "",
+                                    "avatar": entry.get("channel_thumbnail") or entry.get("uploader_thumbnail") or entry.get("channel_avatar") or "",
+                                    "creator_url": entry.get("channel_url") or entry.get("uploader_url") or "",
                                     "platform": detected_platform,
                                 }
                                 if _is_short_candidate(item) and not _candidate_was_seen(url, seen, seen_urls):
@@ -1141,6 +1147,12 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
                 return json.dumps({
                     "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
                     "title": info.get("title") or "", "description": info.get("description") or "",
+                "view_count": int(info.get("view_count") or 0),
+                "like_count": int(info.get("like_count") or 0),
+                "subscriber_count": int(info.get("channel_follower_count") or info.get("subscriber_count") or 0),
+                "channel_handle": str(info.get("channel_handle") or info.get("uploader_id") or ""),
+                "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
+                "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
                     "subtitles": _subtitle_tracks(info),
                     "video_headers": _media_headers(video, info, request_headers),
                     "audio_headers": _media_headers(audio, info, request_headers),
@@ -1167,6 +1179,12 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
             return json.dumps({
                 "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
                 "title": info.get("title") or "", "description": info.get("description") or "",
+                "view_count": int(info.get("view_count") or 0),
+                "like_count": int(info.get("like_count") or 0),
+                "subscriber_count": int(info.get("channel_follower_count") or info.get("subscriber_count") or 0),
+                "channel_handle": str(info.get("channel_handle") or info.get("uploader_id") or ""),
+                "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
+                "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
                 "subtitles": _subtitle_tracks(info),
                 "video_headers": _media_headers(video, info, request_headers),
                 "audio_headers": _media_headers(audio, info, request_headers),
@@ -1182,6 +1200,12 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
             return json.dumps({
                 "ok": True, "url": manifest["url"], "video_url": "", "audio_url": "",
                 "title": info.get("title") or "", "description": info.get("description") or "",
+                "view_count": int(info.get("view_count") or 0),
+                "like_count": int(info.get("like_count") or 0),
+                "subscriber_count": int(info.get("channel_follower_count") or info.get("subscriber_count") or 0),
+                "channel_handle": str(info.get("channel_handle") or info.get("uploader_id") or ""),
+                "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
+                "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
                 "subtitles": _subtitle_tracks(info),
                 "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
             })
@@ -1197,6 +1221,12 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
             direct = candidates[0]["url"]
             return json.dumps({"ok": True, "url": direct, "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
+                "view_count": int(info.get("view_count") or 0),
+                "like_count": int(info.get("like_count") or 0),
+                "subscriber_count": int(info.get("channel_follower_count") or info.get("subscriber_count") or 0),
+                "channel_handle": str(info.get("channel_handle") or info.get("uploader_id") or ""),
+                "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
+                "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
                                "subtitles": _subtitle_tracks(info),
                                "http_headers": _media_headers(candidates[0], info, request_headers), "mode": "combined"})
 
@@ -1206,6 +1236,12 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
             return json.dumps({
                 "ok": True, "url": manifest["url"], "video_url": "", "audio_url": "",
                 "title": info.get("title") or "", "description": info.get("description") or "",
+                "view_count": int(info.get("view_count") or 0),
+                "like_count": int(info.get("like_count") or 0),
+                "subscriber_count": int(info.get("channel_follower_count") or info.get("subscriber_count") or 0),
+                "channel_handle": str(info.get("channel_handle") or info.get("uploader_id") or ""),
+                "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
+                "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
                 "subtitles": _subtitle_tracks(info),
                 "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
             })
@@ -1214,6 +1250,12 @@ def _resolve_playback_url_uncached(page_url, qjs_path=None, headers_json=None):
                 and info.get("acodec") not in (None, "none")):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
+                "view_count": int(info.get("view_count") or 0),
+                "like_count": int(info.get("like_count") or 0),
+                "subscriber_count": int(info.get("channel_follower_count") or info.get("subscriber_count") or 0),
+                "channel_handle": str(info.get("channel_handle") or info.get("uploader_id") or ""),
+                "avatar": str(info.get("channel_thumbnail") or info.get("uploader_thumbnail") or ""),
+                "creator_url": str(info.get("channel_url") or info.get("uploader_url") or ""),
                                "subtitles": _subtitle_tracks(info),
                                "http_headers": _media_headers(info, info, request_headers), "mode": "direct"})
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
