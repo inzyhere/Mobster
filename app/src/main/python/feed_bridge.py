@@ -1128,6 +1128,32 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
                     "mode": "merged_tracks",
                 })
 
+        # Some extractors expose separate audio/video formats but omit yt-dlp's
+        # requested_formats metadata. Pair them explicitly instead of returning
+        # info.url when that URL is only a silent video track.
+        video_only = [
+            f for f in formats if f.get("url")
+            and f.get("vcodec") not in (None, "none")
+            and f.get("acodec") in (None, "none")
+        ]
+        audio_only = [
+            f for f in formats if f.get("url")
+            and f.get("acodec") not in (None, "none")
+            and f.get("vcodec") in (None, "none")
+        ]
+        if video_only and audio_only:
+            video_only.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
+            audio_only.sort(key=lambda f: (f.get("abr") or 0, f.get("tbr") or 0), reverse=True)
+            video, audio = video_only[0], audio_only[0]
+            return json.dumps({
+                "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
+                "title": info.get("title") or "", "description": info.get("description") or "",
+                "subtitles": _subtitle_tracks(info),
+                "video_headers": _media_headers(video, info, request_headers),
+                "audio_headers": _media_headers(audio, info, request_headers),
+                "mode": "merged_tracks",
+            })
+
         candidates = [
             f for f in formats if f.get("url")
             and f.get("url") != page_url
@@ -1151,7 +1177,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
                 "subtitles": _subtitle_tracks(info),
                 "http_headers": _media_headers(manifest, info, request_headers), "mode": "manifest",
             })
-        if info.get("url") and info.get("url") != page_url:
+        if (info.get("url") and info.get("url") != page_url
+                and info.get("vcodec") != "none" and info.get("acodec") != "none"):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
