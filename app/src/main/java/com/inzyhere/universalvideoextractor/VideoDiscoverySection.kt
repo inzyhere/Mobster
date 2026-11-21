@@ -955,7 +955,7 @@ private fun fetchWebSuggestions(query: String): List<String> {
 }
 
 private fun homeCreatorKey(video: FeedVideo): String =
-    video.channelId.ifBlank { video.channelUrl }.ifBlank { "${video.platform}:${video.uploader}" }
+    "${video.platform}:" + video.channelId.ifBlank { video.channelUrl }.ifBlank { video.uploader }
 
 private fun isHomeCreatorFollowed(context: Context, key: String): Boolean =
     key.isNotBlank() && context.getSharedPreferences("mobster_creator_follows", 0)
