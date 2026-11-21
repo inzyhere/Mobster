@@ -17,6 +17,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.documentfile.provider.DocumentFile
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.background
+import coil.compose.AsyncImage
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.work.WorkManager
@@ -350,8 +356,42 @@ fun DownloadsScreen() {
             }
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.panel), color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, tonalElevation = 0.dp) {
                 Column(Modifier.fillMaxWidth().padding(MobsterSpacing.lg), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                    Text(name, style = MaterialTheme.typography.titleMedium)
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val sourceUrl = DownloadTaskManager.dataFor(work, context)
+                        .getString(DownloadWorker.KEY_URL).orEmpty()
+                    val thumbnailUrl = mobsterDownloadThumbnail(sourceUrl)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.size(width = 104.dp, height = 68.dp)
+                                .clip(RoundedCornerShape(MobsterCorners.control))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = androidx.compose.ui.Alignment.Center
+                        ) {
+                            if (thumbnailUrl != null) {
+                                AsyncImage(
+                                    model = thumbnailUrl,
+                                    contentDescription = "$name thumbnail",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Outlined.PlayArrow,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
+                            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                            Text(status, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                        }
+                    }
                     val subtitleUris = work.outputData.getString("subtitle_uris")
                         ?.lineSequence()?.map(String::trim)?.filter(String::isNotBlank)?.toList().orEmpty()
                     if (subtitleUris.isNotEmpty()) {
@@ -1162,3 +1202,22 @@ private fun formatTorrentBytes(bytes: Long): String {
 
 private fun formatTorrentRate(bytesPerSecond: Int): String =
     formatTorrentBytes(bytesPerSecond.toLong()) + "/s"
+
+
+private fun mobsterDownloadThumbnail(rawUrl: String): String? {
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return null
+    val host = uri.host.orEmpty().lowercase()
+    val id = when {
+        host == "youtu.be" -> uri.lastPathSegment
+        host == "youtube.com" || host.endsWith(".youtube.com") ->
+            uri.getQueryParameter("v") ?: run {
+                val segments = uri.pathSegments
+                if (segments.size >= 2 && segments.first() in setOf("shorts", "embed", "live")) {
+                    segments[1]
+                } else null
+            }
+        else -> null
+    }
+    return id?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,20}")) }
+        ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+}
