@@ -129,7 +129,7 @@ fun VideoDiscoverySection(
     onOpenSettings: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenShorts: () -> Unit = {}
-)
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
