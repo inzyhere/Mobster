@@ -7,8 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.CookieManager
 import android.widget.Toast
-import java.net.HttpURLConnection
-import java.net.URL
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -29,12 +27,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -57,8 +55,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,7 +86,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.debounce
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import org.json.JSONObject
@@ -134,7 +129,6 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     var message by remember { mutableStateOf("Loading your feed…") }
-    var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var refreshing by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
@@ -368,15 +362,6 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             restored.isNotEmpty() && savedPage >= 0)
     }
 
-    LaunchedEffect(query) {
-        val term = query.trim()
-        if (term.length < 2) suggestions = emptyList()
-        else {
-            delay(260)
-            suggestions = withContext(Dispatchers.IO) { fetchWebSuggestions(term) }
-        }
-    }
-
     LaunchedEffect(homeReselectKey) {
         if (homeReselectKey > 0) listState.animateScrollToItem(0)
     }
@@ -397,7 +382,6 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     fun submitFeedSearch(term: String) {
         val value = term.trim()
         if (value.isBlank()) return
-        suggestions = emptyList()
         val candidateAddress = if (value.startsWith("http://", true) || value.startsWith("https://", true)) {
             value
         } else {
@@ -556,50 +540,19 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
             }
         }
         item {
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(MobsterCorners.control),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
-                ),
-                placeholder = { Text("Search videos or enter a web address") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    IconButton(enabled = query.isNotBlank(),
-                        onClick = { submitFeedSearch(query) }) {
-                        Icon(Icons.Outlined.Search, contentDescription = "Search")
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    if (query.isNotBlank()) submitFeedSearch(query)
-                })
-            )
-            if (suggestions.isNotEmpty()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
-                    shape = RoundedCornerShape(MobsterCorners.card),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Column {
-                        suggestions.take(6).forEach { suggestion ->
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { submitFeedSearch(suggestion) }
-                                    .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(suggestion, Modifier.padding(start = MobsterSpacing.sm), maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Surface(shape = RoundedCornerShape(MobsterCorners.control),
+                    color = MaterialTheme.colorScheme.surfaceVariant) {
+                    IconButton(
+                        onClick = {
+                            context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
+                                putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")
+                            })
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Outlined.Search, contentDescription = "Search videos",
+                            tint = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
@@ -950,16 +903,25 @@ private fun FeedVideoCard(
                 horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FeedActionButton(Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF4F79)) {
+                FeedActionButton(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    "Like", liked, Color(0xFFFF315D)) {
                     liked = !liked
                     if (liked) disliked = false
                     onLike()
                 }
-                FeedActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, MaterialTheme.colorScheme.primary) {
-                    saved = !saved
-                    onSave()
+                FeedActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked) {
+                    disliked = !disliked
+                    if (disliked) liked = false
+                    onDislike()
                 }
                 FeedActionButton(Icons.Outlined.Download, "Download") { onDownload() }
+                FeedActionButton(Icons.Outlined.Share, "Share") {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, video.url)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share video"))
+                }
                 Box {
                     IconButton(onClick = { moreExpanded = true }, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
                         Icon(
@@ -980,6 +942,15 @@ private fun FeedVideoCard(
                                 disliked = !disliked
                                 if (disliked) liked = false
                                 onDislike()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (saved) "Remove from saved" else "Save") },
+                            leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
+                            onClick = {
+                                moreExpanded = false
+                                saved = !saved
+                                onSave()
                             }
                         )
                         DropdownMenuItem(
