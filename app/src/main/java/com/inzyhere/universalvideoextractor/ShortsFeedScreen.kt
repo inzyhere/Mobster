@@ -494,12 +494,19 @@ private fun ShortVideoPage(
             else isShortsCreatorFollowed(context, creatorKey)
         )
     }
-    LaunchedEffect(accountToken, creatorKey) {
-        if (video.platform.contains("youtube", true) && video.channelId.isNotBlank() && accountToken != null) {
-            creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+    LaunchedEffect(accountToken, creatorKey, video.url) {
+        if (video.platform.contains("youtube", true) && accountToken != null) {
+            if (video.channelId.isNotBlank()) {
+                creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+            }
+            liked = FeedEngagement.isLiked(context, video.url) ||
+                YouTubeAccountClient.isVideoLiked(context, video.url)
         }
     }
-    var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
+    var liked by remember(video.url) {
+        mutableStateOf(FeedEngagement.isLiked(context, video.url) ||
+            (video.platform.contains("youtube", true) && YouTubeAccountClient.isVideoLiked(context, video.url)))
+    }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var muted by remember(video.url) { mutableStateOf(false) }
@@ -520,6 +527,9 @@ private fun ShortVideoPage(
         }
         actionScope.launch {
             runCatching { YouTubeAccountClient.rateVideo(token, video.url, rating) }
+                .onSuccess {
+                    YouTubeAccountClient.updateLikedVideoCache(context, video.url, rating == "like")
+                }
                 .onFailure {
                     Toast.makeText(context, it.localizedMessage ?: "YouTube rating action failed.", Toast.LENGTH_LONG).show()
                 }
