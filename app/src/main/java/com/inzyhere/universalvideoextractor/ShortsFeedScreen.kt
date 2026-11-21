@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import android.content.Context
 import android.content.Intent
 import android.os.Environment
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
@@ -660,9 +661,11 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
         val player = remember(stream, videoTrack, audioTrack) {
             runCatching {
+                // Shorts keep a deliberately smaller buffer: the pager only prepares
+                // the current and next page, so large per-player buffers waste mobile data.
                 val loadControl = DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(4_000, 20_000, 500, 1_200)
-                    .setTargetBufferBytes(12 * 1024 * 1024)
+                    .setBufferDurationsMs(3_000, 12_000, 500, 1_000)
+                    .setTargetBufferBytes(8 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
                 val renderersFactory = DefaultRenderersFactory(context)
@@ -692,6 +695,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
         var buffering by remember(pageUrl) { mutableStateOf(true) }
         var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
         var historyRecorded by remember(pageUrl) { mutableStateOf(false) }
+        var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
         LaunchedEffect(player) {
             var lastRecordedSecond = 0L
             while (true) {
@@ -708,9 +712,24 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
             }
         }
         DisposableEffect(player, stream, videoTrack, audioTrack, streamHeaders, videoHeaders, audioHeaders, subtitleConfigurations) {
+            var bufferingStartedAt = 0L
+            var bufferingEvents = 0
+            var totalBufferingMs = 0L
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     buffering = playbackState == Player.STATE_BUFFERING
+                    if (playbackState == Player.STATE_BUFFERING && bufferingStartedAt == 0L) {
+                        bufferingStartedAt = SystemClock.elapsedRealtime()
+                    } else if (playbackState == Player.STATE_READY && bufferingStartedAt > 0L) {
+                        val elapsed = SystemClock.elapsedRealtime() - bufferingStartedAt
+                        totalBufferingMs += elapsed
+                        bufferingEvents += 1
+                        android.util.Log.d(
+                            "MobsterPlaybackMetrics",
+                            "surface=shorts rebuffer_ms=$elapsed events=$bufferingEvents total_ms=$totalBufferingMs"
+                        )
+                        bufferingStartedAt = 0L
+                    }
                     if (playbackState == Player.STATE_READY && !historyRecorded) {
                         historyRecorded = true
                         WatchHistoryStore.record(context, WatchHistoryEntry(
@@ -725,6 +744,13 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
                     buffering = false
+                    if (prepareStartedAt > 0L) {
+                        android.util.Log.i(
+                            "MobsterPlaybackMetrics",
+                            "surface=shorts first_frame_ms=${SystemClock.elapsedRealtime() - prepareStartedAt}"
+                        )
+                        prepareStartedAt = 0L
+                    }
                 }
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
@@ -759,6 +785,7 @@ private fun ShortInlinePlayer(video: ShortFeedVideo, modifier: Modifier, isActiv
                     player.trackSelectionParameters = textSelection.build()
                 }
                 player.playWhenReady = false
+                prepareStartedAt = SystemClock.elapsedRealtime()
                 player.prepare()
             } catch (error: Exception) {
                 android.util.Log.e("MobsterShorts", "Could not prepare Shorts media source: $pageUrl", error)
