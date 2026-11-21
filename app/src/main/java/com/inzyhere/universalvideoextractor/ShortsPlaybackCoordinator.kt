@@ -89,9 +89,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         if (mediaId.isBlank()) return
 
         registered[mediaId]?.let { previous ->
-            if (previous.mediaSource !== mediaSource) {
-                preloadManager.remove(previous.mediaSource)
-            }
+            if (previous.mediaSource === mediaSource && previous.index == index) return
+            preloadManager.remove(previous.mediaSource)
         }
         registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index)
         preloadManager.add(mediaSource, index)
@@ -146,6 +145,24 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     fun pause() {
         player.playWhenReady = false
         player.pause()
+    }
+
+    /**
+     * Drop every source from the previous discovery generation before a refresh.
+     * Feed indices are reused after refresh, so stale entries must not remain
+     * ranked beside the new feed's items.
+     */
+    fun resetFeed() {
+        player.playWhenReady = false
+        player.pause()
+        player.stop()
+        player.clearMediaItems()
+        registered.values.forEach { preloadManager.remove(it.mediaSource) }
+        registered.clear()
+        activeMediaId = null
+        preloadPolicy.currentIndex = C.INDEX_UNSET
+        preloadManager.setCurrentPlayingIndex(C.INDEX_UNSET)
+        preloadManager.invalidate()
     }
 
     private fun trimToWindow(centerIndex: Int) {
