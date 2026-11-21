@@ -120,6 +120,10 @@ test("initial username claim starts the 30-day change cooldown", async () => {
     "users/user-1": { uid: "user-1", displayName: "Alice" }
   });
   await claimUsername({ db, uid: "user-1", requestedUsername: "alice_old", now: () => now });
+  const claimedProfile = db.documents.get("publicProfiles/user-1");
+  assert.ok(claimedProfile.lastUsernameChangeAt);
+  // Simulate Firestore returning the committed server timestamp on the next read.
+  claimedProfile.lastUsernameChangeAt = { toMillis: () => now };
   await assert.rejects(
     claimUsername({ db, uid: "user-1", requestedUsername: "alice_new", now: () => now + 1000 }),
     (error) => error.code === "username_change_cooldown"
