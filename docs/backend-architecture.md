@@ -15,6 +15,10 @@ The Android app uses Firebase Authentication for Mobster identity and Cloud Fire
 - Firestore rules allow a user to read and update only their own private profile. Clients cannot assign roles or admin claims.
 - Local app data remains on-device unless a feature explicitly syncs it. Signing in does not silently upload watch history or raw engagement events.
 
+## Privacy and encryption baseline
+
+The binding privacy, data-classification, encryption, and verification requirements are documented in [`privacy-security-baseline.md`](privacy-security-baseline.md). Treat that document as the source of truth when adding collections or sync paths. In particular, public profiles must be separate from `users/{uid}`, contact details must never be public, username reservation must be trusted and atomic, and E2EE must not be claimed before implementation and testing.
+
 ## Target data domains
 
 These are the intended next collections; do not treat them as implemented until the corresponding client and rules land.
