@@ -483,7 +483,7 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
     pool = ThreadPoolExecutor(max_workers=3)
     futures = {pool.submit(fetch, kind, endpoint) for kind, endpoint in endpoints}
     failures, results = [], []
-    deadline = time.monotonic() + 4.2
+    deadline = time.monotonic() + 3.2
     first_result_at = None
     try:
         while futures and time.monotonic() < deadline:
@@ -492,7 +492,7 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
                 # Let independent indexes contribute before finalizing this
                 # platform's batch. A 300 ms cutoff was too eager: the first
                 # engine often won and slower but useful index results vanished.
-                remaining = min(remaining, max(0.0, first_result_at + 0.9 - time.monotonic()))
+                remaining = min(remaining, max(0.0, first_result_at + 0.45 - time.monotonic()))
             if remaining <= 0:
                 break
             done, futures = wait(futures, timeout=remaining, return_when=FIRST_COMPLETED)
@@ -562,7 +562,7 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         pool = ThreadPoolExecutor(max_workers=2)
         futures = {pool.submit(native_search), pool.submit(_fetch_youtube_discovery, query, per_source, offset)}
         results = []
-        deadline = time.monotonic() + 4.8
+        deadline = time.monotonic() + 3.4
         first_result_at = None
         try:
             while futures and time.monotonic() < deadline:
