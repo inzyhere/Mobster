@@ -605,7 +605,10 @@ fun VideoDiscoverySection(
                 // Rotate the generic discovery lane on every manual refresh.
                 // Re-requesting page 0 replayed the same lane and its page cache.
                 val prefs = context.getSharedPreferences("mobster_discovery", 0)
-                val refreshPage = prefs.getInt("home_refresh_seed", 0) + 1
+                val refreshPage = maxOf(
+                    prefs.getInt("home_refresh_seed", 0),
+                    prefs.getInt("last_page", 0) + 1
+                ) + 1
                 prefs.edit().putInt("home_refresh_seed", refreshPage).apply()
                 page = refreshPage
                 listState.animateScrollToItem(0)
