@@ -998,6 +998,8 @@ private class SwipeThroughPlayerView(context: Context) : PlayerView(context) {
         isFocusableInTouchMode = false
     }
 
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = false
+
     override fun onTouchEvent(event: MotionEvent): Boolean = false
 }
 
