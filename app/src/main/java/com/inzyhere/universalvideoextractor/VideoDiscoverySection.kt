@@ -255,8 +255,13 @@ fun VideoDiscoverySection(
         }
     }
 
-    suspend fun load(search: String, requestedPage: Int = 0, append: Boolean = false) {
-        if (loading && append && !refreshMode) return
+    suspend fun load(
+        search: String,
+        requestedPage: Int = 0,
+        append: Boolean = false,
+        force: Boolean = false
+    ) {
+        if (loading && append && !force) return
         // Claim the loading slot before cache I/O so simultaneous scroll signals
         // cannot start duplicate requests for the same page.
         loading = true
@@ -509,12 +514,16 @@ fun VideoDiscoverySection(
             if (requestId == requestGeneration) {
                 loading = false
                 if (retryPage != null) {
+                    val nextPage = retryPage
                     retryScheduled = true
                     val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 6)))
                         .coerceAtMost(30_000L)
                     scope.launch {
                         delay(backoffMs)
-                        if (requestId == requestGeneration) retryScheduled = false
+                        if (requestId == requestGeneration) {
+                            retryScheduled = false
+                            if (!loading) load(search, nextPage, true)
+                        }
                     }
                 } else if (refreshMode) {
                     refreshing = false
@@ -793,7 +802,7 @@ fun VideoDiscoverySection(
                 page = refreshPage
                 scope.launch { listState.animateScrollToItem(0) }
                 try {
-                    load(feedQuery, refreshPage, true)
+                    load(feedQuery, refreshPage, true, force = true)
                 } finally {
                     if (!retryScheduled && refreshMode) {
                         refreshing = false
