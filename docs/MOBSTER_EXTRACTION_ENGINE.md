@@ -15,9 +15,12 @@ The Android core defines:
 - ProviderRegistry: deterministic adapter ordering and duplicate-ID protection.
 - Engine: bounded concurrent work, per-adapter timeout, cancellation propagation,
   invalid-result rejection, and provider circuit-breaker cooldown.
-- DirectMediaAdapter: zero-extraction path for direct MP4-family, WebM, MOV, MKV,
-  HLS, and DASH URLs.
-- YtDlpFallbackAdapter: callback boundary that keeps yt-dlp behind the same contract.
+- DirectMediaAdapter: native zero-extraction path for direct MP4-family, WebM, MOV,
+  MKV, HLS, and DASH URLs.
+- RedditPublicMediaAdapter: reads public Reddit post JSON and resolves Reddit-hosted
+  progressive/HLS/DASH media without browser cookies or login bypass.
+- YtDlpFallbackAdapter: generic compatibility fallback for providers that do not yet
+  have a dedicated native adapter.
 
 ## Resolution order
 
@@ -40,18 +43,17 @@ visibility does not guarantee playback availability.
 
 ## Integration status
 
-This is the first core layer. The existing PlaybackStreamResolver and Python
-feed_bridge.py remain the active production path until this engine is wired into
-that call chain and exercised by tests. This registry does not yet replace yt-dlp
-or claim that native provider coverage has shipped.
+The engine is now wired into PlaybackStreamResolver while preserving the
+resolver's single-flight locking, short-lived signed-URL cache, and force-refresh
+behavior. Direct media and public Reddit-hosted video use native adapters. Other
+provider pages still use the yt-dlp fallback until a dedicated adapter is added
+and verified. This is a staged migration, not a claim that yt-dlp has been removed.
 
 ## Next implementation steps
 
-1. Wire the existing resolver through Engine while preserving signed-URL TTL
-   caching and single-flight behavior.
-2. Normalize the current Python bridge response into Descriptor.
-3. Add and test one native adapter for a public, non-DRM source with a documented,
-   permitted access method.
-4. Add adapter contract, concurrency, provider fixture, and load tests.
-5. Benchmark extraction latency, first-frame latency, timeout rate, fallback rate,
-   and provider error rate on real devices and networks.
+1. Add native adapters for providers with documented, permitted public access
+   methods; do not replace one generic extractor with another undocumented scraper.
+2. Add adapter contract tests, Reddit public-response fixtures, concurrency tests,
+   timeout/cancellation tests, and provider fallback tests.
+3. Benchmark native-vs-fallback extraction latency, first-frame latency, timeout
+   rate, fallback rate, and provider error rate on real devices and networks.
