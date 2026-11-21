@@ -462,8 +462,22 @@ private fun ShortVideoPage(
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
+    val accountToken by YouTubeAccountSession.accessToken.collectAsState()
+    val actionScope = rememberCoroutineScope()
     val creatorKey = shortsCreatorKey(video)
-    var creatorFollowed by remember(creatorKey) { mutableStateOf(isShortsCreatorFollowed(context, creatorKey)) }
+    var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
+    var creatorFollowed by remember(creatorKey) {
+        mutableStateOf(
+            if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
+                YouTubeAccountClient.isSubscribed(context, video.channelId)
+            else isShortsCreatorFollowed(context, creatorKey)
+        )
+    }
+    LaunchedEffect(accountToken, creatorKey) {
+        if (video.platform.contains("youtube", true) && video.channelId.isNotBlank() && accountToken != null) {
+            creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+        }
+    }
     var liked by remember(video.url) { mutableStateOf(FeedEngagement.isLiked(context, video.url)) }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
@@ -602,12 +616,34 @@ private fun ShortVideoPage(
                         color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall)
                 }
                 Surface(onClick = {
-                    creatorFollowed = !creatorFollowed
-                    setShortsCreatorFollowed(context, creatorKey, creatorFollowed)
-                }, enabled = video.uploader.isNotBlank(),
+                    if (video.platform.contains("youtube", true)) {
+                        val token = accountToken
+                        if (token.isNullOrBlank()) {
+                            Toast.makeText(context, "Connect YouTube in Me to subscribe to this channel.", Toast.LENGTH_LONG).show()
+                        } else if (!creatorActionBusy) {
+                            val next = !creatorFollowed
+                            actionScope.launch {
+                                creatorActionBusy = true
+                                try {
+                                    YouTubeAccountClient.setSubscription(token, video.channelId, next)
+                                    YouTubeAccountClient.updateSubscriptionCache(context, video.channelId, next)
+                                    creatorFollowed = next
+                                    Toast.makeText(context, if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube", Toast.LENGTH_SHORT).show()
+                                } catch (error: Exception) {
+                                    Toast.makeText(context, error.localizedMessage ?: "YouTube subscription failed.", Toast.LENGTH_LONG).show()
+                                } finally {
+                                    creatorActionBusy = false
+                                }
+                            }
+                        }
+                    } else {
+                        creatorFollowed = !creatorFollowed
+                        setShortsCreatorFollowed(context, creatorKey, creatorFollowed)
+                    }
+                }, enabled = video.uploader.isNotBlank() && !creatorActionBusy,
                     shape = RoundedCornerShape(50),
                     color = if (creatorFollowed) Color.White.copy(alpha = .2f) else Color.White) {
-                    Text(if (creatorFollowed) "Following" else "Follow",
+                    Text(if (creatorActionBusy) "…" else if (creatorFollowed) "Following" else if (video.platform.contains("youtube", true)) "Subscribe" else "Follow",
                         Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         color = if (creatorFollowed) Color.White else Color.Black,
                         style = MaterialTheme.typography.labelMedium)
