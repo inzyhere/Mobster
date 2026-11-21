@@ -33,7 +33,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val index: Int
     )
 
-    private class FeedPreloadPolicy : TargetPreloadStatusControl<Int> {
+    private class FeedPreloadPolicy(private val tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
         @Volatile
         var currentIndex: Int = C.INDEX_UNSET
 
@@ -45,7 +45,11 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 currentIndex == C.INDEX_UNSET -> null
                 distance == 1 -> DefaultPreloadManager.Status(
                     DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
-                    NEXT_PRELOAD_MS
+                    tuning.nextPreloadMs
+                )
+                distance == 2 && tuning.preloadDepth >= 2 -> DefaultPreloadManager.Status(
+                    DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
+                    tuning.secondPreloadMs
                 )
                 // Do not spend network or decoder resources preloading backward pages.
                 else -> null
@@ -54,13 +58,20 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     private val appContext = context.applicationContext
-    private val preloadPolicy = FeedPreloadPolicy()
+    private val tuning = MobsterInstantPlaybackEngine.tuning(appContext)
+    val preloadDepth: Int get() = tuning.preloadDepth
+    private val preloadPolicy = FeedPreloadPolicy(tuning)
     private val registered = LinkedHashMap<String, RegisteredSource>()
     private var activeMediaId: String? = null
 
     private val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(3_000, 12_000, 500, 1_000)
-        .setTargetBufferBytes(8 * 1024 * 1024)
+        .setBufferDurationsMs(
+            tuning.minBufferMs,
+            tuning.maxBufferMs,
+            tuning.playbackBufferMs,
+            tuning.rebufferMs
+        )
+        .setTargetBufferBytes(if (tuning.preloadDepth >= 2) 12 * 1024 * 1024 else 8 * 1024 * 1024)
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
 
@@ -198,7 +209,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val iterator = registered.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
-            if (kotlin.math.abs(entry.value.index - centerIndex) > MAX_RETAINED_DISTANCE) {
+            if (kotlin.math.abs(entry.value.index - centerIndex) > minOf(MAX_RETAINED_DISTANCE, preloadDepth)) {
                 preloadManager.remove(entry.value.mediaSource)
                 if (activeMediaId == entry.key) activeMediaId = null
                 iterator.remove()
@@ -220,7 +231,6 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     private companion object {
-        const val NEXT_PRELOAD_MS = 3_000L
-        const val MAX_RETAINED_DISTANCE = 1
+        const val MAX_RETAINED_DISTANCE = 2
     }
 }
