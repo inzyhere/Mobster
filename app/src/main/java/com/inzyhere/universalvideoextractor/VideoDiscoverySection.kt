@@ -100,6 +100,16 @@ private data class FeedVideo(
     val platform: String
 )
 
+private data class FeedPlaylist(
+    val id: String,
+    val title: String,
+    val url: String,
+    val thumbnail: String,
+    val uploader: String,
+    val videoCount: Int,
+    val platform: String
+)
+
 @OptIn(ExperimentalMaterialApi::class, FlowPreview::class)
 @Composable
 fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 0) {
@@ -109,6 +119,7 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
     var query by remember { mutableStateOf("") }
     var feedQuery by remember { mutableStateOf("popular videos") }
     var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
+    var playlists by remember { mutableStateOf(emptyList<FeedPlaylist>()) }
     var loading by remember { mutableStateOf(true) }
     // A newer refresh/search invalidates older in-flight results so slow providers
     // cannot overwrite the feed the user most recently requested.
@@ -152,11 +163,24 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                                 )
                             }
                         }
-                        if (cachedVideos.isNotEmpty()) {
+                        val cachedPlaylistArray = cachedJson.optJSONArray("playlists")
+                        val cachedPlaylists = buildList {
+                            if (cachedPlaylistArray != null) for (i in 0 until cachedPlaylistArray.length()) {
+                                val item = cachedPlaylistArray.optJSONObject(i) ?: continue
+                                val url = item.optString("url")
+                                if (url.startsWith("https://") || url.startsWith("http://")) add(
+                                    FeedPlaylist(item.optString("id", url), item.optString("title", "Playlist"),
+                                        url, item.optString("thumbnail"), item.optString("uploader"),
+                                        item.optInt("playlist_count"), item.optString("platform", "YouTube"))
+                                )
+                            }
+                        }
+                        if (cachedPlaylists.isNotEmpty()) playlists = cachedPlaylists
+                        if (cachedVideos.isNotEmpty() || cachedPlaylists.isNotEmpty()) {
                             videos = (if (append) videos + cachedVideos else cachedVideos).distinctBy { it.url }
                             page = requestedPage
                             hasMore = cachedJson.optBoolean("has_more", true)
-                            message = "Showing saved videos · updating feed…"
+                            message = "Showing saved discovery · updating feed…"
                         }
                     }
                 }.onFailure { android.util.Log.w("MobsterFeed", "Ignoring invalid feed cache", it) }
@@ -204,6 +228,19 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
                         ))
                     }
                 }
+                val playlistArray = json.optJSONArray("playlists")
+                val foundPlaylists = buildList {
+                    if (playlistArray != null) for (i in 0 until playlistArray.length()) {
+                        val item = playlistArray.optJSONObject(i) ?: continue
+                        val url = item.optString("url")
+                        if (url.startsWith("https://") || url.startsWith("http://")) add(
+                            FeedPlaylist(item.optString("id", url), item.optString("title", "Playlist"),
+                                url, item.optString("thumbnail"), item.optString("uploader"),
+                                item.optInt("playlist_count"), item.optString("platform", "YouTube"))
+                        )
+                    }
+                }
+                if (!append) playlists = foundPlaylists
                 val merged = if (append) (videos + found).distinctBy { it.url } else found.distinctBy { it.url }
                 val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = search.trim().equals("popular videos", true) &&
@@ -544,6 +581,39 @@ fun VideoDiscoverySection(modifier: Modifier = Modifier, homeReselectKey: Int = 
         }
         if (videos.isEmpty() && loading) {
             items(4, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
+        }
+        items(playlists, key = { "playlist:${it.url}" }) { playlist ->
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                        putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
+                        putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
+                        putExtra(SearchActivity.EXTRA_AUTO_QUEUE_PLAYLIST, true)
+                    })
+                },
+                shape = RoundedCornerShape(MobsterCorners.card),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    AsyncImage(model = playlist.thumbnail.ifBlank { null }, contentDescription = playlist.title,
+                        modifier = Modifier.size(width = 124.dp, height = 84.dp),
+                        contentScale = ContentScale.Crop)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("PLAYLIST · ${playlist.platform}", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary)
+                        Text(playlist.title, style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${playlist.uploader.ifBlank { playlist.platform }} · " +
+                            (if (playlist.videoCount > 0) "${playlist.videoCount} videos" else "Playlist"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Tap once to queue entire playlist", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
         }
         items(videos, key = { it.url }) { video ->
             Box(Modifier.animateItem()) {
