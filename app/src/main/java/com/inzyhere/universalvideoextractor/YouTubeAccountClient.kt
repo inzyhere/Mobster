@@ -62,8 +62,10 @@ object YouTubeAccountClient {
      */
     fun saveRecommendationProfile(context: Context, snapshot: YouTubeAccountSnapshot) {
         val subscriptions = JSONArray()
+        val subscriptionIds = JSONArray()
         snapshot.subscriptions.forEach { channel ->
             if (channel.title.isNotBlank()) subscriptions.put(channel.title)
+            if (channel.channelId.isNotBlank()) subscriptionIds.put(channel.channelId)
         }
         val likedTitles = JSONArray()
         val likedChannels = JSONArray()
@@ -74,6 +76,7 @@ object YouTubeAccountClient {
         context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("connected", true)
             .putString("subscribed_channels", subscriptions.toString())
+            .putString("subscribed_channel_ids", subscriptionIds.toString())
             .putString("liked_titles", likedTitles.toString())
             .putString("liked_channels", likedChannels.toString())
             .putLong("updated_at", System.currentTimeMillis())
@@ -85,6 +88,7 @@ object YouTubeAccountClient {
         return JSONObject()
             .put("youtube_account_connected", prefs.getBoolean("connected", false))
             .put("youtube_subscribed_channels", JSONArray(prefs.getString("subscribed_channels", "[]")))
+            .put("youtube_subscribed_channel_ids", JSONArray(prefs.getString("subscribed_channel_ids", "[]")))
             .put("youtube_liked_titles", JSONArray(prefs.getString("liked_titles", "[]")))
             .put("youtube_liked_channels", JSONArray(prefs.getString("liked_channels", "[]")))
             .put("youtube_profile_updated_at", prefs.getLong("updated_at", 0L))
@@ -92,6 +96,26 @@ object YouTubeAccountClient {
 
     fun clearRecommendationProfile(context: Context) {
         context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    fun isChannelSubscribed(context: Context, channelId: String): Boolean {
+        if (channelId.isBlank()) return false
+        val ids = runCatching {
+            JSONArray(context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+                .getString("subscribed_channel_ids", "[]"))
+        }.getOrElse { JSONArray() }
+        return (0 until ids.length()).any { ids.optString(it) == channelId }
+    }
+
+    fun setChannelSubscribed(context: Context, channelId: String, subscribed: Boolean) {
+        if (channelId.isBlank()) return
+        val prefs = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        val old = runCatching { JSONArray(prefs.getString("subscribed_channel_ids", "[]")) }
+            .getOrElse { JSONArray() }
+        val ids = linkedSetOf<String>()
+        for (i in 0 until old.length()) old.optString(i).takeIf { it.isNotBlank() }?.let(ids::add)
+        if (subscribed) ids.add(channelId) else ids.remove(channelId)
+        prefs.edit().putString("subscribed_channel_ids", JSONArray(ids.toList()).toString()).apply()
     }
 
     const val READ_ONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
