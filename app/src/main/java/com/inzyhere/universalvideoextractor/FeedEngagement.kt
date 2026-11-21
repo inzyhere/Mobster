@@ -183,7 +183,11 @@ object FeedEngagement {
                     "not_interested", "undo_not_interested", "swipe_away"
                 )) feedbackEvents.put(JSONObject(event.toString()))
         }
-        val profile = JSONObject().put("watched_titles", watched).put("searched_queries", searched)
+        val personalizationStrength = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt("personalization_strength", 65).coerceIn(0, 100) / 100.0
+        val profile = JSONObject()
+            .put("personalization_strength", personalizationStrength)
+            .put("watched_titles", watched).put("searched_queries", searched)
             .put("liked_titles", currentLiked).put("disliked_titles", currentDisliked)
             .put("skipped_titles", skipped).put("saved_titles", currentSaved)
             .put("seen_urls", seen).put("blocked_urls", JSONArray(blocked.toList()))
