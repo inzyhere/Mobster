@@ -346,12 +346,12 @@ internal fun ShortsFeedScreen(
             VerticalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = playbackCoordinator.preloadDepth,
                 userScrollEnabled = true,
                 key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
             ) { index ->
                 val video = videos[index]
-                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + 1
+                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + playbackCoordinator.preloadDepth
                 ShortVideoPage(
                     video = video,
                     index = index,
@@ -745,6 +745,7 @@ private fun ShortInlinePlayer(
             val mediaSource: androidx.media3.exoplayer.source.MediaSource
             if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
+                    .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrack))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
                 val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders)
                     .createMediaSource(mediaItem)
@@ -753,6 +754,7 @@ private fun ShortInlinePlayer(
                 mediaSource = MergingMediaSource(true, videoSource, audioSource)
             } else if (stream.startsWith("https://") || stream.startsWith("http://")) {
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(stream)
+                    .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(stream))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
                 mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
                     .createMediaSource(mediaItem)
