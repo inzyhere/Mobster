@@ -101,6 +101,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean) {
         preloadPolicy.currentIndex = index
         preloadManager.setCurrentPlayingIndex(index)
+        // Media3 1.6.1 does not invalidate automatically when the ranking changes.
+        preloadManager.invalidate()
 
         val entry = registered[mediaId]
         if (playWhenReady && entry != null && activeMediaId != mediaId) {
