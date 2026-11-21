@@ -914,7 +914,6 @@ private fun FeedVideoCard(
                 FeedActionButton(Icons.Outlined.ContentCopy, "Copy link") { onCopy() }
             }
         }
-    }
 }
 
 @Composable
