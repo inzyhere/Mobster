@@ -351,7 +351,7 @@ private fun PlayerScreen(
                     Button(
                         onClick = { showDownloadOptions = true },
                         modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(MobsterCorners.card)
                     ) {
                         Icon(Icons.Outlined.Download, contentDescription = null)
                         Text("  Check download options")
@@ -948,7 +948,7 @@ internal fun ResolvedMediaPlayer(
             }
             Box(surfaceModifier) {
                 if (gestureMessage.isNotBlank()) {
-                    Text(gestureMessage, Modifier.align(Alignment.Center).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 8.dp), color = androidx.compose.ui.graphics.Color.White)
+                    Text(gestureMessage, Modifier.align(Alignment.Center).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), RoundedCornerShape(MobsterCorners.control)).padding(horizontal = 14.dp, vertical = 8.dp), color = androidx.compose.ui.graphics.Color.White)
                 }
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
