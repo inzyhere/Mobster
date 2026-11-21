@@ -382,14 +382,6 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
         if (!initialAnalyzeUrl.isNullOrBlank()) { url = initialAnalyzeUrl; analyze() }
     }
 
-    LaunchedEffect(clipboardUrl) {
-        val candidate = clipboardUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        if (candidate != url) {
-            url = candidate
-            analyze()
-        }
-    }
-
     fun startDownload() {
         val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/${java.util.UUID.randomUUID()}")
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
