@@ -166,6 +166,7 @@ fun VideoDiscoverySection(
     val listState = rememberLazyListState()
     var message by remember { mutableStateOf("Loading your feed…") }
     var refreshing by remember { mutableStateOf(false) }
+    var refreshMode by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
     var fullscreenPlayerUrl by remember { mutableStateOf("") }
@@ -260,6 +261,8 @@ fun VideoDiscoverySection(
         val requestId = if (append) requestGeneration else ++requestGeneration
         if (!append) {
             retryScheduled = false
+            refreshMode = false
+            refreshing = false
             // A refresh or new query starts a new feed generation. Clear stale
             // MediaSources before the new page indices are registered.
             context.startService(
@@ -310,7 +313,11 @@ fun VideoDiscoverySection(
                         }
                         if (cachedPlaylists.isNotEmpty()) playlists = cachedPlaylists
                         if (cachedVideos.isNotEmpty() || cachedPlaylists.isNotEmpty()) {
-                            videos = (if (append) videos + cachedVideos else cachedVideos).distinctBy { it.url }
+                            val previousSize = videos.size
+                            videos = (if (append) {
+                                if (refreshMode) cachedVideos + videos else videos + cachedVideos
+                            } else cachedVideos).distinctBy { it.url }
+                            if (refreshMode && videos.size > previousSize) refreshing = false
                             page = requestedPage
                             hasMore = cachedJson.optBoolean("has_more", true)
                             message = "Showing saved discovery · updating feed…"
@@ -336,11 +343,21 @@ fun VideoDiscoverySection(
                 val canRotateDiscovery = isGenericHomeDiscoveryQuery(search) && json.optBoolean("has_more", false)
                 if (canRotateDiscovery) {
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
-                    retryPage = requestedPage + 1
                     hasMore = true
-                    message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
+                    if (refreshMode && consecutiveEmptyPages >= 3) {
+                        refreshing = false
+                        refreshMode = false
+                        message = "No new videos yet. Keep scrolling or pull to try again."
+                    } else {
+                        retryPage = requestedPage + 1
+                        message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
+                    }
                 } else {
                     hasMore = false
+                    if (refreshMode) {
+                        refreshing = false
+                        refreshMode = false
+                    }
                     if (videos.isEmpty()) message = json.optString("error", "Couldn't load the feed.")
                 }
             } else {
@@ -403,7 +420,9 @@ fun VideoDiscoverySection(
                     }
                 }
                 if (!append) playlists = foundPlaylists
-                val merged = if (append) (videos + enrichedFound).distinctBy { it.url } else enrichedFound.distinctBy { it.url }
+                val merged = if (append) {
+                    (if (refreshMode) enrichedFound + videos else videos + enrichedFound).distinctBy { it.url }
+                } else enrichedFound.distinctBy { it.url }
                 val addedCount = if (append) merged.size - videos.size else merged.size
                 val canRotateDiscovery = isGenericHomeDiscoveryQuery(search) &&
                     json.optBoolean("has_more", false)
@@ -411,14 +430,24 @@ fun VideoDiscoverySection(
                     // Generic Home discovery keeps rotating regional/topic lanes when
                     // a provider repeats results. Do not falsely end the feed after 3 pages.
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
-                    retryPage = requestedPage + 1
                     hasMore = true
-                    message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
+                    if (refreshMode && consecutiveEmptyPages >= 3) {
+                        refreshing = false
+                        refreshMode = false
+                        message = "No new videos yet. Keep scrolling or pull to try again."
+                    } else {
+                        retryPage = requestedPage + 1
+                        message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
+                    }
                 } else {
                     if (addedCount > 0) consecutiveEmptyPages = 0
                     hasMore = json.optBoolean("has_more", false) &&
                         (!append || addedCount > 0 || canRotateDiscovery)
                     videos = merged
+                    if (refreshMode && addedCount > 0) {
+                        refreshing = false
+                        refreshMode = false
+                    }
                     page = requestedPage
                     val durableItems = org.json.JSONArray().apply {
                         merged.takeLast(400).forEach { item ->
@@ -477,7 +506,7 @@ fun VideoDiscoverySection(
         } finally {
             if (requestId == requestGeneration) {
                 loading = false
-                retryPage?.let {
+                if (retryPage != null) {
                     retryScheduled = true
                     val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 6)))
                         .coerceAtMost(30_000L)
@@ -485,6 +514,9 @@ fun VideoDiscoverySection(
                         delay(backoffMs)
                         if (requestId == requestGeneration) retryScheduled = false
                     }
+                } else if (refreshMode) {
+                    refreshing = false
+                    refreshMode = false
                 }
             }
         }
@@ -741,6 +773,10 @@ fun VideoDiscoverySection(
         onRefresh = {
             if (!loading) scope.launch {
                 refreshing = true
+                refreshMode = true
+                consecutiveEmptyPages = 0
+                retryScheduled = false
+                requestGeneration += 1
                 hasMore = true
                 feedQuery = feedQuery.ifBlank { query.ifBlank { "popular videos" } }
                 // Rotate the generic discovery lane on every manual refresh.
@@ -754,9 +790,12 @@ fun VideoDiscoverySection(
                 page = refreshPage
                 listState.animateScrollToItem(0)
                 try {
-                    load(feedQuery, refreshPage, false)
+                    load(feedQuery, refreshPage, true)
                 } finally {
-                    refreshing = false
+                    if (!retryScheduled && refreshMode) {
+                        refreshing = false
+                        refreshMode = false
+                    }
                 }
             }
         }
