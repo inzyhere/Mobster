@@ -590,6 +590,83 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
 
 
 
+def _youtube_renderer_text(value):
+    """Read YouTube's simpleText/runs representation without depending on its page layout."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        if isinstance(value.get("simpleText"), str):
+            return value["simpleText"].strip()
+        runs = value.get("runs") or []
+        return "".join(str(run.get("text") or "") for run in runs if isinstance(run, dict)).strip()
+    return ""
+
+
+def _parse_youtube_playlist_html(html_text, limit=8):
+    """Fallback parser for playlistRenderer records in YouTube's embedded initial data."""
+    body = html_text or ""
+    rows, seen = [], set()
+    marker = '"playlistRenderer":'
+    cursor = 0
+    while len(rows) < max(1, min(int(limit or 8), 16)):
+        start = body.find(marker, cursor)
+        if start < 0:
+            break
+        cursor = start + len(marker)
+        object_start = body.find("{", cursor)
+        if object_start < 0:
+            break
+        depth, in_string, escaped, end = 0, False, False, -1
+        for index in range(object_start, min(len(body), object_start + 24000)):
+            char = body[index]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    end = index + 1
+                    break
+        if end < 0:
+            continue
+        try:
+            item = json.loads(body[object_start:end])
+        except (TypeError, ValueError):
+            continue
+        playlist_id = str(item.get("playlistId") or "").strip()
+        if not playlist_id or playlist_id in seen:
+            continue
+        seen.add(playlist_id)
+        title = _youtube_renderer_text(item.get("title")) or "YouTube playlist"
+        owner = _youtube_renderer_text(item.get("shortBylineText") or item.get("longBylineText"))
+        count_text = _youtube_renderer_text(item.get("videoCountText") or item.get("videoCountShortText"))
+        raw_count = item.get("videoCount") or ""
+        match = re.search(r"\\d[\\d,]*", str(raw_count) or count_text)
+        count = int(match.group(0).replace(",", "")) if match else 0
+        thumbnails = ((item.get("thumbnail") or {}).get("thumbnails") or [])
+        thumbnail = next((str(row.get("url") or "") for row in reversed(thumbnails)
+                          if isinstance(row, dict) and str(row.get("url") or "").startswith(("https://", "http://"))), "")
+        rows.append({
+            "id": playlist_id,
+            "url": "https://www.youtube.com/playlist?list=" + playlist_id,
+            "title": title,
+            "thumbnail": thumbnail,
+            "uploader": owner,
+            "playlist_count": count,
+            "platform": "YouTube",
+        })
+    return rows
+
+
 def _fetch_youtube_playlists(query, limit=8, offset=0):
     """Discover public YouTube playlist pages separately from video search."""
     query = (query or "").strip() or "popular videos"
@@ -643,7 +720,32 @@ def _fetch_youtube_playlists(query, limit=8, offset=0):
             if len(rows) >= limit:
                 break
     except Exception:
-        return []
+        # YouTube frequently changes the HTML renderer around search results.
+        # Fall back to its embedded playlistRenderer objects rather than silently
+        # dropping every playlist when yt-dlp's page extractor stops matching.
+        try:
+            request = Request(
+                "https://www.youtube.com/results?" + urlencode({"search_query": query, "sp": "EgIQAw=="}),
+                headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
+                         "Accept-Language": "en-US,en;q=0.8"},
+            )
+            with urlopen(request, timeout=4.0) as response:
+                html_text = response.read(3 * 1024 * 1024).decode("utf-8", "replace")
+            rows = _parse_youtube_playlist_html(html_text, limit)
+        except Exception:
+            rows = []
+    if not rows:
+        # yt-dlp can return an empty result without raising when its renderer
+        # parser becomes stale; run the same independent HTML fallback.
+        try:
+            request = Request(
+                "https://www.youtube.com/results?" + urlencode({"search_query": query, "sp": "EgIQAw=="}),
+                headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"},
+            )
+            with urlopen(request, timeout=4.0) as response:
+                rows = _parse_youtube_playlist_html(response.read(3 * 1024 * 1024).decode("utf-8", "replace"), limit)
+        except Exception:
+            rows = []
     unique, seen = [], set()
     for row in rows:
         if row["url"] not in seen:
