@@ -231,7 +231,8 @@ internal fun ShortsFeedScreen(
                             add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                 item.optString("thumbnail"), item.optString("uploader"),
                                 item.optString("platform", "Video"), duration,
-                                item.optLong("channel_follower_count")))
+                                item.optLong("channel_follower_count"), item.optString("channel_id"),
+                                item.optString("channel_url"), item.optString("creator_avatar")))
                         }
                     }
                 }
