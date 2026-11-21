@@ -1068,6 +1068,14 @@ internal fun ResolvedMediaPlayer(
                             modifier = Modifier.size(20.dp)
                         )
                     }
+                    IconButton(onClick = onToggleFullscreen) {
+                        Icon(
+                            if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                            tint = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 MobsterSlimSeekBar(
                     positionMs = currentPosition,
@@ -1079,8 +1087,17 @@ internal fun ResolvedMediaPlayer(
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
-
         }
+        }
+        if (isFullscreen) {
+            Dialog(
+                onDismissRequest = onToggleFullscreen,
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                playerContent(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
+            }
+        } else {
+            playerContent(modifier)
         }
     }
 }
