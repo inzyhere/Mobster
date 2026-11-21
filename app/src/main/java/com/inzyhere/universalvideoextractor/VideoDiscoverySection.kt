@@ -462,7 +462,10 @@ fun VideoDiscoverySection(
 
     // Select the Home card nearest the viewport centre. Only that card owns
     // the shared player, so scrolling replaces the current source.
-    LaunchedEffect(listState, videos) {
+    LaunchedEffect(listState, videos, playerFullscreen) {
+        // Keep the selected source stable while the full-screen dialog rotates.
+        // The underlying LazyColumn must not switch cards during orientation change.
+        if (playerFullscreen) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
