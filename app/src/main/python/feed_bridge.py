@@ -133,7 +133,12 @@ def _is_short_candidate(item):
         return False
     if explicit_short_route:
         return True
-    return 0 < duration <= 180
+    # Public search indexes frequently omit duration entirely. Since this
+    # function is only applied to the Shorts discovery surface (whose queries
+    # are explicitly short-form), keep unknown-duration candidates provisionally
+    # rather than dropping every indexed /watch result and returning an empty feed.
+    # A known duration over three minutes is still rejected above.
+    return duration == 0 or 0 < duration <= 180
 
 
 
@@ -970,7 +975,10 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         videos = [item for item in videos if _is_short_candidate(item)]
         # A generic search phrase can return long-form videos. Retry with
         # explicit Shorts-oriented terms before reporting an empty feed.
-        if len(videos) < min(8, limit):
+        # A fallback fan-out is expensive. Run it only when the primary search
+        # produced no usable Shorts at all; a partial feed is better than adding
+        # another 3.5 seconds to every cold start that returned 1–7 clips.
+        if not videos:
             fallback_queries = ("viral short videos", "trending reels",
                                 "popular creator clips")
             # Refill Shorts from every eligible video platform, not just YouTube.
