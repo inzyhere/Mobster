@@ -872,7 +872,6 @@ fun VideoDiscoverySection(
                         recommendationSurface = "home",
                         isFullscreen = true,
                         onToggleFullscreen = { playerFullscreen = false },
-                        onStats = onStats,
                         onPlaybackStarted = {
                             WatchHistoryStore.record(context, WatchHistoryEntry(
                                 url = video.url, title = video.title, thumbnail = video.thumbnail,
