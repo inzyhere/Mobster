@@ -12,6 +12,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import android.os.IBinder
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +48,10 @@ class MobsterPlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private var mediaSession: MediaSession? = null
     private var activePlaybackKey: String? = null
+    @Volatile private var prepareStartedAtMs: Long = 0L
+    private var bufferingStartedAtMs: Long = 0L
+    private var bufferingEventCount: Int = 0
+    private var totalBufferingMs: Long = 0L
     private val localBinder = LocalBinder()
     private val preferences by lazy { getSharedPreferences("mobster_playback_state", MODE_PRIVATE) }
     private val progressHandler = Handler(Looper.getMainLooper())
@@ -81,6 +86,7 @@ class MobsterPlaybackService : MediaSessionService() {
             player.setMediaSource(source)
             val savedPosition = preferences.getLong(positionKey(playbackKey), 0L)
             if (savedPosition > 0L) player.seekTo(savedPosition)
+            prepareStartedAtMs = SystemClock.elapsedRealtime()
             player.prepare()
             player.playWhenReady = true
         }
@@ -146,6 +152,18 @@ class MobsterPlaybackService : MediaSessionService() {
                 persistPlaybackPosition()
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_BUFFERING && bufferingStartedAtMs == 0L) {
+                    bufferingStartedAtMs = SystemClock.elapsedRealtime()
+                } else if (playbackState == Player.STATE_READY && bufferingStartedAtMs > 0L) {
+                    val elapsed = SystemClock.elapsedRealtime() - bufferingStartedAtMs
+                    totalBufferingMs += elapsed
+                    bufferingEventCount += 1
+                    android.util.Log.d(
+                        "MobsterPlaybackMetrics",
+                        "surface=full rebuffer_ms=$elapsed events=$bufferingEventCount total_ms=$totalBufferingMs"
+                    )
+                    bufferingStartedAtMs = 0L
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     activePlaybackKey?.let { preferences.edit().remove(positionKey(it)).apply() }
                     activePlaybackKey = null
@@ -154,6 +172,22 @@ class MobsterPlaybackService : MediaSessionService() {
                 } else {
                     persistPlaybackPosition()
                 }
+            }
+            override fun onRenderedFirstFrame() {
+                val startedAt = prepareStartedAtMs
+                if (startedAt > 0L) {
+                    android.util.Log.i(
+                        "MobsterPlaybackMetrics",
+                        "surface=full first_frame_ms=${SystemClock.elapsedRealtime() - startedAt}"
+                    )
+                    prepareStartedAtMs = 0L
+                }
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                android.util.Log.w(
+                    "MobsterPlaybackMetrics",
+                    "surface=full player_error=${error.errorCodeName}"
+                )
             }
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 persistPlaybackPosition()
