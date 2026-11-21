@@ -88,6 +88,16 @@ private data class DiscoverySearchResult(
     val platform: String
 )
 
+private data class DiscoveryPlaylistResult(
+    val id: String,
+    val title: String,
+    val url: String,
+    val thumbnail: String,
+    val uploader: String,
+    val videoCount: Int,
+    val platform: String
+)
+
 class DiscoverySearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,6 +124,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
     var query by remember { mutableStateOf(defaultQuery) }
     var selectedTab by remember { mutableStateOf("All") }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
+    var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var history by remember { mutableStateOf(readSearchHistory(context)) }
     var loading by remember { mutableStateOf(false) }
@@ -182,6 +193,7 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
         if (!append) {
             page = 0
             results = emptyList()
+            playlists = emptyList()
             history = saveSearchHistory(context, clean)
             FeedEngagement.record(context, "search", "", clean, topic = tab.lowercase())
         }
@@ -203,6 +215,24 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                     status = json.optString("error", "No results found. Try another search.")
                     hasMore = false
                 } else {
+                    val playlistArray = json.optJSONArray("playlists") ?: JSONArray()
+                    val foundPlaylists = buildList {
+                        for (index in 0 until playlistArray.length()) {
+                            val item = playlistArray.optJSONObject(index) ?: continue
+                            val url = item.optString("url")
+                            if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+                            add(DiscoveryPlaylistResult(
+                                item.optString("id", url),
+                                item.optString("title", "Playlist"),
+                                url,
+                                item.optString("thumbnail"),
+                                item.optString("uploader"),
+                                item.optInt("playlist_count"),
+                                item.optString("platform", "YouTube")
+                            ))
+                        }
+                    }
+                    playlists = (if (append) playlists + foundPlaylists else foundPlaylists).distinctBy { it.url }
                     val array = json.optJSONArray("videos") ?: JSONArray()
                     val found = buildList {
                         for (index in 0 until array.length()) {
@@ -425,6 +455,39 @@ private fun DiscoverySearchScreen(initialQuery: String, onBack: () -> Unit) {
                                 Text("Try another search or retry this one.", style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("Retry search", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+                items(playlists, key = { "playlist:${it.url}" }) { playlist ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                                putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
+                                putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
+                                putExtra(SearchActivity.EXTRA_AUTO_QUEUE_PLAYLIST, true)
+                            })
+                        },
+                        shape = RoundedCornerShape(MobsterCorners.card),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
+                            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            AsyncImage(model = playlist.thumbnail.ifBlank { null }, contentDescription = playlist.title,
+                                modifier = Modifier.size(width = 112.dp, height = 76.dp),
+                                contentScale = ContentScale.Crop)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("PLAYLIST · ${playlist.platform}", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary)
+                                Text(playlist.title, style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("${playlist.uploader.ifBlank { playlist.platform }} · " +
+                                    (if (playlist.videoCount > 0) "${playlist.videoCount} videos" else "Playlist"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Tap to download entire playlist", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
