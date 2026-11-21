@@ -1230,18 +1230,17 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
         request_headers = _safe_context_headers(headers_json)
-        direct_media = _direct_media_playback(page_url, request_headers)
-        if direct_media:
-            return json.dumps(direct_media)
-        # Vimeo and several other providers reject extraction requests that
-        # arrive without the originating page context. Preserve any browser
-        # supplied values, but provide a conservative source-page fallback.
+        # Preserve browser-supplied context and apply the same conservative
+        # defaults to direct-file fast paths and extractor-backed pages.
         parsed_page = urlparse(page_url)
         if parsed_page.scheme in ("http", "https"):
             request_headers.setdefault("Referer", page_url)
             request_headers.setdefault("User-Agent",
                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+        direct_media = _direct_media_playback(page_url, request_headers)
+        if direct_media:
+            return json.dumps(direct_media)
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
