@@ -9,9 +9,10 @@ make an origin server deliver data faster than the source/network allows.
 ## Playback path
 
 1. Resolve the current video and upcoming feed items before they become visible.
-2. Use the direct-media fast path for URLs that already identify MP4, M4V, WebM, MOV,
-   MKV, HLS (.m3u8), or DASH (.mpd) resources. Other pages use the bundled yt-dlp
-   extractor with source-page headers and the bundled QuickJS runtime where available.
+2. Route resolution through MobsterExtractionEngine. Direct MP4/M4V/WebM/MOV/MKV,
+   HLS and DASH URLs use a native adapter; public Reddit-hosted video posts use
+   Reddit's public JSON representation. Other provider pages still use the bundled
+   yt-dlp fallback with source-page headers and QuickJS where available.
 3. Coalesce concurrent resolutions for the same page URL and request headers.
 4. Keep successful resolved descriptors in a small in-memory LRU. The default TTL is
    45 seconds and is shortened when a signed URL exposes an expiry timestamp. Common
@@ -24,7 +25,9 @@ make an origin server deliver data faster than the source/network allows.
 7. Prefer adaptive HLS/DASH manifests for long-form/live streams when the extractor
    exposes them. Short clips prefer progressive combined streams for fast startup.
    Media3 selects among variants when the source actually provides an adaptive master
-   manifest; a fixed MP4 cannot become adaptive merely through client code.
+   manifest; a fixed MP4 cannot become adaptive merely through client code. Extraction
+   prefers AVC/H.264 formats before VP9 when equivalent compatible choices exist, but
+   falls back to available codecs rather than claiming VP9 is universally unsupported.
 
 ## Adaptive policy
 
