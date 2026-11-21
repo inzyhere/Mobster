@@ -133,6 +133,23 @@ class SubtitleTrackTests(unittest.TestCase):
         })
         self.assertFalse(any(track["is_default"] for track in tracks))
 
+    def test_selected_audio_format_wins_over_alternate_audio_languages(self):
+        tracks = feed_bridge._subtitle_tracks({
+            "language": "ru",
+            "audio_languages": ["ru", "hi"],
+            "requested_formats": [
+                {"acodec": "none", "language": "ru"},
+                {"acodec": "mp4a.40.2", "language": "hi"},
+            ],
+            "subtitles": {
+                "ru": [{"url": "https://cdn.example.test/russian.vtt", "ext": "vtt"}],
+                "hi": [{"url": "https://cdn.example.test/hindi.vtt", "ext": "vtt"}],
+            },
+        })
+        defaults = [track for track in tracks if track["is_default"]]
+        self.assertEqual(len(defaults), 1)
+        self.assertEqual(defaults[0]["language"], "hi")
+
 
 class PlaybackAudioPairTests(unittest.TestCase):
     def test_separate_audio_and_video_formats_are_paired_without_requested_formats(self):
