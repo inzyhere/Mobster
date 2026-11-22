@@ -53,6 +53,13 @@ class PlaybackFormatSelectorTests(unittest.TestCase):
         metadata = feed_bridge._live_playback_metadata({"live_status": "is_live"})
         self.assertTrue(metadata["is_live"])
 
+    def test_string_false_does_not_become_live(self):
+        metadata = feed_bridge._live_playback_metadata({
+            "is_live": "false",
+            "live_status": "not_live",
+        })
+        self.assertFalse(metadata["is_live"])
+
 
 if __name__ == "__main__":
     unittest.main()
