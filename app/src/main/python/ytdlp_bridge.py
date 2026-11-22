@@ -1156,8 +1156,13 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
     headers["Accept-Encoding"] = "identity"
     try:
         probe = requests.get(url, headers={**headers, "Range": "bytes=0-0"}, stream=True, allow_redirects=True, timeout=(12, 20))
-    except requests.RequestException:
-        return None
+    except requests.RequestException as exc:
+        # A temporary outage is not evidence that the origin lacks range support.
+        # Keep the existing manifest/fragments and let WorkManager retry this
+        # same segmented transfer after connectivity returns.
+        raise RuntimeError(
+            "Network interrupted while checking download ranges. Partial data was retained for resume."
+        ) from exc
     try:
         if probe.status_code != 206:
             if is_retryable_range_status(probe.status_code):
