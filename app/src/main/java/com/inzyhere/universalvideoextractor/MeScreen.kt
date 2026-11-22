@@ -430,6 +430,7 @@ private fun MobsterAccountSection(displayName: String) {
     var user by remember { mutableStateOf(auth.currentUser) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var showDeleteConfirmation by remember { mutableStateOf(false) }
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { state -> user = state.currentUser }
@@ -504,12 +505,63 @@ private fun MobsterAccountSection(displayName: String) {
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (busy) "Please wait…" else "Sign out") }
+                OutlinedButton(
+                    onClick = { showDeleteConfirmation = true },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Delete Mobster account", color = MaterialTheme.colorScheme.error)
+                }
             }
             message?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+
+    if (showDeleteConfirmation) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showDeleteConfirmation = false },
+            title = { Text("Permanently delete Mobster account?") },
+            text = {
+                Text(
+                    "This deletes your Mobster profile, private cloud account data, username, profile picture and social connections. " +
+                        "Moderation reports are retained with account identifiers removed. Your YouTube connection and files already downloaded to this device are separate."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            message = null
+                            try {
+                                MobsterBackend.reauthenticate(context)
+                                MobsterApi.deleteAccount()
+                                context.getSharedPreferences("mobster_profile", Context.MODE_PRIVATE)
+                                    .edit().clear().apply()
+                                MobsterBackend.signOut(context)
+                                message = "Your Mobster account was deleted."
+                                showDeleteConfirmation = false
+                            } catch (error: Exception) {
+                                message = error.localizedMessage ?: "Account deletion could not be completed. You can retry."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (busy) "Deleting…" else "Reauthenticate & delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmation = false }, enabled = !busy) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
