@@ -181,6 +181,13 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean): Boolean {
         var sourceChanged = false
         val entry = registered[mediaId]
+        if (playWhenReady && entry == null) {
+            // A newly visible page can race source resolution/registration.
+            // Never let the previous page keep playing under the new page's UI.
+            player.playWhenReady = false
+            player.pause()
+            return false
+        }
         if (playWhenReady && entry != null && activeMediaId != mediaId) {
             val preloadedSource = preloadManager.getMediaSource(entry.mediaItem)
             val handoffSource = preloadedSource ?: entry.mediaSource
