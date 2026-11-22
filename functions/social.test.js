@@ -15,3 +15,16 @@ test("blocked account list returns only the caller's blocked public handles",asy
  const {listBlockedUsers}=require("./social");
  assert.deepEqual(await listBlockedUsers({db,uid:"alice"}),{blocked:[{username:"bob_22",displayName:"Bob"}]});
 });
+
+test("following recommendations expose only current, unblocked followed handles",async()=>{
+ const {listFollowingUsers}=require("./social");
+ const db=fakeDb({...seed(),
+  "followEdges/alice__bob":{followerUid:"alice",followedUid:"bob"},
+  "followEdges/alice__charlie":{followerUid:"alice",followedUid:"charlie"},
+  "publicProfiles/charlie":{username:"charlie_3",displayName:"Charlie"},
+  "blockEdges/alice__charlie":{blockerUid:"alice",blockedUid:"charlie"}
+ });
+ assert.deepEqual(await listFollowingUsers({db,uid:"alice"}),{
+  followed:[{username:"bob_22",displayName:"Bob"}]
+ });
+});
