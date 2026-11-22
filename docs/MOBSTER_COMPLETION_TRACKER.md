@@ -86,3 +86,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: when playback is requested for an unregistered media ID, pause the current player and return without handing off the stale source. Once the requested source is registered, a subsequent activation can perform the normal preload/player handoff.
 - Status: **implemented in source; automated Android test not added/run; physical-device verification pending**.
 - Commit: `d4a4d3d48f9fc95a51451efff3e4d43ed9192928`.
+
+## Download publication integrity guard (2026-11-23)
+
+- Audit finding: the MediaStore publication path treated a null output stream as success because the copy was safe-called. It could then clear `IS_PENDING`, delete the temporary source and report completion without having written the media bytes.
+- Change: both MediaStore and user-selected SAF folder publication now reject missing/empty source files, require a non-null output stream, compare copied byte count with the source length, and only delete the temporary source after the destination write succeeds. MediaStore publication must also confirm that the pending-state update affected a row; failures delete the incomplete destination and retain the source for diagnosis/retry.
+- Status: **implemented in source; Android compilation and device/storage-provider verification pending**.
+- Commits: `2111a20765b9b316a493e1f96514576efd791459`, `f978d52ad3bcf0e3c0feeeb706d9ee1e6b6a8330`.
