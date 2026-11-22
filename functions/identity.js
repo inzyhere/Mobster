@@ -312,7 +312,13 @@ async function setProfilePicture({ db, bucket, uid, objectPath }) {
     } catch (_) {
       throw new IdentityError("invalid_profile_picture", "The uploaded profile picture could not be verified.");
     }
-    if (!Buffer.isBuffer(bytes) || bytes.length !== size || !hasValidImageSignature(bytes, contentType)) {
+    const extension = filename.slice(filename.lastIndexOf(".") + 1).toLowerCase();
+    const extensionMatchesType =
+      (contentType === "image/jpeg" && ["jpg", "jpeg"].includes(extension)) ||
+      (contentType === "image/png" && extension === "png") ||
+      (contentType === "image/webp" && extension === "webp");
+    if (!Buffer.isBuffer(bytes) || bytes.length !== size ||
+        !extensionMatchesType || !hasValidImageSignature(bytes, contentType)) {
       throw new IdentityError("invalid_profile_picture", "The uploaded file does not match its declared image type.");
     }
     photoPath = objectPath;
