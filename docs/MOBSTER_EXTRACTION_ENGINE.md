@@ -29,6 +29,9 @@ The Android core defines:
   verification-required, DRM-protected, transient-network and unsupported outcomes.
 - Explicit video/music discovery registries and a bounded provider circuit breaker
   with a single half-open recovery probe after cooldown.
+- Internet Archive Advanced Search connector for public movie metadata; it returns
+  item pages and metadata only. Actual file selection, rights checks and native
+  playback resolution remain a separate step.
 
 ## Resolution order
 
@@ -56,7 +59,8 @@ visibility does not guarantee playback availability.
 The engine is wired into PlaybackStreamResolver with single-flight request
 coalescing, a short-lived signed-URL cache, expiry-aware TTLs and force-refresh
 behavior. Direct media, public Reddit, PeerTube public API and standard public-page
-metadata have native paths. Matching native adapters race concurrently; yt-dlp
+metadata have native paths. Internet Archive has a dedicated public metadata-search
+connector, but its item metadata/file selection path is not yet implemented. Matching native adapters race concurrently; yt-dlp
 remains the broad final fallback for most third-party providers. This is a staged
 migration, not a claim that every website is playable.
 
