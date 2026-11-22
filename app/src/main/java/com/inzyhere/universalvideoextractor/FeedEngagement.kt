@@ -327,6 +327,41 @@ object FeedEngagement {
     fun importAdaptiveRankerModel(context: Context, remote: JSONObject?): Boolean {
         remote ?: return false
         val imported = runCatching { JSONObject(remote.toString()) }.getOrNull() ?: return false
+        val remoteWeights = imported.optJSONObject("weights") ?: return false
+        val existing = adaptiveModel(context)
+        val existingWeights = existing?.optJSONObject("weights")
+        val mergedWeights = JSONObject()
+        val aggregateFeatures = setOf(
+            "bias", "has_thumbnail", "query_overlap", "history_overlap",
+            "negative_history_overlap", "creator_affinity", "topic_affinity",
+            "freshness", "popularity", "novelty"
+        )
+        for (surface in listOf("home", "shorts")) {
+            val merged = JSONObject()
+            val local = existingWeights?.optJSONObject(surface)
+            if (local != null) {
+                val keys = local.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    // Preserve this device's private lexical preferences.
+                    if (key !in aggregateFeatures &&
+                        !key.matches(Regex("surface:(home|shorts)")) &&
+                        !key.matches(Regex("duration:(unknown|short|medium|long)"))) {
+                        merged.put(key, local.optDouble(key))
+                    }
+                }
+            }
+            val remote = remoteWeights.optJSONObject(surface)
+            if (remote != null) {
+                val keys = remote.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    merged.put(key, remote.optDouble(key))
+                }
+            }
+            if (merged.length() > 0) mergedWeights.put(surface, merged)
+        }
+        imported.put("weights", mergedWeights)
         val training = imported.optJSONObject("training") ?: return false
         for (surface in listOf("home", "shorts")) {
             training.optJSONObject(surface)?.let { row ->
