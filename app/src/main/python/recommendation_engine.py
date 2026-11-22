@@ -757,7 +757,7 @@ def build_adaptive_model(profile):
         next_watermark = watermark
 
         split = _temporal_holdout(examples)
-        if split is not None:
+        if split[0] is not None and split[1] is not None:
             train_examples, holdout_examples = split
             candidate, pair_count = _train_pairwise(
                 train_examples, initial_weights=BASE_WEIGHTS,
