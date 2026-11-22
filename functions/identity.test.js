@@ -174,7 +174,7 @@ test("username lookup permits explicitly discoverable private profiles and hides
     }
   });
   const result = await getPublicProfileByUsername({ db, requestedUsername: "@ALICE_1" });
-  assert.deepEqual(result, { username: "alice_1", displayName: "Alice", bio: "Creator" });
+  assert.deepEqual(result, { username: "alice_1", displayName: "Alice", bio: "Creator", relationship: "none" });
   assert.equal(JSON.stringify(result).includes("private@example.invalid"), false);
   db.documents.get("publicProfiles/user-1").visibility = "private";
   const privateProfile = await getPublicProfileByUsername({ db, requestedUsername: "alice_1" });
@@ -198,4 +198,18 @@ test("authenticated public profile lookup hides either side of a block", async (
   );
   const visible = await getPublicProfileByUsername({ db, requestedUsername: "alice_1" });
   assert.equal(visible.username, "alice_1");
+});
+
+test("authenticated profile lookup reports existing follow and pending-request state", async () => {
+  const { getPublicProfileByUsername } = require("./identity");
+  const db = fakeDb({
+    "usernameReservations/alice_1": { uid: "alice" },
+    "publicProfiles/alice": { username: "alice_1", displayName: "Alice", bio: "", visibility: "private", discoverable: true },
+    "followRequests/alice__bob": { requesterUid: "bob", targetUid: "alice" }
+  });
+  const pending = await getPublicProfileByUsername({ db, requestedUsername: "alice_1", viewerUid: "bob" });
+  assert.equal(pending.relationship, "requested");
+  db.documents.set("followEdges/bob__alice", { followerUid: "bob", followedUid: "alice" });
+  const following = await getPublicProfileByUsername({ db, requestedUsername: "alice_1", viewerUid: "bob" });
+  assert.equal(following.relationship, "following");
 });
