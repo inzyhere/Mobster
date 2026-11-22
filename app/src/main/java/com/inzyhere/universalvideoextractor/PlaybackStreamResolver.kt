@@ -161,7 +161,10 @@ internal object PlaybackStreamResolver {
         headersJson: String,
         forceRefresh: Boolean = false
     ): String = withContext(Dispatchers.IO) {
-        val key = keyFor(pageUrl, headersJson)
+        // Playback extraction is intentionally public-media-only. Strip browser
+        // cookies and non-allowlisted headers before cache-keying or provider calls.
+        val safeHeadersJson = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
+        val key = keyFor(pageUrl, safeHeadersJson)
         val keyMutex = mutexFor(key)
         val wasInFlight = keyMutex.isLocked
         keyMutex.withLock {
@@ -182,7 +185,7 @@ internal object PlaybackStreamResolver {
             val startedAt = SystemClock.elapsedRealtime()
             appContextForExtraction = context.applicationContext
             val requestHeaders = runCatching {
-                val source = JSONObject(headersJson.ifBlank { "{}" })
+                val source = JSONObject(safeHeadersJson.ifBlank { "{}" })
                 buildMap {
                     val keys = source.keys()
                     while (keys.hasNext()) {
