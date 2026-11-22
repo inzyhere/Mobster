@@ -35,9 +35,13 @@ exports.mobsterApiV1 = onRequest(
         getAuth().getUser(claims.uid),
         db.collection("accountDeletionJobs").doc(claims.uid).get()
       ]);
-      const status = job.exists ? job.data().status : null;
-      if (!user || !job.exists || !["in_progress", "retryable"].includes(status)) {
-        throw new Error("No recoverable account deletion exists.");
+      const jobData = job.exists ? job.data() : null;
+      const resumable = jobData && (
+        jobData.status === "in_progress" ||
+        (jobData.status === "retryable" && jobData.recoveryFailed === true)
+      );
+      if (!user || !resumable) {
+        throw new Error("No interrupted account deletion requires token-based recovery.");
       }
       return claims;
     },
