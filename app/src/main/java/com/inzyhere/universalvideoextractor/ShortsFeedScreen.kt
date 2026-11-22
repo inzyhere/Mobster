@@ -821,7 +821,7 @@ private fun ShortVideoPage(
             }
             ShortActionButton(Icons.Outlined.Block, "Not interested", onClick = onNotInterested)
             ShortActionButton(Icons.Outlined.Share, "Share", onClick = {
-                FeedEngagement.record(context, "share", video.url, video.title,
+                FeedEngagement.record(context, "share_intent", video.url, video.title,
                     video.uploader, video.platform, surface = "shorts",
                     duration = video.duration.toLong(), position = index,
                     thumbnail = video.thumbnail)
