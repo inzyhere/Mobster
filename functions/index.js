@@ -24,6 +24,13 @@ exports.mobsterApiV1 = onRequest(
   { cors: false, timeoutSeconds: 120, memory: "512MiB" },
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
+    isAccountDeletionInProgress: async uid => {
+      const job = await db.collection("accountDeletionJobs").doc(uid).get();
+      if (!job.exists) return false;
+      const data = job.data();
+      return data.status === "in_progress" ||
+        (data.status === "retryable" && data.recoveryFailed === true);
+    },
     verifyDeletionRetry: async token => {
       const claims = await getAuth().verifyIdToken(token, false);
       if (!claims || typeof claims.uid !== "string" || !claims.uid) {
