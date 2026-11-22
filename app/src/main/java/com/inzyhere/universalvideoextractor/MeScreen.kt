@@ -63,7 +63,7 @@ fun MeScreen(
             try {
                 val path = MobsterProfilePictureStorage.upload(context, uri)
                 val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
-                profilePhoto = decodeMobsterProfilePicture(bytes)
+                profilePhoto = withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
                 Toast.makeText(context, "Profile picture updated.", Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
                 Toast.makeText(context, error.localizedMessage ?: "Could not update profile picture.", Toast.LENGTH_LONG).show()
@@ -81,7 +81,7 @@ fun MeScreen(
                 val path = profile.optString("photoPath")
                 if (path.isNotBlank()) {
                     val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
-                    profilePhoto = decodeMobsterProfilePicture(bytes)
+                    profilePhoto = withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
                     profilePhotoPath = path
                 }
             }
