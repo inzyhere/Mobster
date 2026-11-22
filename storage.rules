@@ -5,6 +5,14 @@ service firebase.storage {
       return request.auth != null && request.auth.uid == uid;
     }
 
+    function accountDeletionInProgress(uid) {
+      return firestore.exists(
+        /databases/(default)/documents/accountDeletionJobs/$(uid)
+      ) && firestore.get(
+        /databases/(default)/documents/accountDeletionJobs/$(uid)
+      ).data.status == 'in_progress';
+    }
+
     function profileIsDiscoverable(uid) {
       return firestore.get(
         /databases/(default)/documents/publicProfiles/$(uid)
@@ -14,16 +22,17 @@ service firebase.storage {
     match /profilePictures/{uid}/{fileName} {
       // Owners can always read their own picture. Other readers require the
       // owner to explicitly enable profile discoverability.
-      allow read: if signedInAs(uid) || profileIsDiscoverable(uid);
+      allow read: if !accountDeletionInProgress(uid)
+        && (signedInAs(uid) || profileIsDiscoverable(uid));
 
       // Only the owner may upload bounded raster images to this UID's folder.
       // The API independently verifies object path and uploaded metadata.
-      allow create, update: if signedInAs(uid)
+      allow create, update: if !accountDeletionInProgress(uid) && signedInAs(uid)
         && request.resource.size > 0
         && request.resource.size <= 5 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
 
-      allow delete: if signedInAs(uid);
+      allow delete: if !accountDeletionInProgress(uid) && signedInAs(uid);
     }
 
     // Default deny: other storage paths have no client access.
