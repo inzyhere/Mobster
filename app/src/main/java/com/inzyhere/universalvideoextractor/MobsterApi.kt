@@ -110,6 +110,15 @@ object MobsterApi {
             "/v1/me/blocks/${usernamePath(username)}")
     }
 
+    suspend fun blockedUsers(): List<MobsterFollowRequest> {
+        val data = request("GET", "/v1/me/blocks")
+        val array = data.optJSONArray("blocked") ?: JSONArray()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            MobsterFollowRequest(item.optString("username"), item.optString("displayName"), null)
+        }
+    }
+
     suspend fun report(username: String, reason: String, details: String) {
         request("POST", "/v1/profiles/${usernamePath(username)}/report",
             JSONObject().put("reason", reason).put("details", details))
