@@ -215,7 +215,7 @@ class AdaptiveRankerTests(unittest.TestCase):
         profile["feedback_events"] = profile["feedback_events"][:1]
         model = recommendation_engine.build_adaptive_model(profile)
         self.assertFalse(model["training"]["home"]["updated"])
-        self.assertEqual(model["training"]["home"]["last_event_at"], 0)
+        self.assertEqual(model["training"]["home"]["last_event_at"], profile["feedback_events"][0]["at"])
 
 
 class ShortsCandidateFilterTests(unittest.TestCase):
