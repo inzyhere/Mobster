@@ -83,6 +83,18 @@ test("enabled sync stores only the validated model under the verified UID", asyn
   assert.equal(result.enabled, true);
 });
 
+test("cloud opt-out tombstone is distinguishable from first-time setup", async () => {
+  const db = { collection: () => ({ doc: () => ({
+    get: async () => ({
+      exists: true,
+      data: () => ({ enabled: false, model: null, updatedAt: { toDate: () => new Date("2026-11-22T00:00:00Z") } })
+    })
+  }) }) };
+  assert.deepEqual(await getRecommendationModel({ db, uid: "verified-user" }), {
+    configured: true, enabled: false, model: null, updatedAt: "2026-11-22T00:00:00.000Z"
+  });
+});
+
 test("missing cloud model defaults to sync disabled", async () => {
   const db = { collection: () => ({ doc: () => ({ get: async () => ({ exists: false }) }) }) };
   assert.deepEqual(await getRecommendationModel({ db, uid: "verified-user" }),
