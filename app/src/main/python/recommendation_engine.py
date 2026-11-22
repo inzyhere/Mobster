@@ -883,7 +883,7 @@ def rank_candidates(videos, profile=None, surface="home"):
 
         # Keep the observed-signal baseline useful on cold start; pairwise and
         # reference weights gradually become more influential as examples grow.
-        learned_scale = 0.55 if examples else 0.35
+        learned_scale = 0.55 if has_adaptive_model or reference_weights else 0.35
         score = ((positive - negative) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
