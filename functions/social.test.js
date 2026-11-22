@@ -1,6 +1,6 @@
 const test=require("node:test"),assert=require("node:assert/strict");
-const {followUser,respondToFollowRequest,blockUser,unblockUser,listFollowRequests,reportUser}=require("./social");
-function fakeDb(seed={}){const docs=new Map(Object.entries(seed));let id=0;const db={docs,collection(c){return{doc(n){const path=c+"/"+n;return{path,async get(){const d=docs.get(path);return{exists:d!==undefined,data:()=>d};}};},where(field,op,value){return{limit(max){return{async get(){const out=[];for(const[p,d]of docs)if(p.startsWith(c+"/")&&d[field]===value&&out.length<max)out.push({data:()=>d});return{docs:out};}};}};},async add(v){const p=c+"/auto"+(++id);docs.set(p,v);return{path:p};}};},async runTransaction(fn){const writes=[],tx={async get(r){const d=docs.get(r.path);return{exists:d!==undefined,data:()=>d};},create(r,v){writes.push(["create",r.path,v]);},delete(r){writes.push(["delete",r.path]);}};const result=await fn(tx);for(const[k,p,v]of writes){if(k==="delete")docs.delete(p);else{if(docs.has(p))throw Error("already exists");docs.set(p,v);}}return result;}};return db;}
+const {followUser,respondToFollowRequest,blockUser,unblockUser,listFollowRequests,listFollowingUsers,reportUser}=require("./social");
+function fakeDb(seed={}){const docs=new Map(Object.entries(seed));let id=0;const db={docs,collection(c){return{doc(n){const path=c+"/"+n;return{path,async get(){const d=docs.get(path);return{exists:d!==undefined,data:()=>d};}};},where(field,op,value){const filters=[[field,value]];const query={where(nextField,nextOp,nextValue){filters.push([nextField,nextValue]);return query;},limit(max){return{async get(){const out=[];for(const[p,d]of docs)if(p.startsWith(c+"/")&&filters.every(([f,v])=>d[f]===v)&&out.length<max)out.push({data:()=>d});return{docs:out};}};}};return query;},async add(v){const p=c+"/auto"+(++id);docs.set(p,v);return{path:p};}};},async getAll(...refs){return refs.map(r=>{const d=docs.get(r.path);return{exists:d!==undefined,data:()=>d};});},async runTransaction(fn){const writes=[],tx={async get(r){const d=docs.get(r.path);return{exists:d!==undefined,data:()=>d};},create(r,v){writes.push(["create",r.path,v]);},delete(r){writes.push(["delete",r.path]);}};const result=await fn(tx);for(const[k,p,v]of writes){if(k==="delete")docs.delete(p);else{if(docs.has(p))throw Error("already exists");docs.set(p,v);}}return result;}};return db;}
 const seed=(visibility="public")=>({"usernameReservations/alice_1":{uid:"alice"},"usernameReservations/bob_22":{uid:"bob"},"publicProfiles/alice":{username:"alice_1",displayName:"Alice"},"publicProfiles/bob":{username:"bob_22",displayName:"Bob",visibility}});
 test("public follow creates a follow edge",async()=>{const db=fakeDb(seed());assert.deepEqual(await followUser({db,uid:"alice",requestedUsername:"bob_22"}),{status:"following"});assert.ok(db.docs.has("followEdges/alice__bob"));});
 test("private follow creates a pending request",async()=>{const db=fakeDb(seed("private"));assert.deepEqual(await followUser({db,uid:"alice",requestedUsername:"bob_22"}),{status:"requested"});assert.ok(db.docs.has("followRequests/bob__alice"));assert.equal(db.docs.has("followEdges/alice__bob"),false);});
@@ -27,4 +27,29 @@ test("following recommendations expose only current, unblocked followed handles"
  assert.deepEqual(await listFollowingUsers({db,uid:"alice"}),{
   followed:[{username:"bob_22",displayName:"Bob"}]
  });
+});
+
+test("following recommendation snapshot batches reads and omits either-direction blocks",async()=>{
+ const db=fakeDb({
+  "followEdges/alice__bob":{followerUid:"alice",followedUid:"bob"},
+  "followEdges/alice__carol":{followerUid:"alice",followedUid:"carol"},
+  "followEdges/alice__missing":{followerUid:"alice",followedUid:"missing"},
+  "publicProfiles/bob":{username:"bob_22",displayName:"Bob"},
+  "publicProfiles/carol":{username:"carol_3",displayName:"Carol"},
+  "blockEdges/alice__carol":{blockerUid:"alice",blockedUid:"carol"}
+ });
+ assert.deepEqual(await listFollowingUsers({db,uid:"alice"}),{
+  followed:[{username:"bob_22",displayName:"Bob"}]
+ });
+ assert.deepEqual(await listFollowingUsers({db,uid:"alice"}),{
+  followed:[{username:"bob_22",displayName:"Bob"}]
+ });
+});
+
+test("following snapshot also omits people who blocked the caller",async()=>{
+ const db=fakeDb({
+  "followEdges/alice__bob":{followerUid:"alice",followedUid:"bob"},
+  "blockEdges/bob__alice":{blockerUid:"bob",blockedUid:"alice"}
+ });
+ assert.deepEqual(await listFollowingUsers({db,uid:"alice"}),{followed:[]});
 });
