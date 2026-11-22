@@ -6,6 +6,7 @@ from collections import OrderedDict
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from html.parser import HTMLParser
+from html import unescape
 import time
 from urllib.parse import urlparse, urlencode, urlunparse, parse_qs, quote
 from xml.etree import ElementTree
@@ -27,6 +28,7 @@ VIDEO_PLATFORM_SEARCHES = [
     ("ytsearch", "YouTube", None),
     ("ia_search", "Internet Archive", "archive.org"),
     ("peertube_search", "PeerTube", "sepiasearch.org"),
+    ("commons_search", "Wikimedia Commons", "commons.wikimedia.org"),
     ("websearch", "Instagram", "instagram.com"),
     ("websearch", "TikTok", "tiktok.com"),
     ("websearch", "Facebook", "facebook.com"),
@@ -915,6 +917,197 @@ def _fetch_internet_archive_videos(query, per_source, offset=0):
     return rows
 
 
+def _commons_plain_text(value, limit=1200):
+    """Convert Commons HTML metadata fragments into short plain text."""
+    text_value = unescape(re.sub(r"<[^>]*>", " ", str(value or "")))
+    return " ".join(text_value.split())[:limit]
+
+
+def _commons_https_media_url(value):
+    value = str(value or "").strip()
+    parsed = urlparse(value)
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    host = (parsed.hostname or "").lower()
+    if (parsed.scheme != "https" or host not in ("upload.wikimedia.org", "commons.wikimedia.org")
+            or parsed.username or parsed.password or port not in (None, 443)):
+        return ""
+    return value
+
+
+def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
+    """Search Commons file pages, then resolve only actual video files via videoinfo."""
+    query = str(query or "").strip()
+    if not query:
+        query = "popular videos"
+    count = max(1, min(16, int(per_source or 8)))
+    search_params = urlencode({
+        "action": "query",
+        "list": "search",
+        "srsearch": query,
+        "srnamespace": 6,
+        "srlimit": min(50, max(count * 3, count)),
+        "sroffset": max(0, int(offset or 0)),
+        "srprop": "timestamp",
+        "format": "json",
+        "formatversion": 2,
+    })
+    search_request = Request(
+        "https://commons.wikimedia.org/w/api.php?" + search_params,
+        headers={
+            "User-Agent": "Mobster/1.0 (Android public video discovery)",
+            "Accept": "application/json",
+        },
+    )
+    with urlopen(search_request, timeout=1.5) as response:
+        search_payload = json.loads(response.read(1024 * 1024).decode("utf-8", "replace"))
+    search_rows = ((search_payload or {}).get("query") or {}).get("search") or []
+    titles = []
+    timestamps = {}
+    for row in search_rows:
+        if not isinstance(row, dict):
+            continue
+        title = str(row.get("title") or "").strip()
+        if title.startswith("File:") and title not in timestamps:
+            titles.append(title)
+            timestamps[title] = str(row.get("timestamp") or "")
+    if not titles:
+        return []
+
+    info_params = urlencode({
+        "action": "query",
+        "prop": "videoinfo",
+        "titles": "|".join(titles[:min(50, count * 3)]),
+        "viprop": "url|size|mime|mediatype|extmetadata|derivatives|thumburls",
+        "viextmetadatalanguage": "en",
+        "viextmetadatafilter": "LicenseShortName|LicenseUrl|Artist|Credit|ImageDescription|UsageTerms|ObjectName",
+        "viurlwidth": 640,
+        "format": "json",
+        "formatversion": 2,
+    })
+    info_request = Request(
+        "https://commons.wikimedia.org/w/api.php?" + info_params,
+        headers={
+            "User-Agent": "Mobster/1.0 (Android public video discovery)",
+            "Accept": "application/json",
+        },
+    )
+    with urlopen(info_request, timeout=1.8) as response:
+        info_payload = json.loads(response.read(2 * 1024 * 1024).decode("utf-8", "replace"))
+    pages = ((info_payload or {}).get("query") or {}).get("pages") or []
+    if isinstance(pages, dict):
+        pages = list(pages.values())
+    rows = []
+    extension_rank = {
+        ".mp4": 0, ".m4v": 0, ".mov": 1, ".ogv": 2, ".webm": 3,
+        ".m3u8": 4, ".mpd": 4,
+    }
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        title = str(page.get("title") or "")
+        video_infos = page.get("videoinfo") or []
+        if not isinstance(video_infos, list) or not video_infos or not isinstance(video_infos[0], dict):
+            continue
+        info = video_infos[0]
+        mime = str(info.get("mime") or "").lower()
+        media_type = str(info.get("mediatype") or "").upper()
+        if not (mime.startswith("video/") or media_type == "VIDEO"):
+            continue
+        derivatives = info.get("derivatives") or []
+        candidates = []
+        if isinstance(derivatives, list):
+            for derivative in derivatives:
+                if not isinstance(derivative, dict):
+                    continue
+                media_url = _commons_https_media_url(derivative.get("src"))
+                if not media_url:
+                    continue
+                derivative_type = str(derivative.get("type") or "").lower()
+                extension = os.path.splitext(urlparse(media_url).path.lower())[1]
+                if extension not in extension_rank:
+                    continue
+                if not (derivative_type.startswith("video/") or
+                        derivative_type in ("application/dash+xml", "application/vnd.apple.mpegurl",
+                                            "application/x-mpegurl")):
+                    continue
+                try:
+                    height = int(derivative.get("height") or 0)
+                except (TypeError, ValueError, OverflowError):
+                    height = 0
+                try:
+                    bandwidth = int(derivative.get("bandwidth") or 0)
+                except (TypeError, ValueError, OverflowError):
+                    bandwidth = 0
+                codec_text = (derivative_type + " " + str(derivative.get("transcodekey") or "")).lower()
+                codec_rank = (0 if any(codec in codec_text for codec in ("avc", "h264")) else
+                              1 if any(codec in codec_text for codec in ("mpeg4", "mp4v")) else
+                              3 if any(codec in codec_text for codec in ("vp9", "vp8")) else 2)
+                is_manifest = extension in (".m3u8", ".mpd")
+                candidates.append((
+                    1 if is_manifest else 0,
+                    1 if height > 1080 else 0,
+                    codec_rank,
+                    -height,
+                    -bandwidth,
+                    media_url,
+                    derivative_type,
+                    height,
+                ))
+        original_url = _commons_https_media_url(info.get("url"))
+        if original_url:
+            extension = os.path.splitext(urlparse(original_url).path.lower())[1]
+            if extension in extension_rank and mime.startswith("video/"):
+                candidates.append((
+                    0, 1, 2, 0, 0, original_url, mime, 0
+                ))
+        if not candidates:
+            continue
+        candidates.sort()
+        _, _, _, _, _, media_url, selected_mime, height = candidates[0]
+        extmetadata = info.get("extmetadata") or {}
+        if not isinstance(extmetadata, dict):
+            extmetadata = {}
+        def meta_value(key):
+            value = extmetadata.get(key) or {}
+            return value.get("value", "") if isinstance(value, dict) else value
+        page_url = "https://commons.wikimedia.org/wiki/" + quote(title.replace(" ", "_"), safe="")
+        thumbnail = ""
+        thumburls = info.get("thumburls") or []
+        if isinstance(thumburls, list):
+            thumbnail = next((
+                _commons_https_media_url(item.get("thumburl") or item.get("url"))
+                for item in thumburls if isinstance(item, dict)
+                if _commons_https_media_url(item.get("thumburl") or item.get("url"))
+            ), "")
+        rows.append({
+            "id": str(page.get("pageid") or title),
+            # Use the validated derivative URL for instant direct playback;
+            # retain the Commons file page separately for attribution/source.
+            "webpage_url": media_url,
+            "source_url": page_url,
+            "title": _commons_plain_text(meta_value("ObjectName"), 180) or title.removeprefix("File:"),
+            "description": _commons_plain_text(meta_value("ImageDescription"), 1200),
+            "extractor_key": "WikimediaCommons",
+            "thumbnail": thumbnail,
+            "uploader": _commons_plain_text(meta_value("Artist"), 180),
+            "duration": _safe_nonnegative_int(info.get("duration")),
+            "upload_date": timestamps.get(title, ""),
+            "view_count": 0,
+            "license": _commons_plain_text(meta_value("LicenseShortName"), 100),
+            "license_url": str(meta_value("LicenseUrl") or ""),
+            "category": "Wikimedia Commons",
+            "mime_type": selected_mime,
+            "height": height,
+            "_indexed_result": True,
+        })
+        if len(rows) >= count:
+            break
+    return rows
+
+
 def _fetch_sepia_search_videos(query, per_source, offset=0):
     """Search the public federated PeerTube index through its documented API."""
     query = str(query or "").strip()
@@ -1004,6 +1197,8 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
     if prefix == "peertube_search":
         return _fetch_sepia_search_videos(query, per_source, offset)
+    if prefix == "commons_search":
+        return _fetch_wikimedia_commons_videos(query, per_source, offset)
     if prefix == "ia_search":
         return _fetch_internet_archive_videos(query, per_source, offset)
     if prefix == "websearch" and domain:
