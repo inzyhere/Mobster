@@ -4,6 +4,13 @@ const STAFF_ROLES = new Set(["manager", "employee"]);
 const PERMISSION_PATTERN = /^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$/;
 const MAX_PERMISSIONS = 80;
 
+function deletionIsActive(snapshot) {
+  if (!snapshot || !snapshot.exists) return false;
+  const data = snapshot.data() || {};
+  return data.status === "in_progress" ||
+    (data.status === "retryable" && data.recoveryFailed === true);
+}
+
 class AuthorizationError extends Error {
   constructor(code, message) {
     super(message);
@@ -85,7 +92,13 @@ async function setStaffMembership({ db, auth, actorUid, targetUid, role, permiss
   const membershipRef = db.collection("staffMemberships").doc(targetUid);
   const auditRef = db.collection("staffMembershipAudit").doc();
   await db.runTransaction(async tx => {
-    const existing = await tx.get(membershipRef);
+    const [existing, deletion] = await Promise.all([
+      tx.get(membershipRef),
+      tx.get(db.collection("accountDeletionJobs").doc(targetUid))
+    ]);
+    if (deletionIsActive(deletion)) {
+      throw new AuthorizationError("account_deletion_in_progress", "Staff access cannot be granted to an account being deleted.");
+    }
     tx.set(membershipRef, {
       uid: targetUid,
       role,
@@ -122,7 +135,13 @@ async function removeStaffMembership({ db, auth, actorUid, targetUid }) {
   const membershipRef = db.collection("staffMemberships").doc(targetUid);
   const auditRef = db.collection("staffMembershipAudit").doc();
   await db.runTransaction(async tx => {
-    const existing = await tx.get(membershipRef);
+    const [existing, deletion] = await Promise.all([
+      tx.get(membershipRef),
+      tx.get(db.collection("accountDeletionJobs").doc(targetUid))
+    ]);
+    if (deletionIsActive(deletion)) {
+      throw new AuthorizationError("account_deletion_in_progress", "Staff access cannot be changed for an account being deleted.");
+    }
     if (existing.exists) tx.delete(membershipRef);
     tx.create(auditRef, {
       actorUid,
