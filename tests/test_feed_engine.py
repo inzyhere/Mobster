@@ -2799,6 +2799,71 @@ class SearchResultCacheTests(unittest.TestCase):
         self.assertIsNone(feed_bridge._get_search_cache(key, now=121.0))
 
 
+class InternetArchivePlaybackResolutionTests(unittest.TestCase):
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = json.dumps(payload).encode("utf-8")
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return self.payload
+
+    def test_public_archive_page_selects_mp4_and_encodes_filename(self):
+        payload = {
+            "metadata": {"title": "Public Film", "description": "A film"},
+            "files": [
+                {"name": "film.ogv", "format": "Ogg Video", "size": "5000"},
+                {"name": "film final.mp4", "format": "MPEG4", "size": "9000"},
+                {"name": "film_thumb.jpg", "format": "JPEG", "size": "1000"},
+            ],
+        }
+        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(payload)):
+            result = feed_bridge._internet_archive_direct_playback(
+                "https://archive.org/details/public_film", {"User-Agent": "MobsterTest"}
+            )
+        self.assertEqual(result["url"],
+                         "https://archive.org/download/public_film/film%20final.mp4")
+        self.assertEqual(result["title"], "Public Film")
+        self.assertEqual(result["mime_type"], "video/mp4")
+        self.assertEqual(result["content_length"], 9000)
+        self.assertEqual(result["resolution_path"], "internet_archive_public_file_metadata")
+
+    def test_archive_private_files_and_non_video_files_are_not_selected(self):
+        payload = {"files": [
+            {"name": "private.mp4", "format": "MPEG4", "size": "5000", "private": "true"},
+            {"name": "metadata.xml", "format": "Metadata", "size": "1000"},
+            {"name": "bundle.zip", "format": "ZIP", "size": "9000"},
+        ]}
+        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(payload)):
+            result = feed_bridge._internet_archive_direct_playback(
+                "https://archive.org/details/restricted_item", {}
+            )
+        self.assertIsNone(result)
+
+    def test_archive_resolver_rejects_untrusted_hosts_and_malformed_ids(self):
+        self.assertIsNone(feed_bridge._internet_archive_direct_playback(
+            "https://archive.org.evil.example/details/public_film", {}
+        ))
+        self.assertIsNone(feed_bridge._internet_archive_direct_playback(
+            "https://archive.org/details/../private", {}
+        ))
+
+    def test_archive_page_resolution_uses_public_file_metadata_before_ytdlp(self):
+        payload = {"metadata": {"title": "Public Film"},
+                   "files": [{"name": "film.mp4", "format": "MPEG4", "size": "9000"}]}
+        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(payload)), \\
+             patch.object(feed_bridge.yt_dlp, "YoutubeDL") as ydl:
+            result = json.loads(feed_bridge.resolve_playback_url(
+                "https://archive.org/details/public_film"
+            ))
+        self.assertTrue(result["ok"])
+        self.assertIn("/download/public_film/film.mp4", result["url"])
+        self.assertEqual(result["resolution_path"], "internet_archive_public_file_metadata")
+        ydl.assert_not_called()
+
+
 class InternetArchiveDiscoveryTests(unittest.TestCase):
     def test_archive_runtime_parses_colon_and_numeric_values(self):
         self.assertEqual(feed_bridge._archive_runtime_seconds("00:03:30"), 210)
