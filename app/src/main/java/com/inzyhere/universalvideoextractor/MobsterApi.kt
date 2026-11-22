@@ -169,7 +169,9 @@ object MobsterApi {
         if (!remote.optBoolean("enabled")) {
             if (remote.optBoolean("configured")) {
                 // A revocation from another device must not be silently re-enabled.
-                FeedEngagement.setCloudLearningSyncEnabled(context, false)
+                FeedEngagement.setCloudLearningSyncEnabled(
+                    context, false, FirebaseAuth.getInstance().currentUser?.uid
+                )
             } else {
                 setRecommendationModelSync(true, local)
             }
