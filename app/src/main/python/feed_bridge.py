@@ -2,6 +2,8 @@ import json
 import os
 import re
 import hashlib
+from collections import OrderedDict
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from html.parser import HTMLParser
 import time
@@ -66,6 +68,72 @@ _THUMBNAIL_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-
 _PIPED_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="mobster-piped")
 _SHORTS_FALLBACK_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-shorts-fallback")
 _DISCOVERY_ADMISSION = threading.BoundedSemaphore(2)
+
+# Short-lived metadata cache accelerates repeat searches without storing media
+# bytes or signed playback URLs. Profile digest is part of the key so cached
+# ranking from one user cannot leak into another user's feed.
+_SEARCH_RESULT_CACHE = OrderedDict()
+_SEARCH_CACHE_LOCK = threading.RLock()
+_SEARCH_CACHE_MAX_ENTRIES = 64
+_SEARCH_CACHE_TTL_SECONDS = {
+    "home": 20.0,
+    "search": 45.0,
+    "shorts": 15.0,
+    "music": 30.0,
+    "videos": 30.0,
+}
+
+
+def _search_cache_key(query, limit, page, profile_json, surface):
+    normalized = unicodedata.normalize("NFKC", str(query or "")).casefold()
+    normalized = " ".join(normalized.split()) or "popular videos"
+    try:
+        profile = json.dumps(json.loads(profile_json or "{}"), sort_keys=True, separators=(",", ":"))
+    except Exception:
+        profile = str(profile_json or "{}")
+    profile_digest = hashlib.sha256(profile.encode("utf-8")).hexdigest()[:20]
+    material = "%s|%s|%s|%s|%s" % (
+        normalized, int(limit), int(page), str(surface or "home"), profile_digest
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _get_search_cache(key, now=None):
+    now = time.monotonic() if now is None else now
+    with _SEARCH_CACHE_LOCK:
+        entry = _SEARCH_RESULT_CACHE.get(key)
+        if not entry:
+            return None
+        expires_at, payload = entry
+        if expires_at <= now:
+            _SEARCH_RESULT_CACHE.pop(key, None)
+            return None
+        _SEARCH_RESULT_CACHE.move_to_end(key)
+        try:
+            result = json.loads(payload)
+            result["cache_hit"] = True
+            result["cache_age_ms"] = max(0, int((expires_at - now) * 1000))
+            return json.dumps(result)
+        except Exception:
+            _SEARCH_RESULT_CACHE.pop(key, None)
+            return None
+
+
+def _put_search_cache(key, payload, surface, now=None):
+    now = time.monotonic() if now is None else now
+    try:
+        result = json.loads(payload)
+        if not result.get("ok") or not result.get("videos"):
+            return
+        # Cache only successful non-empty metadata responses; never cache errors.
+        ttl = _SEARCH_CACHE_TTL_SECONDS.get(str(surface or "home"), 20.0)
+        with _SEARCH_CACHE_LOCK:
+            _SEARCH_RESULT_CACHE[key] = (now + ttl, payload)
+            _SEARCH_RESULT_CACHE.move_to_end(key)
+            while len(_SEARCH_RESULT_CACHE) > _SEARCH_CACHE_MAX_ENTRIES:
+                _SEARCH_RESULT_CACHE.popitem(last=False)
+    except Exception:
+        return
 
 
 def _youtube_video_id(page_url):
@@ -1441,7 +1509,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
 
 
 def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
-    """Bound concurrent discovery requests and apply backpressure under load."""
+    """Serve warm metadata instantly, then bound cold discovery under load."""
+    cache_key = _search_cache_key(query, limit, page, profile_json, surface)
+    cached = _get_search_cache(cache_key)
+    if cached is not None:
+        return cached
     if not _DISCOVERY_ADMISSION.acquire(timeout=0.12):
         return json.dumps({
             "ok": False,
@@ -1452,7 +1524,14 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
             "has_more": True,
         })
     try:
-        return _search_videos_impl(query, limit, page, profile_json, surface)
+        # Recheck after admission: another in-flight request may have populated
+        # the same key while this caller waited for a worker slot.
+        cached = _get_search_cache(cache_key)
+        if cached is not None:
+            return cached
+        payload = _search_videos_impl(query, limit, page, profile_json, surface)
+        _put_search_cache(cache_key, payload, surface)
+        return payload
     finally:
         _DISCOVERY_ADMISSION.release()
 
