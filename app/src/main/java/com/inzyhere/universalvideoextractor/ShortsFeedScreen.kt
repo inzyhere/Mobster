@@ -599,6 +599,21 @@ private fun ShortVideoPage(
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
     var playbackControlVisible by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
+    DisposableEffect(playbackCoordinator.player, video.url) {
+        val player = playbackCoordinator.player
+        val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                subtitlesEnabled = tracks.groups.any {
+                    it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected
+                }
+            }
+        }
+        player.addListener(listener)
+        subtitlesEnabled = player.currentTracks.groups.any {
+            it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected
+        }
+        onDispose { player.removeListener(listener) }
+    }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
     val tapScope = rememberCoroutineScope()
     var pendingSingleTap by remember(video.url) { mutableStateOf<Job?>(null) }
