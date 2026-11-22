@@ -2553,3 +2553,23 @@ class AdaptiveRankerInsufficientHoldoutTests(unittest.TestCase):
         self.assertFalse(model["training"]["home"]["promoted"])
         self.assertEqual(model["training"]["home"]["pairs"], 0)
 
+
+class AdaptiveRankerTemporalOrderingTests(unittest.TestCase):
+    def test_event_examples_are_ordered_by_last_feedback_timestamp(self):
+        base = int(__import__("time").time() * 1000)
+        events = [
+            {"type": "like", "url": "https://example.test/later",
+             "title": "Later positive science", "creator": "Lab",
+             "platform": "Web", "surface": "home", "duration": 30,
+             "at": base + 4000, "position": 0},
+            {"type": "dislike", "url": "https://example.test/earlier",
+             "title": "Earlier negative cooking", "creator": "Kitchen",
+             "platform": "Web", "surface": "home", "duration": 30,
+             "at": base + 1000, "position": 1},
+        ]
+        examples = recommendation_engine._event_examples(
+            {"feedback_events": events}, "home"
+        )
+        self.assertEqual(examples[0][0]["url"], "https://example.test/earlier")
+        self.assertEqual(examples[-1][0]["url"], "https://example.test/later")
+
