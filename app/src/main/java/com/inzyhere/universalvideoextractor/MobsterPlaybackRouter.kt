@@ -46,14 +46,16 @@ internal object MobsterPlaybackRouter {
         youtubeVideoId(rawUrl)?.let { return Route.OfficialPlayer("youtube", it) }
 
         val path = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
-        val manifestHint = listOf("format", "type", "mime", "protocol", "manifest_type")
-            .mapNotNull { uri.getQueryParameter(it) }
-            .joinToString(" ").lowercase()
+        val manifestHints = listOf("format", "type", "mime", "protocol", "manifest_type")
+            .mapNotNull { uri.getQueryParameter(it)?.lowercase() }
+        val hasHlsHint = manifestHints.any {
+            it == "hls" || it.contains("m3u8") || it.contains("mpegurl")
+        }
+        val hasDashHint = manifestHints.any { it == "mpd" || it.contains("dash") }
         when {
-            path == "m3u8" || manifestHint.contains("m3u8") ||
-                manifestHint.contains("mpegurl") || manifestHint == "hls" ->
+            path == "m3u8" || hasHlsHint ->
                 return Route.NativeMedia(Delivery.HLS, "application/x-mpegURL")
-            path == "mpd" || manifestHint.contains("dash") || manifestHint == "mpd" ->
+            path == "mpd" || hasDashHint ->
                 return Route.NativeMedia(Delivery.DASH, "application/dash+xml")
             path in setOf("mp4", "m4v") ->
                 return Route.NativeMedia(Delivery.PROGRESSIVE, "video/mp4")
