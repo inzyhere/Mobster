@@ -113,6 +113,9 @@ exports.claimMobsterAdmin = onCall(
 
     await assertAccountNotDeleting(request.auth.uid);
     const user = await getAuth().getUser(request.auth.uid);
+    if (user.disabled === true) {
+      throw new HttpsError("permission-denied", "Disabled accounts cannot claim administrator access.");
+    }
     await getAuth().setCustomUserClaims(user.uid, {
       ...(user.customClaims || {}),
       admin: true
@@ -142,6 +145,9 @@ exports.claimMobsterAdmin = onCall(
 async function requireMobsterAdmin(request) {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in is required.");
   const actor = await getAuth().getUser(request.auth.uid);
+  if (actor.disabled === true) {
+    throw new HttpsError("permission-denied", "Disabled accounts cannot manage staff access.");
+  }
   if (actor.customClaims?.admin !== true) {
     throw new HttpsError("permission-denied", "Only a Mobster administrator can manage staff access.");
   }
@@ -179,6 +185,9 @@ exports.getMobsterStaffMembership = onCall(
     try {
       await assertAccountNotDeleting(request.auth.uid);
       const user = await getAuth().getUser(request.auth.uid);
+      if (user.disabled === true) {
+        throw new HttpsError("permission-denied", "Disabled accounts cannot retrieve staff access.");
+      }
       return await getCurrentStaffMembership({
         db,
         uid: user.uid,
@@ -246,6 +255,11 @@ exports.revokeMobsterAdmin = onCall(
     if (!request.auth) throw new HttpsError("unauthenticated", "Sign in is required.");
     if (!bootstrapAdminUids.has(request.auth.uid)) {
       throw new HttpsError("permission-denied", "Only a bootstrap administrator can revoke administrator access.");
+    }
+    await assertAccountNotDeleting(request.auth.uid);
+    const actor = await getAuth().getUser(request.auth.uid);
+    if (actor.disabled === true) {
+      throw new HttpsError("permission-denied", "Disabled accounts cannot revoke administrator access.");
     }
     const data = request.data;
     if (!data || typeof data !== "object" || Array.isArray(data) ||
