@@ -20,7 +20,13 @@ Google sign-in for Mobster is separate from optional YouTube authorization. YouT
 
 The callable `claimMobsterAdmin` grants the administrator custom claim only when the signed-in UID appears in the server-side `MOBSTER_BOOTSTRAP_ADMIN_UIDS` environment allowlist. The Android client cannot choose or assign an admin role.
 
-Configure the allowlist through trusted deployment configuration, never source control. Do not use an email address or client-provided profile field as the authorization source.
+Administrators can use `setMobsterStaffMembership` and `removeMobsterStaffMembership` to manage manager/employee access. Staff membership documents and audit records are server-only. Every non-admin permission is an explicit namespaced grant (for example, `reports:read`); role names alone do not imply access. Protected backend operations must call the shared `requirePermission` policy with the verified caller UID and claims. Staff grants are never stored in client-editable profile documents.
+
+Configure the bootstrap allowlist through trusted deployment configuration, never source control. Do not use an email address or client-provided profile field as the authorization source.
+
+## Account deletion
+
+`DELETE /v1/me/account` requires a recently reauthenticated Firebase identity (five-minute `auth_time` window). The server temporarily disables sign-in while deleting the account's profile, username reservation, private Firestore tree, social edges, profile pictures and recommendation snapshot. Moderation reports are retained with account identifiers removed. Firebase Auth deletion occurs last. A normal cleanup failure attempts to restore sign-in and can be retried; an `account_recovery_failed` response requires support intervention.
 
 ## Local verification
 
