@@ -251,7 +251,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             "socketexception", "eofexception", "connecttimeoutexception",
             "chunkedencodingerror", "chunkedencodingexception"
         )
-        if (classNames.any { name -> transportTypes.any(name::contains) }) return true
+        if (classNames.any { name -> transportTypes.any { type -> name.contains(type) } }) return true
         val transportMessages = listOf(
             "network interrupted", "temporary http 408", "temporary http 425",
             "temporary http 429", "temporary http 5", "rate-limiting requests",
@@ -263,7 +263,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             "incomplete read", "unexpected end of stream", "unexpected eof",
             "broken pipe", "connection lost"
         )
-        return transportMessages.any(messages::contains)
+        return transportMessages.any { marker -> messages.contains(marker) }
     }
 
     private fun isAppVisible(): Boolean {
