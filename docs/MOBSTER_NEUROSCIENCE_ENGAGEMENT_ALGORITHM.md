@@ -1,0 +1,153 @@
+# Mobster Intelligence: neuroscience-informed engagement and recommendation
+
+Status: design baseline for implementation and evaluation  
+Scope: Home, Shorts, Search, subscriptions and notifications  
+Principle: optimize for *satisfied return visits*, not compulsive time spent.
+
+## 1. Scientific and product boundary
+
+This is an engineering model informed by established behavioral-science concepts, not a medical or clinical neuroscience intervention. We do not claim to read brain states, infer vulnerability, or diagnose attention. We use observable, consented product interactions and explicit preferences.
+
+Mobster must not use variable-ratio reward manipulation, artificial scarcity, anxiety-inducing streak loss, social-pressure notifications, deceptive autoplay, hidden stopping points, or deliberately frustrating exits. Do not optimize raw watch time as the primary objective.
+
+The target is durable user value: a person finds something relevant, learns or enjoys something, feels in control, and has a clear reason to return later.
+
+## 2. Behavioral principles translated into product rules
+
+| Principle | Product implementation | Guardrail |
+|---|---|---|
+| Attention is limited | Fast first frame, readable controls, concise feed cards | No forced interaction or deceptive UI |
+| Reward prediction / novelty | Mix familiar interests with genuinely new creators and topics | Novelty is bounded; no random junk to provoke endless swiping |
+| Cognitive fluency | Stable navigation, consistent gestures, predictable playback | No dark patterns or hidden controls |
+| Autonomy and competence | Clear feedback controls, adjustable personalization, useful search | User can reset, pause, or turn personalization down |
+| Social connection | Follow creators, meaningful comments, creator updates | No public popularity pressure or fake counters |
+| Memory and context | Resume history and topic continuity when enabled | Private by default; sync only with consent |
+| Habituation / repetition | Reduce repeated items and overexposed creators | Do not permanently suppress a creator based on one skip |
+| Goal completion | “Catch up”, “learn”, “explore” and “quick break” feed intents | Session goals are optional, never coercive |
+
+## 3. Ranking objective
+
+Rank each candidate by expected user value, not probability of keeping the user scrolling.
+
+For candidate item i:
+
+`score(i) = relevance + explicit_preference + predicted_satisfaction + freshness + novelty + quality + social_context - negative_preference - repetition - fatigue - safety_risk`
+
+All features are normalized and bounded. Safety and policy eligibility are hard filters, not soft ranking bonuses.
+
+### Signals and interpretation
+
+**Positive, high-confidence**
+- Explicit save, like, follow, “show me more like this”.
+- Completion or replay, interpreted with duration and context.
+- Search intent and intentional opening of a creator/channel.
+- “Useful”, “helpful”, or “I learned something” feedback when explicitly supplied.
+
+**Weak/ambiguous**
+- Impression, autoplay start, watch duration, scroll dwell, pause.
+- A long watch may mean interest, background playback, distraction, or autoplay. Never treat duration alone as proof of satisfaction.
+- A swipe-away is a weak negative unless it happens early and repeatedly; it can also mean the user is finished.
+
+**Strong negative**
+- Dislike, “not interested”, hide creator, block, report.
+- These are distinct labels. A report is a safety/moderation event, not merely a preference signal.
+- Undo actions must reverse the corresponding preference state.
+
+### Multi-objective training target
+
+Train separate heads or calibrated labels for:
+1. Relevance / intentional selection.
+2. Satisfaction (explicit feedback, saves, voluntary return, completion with context).
+3. Negative feedback and rapid rejection.
+4. Diversity and novelty.
+5. Playback quality (startup delay, rebuffering, failures).
+
+Do not merge these into watch-time alone. Use pairwise ranking only for candidates compared within the same observed session. Keep session-level train/validation splits to prevent leakage.
+
+## 4. Candidate generation and ranking pipeline
+
+1. **Eligibility:** public, permitted, non-DRM sources; apply block, privacy, age/safety and moderation rules before ranking.
+2. **Candidate generation:** subscriptions, followed creators, recent topic interests, search intent, popular/trending, and exploratory sources. Provider failures are isolated.
+3. **Deduplication:** canonical URL/video ID and near-duplicate title/creator checks.
+4. **Feature building:** query match, creator/topic affinity, freshness, quality metadata, language, duration, prior exposure, user feedback and source reliability.
+5. **Scoring:** blend a transparent cold-start baseline with a lightweight on-device learner. Use per-surface weights for Home and Shorts.
+6. **Re-ranking:** enforce creator, topic and platform diversity without destroying relevance.
+7. **Playback-aware ordering:** do not put a low-quality stream first solely because it is popular. Prefer candidates with known playable formats and good recent startup reliability.
+8. **Feedback:** record bounded, privacy-aware events and learn incrementally. Keep user controls authoritative.
+
+## 5. Personalization and exploration
+
+- Keep the existing user-facing personalization strength (0–100) as the explicit control over the relevance/exploration blend.
+- Default to a moderate setting; do not silently increase it.
+- Maintain separate positive and negative interest vectors. A dislike must not become a positive topic match.
+- Use recency decay for inferred interests; explicit “not interested” and block preferences persist until reversed.
+- Explore new creators/topics with a small, bounded share of eligible feed slots. Increase exploration when confidence is low, not when a user appears vulnerable or tired.
+- Never infer sensitive traits (health, religion, politics, sexuality, ethnicity) for ranking. Do not build sensitive-interest profiles.
+- Do not use contact books, precise location, microphone, camera, or notification content to infer interests.
+
+## 6. Session intent and healthy stopping
+
+Offer optional intents such as:
+- Quick break
+- Catch up with followed creators
+- Learn about a topic
+- Explore something new
+
+A session intent changes ranking and layout, not access or permissions. If the user sets a time reminder or session limit, respect it and provide a calm stopping point. No guilt copy, streak loss or repeated “are you sure?” prompts. Autoplay must be user-controllable and off where platform or user settings require it.
+
+## 7. Notifications
+
+Send notifications only for user-selected categories and meaningful events (e.g. followed creator posted, reply to the user's comment). Batch low-priority updates. Respect quiet hours, per-category controls, OS permission, and unsubscribe. No “you are missing out”, fabricated urgency, bait, or engagement-prediction push notifications.
+
+## 8. Measurement: quality over compulsion
+
+Primary metrics:
+- User-reported satisfaction / usefulness.
+- Saves, intentional opens and creator follows per eligible impression.
+- Search success and time-to-find (lower is better).
+- First-frame latency, playback failure rate and rebuffer ratio.
+- Repeat visits on a voluntary basis, with cohort retention as a secondary outcome.
+- Diversity: distinct creators/topics/platforms consumed without sacrificing relevance.
+- Negative feedback, hide/report rates, and notification opt-outs.
+
+Guardrail metrics:
+- Excessive session length without explicit user intent.
+- Rapid-swipe sequences, repeated accidental autoplay, late-night notification complaints.
+- Hide/dislike/report rates, creator concentration, content duplication.
+- Battery, data consumption, crash rate, startup latency and memory pressure.
+
+A change ships only if it improves satisfaction or task success without materially worsening guardrails. Run randomized experiments with consent, minimum sample sizes, pre-registered metrics and holdout cohorts. Do not experiment on sensitive groups or target vulnerable users.
+
+## 9. Privacy, explainability and user controls
+
+- Local-first learning by default. Cloud sync of history/engagement only with explicit consent.
+- Provide “Why am I seeing this?”, “Not interested”, “Hide creator”, “Reset recommendations”, and personalization-strength controls.
+- Keep raw event logs bounded; minimize retention and avoid storing unnecessary full URLs where a stable content ID suffices.
+- Do not send provider cookies, auth tokens or private browsing data into the ranker.
+- Provide an option to browse chronologically or by subscriptions without personalization.
+- User actions override inferred model predictions.
+
+## 10. Rollout plan
+
+**Phase A — instrumentation audit**
+- Validate impression deduplication, watch checkpoints, explicit feedback, undo semantics and Home/Shorts separation.
+- Add playback-quality events and explicit satisfaction feedback without increasing data collection unnecessarily.
+
+**Phase B — offline evaluation**
+- Build time-ordered, session-separated datasets.
+- Compare baseline, current pairwise learner and diversity-aware re-ranker.
+- Report NDCG@K / pairwise accuracy alongside satisfaction proxies, diversity, negative feedback and playback metrics.
+
+**Phase C — guarded online evaluation**
+- Small opt-in cohort; retain a control group and rollback switch.
+- Evaluate satisfaction, search success and quality guardrails.
+- No optimization against raw session length.
+
+**Phase D — cross-device learning**
+- Only after consent, API contract, deletion/export controls, security review and retention policy are in place.
+
+## 11. Current implementation truth
+
+The repository already contains an on-device pairwise ranker, separate Home/Shorts surfaces, explicit like/dislike/save/not-interested signals, a personalization-strength control, exposure decay, creator/topic fatigue and diversity re-ranking. It also has a reference-model distillation path for *actual observed* VidMate ordering.
+
+This document is the target design and evaluation contract. It does not claim that every feature above is implemented, clinically validated, or experimentally proven. The VidMate private ranking formula is not known; Mobster must not claim to have recovered it.
