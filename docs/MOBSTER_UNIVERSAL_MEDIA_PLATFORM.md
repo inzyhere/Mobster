@@ -190,27 +190,29 @@ paywall bypass or anti-bot bypass is permitted.
 
 ### Five-signal adaptive quality policy
 
-The first live controller implementation is attached to both the Home MediaSession
-player and the Shorts Media3 player. It consumes Media3 segment-throughput estimates,
-current buffered duration, currently reported supported video tracks, available
-system memory and recent terminal playback failures. It applies a conservative
-maximum bitrate/video-size envelope while leaving Media3 to select among actual
-manifest representations. It deliberately does not synthesize lower-quality
-variants for single-file progressive sources. This implementation still requires
-compilation, instrumented playback checks and device measurements before it can be
-considered verified or tuned for production.
+The live controller is attached to both the Home MediaSession player and the Shorts
+Media3 player. It consumes Media3 segment-throughput estimates, current buffered
+duration, supported track formats, available system memory, recoverable media-load
+errors, slow segment-load duration and dropped-video-frame counts. It applies a
+conservative maximum bitrate/video-size envelope while leaving Media3 to select
+among actual manifest representations. It deliberately does not synthesize
+lower-quality variants for single-file progressive sources. This implementation
+still requires compilation, instrumented playback checks and device measurements
+before it can be considered verified or tuned for production.
 
 The quality controller is designed around five live signals:
 
 - Network: measured segment throughput from Media3 load samples.
-- Device: supported video tracks/formats exposed by the active Media3 track groups.
+- Device: supported video tracks/formats plus dropped-frame counts in a rolling window.
 - Memory: current available RAM and Android low-memory state.
 - Buffer: live buffered duration ahead of the playback position.
-- Delivery: recent terminal playback failures within a bounded time window.
+- Delivery: recoverable media-load errors and slow media-load durations in a bounded
+  window. Load duration is a coarse response-plus-transfer health signal, not a
+  separately measured CDN time-to-first-byte or server-load metric.
 
-Dropped-frame/decoder utilization telemetry, direct CDN response-latency sampling,
-dynamic buffer-duration changes during playback and progressive rendition
-re-resolution are still follow-up work; do not count them as implemented.
+Direct CDN response-latency sampling, dynamic buffer-duration changes during
+playback and progressive rendition re-resolution are still follow-up work; do not
+count them as implemented.
 
 For HLS/DASH, Media3's adaptive track selection uses available representations
 and these observations to select and switch quality. Upgrade decisions should be
@@ -279,9 +281,8 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 1. Expand the first capability router into a complete source-capability contract
    covering native streams, adaptive manifests, provider official players, generic
    website-player fallback and clear unsupported-source handoff.
-2. Finish dynamic buffer control, dropped-frame/decoder telemetry, delivery-latency
-   sampling and safe progressive-rendition re-resolution around the live quality
-   controller.
+2. Finish dynamic buffer control, direct response-latency sampling and safe
+   progressive-rendition re-resolution around the live quality controller.
 3. Validate download-quality deduplication, audio grouping and selected format IDs.
 4. Stabilize and execute regression tests for provider fan-out, circuit breakers,
    bounded pools, Internet Archive playback, PeerTube native playback, Shorts
@@ -315,8 +316,12 @@ The current Android/Python branch includes:
   metadata/playback caches.
 - A live five-signal quality controller attached to the Home MediaSession player
   and Shorts player. It constrains Media3's adaptive selection using measured
-  throughput, supported track dimensions, available RAM, buffer health and recent
-  network I/O failures. It has not yet been compiled or measured on devices.
+  throughput, supported track dimensions, dropped frames, available RAM, buffer
+  health, slow media-load durations and recoverable media-load errors. It has not
+  yet been compiled or measured on devices.
+- A shared resolver fast path for direct public MP4/WebM/HLS/DASH URLs. It bypasses
+  extraction and sanitizes request headers centrally, so Home, Shorts and the full
+  player can reuse the same behavior.
 - Download-format deduplication: one selected best rendition per video height,
   selected format IDs retained, and audio-only options grouped separately.
 
@@ -326,9 +331,9 @@ rejects every non-public privacy level.
 
 Still outstanding: official API credentials, a server-side connector broker,
 broader provider coverage, a complete capability registry and website-player
-fallback contract, dynamic buffer-duration control, dropped-frame/decoder
-utilization telemetry, direct delivery-latency sampling, safe progressive
-re-resolution between alternate renditions, and verified device performance.
+fallback contract, dynamic buffer-duration control, direct delivery-latency
+sampling (separate from total media-load duration), safe progressive re-resolution
+between alternate renditions, and verified device performance.
 
 Regression tests have been added for the Python bridge and download-format selector,
 but the latest branch changes have not yet been executed or compiled. Do not treat
