@@ -375,6 +375,7 @@ internal fun YouTubeCustomPlayer(
     onToggleFullscreen: () -> Unit,
     onDownload: () -> Unit,
     onDoubleTapLike: (() -> Unit)? = null,
+    autoplayMuted: Boolean = false,
     shouldPlay: Boolean? = null,
     onEnded: (() -> Unit)? = null,
     onProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
@@ -387,7 +388,7 @@ internal fun YouTubeCustomPlayer(
     var playerReady by remember(videoId) { mutableStateOf(false) }
     var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
-    var muted by remember(videoId) { mutableStateOf(false) }
+    var muted by remember(videoId) { mutableStateOf(autoplayMuted) }
     var captionsEnabled by remember(videoId) { mutableStateOf(false) }
     var playerMenuExpanded by remember(videoId) { mutableStateOf(false) }
     var fullscreenControlsVisible by remember(videoId) { mutableStateOf(true) }
@@ -528,7 +529,7 @@ internal fun YouTubeCustomPlayer(
                               }
                             });
                           }
-                          function mobsterPlay(){if(mobsterPlayer)mobsterPlayer.playVideo();}
+                          function mobsterPlay(){if(mobsterPlayer){if($autoplayMuted)mobsterPlayer.mute();mobsterPlayer.playVideo();}}
                           function mobsterPause(){if(mobsterPlayer)mobsterPlayer.pauseVideo();}
                           function mobsterReplay(){if(mobsterPlayer){mobsterPlayer.seekTo(0,true);mobsterPlayer.playVideo();}}
                           function mobsterSeek(seconds){if(mobsterPlayer)mobsterPlayer.seekTo(Math.max(0,seconds),true);}
