@@ -46,6 +46,9 @@ internal class MobsterAdaptiveQualityController(
     private var lastAppliedMaxWidth = 1920
     private var lastAppliedMaxHeight = 1080
     private var pendingUpgradeSinceMs = 0L
+    private var lastAppliedMinBufferMs = -1
+    private var lastAppliedMaxBufferMs = -1
+    private var lastAppliedTargetBufferBytes = -1
     private var released = false
 
     init {
@@ -217,6 +220,20 @@ internal class MobsterAdaptiveQualityController(
             targetBufferBytes = dynamicTargetBytes,
             prioritizeTimeOverSize = !memoryPressureHigh
         )
+        if (dynamicMinBufferMs != lastAppliedMinBufferMs ||
+            dynamicMaxBufferMs != lastAppliedMaxBufferMs ||
+            dynamicTargetBytes != lastAppliedTargetBufferBytes
+        ) {
+            Log.i(
+                "MobsterPlaybackMetrics",
+                "surface=$surface buffer_policy_ms=$dynamicMinBufferMs/$dynamicMaxBufferMs " +
+                    "target_bytes=$dynamicTargetBytes memory_mb=${memoryInfo.availMem / (1024 * 1024)} " +
+                    "delivery_unstable=$deliveryUnstable"
+            )
+            lastAppliedMinBufferMs = dynamicMinBufferMs
+            lastAppliedMaxBufferMs = dynamicMaxBufferMs
+            lastAppliedTargetBufferBytes = dynamicTargetBytes
+        }
         val deliveryPenalty = when {
             recentDeliveryFailures >= 3 -> 0.38
             recentDeliveryFailures == 2 -> 0.52
