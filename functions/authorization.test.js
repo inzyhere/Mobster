@@ -11,7 +11,13 @@ const {
 function fakeDb(seed = {}) {
   const docs = new Map(Object.entries(seed));
   let generatedId = 0;
-  const ref = path => ({ path });
+  const ref = path => ({
+    path,
+    async get() {
+      const value = docs.get(path);
+      return { exists: value !== undefined, data: () => value };
+    }
+  });
   return {
     docs,
     collection(name) {
