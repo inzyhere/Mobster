@@ -63,7 +63,7 @@ fun MeScreen(
             try {
                 val path = MobsterProfilePictureStorage.upload(context, uri)
                 val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
-                profilePhoto = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                profilePhoto = decodeMobsterProfilePicture(bytes)
                 Toast.makeText(context, "Profile picture updated.", Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
                 Toast.makeText(context, error.localizedMessage ?: "Could not update profile picture.", Toast.LENGTH_LONG).show()
@@ -230,7 +230,7 @@ fun MeScreen(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(54.dp),
-                        onClick = { if (!profilePhotoBusy) profilePhotoPicker.launch("image/*") }
+                        onClick = { if (!profilePhotoBusy) if (signedInUid == null) Toast.makeText(context, "Sign in to add a profile picture.", Toast.LENGTH_SHORT).show() else profilePhotoPicker.launch("image/*") }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (profilePhoto != null) {
@@ -1373,4 +1373,18 @@ private fun YouTubeAccountSection() {
             dismissButton = { TextButton(onClick = { playlistToDelete = null }) { Text("Cancel") } }
         )
     }
+}
+
+
+/** Decode profile images at avatar size to avoid retaining full-resolution uploads in memory. */
+private fun decodeMobsterProfilePicture(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? {
+    if (bytes.isEmpty()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > 512 || bounds.outHeight / sampleSize > 512) {
+        sampleSize *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }
