@@ -1491,7 +1491,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         "music performances", "gaming highlights", "sports highlights",
         "comedy clips", "technology videos", "movie trailers",
         "dance videos", "viral creator videos", "documentary clips",
-        "food and travel videos", "live events", "animation videos",
+        "food and travel videos", "live streams", "live sports streams",
+        "live music streams", "live news streams", "animation videos",
     )
     shorts_lanes = (
         "viral dance shorts", "funny comedy shorts", "gaming shorts",
