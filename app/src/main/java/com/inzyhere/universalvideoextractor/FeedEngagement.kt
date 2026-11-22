@@ -26,7 +26,12 @@ object FeedEngagement {
     ) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val rows = runCatching { JSONArray(prefs.getString(EVENTS, "[]")) }.getOrElse { JSONArray() }
-        val eventAt = System.currentTimeMillis()
+        // Strictly increasing event timestamps make per-surface watermarks safe
+        // even when two taps land in the same millisecond or the wall clock shifts.
+        val eventAt = maxOf(
+            System.currentTimeMillis(),
+            prefs.getLong("last_event_at", 0L) + 1L
+        )
         // Suppress only repeated visibility callbacks for the same item within a
         // short window. A later session must create a fresh impression sample.
         if (type == "impression") {
@@ -55,7 +60,8 @@ object FeedEngagement {
         for (i in (rows.length() - 1000).coerceAtLeast(0) until rows.length()) {
             bounded.put(rows.getJSONObject(i))
         }
-        prefs.edit().putString(EVENTS, bounded.toString()).apply()
+        prefs.edit().putString(EVENTS, bounded.toString())
+            .putLong("last_event_at", eventAt).apply()
         // Re-check smart download suggestions when meaningful local activity changes.
         // The worker is unique/debounced and never starts a download automatically.
         val shouldCheckDownloadSuggestion =
