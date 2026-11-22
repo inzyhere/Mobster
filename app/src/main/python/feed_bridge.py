@@ -12,6 +12,147 @@ import threading
 import yt_dlp
 import recommendation_engine
 
+_PIPED_INSTANCE_CACHE = {"expires_at": 0.0, "urls": []}
+_PIPED_INSTANCE_LOCK = threading.Lock()
+_PIPED_STATIC_INSTANCES = (
+    "https://pipedapi.kavin.rocks",
+    "https://api.piped.yt",
+)
+
+
+def _youtube_video_id(page_url):
+    """Extract a public YouTube video ID without accepting non-YouTube hosts."""
+    parsed = urlparse(page_url or "")
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    if host == "youtu.be":
+        candidate = parsed.path.strip("/").split("/", 1)[0]
+    elif host == "youtube.com" or host.endswith(".youtube.com"):
+        query = parse_qs(parsed.query)
+        candidate = (query.get("v") or [""])[0]
+        if not candidate:
+            match = re.match(r"^/(?:shorts|embed|live|v)/([A-Za-z0-9_-]{6,20})", parsed.path)
+            candidate = match.group(1) if match else ""
+    else:
+        return ""
+    return candidate if re.fullmatch(r"[A-Za-z0-9_-]{6,20}", candidate or "") else ""
+
+
+def _piped_instance_urls():
+    """Read the maintained public-instance list, with a tiny offline fallback."""
+    now = time.monotonic()
+    with _PIPED_INSTANCE_LOCK:
+        if _PIPED_INSTANCE_CACHE["expires_at"] > now:
+            return list(_PIPED_INSTANCE_CACHE["urls"])
+    urls = []
+    source = "https://raw.githubusercontent.com/TeamPiped/documentation/main/content/docs/public-instances/index.md"
+    try:
+        request = Request(source, headers={"User-Agent": "Mobster/1.0", "Accept": "text/plain"})
+        with urlopen(request, timeout=2.5) as response:
+            document = response.read(512 * 1024).decode("utf-8", "replace")
+        for line in document.splitlines():
+            if "|" not in line:
+                continue
+            cells = [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]
+            if len(cells) < 2 or not cells[1].startswith("https://"):
+                continue
+            candidate = cells[1].rstrip("/")
+            parsed = urlparse(candidate)
+            if (parsed.scheme == "https" and parsed.hostname and
+                    not parsed.username and not parsed.password and
+                    not parsed.query and not parsed.fragment and
+                    candidate not in urls):
+                urls.append(candidate)
+    except Exception:
+        pass
+    for candidate in _PIPED_STATIC_INSTANCES:
+        if candidate not in urls:
+            urls.append(candidate)
+    urls = urls[:8]
+    with _PIPED_INSTANCE_LOCK:
+        _PIPED_INSTANCE_CACHE["urls"] = list(urls)
+        _PIPED_INSTANCE_CACHE["expires_at"] = now + 6 * 60 * 60
+    return urls
+
+
+def _piped_public_fallback(page_url):
+    """Resolve only public YouTube streams through Piped; never send cookies or tokens."""
+    video_id = _youtube_video_id(page_url)
+    if not video_id:
+        return None
+    for instance in _piped_instance_urls():
+        try:
+            request = Request(
+                instance + "/streams/" + video_id,
+                headers={"User-Agent": "Mobster/1.0", "Accept": "application/json"},
+            )
+            with urlopen(request, timeout=3.0) as response:
+                if getattr(response, "status", 200) != 200:
+                    continue
+                payload = json.loads(response.read(2 * 1024 * 1024).decode("utf-8", "replace"))
+            if not isinstance(payload, dict) or payload.get("error"):
+                continue
+
+            hls = payload.get("hls")
+            dash = payload.get("dash")
+            manifest = hls or dash
+            if isinstance(manifest, str) and manifest.startswith("https://"):
+                return {
+                    "ok": True, "url": manifest, "video_url": "", "audio_url": "",
+                    "title": payload.get("title") or "", "description": payload.get("description") or "",
+                    "subtitles": payload.get("subtitles") or [], "http_headers": {},
+                    "mode": "manifest",
+                    "mime_type": "application/x-mpegURL" if hls else "application/dash+xml",
+                    "resolution_path": "piped_public_fallback",
+                }
+
+            def safe_streams(key):
+                rows = payload.get(key) or []
+                return [row for row in rows if isinstance(row, dict) and
+                        str(row.get("url") or "").startswith("https://")]
+
+            video_streams = safe_streams("videoStreams")
+            audio_streams = safe_streams("audioStreams")
+            progressive = [
+                row for row in video_streams
+                if not row.get("videoOnly") and
+                str(row.get("mimeType") or "").lower().startswith("video/")
+            ]
+            progressive.sort(key=lambda row: (
+                "avc1" in str(row.get("codec") or "").lower(),
+                int(row.get("height") or 0),
+                int(row.get("bitrate") or 0)
+            ), reverse=True)
+            if progressive:
+                stream = progressive[0]
+                return {
+                    "ok": True, "url": stream["url"], "video_url": "", "audio_url": "",
+                    "title": payload.get("title") or "", "description": payload.get("description") or "",
+                    "subtitles": payload.get("subtitles") or [],
+                    "http_headers": {}, "mode": "direct",
+                    "mime_type": stream.get("mimeType") or "video/mp4",
+                    "resolution_path": "piped_public_fallback",
+                }
+
+            video_only = [row for row in video_streams if row.get("videoOnly")]
+            if video_only and audio_streams:
+                video_only.sort(key=lambda row: (
+                    "avc1" in str(row.get("codec") or "").lower(),
+                    int(row.get("height") or 0),
+                    int(row.get("bitrate") or 0)
+                ), reverse=True)
+                audio_streams.sort(key=lambda row: int(row.get("bitrate") or 0), reverse=True)
+                return {
+                    "ok": True, "url": "", "video_url": video_only[0]["url"],
+                    "audio_url": audio_streams[0]["url"],
+                    "title": payload.get("title") or "", "description": payload.get("description") or "",
+                    "subtitles": payload.get("subtitles") or [],
+                    "video_headers": {}, "audio_headers": {},
+                    "mode": "merged_tracks", "resolution_path": "piped_public_fallback",
+                }
+        except Exception:
+            continue
+    return None
+
 
 VIDEO_PLATFORM_SEARCHES = [
     ("ytsearch", "YouTube", None),
@@ -1488,6 +1629,9 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
                                "http_headers": _media_headers(info, info, request_headers), "mode": "direct"})
+        piped_result = _piped_public_fallback(page_url)
+        if piped_result:
+            return json.dumps(piped_result)
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                            "error": "This source did not expose a compatible stream."})
     except Exception as exc:
@@ -1512,6 +1656,16 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
                 "Mobster does not have a valid token provider for this session. "
                 "Try the official YouTube app/browser or another public source."
             )
+        access_denied = any(term in lowered for term in (
+            "http error 401", "http error 403", "http error 429", "unauthorized",
+            "forbidden", "too many requests", "confirm you're not a bot",
+            "verify you're human", "captcha", "proof of origin", "po token",
+            "widevine", "playready", "fairplay", "drm"
+        ))
+        if not access_denied and _youtube_video_id(page_url):
+            piped_result = _piped_public_fallback(page_url)
+            if piped_result:
+                return json.dumps(piped_result)
         if "vimeo.com" in host and ("http error 401" in lowered or "unauthorized" in lowered):
             detail = (
                 "Vimeo denied access to this video (401 Unauthorized). "
