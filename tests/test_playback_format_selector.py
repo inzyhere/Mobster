@@ -60,6 +60,16 @@ class PlaybackFormatSelectorTests(unittest.TestCase):
         })
         self.assertFalse(metadata["is_live"])
 
+    def test_live_search_priority_puts_confirmed_live_first(self):
+        self.assertLess(
+            feed_bridge._live_search_priority({"is_live": True, "live_status": "is_live"}),
+            feed_bridge._live_search_priority({"live_status": "is_upcoming"}),
+        )
+        self.assertLess(
+            feed_bridge._live_search_priority({"live_status": "is_upcoming"}),
+            feed_bridge._live_search_priority({"is_live": False, "live_status": "not_live"}),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
