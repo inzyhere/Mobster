@@ -156,7 +156,11 @@ private class ManifestAwareDataSource(
             path.endsWith(".m3u") || path in setOf("manifest", "playlist", "master", "index") ||
             normalizedPath.endsWith("/manifest") || normalizedPath.endsWith("/playlist") ||
             query.contains("manifest") || query.contains("playlist") ||
-            query.contains("format=m3u8") || query.contains("type=m3u8")
+            query.contains("format=m3u8") || query.contains("type=m3u8") ||
+            query.contains("format=hls") || query.contains("type=hls") ||
+            query.contains("mpegurl") || query.contains("format=mpd") ||
+            query.contains("type=mpd") || query.contains("type=dash") ||
+            query.contains("dash+xml")
         val selected = (if (isManifest) manifestFactory else cachedFactory).createDataSource()
         transferListeners.forEach(selected::addTransferListener)
         active = selected
