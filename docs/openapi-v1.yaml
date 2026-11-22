@@ -68,6 +68,92 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+  /v1/me/recommendation-model:
+    get:
+      operationId: getRecommendationModel
+      summary: Read the caller's opted-in recommendation model snapshot
+      description: >
+        Returns only the authenticated owner's bounded champion weights and
+        aggregate evaluation metadata. Raw watch history, searches, URLs,
+        titles, and creator names are never included.
+      security:
+        - firebaseBearer: []
+      responses:
+        "200":
+          description: Current consent and optional model snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [enabled, model, updatedAt]
+                    properties:
+                      enabled: { type: boolean }
+                      model:
+                        oneOf:
+                          - $ref: "#/components/schemas/RecommendationModel"
+                          - type: "null"
+                      updatedAt:
+                        type: [string, "null"]
+                        format: date-time
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+    put:
+      operationId: setRecommendationModelSync
+      summary: Explicitly enable or disable cross-device recommendation model sync
+      description: >
+        Consent is off by default. When enabled, only the bounded champion
+        model is stored in a server-only collection. Setting enabled to false
+        deletes the cloud snapshot. The server accepts no raw feedback events.
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+                model:
+                  oneOf:
+                    - $ref: "#/components/schemas/RecommendationModel"
+                    - type: "null"
+      responses:
+        "200":
+          description: Consent and model snapshot saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [enabled, model]
+                    properties:
+                      enabled: { type: boolean }
+                      model:
+                        oneOf:
+                          - $ref: "#/components/schemas/RecommendationModel"
+                          - type: "null"
+        "400":
+          description: Invalid consent choice or model bounds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
   /v1/me/username:
     post:
       operationId: claimCurrentUsername
@@ -390,6 +476,52 @@ paths:
         "202": { description: Report accepted for review }
         "400": { description: Invalid report payload }
 components:
+  schemas:
+    RecommendationModel:
+      type: object
+      additionalProperties: false
+      required: [version, algorithm, trained_at, weights, training]
+      properties:
+        version: { type: integer, const: 1 }
+        algorithm: { type: string, const: mobster_local_pairwise_v1 }
+        trained_at: { type: string, maxLength: 40 }
+        weights:
+          type: object
+          additionalProperties: false
+          properties:
+            home:
+              type: object
+              maxProperties: 800
+              additionalProperties: { type: number, minimum: -5, maximum: 5 }
+            shorts:
+              type: object
+              maxProperties: 800
+              additionalProperties: { type: number, minimum: -5, maximum: 5 }
+        training:
+          type: object
+          additionalProperties: false
+          properties:
+            home: { $ref: "#/components/schemas/RecommendationTrainingStats" }
+            shorts: { $ref: "#/components/schemas/RecommendationTrainingStats" }
+    RecommendationTrainingStats:
+      type: object
+      additionalProperties: false
+      required: [examples, positive, negative, pairs, updated, promoted, rejected, rebuilt, holdout_pairs, last_event_at]
+      properties:
+        examples: { type: integer, minimum: 0, maximum: 100000 }
+        positive: { type: integer, minimum: 0, maximum: 100000 }
+        negative: { type: integer, minimum: 0, maximum: 100000 }
+        pairs: { type: integer, minimum: 0, maximum: 100000 }
+        updated: { type: boolean }
+        promoted: { type: boolean }
+        rejected: { type: boolean }
+        rebuilt: { type: boolean }
+        candidate_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
+        incumbent_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
+        candidate_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
+        incumbent_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
+        holdout_pairs: { type: integer, minimum: 0, maximum: 100000 }
+        last_event_at: { type: integer, minimum: 0 }
   securitySchemes:
     firebaseBearer:
       type: http
