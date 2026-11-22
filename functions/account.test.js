@@ -136,3 +136,23 @@ test("account deletion rejects missing identity", async () => {
     error => error.code === "unauthenticated"
   );
 });
+
+
+test("account deletion reports when failed cleanup also prevents sign-in recovery", async () => {
+  let authDeleted = false;
+  await assert.rejects(
+    deleteMobsterAccount({
+      db: fakeDb(),
+      bucket: { async deleteFiles() { throw new Error("storage unavailable"); } },
+      auth: {
+        async updateUser(_uid, patch) {
+          if (patch.disabled === false) throw new Error("auth recovery unavailable");
+        },
+        async deleteUser() { authDeleted = true; }
+      },
+      uid: "deleted-user"
+    }),
+    error => error.code === "account_recovery_failed"
+  );
+  assert.equal(authDeleted, false);
+});
