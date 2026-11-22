@@ -72,6 +72,9 @@ object MobsterApi {
     private fun usernamePath(username: String): String =
         URLEncoder.encode(username.trim().removePrefix("@"), "UTF-8").replace("+", "%20")
 
+    suspend fun syncPrivateAccountProfile(): JSONObject =
+        request("POST", "/v1/me/account-profile")
+
     suspend fun claimUsername(username: String): JSONObject =
         request("POST", "/v1/me/username", JSONObject().put("username", username))
 
