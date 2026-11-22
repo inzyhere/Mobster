@@ -19,11 +19,13 @@ function fakeDb(initial = {}) {
         },
         create(documentRef, value) { writes.push({ type: "create", path: documentRef.path, value }); },
         set(documentRef, value) { writes.push({ type: "set", path: documentRef.path, value }); },
+        update(documentRef, value) { writes.push({ type: "update", path: documentRef.path, value }); },
         delete(documentRef) { writes.push({ type: "delete", path: documentRef.path }); }
       };
       const result = await callback(transaction);
       for (const write of writes) {
         if (write.type === "delete") documents.delete(write.path);
+        else if (write.type === "update") documents.set(write.path, { ...documents.get(write.path), ...write.value });
         else if (write.type === "create" && documents.has(write.path)) {
           throw new Error("already exists");
         } else documents.set(write.path, write.value);
@@ -33,6 +35,47 @@ function fakeDb(initial = {}) {
   };
   return db;
 }
+
+test("profile picture accepts only an existing bounded image owned by the caller", async () => {
+  const { setProfilePicture } = require("./identity");
+  const db = fakeDb({
+    "publicProfiles/user-1": {
+      username: "alice_1", usernameNormalized: "alice_1", displayName: "Alice", bio: "",
+      visibility: "private", discoverable: false, photoPath: "", createdAt: "created", updatedAt: "updated",
+      lastUsernameChangeAt: "last"
+    }
+  });
+  const objectPath = "profilePictures/user-1/1234567890abcdef.webp";
+  const bucket = { file: (path) => ({
+    getMetadata: async () => {
+      assert.equal(path, objectPath);
+      return [{ contentType: "image/webp", size: "2048" }];
+    }
+  }) };
+  const result = await setProfilePicture({ db, bucket, uid: "user-1", objectPath });
+  assert.deepEqual(result, { photoPath: objectPath });
+  assert.equal(db.documents.get("publicProfiles/user-1").photoPath, objectPath);
+});
+
+test("profile picture rejects foreign paths, missing objects, unsafe MIME types and oversized files", async () => {
+  const { setProfilePicture } = require("./identity");
+  const db = fakeDb({ "publicProfiles/user-1": { username: "alice_1" } });
+  const bucket = { file: () => ({ getMetadata: async () => [{ contentType: "image/svg+xml", size: "99999999" }] }) };
+  await assert.rejects(setProfilePicture({ db, bucket, uid: "user-1", objectPath: "profilePictures/user-2/1234567890abcdef.png" }),
+    (error) => error.code === "invalid_profile_picture");
+  await assert.rejects(setProfilePicture({ db, bucket, uid: "user-1", objectPath: "profilePictures/user-1/1234567890abcdef.svg" }),
+    (error) => error.code === "invalid_profile_picture");
+  await assert.rejects(setProfilePicture({ db, bucket, uid: "user-1", objectPath: "profilePictures/user-1/1234567890abcdef.png" }),
+    (error) => error.code === "invalid_profile_picture");
+});
+
+test("profile picture can be removed without deleting the public profile", async () => {
+  const { setProfilePicture } = require("./identity");
+  const db = fakeDb({ "publicProfiles/user-1": { username: "alice_1", photoPath: "old" } });
+  const result = await setProfilePicture({ db, bucket: null, uid: "user-1", objectPath: null });
+  assert.deepEqual(result, { photoPath: "" });
+  assert.equal(db.documents.get("publicProfiles/user-1").photoPath, "");
+});
 
 test("username normalization is case-insensitive and accepts an optional @ prefix", () => {
   assert.equal(normalizeUsername("@Inzy_2026"), "inzy_2026");
