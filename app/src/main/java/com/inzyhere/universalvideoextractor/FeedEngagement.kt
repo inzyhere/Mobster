@@ -324,9 +324,12 @@ object FeedEngagement {
         if (url.isBlank()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val all = stateStore(context)
-        all.put(url, JSONObject().put("url", url).put("title", title).put("creator", creator)
+        val previous = all.optJSONObject(url) ?: JSONObject()
+        previous.put("url", url).put("title", title).put("creator", creator)
             .put("platform", platform).put("liked", liked).put("disliked", disliked)
-            .put("saved", saved).put("updatedAt", System.currentTimeMillis()))
+            .put("saved", saved).put("updatedAt", System.currentTimeMillis())
+        // Preserve the independent satisfaction signal when reaction/save state changes.
+        all.put(url, previous)
         prefs.edit().putString(STATES, all.toString()).apply()
     }
 
