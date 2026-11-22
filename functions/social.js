@@ -14,20 +14,37 @@ async function reportUser({db,uid,requestedUsername,reason,details=""}){if(!uid)
 
 async function listFollowingUsers({ db, uid }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
-  const snapshot = await db.collection("followEdges").where("followerUid", "==", uid).limit(200).get();
+
+  // Read relationship edges in bounded batches, not three Firestore reads per
+  // followed account. This endpoint is refreshed infrequently by the client.
+  const [follows, blockedByMe, blockedMe] = await Promise.all([
+    db.collection("followEdges").where("followerUid", "==", uid).limit(200).get(),
+    db.collection("blockEdges").where("blockerUid", "==", uid).limit(200).get(),
+    db.collection("blockEdges").where("blockedUid", "==", uid).limit(200).get()
+  ]);
+  const blocked = new Set();
+  for (const row of blockedByMe.docs) {
+    const target = row.data().blockedUid;
+    if (typeof target === "string") blocked.add(target);
+  }
+  for (const row of blockedMe.docs) {
+    const target = row.data().blockerUid;
+    if (typeof target === "string") blocked.add(target);
+  }
+
+  const targets = [...new Set(follows.docs.map(row => row.data().followedUid)
+    .filter(target => typeof target === "string" && target !== uid && !blocked.has(target)))];
+  if (!targets.length) return { followed: [] };
+
+  const profileRefs = targets.map(target => db.collection("publicProfiles").doc(target));
+  const profiles = await db.getAll(...profileRefs);
   const followed = [];
-  for (const item of snapshot.docs) {
-    const targetUid = item.data().followedUid;
-    if (typeof targetUid !== "string" || targetUid === uid) continue;
-    const [profile, blockedByMe, blockedMe] = await Promise.all([
-      db.collection("publicProfiles").doc(targetUid).get(),
-      db.collection("blockEdges").doc(uid + "__" + targetUid).get(),
-      db.collection("blockEdges").doc(targetUid + "__" + uid).get()
-    ]);
-    if (!profile.exists || blockedByMe.exists || blockedMe.exists) continue;
+  for (const profile of profiles) {
+    if (!profile.exists) continue;
     const data = profile.data();
+    if (typeof data.username !== "string" || !data.username) continue;
     followed.push({
-      username: typeof data.username === "string" ? data.username : "",
+      username: data.username,
       displayName: typeof data.displayName === "string" ? data.displayName : ""
     });
   }
