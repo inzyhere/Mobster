@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   normalizePermissions,
+  getCurrentStaffMembership,
   requirePermission,
   setStaffMembership,
   removeStaffMembership
@@ -169,4 +170,32 @@ test("administrator can remove an orphaned staff membership after the Auth user 
     { uid: "deleted-user", removed: true }
   );
   assert.equal(db.docs.has("staffMemberships/deleted-user"), false);
+});
+
+
+test("staff membership snapshot exposes only the caller's active role and explicit grants", async () => {
+  const db = fakeDb({
+    "staffMemberships/manager-1": {
+      uid: "manager-1", role: "manager", status: "active", permissions: ["reports:read"]
+    },
+    "staffMemberships/suspended-1": {
+      uid: "suspended-1", role: "employee", status: "suspended", permissions: ["reports:read"]
+    }
+  });
+  assert.deepEqual(
+    await getCurrentStaffMembership({ db, uid: "manager-1" }),
+    { role: "manager", permissions: ["reports:read"], status: "active" }
+  );
+  assert.deepEqual(
+    await getCurrentStaffMembership({ db, uid: "suspended-1" }),
+    { role: null, permissions: [], status: "inactive" }
+  );
+  assert.deepEqual(
+    await getCurrentStaffMembership({ db, uid: "admin-1", claims: { admin: true } }),
+    { role: "admin", permissions: ["*"], status: "active" }
+  );
+  assert.deepEqual(
+    await getCurrentStaffMembership({ db, uid: "ordinary-user" }),
+    { role: null, permissions: [], status: "none" }
+  );
 });
