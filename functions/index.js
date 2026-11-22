@@ -1,14 +1,16 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { createApiHandler } = require("./api");
-const { claimUsername, syncPrivateAccountProfile, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
+const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
+const { getStorage } = require("firebase-admin/storage");
 
 initializeApp();
 const db = getFirestore();
+const bucket = getStorage().bucket();
 
 const allowedWebOrigins = String(process.env.MOBSTER_ALLOWED_WEB_ORIGINS || "")
   .split(",")
@@ -20,6 +22,7 @@ exports.mobsterApiV1 = onRequest(
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
     syncPrivateAccountProfile: (args) => syncPrivateAccountProfile({ db, ...args }),
+    setProfilePicture: (args) => setProfilePicture({ db, bucket, ...args }),
     claimUsername: ({ uid, requestedUsername }) => claimUsername({
       db,
       uid,
