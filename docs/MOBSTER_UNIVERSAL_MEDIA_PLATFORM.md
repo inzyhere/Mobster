@@ -222,8 +222,12 @@ through discovery and playback metadata into Home feed cards, which label confir
 LIVE, UPCOMING and ENDED results. Explicit live-stream searches prioritize confirmed
 live results and then upcoming streams without disturbing adaptive rank order within
 each group. Generic discovery also rotates through live-stream, live-sports,
-live-music and live-news topics. Recognizable .m3u8/.mpd and common manifest/playlist
-paths bypass disk caching while media segments remain cacheable. The adaptive buffer
+live-music and live-news topics. Twitch public channel pages, Kick public channel/VOD
+routes and YouTube /live URLs are now admitted by discovery validation and routed to
+their provider-aware resolver families; this is not a guarantee that every channel
+is currently broadcasting or that every stream is directly extractable. Recognizable
+.m3u8/.mpd and common manifest/playlist paths bypass disk caching while media
+segments remain cacheable. The adaptive buffer
 controller applies a smaller latency-oriented reserve to Media3-confirmed live
 playback while respecting the manifest's target live offset. Recoverable live
 network failures now use bounded 1s/2s exponential re-resolution backoff. Still
