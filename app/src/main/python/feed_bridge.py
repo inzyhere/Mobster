@@ -1796,7 +1796,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # A query explicitly asking for live streams should not bury confirmed live
     # broadcasts under popular VOD results. Keep the adaptive ranker order within
     # each state bucket; upcoming streams remain visible but never labelled LIVE.
-    live_intent = bool(re.search(r"\\b(live|streaming|streams?)\\b", normalized_query))
+    live_intent = bool(re.search(r"\b(live|streaming|streams?)\b", normalized_query))
     if live_intent:
         mixed.sort(key=_live_search_priority)
     # Resolve public poster metadata concurrently when search indexes omit images.
