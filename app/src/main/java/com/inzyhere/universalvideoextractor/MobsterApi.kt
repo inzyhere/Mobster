@@ -149,6 +149,9 @@ object MobsterApi {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
         if (!FeedEngagement.hasPendingCloudRevocation(context)) return
         setRecommendationModelSync(false, null)
+        FeedEngagement.setCloudLearningSyncEnabled(
+            context, false, uid, blockLocallyOnDisable = false
+        )
         FeedEngagement.setCloudRevocationPending(context, false, uid)
     }
 
