@@ -524,7 +524,7 @@ def _is_video_page_url(label, domain, candidate):
     query = parse_qs(parsed.query)
     if domain == "youtube.com":
         return ((path == "/watch" and bool(query.get("v"))) or
-                (len(segments) == 2 and segments[0] == "shorts" and bool(segments[1])) or
+                (len(segments) == 2 and segments[0] in ("shorts", "live") and bool(segments[1])) or
                 (host == "youtu.be" and len(segments) == 1))
     if domain == "facebook.com":
         return (host == "fb.watch" and len(segments) >= 1) or (
@@ -552,9 +552,13 @@ def _is_video_page_url(label, domain, candidate):
                 (segments[0] in ("v", "embed") and len(segments) >= 2 or
                  (segments[0].startswith("v") and len(segments[0]) > 1)))
     if domain == "twitch.tv":
-        return (len(segments) >= 2 and segments[0] == "videos" and segments[1].isdigit()) or (
-            len(segments) >= 2 and segments[0] == "clip"
-        ) or (host == "clips.twitch.tv" and len(segments) == 1)
+        reserved = {"directory", "downloads", "jobs", "p", "turbo", "settings", "inventory",
+                    "wallet", "subscriptions", "videos", "clips", "search", "login", "signup"}
+        return (len(segments) == 1 and segments[0] not in reserved) or (
+            len(segments) >= 2 and segments[0] == "videos" and segments[1].isdigit()
+        ) or (len(segments) >= 2 and segments[0] == "clip") or (
+            host == "clips.twitch.tv" and len(segments) == 1
+        )
     if domain == "kick.com":
         reserved = {"categories", "browse", "clips", "video", "videos", "search", "login", "signup"}
         return (len(segments) == 1 and segments[0] not in reserved) or (
