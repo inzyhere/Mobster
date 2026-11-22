@@ -144,6 +144,14 @@ object MobsterApi {
         return request("PUT", "/v1/me/recommendation-model", body)
     }
 
+    /** Retry an offline opt-out; the local block stays active until the cloud tombstone is confirmed. */
+    suspend fun retryCloudLearningRevocation(context: Context) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        if (!FeedEngagement.hasPendingCloudRevocation(context)) return
+        setRecommendationModelSync(false, null)
+        FeedEngagement.setCloudRevocationPending(context, false, uid)
+    }
+
     /** Fetch account-level consent so a new signed-in device honors the owner's existing choice. */
     suspend fun refreshCloudLearningConsent(context: Context) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
@@ -151,11 +159,14 @@ object MobsterApi {
         FeedEngagement.markCloudConsentCheckAttempt(context, uid)
         val remote = recommendationModel()
         if (remote.optBoolean("configured")) {
-            FeedEngagement.setCloudLearningSyncEnabled(
-                context, remote.optBoolean("enabled"), uid
-            )
+            val enabled = remote.optBoolean("enabled")
+            FeedEngagement.setCloudLearningSyncEnabled(context, enabled, uid)
+            if (!enabled) FeedEngagement.setCloudRevocationPending(context, false, uid)
         } else {
             FeedEngagement.markCloudConsentChecked(context, uid)
+            if (FeedEngagement.hasPendingCloudRevocation(context)) {
+                FeedEngagement.setCloudRevocationPending(context, false, uid)
+            }
         }
     }
 
