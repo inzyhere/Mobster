@@ -15,16 +15,6 @@ class IdentityError extends Error {
   }
 }
 
-async function assertAccountNotDeleting(transaction, db, uid) {
-  const snapshot = await transaction.get(db.collection("accountDeletionJobs").doc(uid));
-  if (!snapshot.exists) return;
-  const state = snapshot.data() || {};
-  if (state.status === "in_progress" ||
-      (state.status === "retryable" && state.recoveryFailed === true)) {
-    throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
-  }
-}
-
 function normalizeUsername(value) {
   if (typeof value !== "string") {
     throw new IdentityError("invalid_username", "Choose a username containing 3 to 20 letters, numbers, or underscores.");
