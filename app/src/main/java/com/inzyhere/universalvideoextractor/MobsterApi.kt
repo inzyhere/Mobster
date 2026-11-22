@@ -126,13 +126,14 @@ object MobsterApi {
     suspend fun refreshFollowingRecommendations(context: Context) {
         if (FirebaseAuth.getInstance().currentUser == null ||
             !FeedEngagement.shouldRefreshFollowedCreators(context)) return
+        FeedEngagement.markFollowedCreatorsRefreshAttempt(context)
         val data = request("GET", "/v1/me/following")
         val array = data.optJSONArray("followed") ?: JSONArray()
         val names = buildList {
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
-                item.optString("username").takeIf { it.isNotBlank() }?.let(::add)
-                item.optString("displayName").takeIf { it.isNotBlank() }?.let(::add)
+                item.optString("username").takeIf { it.isNotBlank() }?.let { add(it) }
+                item.optString("displayName").takeIf { it.isNotBlank() }?.let { add(it) }
             }
         }.distinct().take(400)
         FeedEngagement.saveFollowedCreators(context, names)
