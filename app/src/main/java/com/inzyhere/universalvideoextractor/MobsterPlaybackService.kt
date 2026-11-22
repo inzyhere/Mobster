@@ -34,7 +34,6 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import org.json.JSONObject
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
@@ -78,6 +77,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private lateinit var player: ExoPlayer
     private lateinit var preloadManager: DefaultPreloadManager
+    private lateinit var dynamicLoadControl: MobsterDynamicLoadControl
     private var adaptiveQualityController: MobsterAdaptiveQualityController? = null
     private val playbackTuning by lazy(LazyThreadSafetyMode.NONE) { MobsterInstantPlaybackEngine.tuning(this) }
     private val homePreloadPolicy by lazy(LazyThreadSafetyMode.NONE) { HomePreloadPolicy(playbackTuning) }
@@ -212,6 +212,16 @@ class MobsterPlaybackService : MediaSessionService() {
                 adaptiveTuning = updated
                 if (updated != previous && ::preloadManager.isInitialized) {
                     homePreloadPolicy.tuning = updated
+                    if (::dynamicLoadControl.isInitialized) {
+                        dynamicLoadControl.updatePolicy(
+                            updated.minBufferMs,
+                            updated.maxBufferMs,
+                            updated.playbackBufferMs,
+                            updated.rebufferMs,
+                            if (updated.preloadDepth >= 2) 12 * 1024 * 1024 else 8 * 1024 * 1024,
+                            prioritizeTimeOverSize = true
+                        )
+                    }
                     val center = homePreloadPolicy.currentIndex
                     if (center != C.INDEX_UNSET) {
                         val iterator = preloadedHomeSources.entries.iterator()
@@ -241,23 +251,20 @@ class MobsterPlaybackService : MediaSessionService() {
                 "fast_network=${activeTuning.fastNetwork} " +
                 "buffer_ms=${activeTuning.minBufferMs}/${activeTuning.maxBufferMs}"
         )
-        val loadControl = DefaultLoadControl.Builder()
-            // Start rendering quickly on mobile networks while retaining
-            // enough headroom for ordinary bitrate variation.
-            .setBufferDurationsMs(
-                activeTuning.minBufferMs,
-                activeTuning.maxBufferMs,
-                activeTuning.playbackBufferMs,
-                activeTuning.rebufferMs
-            )
-            .setTargetBufferBytes(if (activeTuning.preloadDepth >= 2) 16 * 1024 * 1024 else 10 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        // The same mutable load-control policy is shared by the Home player and
+        // preload manager, so buffer limits can adapt without rebuilding playback.
+        dynamicLoadControl = MobsterDynamicLoadControl(
+            activeTuning.minBufferMs,
+            activeTuning.maxBufferMs,
+            activeTuning.playbackBufferMs,
+            activeTuning.rebufferMs,
+            if (activeTuning.preloadDepth >= 2) 16 * 1024 * 1024 else 10 * 1024 * 1024
+        )
         val renderersFactory = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
         val preloadBuilder = DefaultPreloadManager.Builder(this, homePreloadPolicy)
-            .setLoadControl(loadControl)
+            .setLoadControl(dynamicLoadControl)
             .setRenderersFactory(renderersFactory)
         preloadManager = preloadBuilder.build()
         val playerBuilder = ExoPlayer.Builder(this, renderersFactory)
@@ -271,7 +278,7 @@ class MobsterPlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
         player = preloadBuilder.buildExoPlayer(playerBuilder)
-        adaptiveQualityController = MobsterAdaptiveQualityController(this, player, "home")
+        adaptiveQualityController = MobsterAdaptiveQualityController(this, player, "home", dynamicLoadControl)
         // Prefer broadly hardware-supported AVC when an adaptive manifest offers
         // multiple codecs. This is a preference, not a claim that every device's
         // VP9 decoder is broken; decoder fallback remains enabled above.
