@@ -872,6 +872,18 @@ def rank_candidates(videos, profile=None, surface="home"):
     youtube_liked_channels = [set(_tokens(name)) for name in profile.get("youtube_liked_channels", [])]
     creator_affinity = profile.get("creator_affinity", {}) or {}
     topic_affinity = profile.get("topic_affinity", {}) or {}
+    followed_creator_names = {
+        _normalise_name(value) for value in (profile.get("followed_creators") or [])
+        if str(value or "").strip()
+    }
+    followed_creator_ids = {
+        str(value).strip() for value in (profile.get("followed_creator_ids") or [])
+        if str(value or "").strip()
+    }
+    followed_creator_keys = {
+        str(value).strip() for value in (profile.get("followed_creator_keys") or [])
+        if str(value or "").strip()
+    }
     seen_urls = set(profile.get("seen_urls", []) or [])
     blocked_urls = set(profile.get("blocked_urls", []) or [])
     query = str(profile.get("active_query") or "")
@@ -952,22 +964,16 @@ def rank_candidates(videos, profile=None, surface="home"):
         positive += max(-5, min(8, _safe_int(creator_affinity.get(creator, 0))))
         positive += max(-5, min(8, _safe_int(topic_affinity.get(topic, 0))))
         # Explicit follows are stronger than inferred creator similarity.
-        followed_names = profile.get("followed_creators", []) or []
-        followed_ids = profile.get("followed_creator_ids", []) or []
         channel_id = str(item.get("channel_id") or item.get("creator_id") or "")
-        if creator and any(_normalise_name(name) == _normalise_name(creator) for name in followed_names):
+        if creator and _normalise_name(creator) in followed_creator_names:
             positive += 3.0
-        if channel_id and channel_id in {str(value) for value in followed_ids}:
+        if channel_id and channel_id in followed_creator_ids:
             positive += 3.5
-        followed_keys = {
-            str(value).strip() for value in (profile.get("followed_creator_keys") or [])
-            if str(value or "").strip()
-        }
         candidate_creator_key = str(item.get("platform") or "Web video") + ":" + (
             str(item.get("channel_id") or item.get("creator_id") or
                 item.get("channel_url") or creator)
         )
-        if candidate_creator_key in followed_keys:
+        if candidate_creator_key in followed_creator_keys:
             positive += 3.5
         positive += sum(max(-3, min(4, _safe_int(weight))) for name, weight in topic_affinity.items()
                         if set(_tokens(name)) & title_tokens)
