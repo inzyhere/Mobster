@@ -3144,6 +3144,22 @@ class PublicPlaybackAccessPolicyTests(unittest.TestCase):
 
 
 class MobsterLiveDiscoverySurfaceTests(unittest.TestCase):
+    def test_live_surface_uses_only_providers_with_explicit_live_metadata(self):
+        observed = []
+
+        def fetch_page(prefix, label, domain, query, surface, offset, per_source):
+            observed.append((label, domain, surface))
+            return []
+
+        with patch.object(feed_bridge, "LIVE_PLATFORM_SEARCHES",
+                          [("ytsearch", "YouTube", None)]), \
+             patch.object(feed_bridge, "VIDEO_PLATFORM_SEARCHES",
+                          [("websearch", "Twitch", "twitch.tv")]), \
+             patch.object(feed_bridge, "_fetch_platform_page", side_effect=fetch_page):
+            feed_bridge._search_videos_impl("concert", 10, 0, "{}", "live")
+
+        self.assertEqual(observed, [("YouTube", None, "live")])
+
     def test_live_surface_only_returns_provider_confirmed_current_streams(self):
         entries = [
             {
