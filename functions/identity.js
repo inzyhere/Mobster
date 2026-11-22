@@ -99,7 +99,6 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
       usernameNormalized: username,
       displayName,
       bio: typeof previousProfile.bio === "string" ? previousProfile.bio.slice(0, 160) : "",
-      avatarUrl: typeof previousProfile.avatarUrl === "string" ? previousProfile.avatarUrl : "",
       visibility: previousProfile.visibility === "public" ? "public" : "private",
       discoverable: previousProfile.visibility === "public" && previousProfile.discoverable === true,
       createdAt: previousProfile.createdAt || serverNow,

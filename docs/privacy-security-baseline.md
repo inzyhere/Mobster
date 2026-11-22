@@ -23,7 +23,7 @@ Never copy private account fields into public profile documents or public API re
 Stored separately under `publicProfiles/{uid}`. The initial trusted username-claim operation creates this document with:
 - Unique username and normalized username lookup key
 - Blank display name until the user explicitly chooses a public display name
-- Empty biography and avatar URL until explicitly chosen
+- Empty biography until explicitly chosen; profile-picture storage is a separate upload/delivery flow and is not yet exposed through the public-profile API
 - `visibility: private` and `discoverable: false` by default
 
 Future profile-editing APIs may publish only explicit allowlisted fields. Email, phone, Firebase authentication tokens, provider tokens, private watch history, and private engagement signals are never public fields.

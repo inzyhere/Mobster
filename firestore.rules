@@ -57,12 +57,17 @@ service cloud.firestore {
         && data.username is string
         && data.username.size() >= 3
         && data.username.size() <= 20
+        && data.usernameNormalized is string
+        && data.usernameNormalized == data.username
         && data.displayName is string
         && data.displayName.size() <= 40
         && data.bio is string
         && data.bio.size() <= 160
         && data.visibility in ['private', 'public']
-        && data.discoverable is bool;
+        && data.discoverable is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.lastUsernameChangeAt is timestamp;
     }
 
     match /publicProfiles/{uid} {
