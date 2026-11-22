@@ -1831,6 +1831,21 @@ class SearchSourceTests(unittest.TestCase):
 
 
 class RecommendationTests(unittest.TestCase):
+    def test_candidate_training_cannot_bypass_champion_promotion(self):
+        rows = [
+            {"url": "https://example.com/a", "title": "Space science", "platform": "Web"},
+            {"url": "https://example.com/b", "title": "Celebrity gossip", "platform": "Web"},
+        ]
+        with patch.object(recommendation_engine, "_train_pairwise",
+                          side_effect=AssertionError("ranker must not train inline")):
+            ranked = recommendation_engine.rank_candidates(
+                rows, {"feedback_events": [{
+                    "type": "like", "url": "https://example.com/a",
+                    "title": "Space science", "surface": "home",
+                }]}
+            )
+        self.assertEqual(len(ranked), 2)
+
     def test_not_interested_url_is_excluded(self):
         rows = [
             {"url": "https://example.com/blocked", "title": "Space documentary", "platform": "Web"},
