@@ -395,3 +395,43 @@ test("public profile lookup hides accounts while deletion is in progress", async
     error => error.code === "profile_not_found"
   );
 });
+
+
+test("identity and profile mutations cannot race an active account deletion", async () => {
+  const deleting = { status: "in_progress", leaseUntil: new Date(Date.now() + 60_000) };
+  const usernameDb = fakeDb({
+    "users/user-1": { uid: "user-1" },
+    "accountDeletionJobs/user-1": deleting
+  });
+  await assert.rejects(
+    claimUsername({ db: usernameDb, uid: "user-1", requestedUsername: "alice_1" }),
+    error => error.code === "account_deletion_in_progress"
+  );
+
+  const profileDb = fakeDb({
+    "publicProfiles/user-1": { username: "alice_1", visibility: "private", discoverable: false },
+    "accountDeletionJobs/user-1": deleting
+  });
+  await assert.rejects(
+    require("./identity").updatePublicProfile({
+      db: profileDb, uid: "user-1", patch: { displayName: "Alice" }
+    }),
+    error => error.code === "account_deletion_in_progress"
+  );
+  await assert.rejects(
+    require("./identity").setProfilePicture({
+      db: profileDb, bucket: null, uid: "user-1", objectPath: null
+    }),
+    error => error.code === "account_deletion_in_progress"
+  );
+
+  const syncDb = fakeDb({
+    "accountDeletionJobs/user-1": deleting
+  });
+  await assert.rejects(
+    require("./identity").syncPrivateAccountProfile({
+      db: syncDb, uid: "user-1", claims: { uid: "user-1" }
+    }),
+    error => error.code === "account_deletion_in_progress"
+  );
+});
