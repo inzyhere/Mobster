@@ -115,6 +115,7 @@ fun MeScreen(
             }
         }
         item { MobsterAccountSection(displayName) }
+        item { MobsterSocialSection() }
         item { YouTubeAccountSection() }
         item { FeedPersonalizationCard() }
         item {
@@ -296,6 +297,216 @@ private fun MobsterAccountSection(displayName: String) {
                 Text(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+
+@Composable
+private fun MobsterSocialSection() {
+    val auth = remember { FirebaseAuth.getInstance() }
+    val user = auth.currentUser
+    val scope = rememberCoroutineScope()
+    var username by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var bio by remember { mutableStateOf("") }
+    var isPrivate by remember { mutableStateOf(true) }
+    var discoverable by remember { mutableStateOf(false) }
+    var lookup by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<MobsterPublicProfile?>(null) }
+    var inbox by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
+    var reportReason by remember { mutableStateOf("spam") }
+    var reportDetails by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var profileLoaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(user?.uid) {
+        if (user == null) return@LaunchedEffect
+        runCatching { MobsterApi.myProfile() }.onSuccess { profile ->
+            username = profile.optString("username")
+            displayName = profile.optString("displayName")
+            bio = profile.optString("bio")
+            isPrivate = profile.optString("visibility", "private") != "public"
+            discoverable = profile.optBoolean("discoverable", false)
+            profileLoaded = true
+        }.onFailure { status = it.localizedMessage ?: "Could not load your Mobster profile." }
+        runCatching { MobsterApi.followInbox() }.onSuccess { inbox = it.requests }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(MobsterCorners.panel),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(MobsterSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+            Text("PROFILE & COMMUNITY", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+            Text("Your Mobster identity", style = MaterialTheme.typography.titleLarge)
+            if (user == null) {
+                Text("Sign in to claim a username, manage privacy and connect with people.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                if (username.isBlank()) {
+                    OutlinedTextField(value = username, onValueChange = { username = it.take(20) },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Choose username") },
+                        placeholder = { Text("your_handle") })
+                    Button(onClick = {
+                        scope.launch {
+                            busy = true; status = null
+                            try {
+                                val result = MobsterApi.claimUsername(username)
+                                username = result.optString("username", username.trim().removePrefix("@").lowercase())
+                                status = "Username claimed."
+                                val p = MobsterApi.myProfile()
+                                displayName = p.optString("displayName")
+                                bio = p.optString("bio")
+                                isPrivate = p.optString("visibility", "private") != "public"
+                                discoverable = p.optBoolean("discoverable", false)
+                                profileLoaded = true
+                            } catch (e: Exception) { status = e.localizedMessage ?: "Could not claim username." }
+                            finally { busy = false }
+                        }
+                    }, enabled = !busy && username.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                        Text(if (busy) "Please wait…" else "Claim username")
+                    }
+                } else {
+                    Text("@$username", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(value = displayName, onValueChange = { displayName = it.take(40) },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Display name") })
+                    OutlinedTextField(value = bio, onValueChange = { bio = it.take(160) },
+                        modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 3, label = { Text("Bio") })
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Private account", fontWeight = FontWeight.Medium)
+                            Text("Approve follow requests before people follow you.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = isPrivate, onCheckedChange = { isPrivate = it })
+                    }
+                    if (!isPrivate) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Discoverable", fontWeight = FontWeight.Medium)
+                                Text("Allow your public profile to appear in username lookup.",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = discoverable, onCheckedChange = { discoverable = it })
+                        }
+                    }
+                    Button(onClick = {
+                        scope.launch {
+                            busy = true; status = null
+                            try {
+                                MobsterApi.updateProfile(displayName, bio, if (isPrivate) "private" else "public",
+                                    discoverable && !isPrivate)
+                                status = "Profile and privacy settings saved."
+                            } catch (e: Exception) { status = e.localizedMessage ?: "Could not save profile." }
+                            finally { busy = false }
+                        }
+                    }, enabled = !busy && profileLoaded, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (busy) "Saving…" else "Save profile & privacy")
+                    }
+                    HorizontalDivider()
+                    Text("Find a Mobster", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(value = lookup, onValueChange = { lookup = it.take(20) },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Username") })
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            busy = true; status = null; found = null
+                            try { found = MobsterApi.findProfile(lookup) }
+                            catch (e: Exception) { status = e.localizedMessage ?: "Profile not found." }
+                            finally { busy = false }
+                        }
+                    }, enabled = !busy && lookup.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                        Text("Search profile")
+                    }
+                    found?.let { profile ->
+                        Surface(color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(MobsterCorners.card), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(profile.displayName.ifBlank { profile.username }, style = MaterialTheme.typography.titleMedium)
+                                Text("@${profile.username}", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (profile.bio.isNotBlank()) Text(profile.bio, style = MaterialTheme.typography.bodyMedium)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        scope.launch {
+                                            busy = true
+                                            try { status = when (MobsterApi.follow(profile.username, true)) {
+                                                "requested" -> "Follow request sent."
+                                                else -> "Now following @${profile.username}."
+                                            } } catch (e: Exception) { status = e.localizedMessage }
+                                            finally { busy = false }
+                                        }
+                                    }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Follow") }
+                                    OutlinedButton(onClick = {
+                                        scope.launch {
+                                            busy = true
+                                            try { MobsterApi.block(profile.username, true); found = null; status = "Account blocked." }
+                                            catch (e: Exception) { status = e.localizedMessage }
+                                            finally { busy = false }
+                                        }
+                                    }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Block") }
+                                }
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try { MobsterApi.report(profile.username, reportReason, reportDetails); status = "Report submitted for review." }
+                                        catch (e: Exception) { status = e.localizedMessage }
+                                        finally { busy = false }
+                                    }
+                                }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Report profile") }
+                                OutlinedTextField(value = reportReason, onValueChange = { reportReason = it },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                    label = { Text("Report reason: spam, harassment, impersonation, harmful_content, other") })
+                                OutlinedTextField(value = reportDetails, onValueChange = { reportDetails = it.take(500) },
+                                    modifier = Modifier.fillMaxWidth(), minLines = 2, label = { Text("Optional report details") })
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Follow requests", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            scope.launch {
+                                runCatching { MobsterApi.followInbox() }
+                                    .onSuccess { inbox = it.requests }
+                                    .onFailure { status = it.localizedMessage }
+                            }
+                        }) { Text("Refresh") }
+                    }
+                    if (inbox.isEmpty()) {
+                        Text("No pending requests.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        inbox.forEach { request ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(request.displayName.ifBlank { request.username }, fontWeight = FontWeight.Medium)
+                                    Text("@${request.username}", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        try { MobsterApi.respondToFollowRequest(request.username, false); inbox = inbox.filterNot { it.username == request.username }; status = "Request declined." }
+                                        catch (e: Exception) { status = e.localizedMessage }
+                                    }
+                                }) { Text("Decline") }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        try { MobsterApi.respondToFollowRequest(request.username, true); inbox = inbox.filterNot { it.username == request.username }; status = "Request accepted." }
+                                        catch (e: Exception) { status = e.localizedMessage }
+                                    }
+                                }) { Text("Accept") }
+                            }
+                        }
+                    }
+                }
+            }
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }
