@@ -2032,13 +2032,18 @@ def _direct_media_playback(page_url, request_headers):
         return None
     extension = os.path.splitext(parsed.path.lower())[1]
     query = parse_qs(parsed.query)
-    manifest_hints = " ".join(
-        str(value).lower()
+    manifest_hints = [
+        str(value).lower().strip()
         for key in ("format", "type", "mime", "protocol", "manifest_type")
         for value in query.get(key, [])
+    ]
+    is_hls = extension == ".m3u8" or any(
+        value == "hls" or "m3u8" in value or "mpegurl" in value
+        for value in manifest_hints
     )
-    is_hls = extension == ".m3u8" or "m3u8" in manifest_hints or "mpegurl" in manifest_hints or manifest_hints.strip() == "hls"
-    is_dash = extension == ".mpd" or "dash" in manifest_hints or manifest_hints.strip() == "mpd"
+    is_dash = extension == ".mpd" or any(
+        value == "mpd" or "dash" in value for value in manifest_hints
+    )
     if extension not in (".mp4", ".m4v", ".webm", ".mov", ".mkv", ".m3u8", ".mpd") and not (is_hls or is_dash):
         return None
     title = os.path.basename(parsed.path) or "Video"
