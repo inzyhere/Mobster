@@ -49,8 +49,6 @@ object MobsterProfilePictureStorage {
 
         val objectPath = "profilePictures/${user.uid}/${UUID.randomUUID().toString().replace("-", "")}.$extension"
         val reference = FirebaseStorage.getInstance().reference.child(objectPath)
-        val previousPath = runCatching { MobsterApi.myProfile().optString("photoPath") }.getOrDefault("")
-
         try {
             val metadata = StorageMetadata.Builder().setContentType(contentType).build()
             reference.putBytes(bytes, metadata).await()
@@ -60,18 +58,13 @@ object MobsterProfilePictureStorage {
             throw error
         }
 
-        if (previousPath.isNotBlank() && previousPath != objectPath) {
-            runCatching { FirebaseStorage.getInstance().reference.child(previousPath).delete().await() }
-        }
         return objectPath
     }
 
     suspend fun remove() {
-        val previousPath = runCatching { MobsterApi.myProfile().optString("photoPath") }.getOrDefault("")
+        // The Mobster API clears the profile reference and deletes the old
+        // owned object after its Firestore transaction commits.
         MobsterApi.removeProfilePicture()
-        if (previousPath.isNotBlank()) {
-            runCatching { FirebaseStorage.getInstance().reference.child(previousPath).delete().await() }
-        }
     }
 
     suspend fun loadBytes(objectPath: String): ByteArray =
