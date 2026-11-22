@@ -227,6 +227,20 @@ test("staff grants and removals cannot race an account deletion lease", async ()
     removeStaffMembership({ db, auth, actorUid: "admin-1", targetUid: "deleting-user" }),
     error => error.code === "account_deletion_in_progress"
   );
+
+  const deletingAdminDb = fakeDb({
+    "accountDeletionJobs/admin-1": {
+      status: "in_progress",
+      leaseUntil: new Date(Date.now() + 60_000)
+    }
+  });
+  await assert.rejects(
+    setStaffMembership({
+      db: deletingAdminDb, auth, actorUid: "admin-1", targetUid: "active-user",
+      role: "employee", permissions: ["reports:read"]
+    }),
+    error => error.code === "account_deletion_in_progress"
+  );
   assert.equal(db.docs.get("staffMemberships/deleting-user").role, "employee");
 });
 
