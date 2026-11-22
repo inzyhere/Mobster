@@ -821,13 +821,11 @@ internal object MobsterExtractionEngine {
             if (candidates.isEmpty()) return Attempt.Unsupported("No adapter registered")
 
             val fallback = candidates.filterIsInstance<YtDlpFallbackAdapter>().firstOrNull()
-            // Progressive quality fallback must inspect the source's alternate
-            // formats instead of accepting the same first native rendition again.
-            if (request.maxVideoHeight != null) {
-                return fallback?.extract(request)
-                    ?: Attempt.Unsupported("No fallback adapter can inspect alternate renditions")
-            }
-            val nativeAdapters = candidates.filterNot { it is YtDlpFallbackAdapter }
+            // Progressive quality fallback must inspect alternate formats instead
+            // of accepting the same first native rendition again. Keep the fallback
+            // inside the normal semaphore, timeout and circuit-breaker path below.
+            val nativeAdapters = if (request.maxVideoHeight != null) emptyList()
+                else candidates.filterNot { it is YtDlpFallbackAdapter }
             val nativeResult = if (nativeAdapters.isEmpty()) {
                 Attempt.Unsupported("No native provider adapter matched")
             } else {
