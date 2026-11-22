@@ -199,3 +199,20 @@ test("authenticated profile GET returns the caller's own profile through the ser
   assert.equal(result.json.data.visibility, "private");
   assert.equal(JSON.stringify(result.json).includes("email"), false);
 });
+
+test("social routes require authentication and use the verified UID",async()=>{
+ let args;
+ const handler=createApiHandler({verifyIdToken:async()=>({uid:"trusted",email:"private@example.invalid"}),followUser:async a=>(args=a,{status:"requested"})});
+ const noAuth=await invoke(handler,{method:"POST",path:"/v1/profiles/bob_22/follow"});
+ assert.equal(noAuth.statusCode,401);
+ const ok=await invoke(handler,{method:"POST",path:"/v1/profiles/bob_22/follow",headers:{authorization:"Bearer token"}});
+ assert.equal(ok.statusCode,200);
+ assert.deepEqual(args,{uid:"trusted",requestedUsername:"bob_22"});
+ assert.equal(JSON.stringify(ok.json).includes("private@example.invalid"),false);
+});
+test("report route rejects caller-supplied extra fields",async()=>{
+ let called=false;
+ const handler=createApiHandler({verifyIdToken:async()=>({uid:"trusted"}),reportUser:async()=>{called=true;return{status:"received"};}});
+ const r=await invoke(handler,{method:"POST",path:"/v1/profiles/bob_22/report",headers:{authorization:"Bearer token"},body:{reason:"spam",email:"private@example.invalid"}});
+ assert.equal(r.statusCode,400);assert.equal(called,false);
+});
