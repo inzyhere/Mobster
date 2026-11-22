@@ -618,6 +618,32 @@ class PlaybackCodecPreferenceTests(unittest.TestCase):
         self.assertEqual(result["url"], "https://cdn.example.test/avc-720.mp4")
 
 
+    def test_strict_avc_mode_rejects_vp9_even_if_extractor_ignores_selector(self):
+        class IgnoresFormatSelector:
+            def __init__(self, _options):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, *_args, **_kwargs):
+                return {
+                    "title": "VP9-only source",
+                    "formats": [{
+                        "url": "https://cdn.example.test/vp9.webm",
+                        "vcodec": "vp09.00.40.08", "acodec": "opus",
+                        "height": 720, "tbr": 1500,
+                    }],
+                }
+
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", IgnoresFormatSelector):
+            result = json.loads(feed_bridge.resolve_playback_url(
+                "https://example.test/watch/vp9-only",
+                preferred_video_codec="avc1"
+            ))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error_code"], "compatible_stream_unavailable")
+
     def test_decoder_recovery_requests_avc_only_and_reports_when_unavailable(self):
         observed_formats = []
         class NoAvcYoutubeDL:
