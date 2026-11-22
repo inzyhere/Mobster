@@ -38,3 +38,13 @@ test("staff memberships and authorization audit records are never client-readabl
 test("account deletion recovery markers are never client-readable or writable", () => {
   assert.match(rules, /match \/accountDeletionJobs\/\{uid\} \{\s*allow read, write: if false;/);
 });
+
+
+test("private user data access is blocked while account deletion is in progress", () => {
+  assert.match(rules, /function accountDeletionInProgress\(uid\)/);
+  assert.match(rules, /allow read: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\)/);
+  assert.match(rules, /match \/savedVideos\/\{videoId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
+  assert.match(rules, /match \/history\/\{eventId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
+  assert.match(rules, /match \/private\/\{documentId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
+  assert.match(rules, /allow get, list: if !accountDeletionInProgress\(uid\)/);
+});
