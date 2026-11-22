@@ -212,6 +212,11 @@ def _piped_public_fallback(page_url):
         if not isinstance(payload, dict) or payload.get("error"):
             return None
 
+        piped_is_live = _explicit_true(payload.get("isLive")) or _explicit_true(payload.get("is_live"))
+        live_fields = {
+            "is_live": piped_is_live,
+            "live_status": "is_live" if piped_is_live else "",
+        }
         hls, dash = payload.get("hls"), payload.get("dash")
         manifest = hls or dash
         if isinstance(manifest, str) and manifest.startswith("https://"):
@@ -222,6 +227,7 @@ def _piped_public_fallback(page_url):
                 "mode": "manifest",
                 "mime_type": "application/x-mpegURL" if hls else "application/dash+xml",
                 "resolution_path": "piped_public_fallback",
+                **live_fields
             }
 
         def safe_streams(key):
@@ -267,6 +273,7 @@ def _piped_public_fallback(page_url):
                 "subtitles": payload.get("subtitles") or [],
                 "video_headers": {}, "audio_headers": {},
                 "mode": "merged_tracks", "resolution_path": "piped_public_fallback",
+                **live_fields
             }
         return None
 
