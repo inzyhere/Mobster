@@ -530,7 +530,9 @@ internal object MobsterExtractionEngine {
                 Regex("(?is)<meta\\b[^>]*>").findAll(html).forEach { match ->
                     val attrs = attributes(match.value)
                     val key = (attrs["property"] ?: attrs["name"] ?: "").lowercase()
-                    if (key == "og:video:type") pageVideoMime = attrs["content"]
+                    if (key == "og:video:type" || key == "twitter:player:stream:content_type") {
+                        pageVideoMime = attrs["content"]
+                    }
                     if (key in setOf("og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream")) {
                         candidates += (attrs["content"].orEmpty() to
                             (attrs["type"] ?: attrs["content_type"] ?: pageVideoMime))
@@ -538,7 +540,15 @@ internal object MobsterExtractionEngine {
                 }
                 Regex("(?is)<(?:video|source)\\b[^>]*>").findAll(html).forEach { match ->
                     val attrs = attributes(match.value)
-                    attrs["src"]?.let { candidates += it to attrs["type"] }
+                    (attrs["src"] ?: attrs["data-src"] ?: attrs["data-video-url"]
+                        ?: attrs["data-hls-src"] ?: attrs["data-mp4-src"])
+                        ?.let { candidates += it to attrs["type"] }
+                }
+                Regex("(?is)<link\\b[^>]*>").findAll(html).forEach { match ->
+                    val attrs = attributes(match.value)
+                    if (attrs["as"].equals("video", true) || attrs["rel"].orEmpty().contains("preload", true)) {
+                        attrs["href"]?.let { candidates += it to attrs["type"] }
+                    }
                 }
                 Regex("\"contentUrl\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"").findAll(html).forEach { match ->
                     candidates += match.groupValues[1].replace("\\/", "/") to null
