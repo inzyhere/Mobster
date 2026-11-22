@@ -804,13 +804,21 @@ private fun SearchResultCard(
 }
 
 private fun fetchDiscoverySuggestions(query: String): List<String> {
-    val connection = (URL("https://suggestqueries.google.com/complete/search?client=firefox&q=" +
-        Uri.encode(query)).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 2500
-        readTimeout = 2500
-        setRequestProperty("User-Agent", "Mobster/1.0")
-    }
+    // Opening a connection can itself throw (DNS, proxy, malformed URL, etc.).
+    // Keep that operation inside the guarded block so suggestion failures never
+    // crash the search screen.
+    var connection: HttpURLConnection? = null
     return try {
+        val encodedQuery = Uri.encode(query.trim().take(160))
+        connection = URL(
+            "https://suggestqueries.google.com/complete/search?client=firefox&q=$encodedQuery"
+        ).openConnection() as? HttpURLConnection ?: return emptyList()
+        connection.connectTimeout = 2500
+        connection.readTimeout = 2500
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", "Mobster/1.0")
+        if (connection.responseCode !in 200..299) return emptyList()
+
         val root = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
         val values = root.optJSONArray(1) ?: return emptyList()
         buildList {
@@ -820,9 +828,10 @@ private fun fetchDiscoverySuggestions(query: String): List<String> {
             }
         }.distinct().take(7)
     } catch (_: Exception) {
+        // Suggestions are optional; search itself must remain usable offline.
         emptyList()
     } finally {
-        connection.disconnect()
+        connection?.disconnect()
     }
 }
 
