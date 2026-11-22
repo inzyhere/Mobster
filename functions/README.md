@@ -18,7 +18,7 @@ Google sign-in for Mobster is separate from optional YouTube authorization. YouT
 
 ## Administrator bootstrap
 
-The callable `claimMobsterAdmin` grants the administrator custom claim only when the signed-in UID appears in the server-side `MOBSTER_BOOTSTRAP_ADMIN_UIDS` environment allowlist. The Android client cannot choose or assign an admin role.
+The callable `claimMobsterAdmin` grants the administrator custom claim only when the signed-in UID appears in the server-side `MOBSTER_BOOTSTRAP_ADMIN_UIDS` environment allowlist. The callable `revokeMobsterAdmin` is restricted to the same bootstrap allowlist, removes a target's admin claim, and revokes that account's refresh tokens. A bootstrap UID must first be removed from deployment configuration before its claim can be revoked. The Android client cannot choose or assign an admin role.
 
 Administrators can use `setMobsterStaffMembership` and `removeMobsterStaffMembership` to manage manager/employee access. Staff membership documents and audit records are server-only. Every non-admin permission is an explicit namespaced grant (for example, `reports:read`); role names alone do not imply access. Protected backend operations must call the shared `requirePermission` policy with the verified caller UID and claims. Staff grants are never stored in client-editable profile documents.
 
