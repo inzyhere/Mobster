@@ -87,7 +87,10 @@ internal data class ShortFeedVideo(
     val channelId: String = "",
     val channelUrl: String = "",
     val creatorAvatar: String = "",
-    val likeCount: Long = 0L
+    val likeCount: Long = 0L,
+    val sourceUrl: String = "",
+    val license: String = "",
+    val licenseUrl: String = ""
 )
 
 private fun formatShortCount(value: Long): String = when {
@@ -207,7 +210,8 @@ internal fun ShortsFeedScreen(
                                         item.optString("platform", "Video"), duration,
                                         item.optLong("channel_follower_count"), item.optString("channel_id"),
                                         item.optString("channel_url"), item.optString("creator_avatar"),
-                                        item.optLong("like_count")))
+                                        item.optLong("like_count"), item.optString("source_url"),
+                                        item.optString("license"), item.optString("license_url")))
                                 }
                             }
                         }
@@ -287,7 +291,8 @@ internal fun ShortsFeedScreen(
                                 item.optString("platform", "Video"), duration,
                                 item.optLong("channel_follower_count"), item.optString("channel_id"),
                                 item.optString("channel_url"), item.optString("creator_avatar"),
-                                item.optLong("like_count")))
+                                item.optLong("like_count"), item.optString("source_url"),
+                                        item.optString("license"), item.optString("license_url")))
                         }
                     }
                 }
@@ -340,6 +345,8 @@ internal fun ShortsFeedScreen(
                                 .put("platform", item.platform).put("duration", item.duration)
                                 .put("channel_follower_count", item.creatorFollowers).put("channel_id", item.channelId)
                                 .put("channel_url", item.channelUrl).put("creator_avatar", item.creatorAvatar)
+                                .put("source_url", item.sourceUrl).put("license", item.license)
+                                .put("license_url", item.licenseUrl)
                                 .put("like_count", item.likeCount))
                         }
                     }
@@ -759,6 +766,31 @@ private fun ShortVideoPage(
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl)) {
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (video.license.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Source: " + video.platform,
+                        modifier = Modifier.clickable(enabled = video.sourceUrl.startsWith("https://")) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.sourceUrl))) }
+                        },
+                        color = Color.White.copy(alpha = 0.88f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(" · ", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        video.license,
+                        modifier = Modifier.clickable(enabled = video.licenseUrl.startsWith("https://")) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.licenseUrl))) }
+                        },
+                        color = Color.White.copy(alpha = 0.88f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (video.creatorAvatar.isNotBlank()) {
