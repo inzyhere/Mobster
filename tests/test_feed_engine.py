@@ -2799,6 +2799,90 @@ class SearchResultCacheTests(unittest.TestCase):
         self.assertIsNone(feed_bridge._get_search_cache(key, now=121.0))
 
 
+class WikimediaCommonsVideoDiscoveryTests(unittest.TestCase):
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = json.dumps(payload).encode("utf-8")
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return self.payload
+
+    def _responses(self, videoinfo):
+        return [
+            self.FakeResponse({"query": {"search": [{
+                "pageid": 4242,
+                "title": "File:Sample Commons Film.ogv",
+                "timestamp": "2025-04-12T10:30:00Z",
+            }]}}),
+            self.FakeResponse({"query": {"pages": [{
+                "pageid": 4242,
+                "title": "File:Sample Commons Film.ogv",
+                "videoinfo": [videoinfo],
+            }]}}),
+        ]
+
+    def test_commons_video_search_prefers_non_vp9_transcode_and_keeps_license(self):
+        videoinfo = {
+            "mime": "video/ogg",
+            "mediatype": "VIDEO",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/original.ogv",
+            "extmetadata": {
+                "ObjectName": {"value": "Sample Commons Film"},
+                "ImageDescription": {"value": "<p>Public sample film</p>"},
+                "Artist": {"value": "Jane Doe"},
+                "LicenseShortName": {"value": "CC BY-SA 4.0"},
+                "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/4.0/"},
+            },
+            "derivatives": [
+                {"src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/film.ogv.360p.vp9.webm",
+                 "type": "video/webm; codecs=vp9", "height": 360, "bandwidth": 500000},
+                {"src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/film.ogv.360p.mpeg4.mov",
+                 "type": "video/quicktime; codecs=mp4v", "height": 360, "bandwidth": 700000},
+            ],
+        }
+        with patch.object(feed_bridge, "urlopen", side_effect=self._responses(videoinfo)):
+            rows = feed_bridge._fetch_wikimedia_commons_videos("sample film", 8, 0)
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["url"] if "url" in rows[0] else rows[0]["webpage_url"].endswith(".mov"))
+        self.assertTrue(rows[0]["webpage_url"].endswith(".mov"))
+        self.assertEqual(rows[0]["source_url"],
+                         "https://commons.wikimedia.org/wiki/File%3ASample_Commons_Film.ogv")
+        self.assertEqual(rows[0]["license"], "CC BY-SA 4.0")
+        self.assertEqual(rows[0]["license_url"],
+                         "https://creativecommons.org/licenses/by-sa/4.0/")
+        self.assertEqual(rows[0]["uploader"], "Jane Doe")
+        self.assertEqual(rows[0]["description"], "Public sample film")
+
+    def test_commons_search_discards_non_video_and_untrusted_media_urls(self):
+        image = {
+            "mime": "image/jpeg",
+            "mediatype": "BITMAP",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/image.jpg",
+            "derivatives": [],
+        }
+        with patch.object(feed_bridge, "urlopen", side_effect=self._responses(image)):
+            self.assertEqual(feed_bridge._fetch_wikimedia_commons_videos("sample", 8, 0), [])
+        untrusted = {
+            "mime": "video/mp4",
+            "mediatype": "VIDEO",
+            "url": "https://evil.example/video.mp4",
+            "derivatives": [
+                {"src": "https://evil.example/video.mp4", "type": "video/mp4", "height": 720}
+            ],
+        }
+        with patch.object(feed_bridge, "urlopen", side_effect=self._responses(untrusted)):
+            self.assertEqual(feed_bridge._fetch_wikimedia_commons_videos("sample", 8, 0), [])
+
+    def test_commons_registry_is_enabled_for_video_discovery(self):
+        self.assertIn(
+            ("commons_search", "Wikimedia Commons", "commons.wikimedia.org"),
+            feed_bridge.VIDEO_PLATFORM_SEARCHES
+        )
+
+
 class PeerTubeOfficialPlaybackTests(unittest.TestCase):
     class FakeResponse:
         def __init__(self, payload):
