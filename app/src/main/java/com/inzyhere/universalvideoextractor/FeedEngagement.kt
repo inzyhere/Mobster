@@ -195,6 +195,7 @@ object FeedEngagement {
             .put("creator_affinity", creators).put("topic_affinity", topics)
             .put("feedback_events", feedbackEvents)
         prefsModel(context)?.let { profile.put("reference_ranker", it) }
+        adaptiveModel(context)?.let { profile.put("adaptive_ranker", it) }
         // YouTube-derived interests influence both Home and Shorts, including
         // candidates from non-YouTube platforms. No OAuth token leaves the UI.
         val youtubeProfile = YouTubeAccountClient.recommendationProfile(context)
@@ -208,6 +209,60 @@ object FeedEngagement {
 
     private const val STATES = "video_states"
     private const val REFERENCE_MODEL = "vidmate_ranker_model"
+    private const val ADAPTIVE_MODEL = "mobster_adaptive_ranker"
+
+    private fun adaptiveModel(context: Context): JSONObject? = runCatching {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(ADAPTIVE_MODEL, null)?.let(::JSONObject)
+    }.getOrNull()
+
+    /**
+     * Persists only bounded local ranking weights and aggregate training
+     * counts. Raw viewing events remain in the existing on-device event store.
+     */
+    fun saveAdaptiveRankerModel(context: Context, candidate: JSONObject?): Boolean {
+        candidate ?: return false
+        if (candidate.toString().length > 160 * 1024 ||
+            candidate.optInt("version") != 1 ||
+            candidate.optString("algorithm") != "mobster_local_pairwise_v1") return false
+        val sourceWeights = candidate.optJSONObject("weights") ?: return false
+        val safeWeights = JSONObject()
+        var totalWeights = 0
+        for (surface in listOf("home", "shorts")) {
+            val source = sourceWeights.optJSONObject(surface) ?: continue
+            val safe = JSONObject()
+            val keys = source.keys()
+            while (keys.hasNext() && totalWeights < 800) {
+                val key = keys.next()
+                if (key.length !in 1..120) continue
+                val value = source.optDouble(key, Double.NaN)
+                if (!value.isFinite()) continue
+                safe.put(key, value.coerceIn(-5.0, 5.0))
+                totalWeights++
+            }
+            if (safe.length() > 0) safeWeights.put(surface, safe)
+        }
+        if (safeWeights.length() == 0) return false
+        val training = candidate.optJSONObject("training") ?: JSONObject()
+        val safeTraining = JSONObject()
+        for (surface in listOf("home", "shorts")) {
+            val row = training.optJSONObject(surface) ?: continue
+            safeTraining.put(surface, JSONObject()
+                .put("examples", row.optInt("examples").coerceIn(0, 100_000))
+                .put("positive", row.optInt("positive").coerceIn(0, 100_000))
+                .put("negative", row.optInt("negative").coerceIn(0, 100_000))
+                .put("pairs", row.optInt("pairs").coerceIn(0, 100_000))
+                .put("updated", row.optBoolean("updated")))
+        }
+        val safeModel = JSONObject()
+            .put("version", 1)
+            .put("algorithm", "mobster_local_pairwise_v1")
+            .put("trained_at", candidate.optString("trained_at").take(40))
+            .put("weights", safeWeights)
+            .put("training", safeTraining)
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(ADAPTIVE_MODEL, safeModel.toString()).commit()
+    }
 
     private fun prefsModel(context: Context): JSONObject? = runCatching {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
