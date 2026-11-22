@@ -44,7 +44,7 @@ This tracker separates code implementation from verified behaviour. A pushed cha
 ## CI runner allocation status
 
 - The Android workflow now runs on pushes to `feature/mobster-discovery-feed` as well as `main`, and prints the certificate from the APK actually produced after the build.
-- Latest inspected pull-request validation run for commit `89b2219`: https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/45068348141 (latest retry job 137350109320). It fails within roughly three seconds with `steps=[]`; the job-log endpoint returns no log blob. No checkout, npm test, Python test, or Gradle task is visible as having run. The exact GitHub-side cause remains unconfirmed; do not attribute this to source code without an executed step or log. Do not label source tests as failed or passed until a runner actually executes them.
+- Latest inspected pull-request validation run for commit `caf004a`: https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/45069058699 (job 137351684480). It fails within roughly three seconds with `steps=[]`; the job-log endpoint returns no log blob. No checkout, npm test, Python test, or Gradle task is visible as having run. The exact GitHub-side cause remains unconfirmed; do not attribute this to source code without an executed step or log. Do not label source tests as failed or passed until a runner actually executes them.
 - Check the account's Actions included compute balance, billing status, repository Actions policy and GitHub Status. If those are clear and runner allocation still fails, send GitHub Support the run and job IDs. Do not add a payment method or increase a spending limit unless the user explicitly chooses to enable paid usage.
 
 ## Still requiring external verification
