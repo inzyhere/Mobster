@@ -1060,8 +1060,10 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
         if original_url:
             extension = os.path.splitext(urlparse(original_url).path.lower())[1]
             if extension in extension_rank and mime.startswith("video/"):
+                # Keep the original as a last-resort known-public file,
+                # but prefer an explicit H.264/MPEG4 transcode over VP9.
                 candidates.append((
-                    0, 1, 2, 0, 0, original_url, mime, 0
+                    0, 0, 2, 0, 0, original_url, mime, 0
                 ))
         if not candidates:
             continue
