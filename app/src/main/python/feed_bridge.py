@@ -637,7 +637,7 @@ def _fetch_youtube_discovery(query, per_source, offset=0):
         while futures and time.monotonic() < deadline:
             remaining = deadline - time.monotonic()
             if first_result_at is not None:
-                remaining = min(remaining, max(0.0, first_result_at + 0.35 - time.monotonic()))
+                remaining = min(remaining, max(0.0, first_result_at + aggregation_window - time.monotonic()))
             if remaining <= 0:
                 break
             done, futures = wait(futures, timeout=remaining, return_when=FIRST_COMPLETED)
@@ -754,7 +754,10 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
             "extract_flat": "in_playlist", "noplaylist": False,
             "playliststart": offset + 1,
             "playlistend": offset + per_source,
-            "socket_timeout": 4.0,
+            # SoundCloud's search endpoint is slower than native YouTube
+            # search on some mobile networks. Give it a bounded independent
+            # request budget while keeping retries disabled.
+            "socket_timeout": 3.2 if prefix == "scsearch" else 4.0,
             "retries": 0,
             "extractor_retries": 0,
         }
@@ -1096,7 +1099,14 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # immediately while this request replenishes the next batch.
     # Keep first paint inside a mobile-friendly budget. Slow providers are
     # abandoned for this batch and can compete again on the next page.
-    deadline = time.monotonic() + (3.0 if surface in ("home", "search") else (2.8 if surface == "shorts" else 3.0))
+    deadline = time.monotonic() + (
+        4.2 if surface == "music" else
+        (3.0 if surface in ("home", "search") else (2.8 if surface == "shorts" else 3.0))
+    )
+    # Music search gets a slightly longer aggregation window so SoundCloud can
+    # contribute alongside faster sources without delaying the first results
+    # by the full provider timeout.
+    aggregation_window = 0.75 if surface == "music" else 0.35
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
