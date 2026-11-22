@@ -84,7 +84,7 @@ test("account deletion removes private data, identity, social edges and profile 
   const result = await deleteMobsterAccount({
     db,
     bucket: { async deleteFiles({ prefix }) { deletedStoragePrefix = prefix; } },
-    auth: { async deleteUser(value) { deletedAuthUid = value; } },
+    auth: { async updateUser() {}, async deleteUser(value) { deletedAuthUid = value; } },
     uid
   });
 
@@ -111,7 +111,7 @@ test("account deletion does not delete the Firebase identity when storage cleanu
     deleteMobsterAccount({
       db,
       bucket: { async deleteFiles() { throw new Error("storage unavailable"); } },
-      auth: { async deleteUser() { authDeleted = true; } },
+      auth: { async updateUser() {}, async deleteUser() { authDeleted = true; } },
       uid: "deleted-user"
     }),
     /storage unavailable/
@@ -122,7 +122,7 @@ test("account deletion does not delete the Firebase identity when storage cleanu
 
 test("account deletion rejects missing identity", async () => {
   await assert.rejects(
-    deleteMobsterAccount({ db: fakeDb(), auth: { async deleteUser() {} }, uid: "" }),
+    deleteMobsterAccount({ db: fakeDb(), auth: { async updateUser() {}, async deleteUser() {} }, uid: "" }),
     error => error.code === "unauthenticated"
   );
 });
