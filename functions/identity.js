@@ -100,7 +100,7 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
       displayName,
       bio: typeof previousProfile.bio === "string" ? previousProfile.bio.slice(0, 160) : "",
       visibility: previousProfile.visibility === "public" ? "public" : "private",
-      discoverable: previousProfile.visibility === "public" && previousProfile.discoverable === true,
+      discoverable: previousProfile.discoverable === true,
       photoPath: typeof previousProfile.photoPath === "string" ? previousProfile.photoPath : "",
       createdAt: previousProfile.createdAt || serverNow,
       updatedAt: serverNow
@@ -165,7 +165,7 @@ async function getCurrentPublicProfile({ db, uid }) {
     displayName: typeof profile.displayName === "string" ? profile.displayName : "",
     bio: typeof profile.bio === "string" ? profile.bio : "",
     visibility: profile.visibility === "public" ? "public" : "private",
-    discoverable: profile.visibility === "public" && profile.discoverable === true,
+    discoverable: profile.discoverable === true,
     photoPath: typeof profile.photoPath === "string" ? profile.photoPath : ""
   };
 }
