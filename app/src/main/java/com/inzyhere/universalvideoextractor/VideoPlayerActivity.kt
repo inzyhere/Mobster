@@ -1012,7 +1012,10 @@ fun ResolvedMediaPlayer(
                         // HLS/DASH already adapt through Media3. For a known fixed
                         // progressive rendition, retry with the next lower real
                         // format ceiling rather than repeatedly requesting the same file.
-                        if (shouldRefreshNetwork && !adaptiveManifest && nextProgressiveHeight > 0) {
+                        if (shouldRefreshNetwork &&
+                            (!adaptiveManifest || preferredMaxVideoHeight > 0) &&
+                            nextProgressiveHeight > 0
+                        ) {
                             android.util.Log.i(
                                 "MobsterPlaybackMetrics",
                                 "progressive_recovery from_height=$resolvedHeight max_height=$nextProgressiveHeight"
