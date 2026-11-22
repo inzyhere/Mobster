@@ -1233,7 +1233,49 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
     return rows
 
 
+def _fetch_youtube_live_page(query, per_source, offset=0):
+    """Search YouTube's Live filter and keep only entries explicitly marked live."""
+    search_url = "https://www.youtube.com/results?" + urlencode({
+        "search_query": (str(query or "").strip() + " live").strip(),
+        # YouTube's native Live search filter; unlike a text-only query this
+        # asks the provider to scope results to live broadcasts.
+        "sp": "EgJAAQ%3D%3D",
+    })
+    options = {
+        "quiet": True, "no_warnings": True, "skip_download": True,
+        "extract_flat": "in_playlist", "noplaylist": False,
+        "playliststart": max(0, int(offset or 0)) + 1,
+        "playlistend": max(0, int(offset or 0)) + max(1, int(per_source or 8)),
+        "socket_timeout": 4.0, "retries": 0, "extractor_retries": 0,
+    }
+    with yt_dlp.YoutubeDL(options) as ydl:
+        result = ydl.extract_info(search_url, download=False)
+    rows = []
+    for entry in (result or {}).get("entries") or []:
+        if not isinstance(entry, dict):
+            continue
+        live_status = str(entry.get("live_status") or "").strip().lower()
+        is_live = _explicit_true(entry.get("is_live")) or live_status == "is_live"
+        # A Live-filtered search may still contain scheduled or ended items.
+        # Never infer current-live state from the filter or title alone.
+        if not is_live:
+            continue
+        row = dict(entry)
+        candidate = _discovery_entry_url(row, "ytsearch")
+        if not candidate or _youtube_video_id(candidate) == "":
+            continue
+        row["webpage_url"] = candidate
+        row["is_live"] = True
+        row["live_status"] = "is_live"
+        rows.append(row)
+        if len(rows) >= max(1, int(per_source or 8)):
+            break
+    return rows
+
+
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
+    if prefix == "ytsearch" and surface == "live":
+        return _fetch_youtube_live_page(query, per_source, offset)
     if prefix == "peertube_search":
         return _fetch_sepia_search_videos(query, per_source, offset)
     if prefix == "commons_search":
