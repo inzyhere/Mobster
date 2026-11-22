@@ -9,6 +9,7 @@ const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getStorage } = require("firebase-admin/storage");
+const { FieldValue } = require("firebase-admin/firestore");
 
 initializeApp();
 const db = getFirestore();
@@ -73,6 +74,15 @@ exports.claimMobsterAdmin = onCall(
       ...(user.customClaims || {}),
       admin: true
     });
+    if (user.customClaims?.admin !== true) {
+      await db.collection("staffMembershipAudit").add({
+        actorUid: user.uid,
+        targetUid: user.uid,
+        action: "administrator_bootstrap_granted",
+        role: "admin",
+        createdAt: FieldValue.serverTimestamp()
+      });
+    }
 
     return { success: true, message: "Administrator access assigned. Refresh your ID token." };
   }
@@ -138,5 +148,40 @@ exports.removeMobsterStaffMembership = onCall(
     } catch (error) {
       throw mapAuthorizationError(error);
     }
+  }
+);
+
+
+/**
+ * Only a bootstrap allowlisted account can revoke an administrator claim.
+ * Bootstrap UIDs must first be removed from deployment configuration.
+ */
+exports.revokeMobsterAdmin = onCall(
+  { enforceAppCheck: false },
+  async request => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in is required.");
+    if (!bootstrapAdminUids.has(request.auth.uid)) {
+      throw new HttpsError("permission-denied", "Only a bootstrap administrator can revoke administrator access.");
+    }
+    const data = request.data;
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        Object.keys(data).some(key => key !== "uid") ||
+        typeof data.uid !== "string" || !data.uid || data.uid.length > 128) {
+      throw new HttpsError("invalid-argument", "Provide only a valid target uid.");
+    }
+    if (bootstrapAdminUids.has(data.uid)) {
+      throw new HttpsError("failed-precondition", "Remove this UID from the bootstrap allowlist before revoking its administrator claim.");
+    }
+    const target = await getAuth().getUser(data.uid);
+    const claims = { ...(target.customClaims || {}) };
+    delete claims.admin;
+    await getAuth().setCustomUserClaims(data.uid, claims);
+    await db.collection("staffMembershipAudit").add({
+      actorUid: request.auth.uid,
+      targetUid: data.uid,
+      action: "administrator_access_revoked",
+      createdAt: FieldValue.serverTimestamp()
+    });
+    return { uid: data.uid, revoked: true };
   }
 );
