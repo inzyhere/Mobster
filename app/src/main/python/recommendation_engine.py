@@ -881,8 +881,8 @@ def rank_candidates(videos, profile=None, surface="home"):
         topic_pressure = sum(exposure_state["topics"].get(token, 0) for token in topic_tokens)
         topic_fatigue = min(0.35, topic_pressure * 0.025)
 
-        # Keep the observed-signal baseline useful on cold start; pairwise and
-        # reference weights gradually become more influential as examples grow.
+        # Keep the transparent baseline useful on cold start; accepted model weights
+        # receive a little more influence only after a champion/reference exists.
         learned_scale = 0.55 if has_adaptive_model or reference_weights else 0.35
         score = ((positive - negative) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
