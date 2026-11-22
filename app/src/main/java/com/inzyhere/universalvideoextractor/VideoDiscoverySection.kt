@@ -1289,7 +1289,7 @@ private fun FeedVideoCard(
                     pageUrl = video.url,
                     mediaTitle = video.title,
                     requestHeadersJson = headers,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
                     thumbnailUrl = video.thumbnail,
                     autoplayMuted = false,
                     uploader = video.uploader,
@@ -1326,7 +1326,7 @@ private fun FeedVideoCard(
                 AsyncImage(
                     model = video.thumbnail.ifBlank { null },
                     contentDescription = video.title,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f)
                         .clip(RoundedCornerShape(MobsterCorners.card))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .pointerInput(video.url, liked) {
@@ -1335,7 +1335,7 @@ private fun FeedVideoCard(
                     contentScale = ContentScale.Crop
                 )
                 if (video.thumbnail.isBlank()) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .pointerInput(video.url, liked) {
