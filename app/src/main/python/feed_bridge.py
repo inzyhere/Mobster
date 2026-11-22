@@ -1509,6 +1509,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             ("ytsearch", "YouTube", None),
             ("ia_search", "Internet Archive", "archive.org"),
             ("peertube_search", "PeerTube", "sepiasearch.org"),
+            ("commons_search", "Wikimedia Commons", "commons.wikimedia.org"),
             ("websearch", "Instagram", "instagram.com"),
             ("websearch", "TikTok", "tiktok.com"),
             ("websearch", "Facebook", "facebook.com"),
