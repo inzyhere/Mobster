@@ -116,7 +116,10 @@ private data class FeedVideo(
     val creatorFollowers: Long = 0L,
     val channelId: String = "",
     val channelUrl: String = "",
-    val creatorAvatar: String = ""
+    val creatorAvatar: String = "",
+    val sourceUrl: String = "",
+    val license: String = "",
+    val licenseUrl: String = ""
 )
 
 private data class FeedPlaylist(
@@ -240,7 +243,8 @@ fun VideoDiscoverySection(
                             item.optInt("duration"), item.optString("platform", "Video"),
                             item.optLong("view_count"), item.optLong("like_count"),
                             item.optLong("channel_follower_count"), item.optString("channel_id"),
-                            item.optString("channel_url"), item.optString("creator_avatar")))
+                            item.optString("channel_url"), item.optString("creator_avatar"), item.optString("source_url"),
+                            item.optString("license"), item.optString("license_url")))
                     }
                 }
             }.distinctBy { it.url }
@@ -268,7 +272,9 @@ fun VideoDiscoverySection(
                                                 .put("platform", item.platform).put("view_count", item.viewCount)
                             .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers)
                             .put("channel_id", item.channelId).put("channel_url", item.channelUrl)
-                            .put("creator_avatar", item.creatorAvatar))
+                            .put("creator_avatar", item.creatorAvatar)
+                            .put("source_url", item.sourceUrl).put("license", item.license)
+                            .put("license_url", item.licenseUrl))
                     }
                 }
                 context.getSharedPreferences("mobster_discovery", 0).edit()
@@ -326,7 +332,8 @@ fun VideoDiscoverySection(
                                         item.optInt("duration"), item.optString("platform", "Video"),
                                         item.optLong("view_count"), item.optLong("like_count"),
                                         item.optLong("channel_follower_count"), item.optString("channel_id"),
-                                item.optString("channel_url"), item.optString("creator_avatar"))
+                                item.optString("channel_url"), item.optString("creator_avatar"), item.optString("source_url"),
+                            item.optString("license"), item.optString("license_url"))
                                 )
                             }
                         }
@@ -440,7 +447,8 @@ fun VideoDiscoverySection(
                             item.optLong("like_count"),
                             item.optLong("channel_follower_count"),
                             item.optString("channel_id"), item.optString("channel_url"),
-                            item.optString("creator_avatar")
+                            item.optString("creator_avatar"), item.optString("source_url"),
+                            item.optString("license"), item.optString("license_url")
                         ))
                     }
                 }
@@ -523,7 +531,9 @@ fun VideoDiscoverySection(
                                                             .put("platform", item.platform).put("view_count", item.viewCount)
                                 .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers)
                                 .put("channel_id", item.channelId).put("channel_url", item.channelUrl)
-                                .put("creator_avatar", item.creatorAvatar))
+                                .put("creator_avatar", item.creatorAvatar)
+                            .put("source_url", item.sourceUrl).put("license", item.license)
+                            .put("license_url", item.licenseUrl))
                         }
                     }
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
@@ -644,7 +654,8 @@ fun VideoDiscoverySection(
                                 item.optLong("view_count"), item.optLong("like_count"),
                                 item.optLong("channel_follower_count"),
                             item.optString("channel_id"), item.optString("channel_url"),
-                            item.optString("creator_avatar")
+                            item.optString("creator_avatar"), item.optString("source_url"),
+                            item.optString("license"), item.optString("license_url")
                         ))
                     }
                 }
@@ -1372,6 +1383,31 @@ private fun FeedVideoCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(video.title, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (video.license.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Source: " + video.platform,
+                                modifier = Modifier.clickable(enabled = video.sourceUrl.startsWith("https://")) {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.sourceUrl))) }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(" · ", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                video.license,
+                                modifier = Modifier.clickable(enabled = video.licenseUrl.startsWith("https://")) {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.licenseUrl))) }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                         if (video.creatorAvatar.isNotBlank()) {
