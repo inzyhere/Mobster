@@ -135,6 +135,7 @@ internal fun ShortsFeedScreen(
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val usesOfficialYouTubePlayer = youtubeVideoId(video.url) != null
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val playbackCoordinator = remember(context) { ShortsPlaybackCoordinator(context) }
@@ -863,9 +864,10 @@ private fun ShortVideoPage(
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            ShortActionButton(
-                Icons.Outlined.ClosedCaption,
-                if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
+            if (!usesOfficialYouTubePlayer) {
+                ShortActionButton(
+                    Icons.Outlined.ClosedCaption,
+                    if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
                 selected = subtitlesEnabled,
                 selectedColor = Color(0xFFFFD166)
             ) {
@@ -882,6 +884,7 @@ private fun ShortVideoPage(
                             androidx.media3.common.C.TRACK_TYPE_TEXT,
                             !subtitlesEnabled
                         ).build()
+                    }
                 }
             }
             ShortActionButton(
@@ -905,13 +908,14 @@ private fun ShortVideoPage(
                     expanded = moreExpanded,
                     onDismissRequest = { moreExpanded = false }
                 ) {
-                    DropdownMenuItem(
-                        text = { Text(if (muted) "Unmute" else "Mute") },
+                    if (!usesOfficialYouTubePlayer) {
+                        DropdownMenuItem(
+                            text = { Text(if (muted) "Unmute" else "Mute") },
                         leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
                         onClick = { moreExpanded = false; muted = !muted }
                     )
-                    DropdownMenuItem(
-                        text = { Text("Choose subtitle language") },
+                        DropdownMenuItem(
+                            text = { Text("Choose subtitle language") },
                         leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                         onClick = {
                             moreExpanded = false
@@ -920,6 +924,7 @@ private fun ShortVideoPage(
                                 playbackCoordinator.player.trackSelectionParameters.disabledTrackTypes
                         }
                     )
+                    }
                     DropdownMenuItem(
                         text = { Text(if (disliked) "Remove dislike" else "Dislike") },
                         leadingIcon = { Icon(Icons.Outlined.ThumbDown, null) },
