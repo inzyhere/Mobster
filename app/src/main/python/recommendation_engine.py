@@ -490,6 +490,73 @@ def evaluate_reference_model(sessions, model):
     }
 
 
+
+def _surface_training_examples(profile, surface, now=None):
+    """Build bounded features for one feed surface from consented local events."""
+    now = now or datetime.now(timezone.utc)
+    query = str((profile or {}).get("active_query") or "")
+    rows = []
+    for item, label, weight in _event_examples(profile or {}, surface):
+        features = _feature_vector(
+            item, profile or {}, surface,
+            str(item.get("context_query") or query), now
+        )
+        rows.append((item, label, weight, features))
+    return rows
+
+
+def build_adaptive_model(profile):
+    """Create a bounded on-device model snapshot from accumulated local feedback.
+
+    This is continual supervised learning from explicit and contextual feedback,
+    not autonomous code rewriting. A surface is updated only after enough
+    positive and negative examples exist; otherwise its last model is retained.
+    """
+    profile = profile if isinstance(profile, dict) else {}
+    previous = profile.get("adaptive_ranker") or {}
+    previous_weights = previous.get("weights") if isinstance(previous, dict) else {}
+    if not isinstance(previous_weights, dict):
+        previous_weights = {}
+    output_weights = {}
+    stats = {}
+    for surface in ("home", "shorts"):
+        examples = _surface_training_examples(profile, surface)
+        positives = sum(1 for row in examples if row[1] > 0)
+        negatives = sum(1 for row in examples if row[1] < 0)
+        prior = previous_weights.get(surface) or {}
+        if not isinstance(prior, dict):
+            prior = {}
+        if positives >= 2 and negatives >= 2:
+            learned, pair_count = _train_pairwise(
+                examples, initial_weights=prior, epochs=3, learning_rate=0.025
+            )
+            # Keep the model sparse and bounded to limit storage and drift.
+            learned = {
+                key: max(-5.0, min(5.0, _safe_float(value)))
+                for key, value in learned.items()
+                if isinstance(key, str) and len(key) <= 120
+            }
+            output_weights[surface] = learned
+            stats[surface] = {
+                "examples": len(examples), "positive": positives,
+                "negative": negatives, "pairs": pair_count,
+                "updated": pair_count > 0,
+            }
+        else:
+            output_weights[surface] = dict(prior) if prior else dict(BASE_WEIGHTS)
+            stats[surface] = {
+                "examples": len(examples), "positive": positives,
+                "negative": negatives, "pairs": 0, "updated": False,
+            }
+    return {
+        "version": FEATURE_VERSION,
+        "algorithm": "mobster_local_pairwise_v1",
+        "trained_at": datetime.now(timezone.utc).isoformat(),
+        "weights": output_weights,
+        "training": stats,
+    }
+
+
 def rank_candidates(videos, profile=None, surface="home"):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
@@ -525,13 +592,15 @@ def rank_candidates(videos, profile=None, surface="home"):
         all_weights = reference.get("weights") or {}
         if isinstance(all_weights, dict):
             reference_weights = all_weights.get(surface) or all_weights.get("home") or {}
-    examples = []
-    for item, label, weight in _event_examples(profile, surface):
-        features = _feature_vector(
-            item, profile, surface, str(item.get("context_query") or query), now
-        )
-        examples.append((item, label, weight, features))
-    learned_weights, _ = _train_pairwise(examples, reference_weights)
+    examples = _surface_training_examples(profile, surface, now)
+    adaptive = profile.get("adaptive_ranker") or {}
+    adaptive_weights = {}
+    if isinstance(adaptive, dict) and _safe_int(adaptive.get("version")) == FEATURE_VERSION:
+        all_adaptive_weights = adaptive.get("weights") or {}
+        if isinstance(all_adaptive_weights, dict):
+            adaptive_weights = all_adaptive_weights.get(surface) or {}
+    initial_weights = adaptive_weights if isinstance(adaptive_weights, dict) and adaptive_weights else reference_weights
+    learned_weights, _ = _train_pairwise(examples, initial_weights)
 
     scored = []
     for index, item in enumerate(videos):
