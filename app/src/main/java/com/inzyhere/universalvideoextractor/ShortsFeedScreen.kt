@@ -1106,7 +1106,8 @@ private fun isTransientResolverFailure(message: String): Boolean {
     val value = message.lowercase()
     return listOf(
         "timed out", "timeout", "connection reset", "connection refused",
-        "temporary failure", "network is unreachable", "502", "503", "504", "429"
+        "temporary failure", "network is unreachable", "http error 500",
+        "http error 502", "http error 503", "http error 504", "429"
     ).any { value.contains(it) }
 }
 
@@ -1188,7 +1189,12 @@ private fun ShortInlinePlayer(
                 val requiresOfficialPlayer = errorCode in setOf(
                     "official_player_required", "invalid_source_url", "drm_restricted"
                 )
-                if (resolverRefreshToken < 2 && !requiresOfficialPlayer) {
+                val transientFailure = result.optBoolean("retryable") || isTransientResolverFailure(detail)
+                val canTryLowerQuality = errorCode in setOf(
+                    "compatible_stream_unavailable", "compatible_codec_unavailable"
+                )
+                if (resolverRefreshToken < 2 && (transientFailure || canTryLowerQuality) && !requiresOfficialPlayer) {
+                    if (transientFailure) delay(400L * (resolverRefreshToken + 1))
                     android.util.Log.w(
                         "MobsterPlaybackMetrics",
                         "surface=shorts resolver_fallback_retry attempt=${resolverRefreshToken + 1} code=$errorCode"
@@ -1196,10 +1202,13 @@ private fun ShortInlinePlayer(
                     resolverRefreshToken += 1
                     failure = ""
                 } else {
-                    failure = if (requiresOfficialPlayer) {
-                        "This video must be played on its original platform."
-                    } else {
-                        "This video couldn't be played right now. Retry or open the original source."
+                    failure = when {
+                        requiresOfficialPlayer -> "This video must be played on its original platform."
+                        errorCode == "authentication_required" || errorCode == "access_denied" ->
+                            "This source requires access that Mobster cannot provide. Open the original platform."
+                        errorCode == "rate_limited" ->
+                            "The provider is temporarily limiting requests. Try again later."
+                        else -> "This video couldn't be played right now. Retry or open the original source."
                     }
                 }
                 return@LaunchedEffect
@@ -1273,7 +1282,8 @@ private fun ShortInlinePlayer(
         } catch (error: Exception) {
             android.util.Log.e("MobsterShorts", "Short playback preparation failed: $pageUrl", error)
             val detail = error.message ?: "Playback unavailable"
-            if (resolverRefreshToken < 2) {
+            if (resolverRefreshToken < 2 && isTransientResolverFailure(detail)) {
+                delay(400L * (resolverRefreshToken + 1))
                 resolverRefreshToken += 1
                 failure = ""
             } else {
