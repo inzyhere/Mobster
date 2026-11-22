@@ -54,7 +54,8 @@ internal object PlaybackStreamResolver {
                     "resolve_playback_url",
                     request.sourceUrl,
                     appContext.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                    rawHeaders.toString()
+                    rawHeaders.toString(),
+                    request.preferredVideoCodec.orEmpty()
                 ).toString()
                 val json = runCatching { JSONObject(payload) }.getOrNull()
                     ?: return@defaultRegistry MobsterExtractionEngine.Attempt.Failure(
@@ -162,7 +163,8 @@ internal object PlaybackStreamResolver {
         context: Context,
         pageUrl: String,
         headersJson: String,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        preferredVideoCodec: String? = null
     ): String = withContext(Dispatchers.IO) {
         // Playback extraction is intentionally public-media-only. Strip browser
         // cookies and non-allowlisted headers before cache-keying or provider calls.
@@ -199,7 +201,9 @@ internal object PlaybackStreamResolver {
                 }
             }.getOrDefault(emptyMap())
             val payload = when (val result = extractionEngine.resolve(
-                MobsterExtractionEngine.Request(pageUrl, requestHeaders, forceRefresh)
+                MobsterExtractionEngine.Request(
+                    pageUrl, requestHeaders, forceRefresh, preferredVideoCodec
+                )
             )) {
                 is MobsterExtractionEngine.Attempt.Success -> {
                     val descriptor = result.descriptor
