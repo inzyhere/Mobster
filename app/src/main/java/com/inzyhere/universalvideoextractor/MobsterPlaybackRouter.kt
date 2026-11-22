@@ -46,13 +46,23 @@ internal object MobsterPlaybackRouter {
         youtubeVideoId(rawUrl)?.let { return Route.OfficialPlayer("youtube", it) }
 
         val path = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
-        when (path) {
-            "m3u8" -> return Route.NativeMedia(Delivery.HLS, "application/x-mpegURL")
-            "mpd" -> return Route.NativeMedia(Delivery.DASH, "application/dash+xml")
-            "mp4", "m4v" -> return Route.NativeMedia(Delivery.PROGRESSIVE, "video/mp4")
-            "webm" -> return Route.NativeMedia(Delivery.PROGRESSIVE, "video/webm")
-            "mov" -> return Route.NativeMedia(Delivery.PROGRESSIVE, "video/quicktime")
-            "mkv" -> return Route.NativeMedia(Delivery.PROGRESSIVE, "video/x-matroska")
+        val manifestHint = listOf("format", "type", "mime", "protocol", "manifest_type")
+            .mapNotNull { uri.getQueryParameter(it) }
+            .joinToString(" ").lowercase()
+        when {
+            path == "m3u8" || manifestHint.contains("m3u8") ||
+                manifestHint.contains("mpegurl") || manifestHint == "hls" ->
+                return Route.NativeMedia(Delivery.HLS, "application/x-mpegURL")
+            path == "mpd" || manifestHint.contains("dash") || manifestHint == "mpd" ->
+                return Route.NativeMedia(Delivery.DASH, "application/dash+xml")
+            path in setOf("mp4", "m4v") ->
+                return Route.NativeMedia(Delivery.PROGRESSIVE, "video/mp4")
+            path == "webm" ->
+                return Route.NativeMedia(Delivery.PROGRESSIVE, "video/webm")
+            path == "mov" ->
+                return Route.NativeMedia(Delivery.PROGRESSIVE, "video/quicktime")
+            path == "mkv" ->
+                return Route.NativeMedia(Delivery.PROGRESSIVE, "video/x-matroska")
         }
 
         val provider = when {
