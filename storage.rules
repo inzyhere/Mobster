@@ -28,6 +28,7 @@ service firebase.storage {
       let post = firestore.get(/databases/(default)/documents/posts/$(postId)).data;
       let profile = firestore.get(/databases/(default)/documents/publicProfiles/$(uid)).data;
       return request.auth != null
+        && !accountDeletionInProgress(request.auth.uid)
         && post.authorUid == uid
         && post.status == 'published'
         && (
