@@ -161,6 +161,21 @@ test("a username reserved by another account cannot be claimed", async () => {
   assert.equal(db.documents.has("publicProfiles/user-1"), false);
 });
 
+test("idempotent username claim preserves discoverability for a private profile", async () => {
+  const db = fakeDb({
+    "users/user-1": { uid: "user-1", displayName: "Alice" },
+    "publicProfiles/user-1": {
+      username: "alice_1", displayName: "Alice", bio: "",
+      visibility: "private", discoverable: true
+    },
+    "usernameReservations/alice_1": { uid: "user-1" }
+  });
+  const result = await claimUsername({ db, uid: "user-1", requestedUsername: "alice_1" });
+  assert.equal(result.visibility, "private");
+  assert.equal(result.discoverable, true);
+  assert.equal(db.documents.get("publicProfiles/user-1").discoverable, true);
+});
+
 test("username changes release the previous reservation after the cooldown", async () => {
   const now = Date.now();
   const db = fakeDb({
