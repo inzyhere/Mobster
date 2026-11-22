@@ -250,7 +250,7 @@ internal fun ShortsFeedScreen(
                 val profile = FeedEngagement.profile(context)
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", "popular short videos reels shorts", 12, nextPage,
+                    .callAttr("search_videos", "", 12, nextPage,
                         profile.toString(), "shorts").toString()
             }
             if (requestId != requestGeneration) return
@@ -453,12 +453,12 @@ internal fun ShortsFeedScreen(
             VerticalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = playbackTuning.preloadDepth,
+                beyondViewportPageCount = minOf(1, playbackTuning.preloadDepth),
                 userScrollEnabled = true,
                 key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
             ) { index ->
                 val video = videos[index]
-                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth
+                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + 1
                 ShortVideoPage(
                     video = video,
                     index = index,
