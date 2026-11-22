@@ -1558,6 +1558,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 "best[height<=1080][vcodec^=avc1]/"
                 "bestvideo[height<=1080][vcodec^=avc1]+bestaudio"
             )
+            options["socket_timeout"] = 8
+            options["retries"] = 0
+            options["extractor_retries"] = 0
+            options["fragment_retries"] = 0
         if qjs_path and os.path.isfile(qjs_path):
             options["js_runtimes"] = {"quickjs": {"path": qjs_path}}
         if request_headers:
@@ -1575,7 +1579,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             )
         info = None
         last_error = None
-        for attempt_index, attempt_options in enumerate((options, fallback_options)):
+        attempt_options_list = (options,) if force_avc else (options, fallback_options)
+        for attempt_index, attempt_options in enumerate(attempt_options_list):
             try:
                 with yt_dlp.YoutubeDL(attempt_options) as ydl:
                     info = ydl.extract_info(page_url, download=False)
