@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -288,6 +289,153 @@ internal object MobsterExtractionEngine {
      * Resolves public PeerTube videos through the instance's documented public
      * videos API. No account token, browser cookie or private endpoint is used.
      */
+    class InternetArchivePublicMediaAdapter : ProviderAdapter {
+        override val id = "internet-archive-public"
+        override val priority = 20
+        private val userAgent = "Mobster/1.0 (Android; public media resolver)"
+        private data class ArchiveFile(val name: String, val size: Long, val extension: String)
+
+        override fun canHandle(uri: Uri): Boolean {
+            val host = uri.host?.lowercase()?.removePrefix("www").orEmpty()
+            val identifier = uri.pathSegments.getOrNull(1).orEmpty()
+            return uri.scheme.equals("https", true) &&
+                (uri.port == -1 || uri.port == 443) &&
+                uri.userInfo.isNullOrBlank() &&
+                host == "archive.org" &&
+                uri.pathSegments.firstOrNull() == "details" &&
+                Regex("[A-Za-z0-9._-]{1,120}").matches(identifier)
+        }
+
+        override suspend fun extract(request: Request): Attempt = withContext(Dispatchers.IO) {
+            val page = parsePublicUri(request.sourceUrl)
+                ?: return@withContext Attempt.Failure("archive_invalid_url", "Invalid Internet Archive URL")
+            val identifier = page.pathSegments.getOrNull(1).orEmpty()
+            if (!Regex("[A-Za-z0-9._-]{1,120}").matches(identifier)) {
+                return@withContext Attempt.Unsupported("Invalid Internet Archive item identifier")
+            }
+            val connection = try {
+                (URL("https://archive.org/metadata/" + identifier).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 3_000
+                    readTimeout = 4_000
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", userAgent)
+                    setRequestProperty("Accept", "application/json")
+                }
+            } catch (error: Exception) {
+                return@withContext Attempt.Failure(
+                    "archive_connection_failed",
+                    error.message?.take(180) ?: "Internet Archive metadata request failed",
+                    retryable = true
+                )
+            }
+
+            try {
+                when (val status = connection.responseCode) {
+                    403, 404 -> return@withContext Attempt.Unsupported(
+                        "Internet Archive item is not publicly available"
+                    )
+                    429 -> return@withContext Attempt.Failure(
+                        "archive_rate_limited", "Internet Archive is rate-limiting metadata requests", true
+                    )
+                    in 500..599 -> return@withContext Attempt.Failure(
+                        "archive_server_error", "Internet Archive returned HTTP " + status, true
+                    )
+                    in 200..299 -> Unit
+                    else -> return@withContext Attempt.Unsupported(
+                        "Internet Archive metadata endpoint did not accept this item"
+                    )
+                }
+                val body = connection.inputStream.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 2 * 1024 * 1024) {
+                            return@withContext Attempt.Failure(
+                                "archive_metadata_too_large",
+                                "Internet Archive metadata exceeded the safe response limit",
+                                retryable = true
+                            )
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toString(Charsets.UTF_8.name())
+                }
+                val json = runCatching { JSONObject(body) }.getOrNull()
+                    ?: return@withContext Attempt.Failure(
+                        "archive_invalid_metadata", "Internet Archive returned invalid metadata", true
+                    )
+                if (json.optBoolean("is_dark") || json.optBoolean("is_private")) {
+                    return@withContext Attempt.Unsupported(
+                        "Internet Archive item is private or unavailable"
+                    )
+                }
+                val metadata = json.optJSONObject("metadata") ?: JSONObject()
+                val files = json.optJSONArray("files") ?: JSONArray()
+                val extensionOrder = mapOf("mp4" to 0, "m4v" to 1, "webm" to 2, "ogv" to 3)
+                val candidates = (0 until files.length()).mapNotNull { index ->
+                    val file = files.optJSONObject(index) ?: return@mapNotNull null
+                    if (file.optBoolean("private")) return@mapNotNull null
+                    val name = file.optString("name")
+                    if (name.isBlank() || name.length > 240 || name == "." || name == ".." ||
+                        name.contains('/') || name.contains('\\') || name.any { it.code < 32 } ||
+                        name.startsWith(".")) return@mapNotNull null
+                    val extension = name.substringAfterLast('.', "").lowercase()
+                    if (extension !in extensionOrder) return@mapNotNull null
+                    val format = file.optString("format").lowercase()
+                    if (listOf("thumbnail", "metadata", "text", "zip", "torrent").any { format.contains(it) }) {
+                        return@mapNotNull null
+                    }
+                    val size = file.optString("size").replace(",", "").toLongOrNull() ?: 0L
+                    if (size <= 0L) return@mapNotNull null
+                    ArchiveFile(name, size, extension)
+                }
+                val selected = candidates.sortedWith(
+                    compareBy<ArchiveFile> { extensionOrder[it.extension] ?: Int.MAX_VALUE }
+                        .thenByDescending { it.size }
+                ).firstOrNull() ?: return@withContext Attempt.Unsupported(
+                    "Internet Archive item has no supported public video file"
+                )
+                val mediaUrl = "https://archive.org/download/" + Uri.encode(identifier) +
+                    "/" + Uri.encode(selected.name)
+                val mime = when (selected.extension) {
+                    "webm" -> "video/webm"
+                    "ogv" -> "video/ogg"
+                    else -> "video/mp4"
+                }
+                val payload = JSONObject()
+                    .put("license_url", metadata.optString("licenseurl"))
+                    .put("rights", metadata.optString("rights"))
+                    .put("content_length", selected.size)
+                    .toString()
+                Attempt.Success(
+                    Descriptor(
+                        providerId = id,
+                        sourcePageUrl = request.sourceUrl,
+                        mediaUrl = mediaUrl,
+                        mimeType = mime,
+                        deliveryType = DeliveryType.PROGRESSIVE,
+                        headers = mapOf("Referer" to request.sourceUrl, "User-Agent" to userAgent),
+                        title = metadata.optString("title", selected.name),
+                        providerPayload = payload
+                    )
+                )
+            } catch (error: Exception) {
+                Attempt.Failure(
+                    "archive_public_extraction_failed",
+                    error.message?.take(180) ?: "Internet Archive public media resolution failed",
+                    retryable = true
+                )
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+
     class PeerTubePublicMediaAdapter : ProviderAdapter {
         override val id = "peertube-public"
         override val priority = 15
@@ -850,6 +998,7 @@ internal object MobsterExtractionEngine {
             DirectMediaAdapter(),
             RedditPublicMediaAdapter(),
             PeerTubePublicMediaAdapter(),
+            InternetArchivePublicMediaAdapter(),
             PublicPageMetadataAdapter(),
             YtDlpFallbackAdapter(resolver)
         ))
