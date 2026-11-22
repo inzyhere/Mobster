@@ -26,7 +26,7 @@ The platform registry does not inspect another app's private player state, app d
 | TikTok | TikTok Share → Mobster | Bundled TikTok extractor attempts the shared URL, including supported short-link redirects |
 | X / Twitter | X Share → Mobster | Bundled X/Twitter extractor attempts the post URL |
 | Reddit | Reddit Share → Mobster | Bundled Reddit extractor attempts the post URL |
-| Twitch, Vimeo, Dailymotion | App/site Share → Mobster | Bundled platform extractor attempts supported video/VOD URLs |
+| PeerTube | Share a public video URL → Mobster | Native HTTPS instance API adapter resolves public HLS playlists or progressive files; private/restricted videos are not bypassed |\n| Twitch, Vimeo, Dailymotion | App/site Share → Mobster | Bundled platform extractor attempts supported video/VOD URLs |
 | Pinterest, Bilibili, Bluesky, VK, Rumble, Kick, SoundCloud | App/site Share → Mobster | Bundled platform extractor attempts supported public URLs |
 | Snapchat Spotlight | Share a public Spotlight link → Mobster | Extractor attempts supported public Spotlight URLs; not all Stories/Discover content |
 | Snapchat / WhatsApp / Telegram local media | Share the actual video/audio file → Mobster | Imports the shared file; does not browse the app's private storage |
@@ -131,3 +131,8 @@ Sources:
 Google Play prohibits apps that infringe copyright or encourage/induce users to download copyrighted works without authorization. Before store submission, keep the user-facing positioning focused on media the user owns or is authorized to save, remove marketing examples that imply unauthorized platform downloads, and obtain legal review for each source integration. A disclaimer alone does not override the policy.
 
 Source: https://support.google.com/googleplay/android-developer/answer/18265346
+
+
+## Native PeerTube adapter
+
+For public PeerTube video pages using the standard `/videos/watch/{id}` route, Mobster calls the same instance's documented public `/api/v1/videos/{id}` endpoint over HTTPS. It prefers a public HLS playlist and otherwise selects an exposed progressive file. It does not send credentials, import browser sessions, or attempt private-video access. Instances that disable public metadata, use non-standard routes, or expose no compatible public stream fall back only where the response indicates the source is not a private/access-denied resource.
