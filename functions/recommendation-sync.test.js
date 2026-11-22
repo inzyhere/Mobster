@@ -1,0 +1,87 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  RecommendationSyncError,
+  validateRecommendationModel,
+  getRecommendationModel,
+  setRecommendationModel
+} = require("./recommendation-sync");
+
+function validModel() {
+  return {
+    version: 1,
+    algorithm: "mobster_local_pairwise_v1",
+    trained_at: "2026-11-22T00:00:00.000Z",
+    weights: { home: { query_overlap: 1.4 }, shorts: { query_overlap: 1.2 } },
+    training: {
+      home: {
+        examples: 12, positive: 6, negative: 6, pairs: 9,
+        updated: true, promoted: true, rejected: false, rebuilt: true,
+        candidate_accuracy: 1, incumbent_accuracy: 0.75,
+        candidate_loss: 0.2, incumbent_loss: 0.5,
+        holdout_pairs: 9, last_event_at: 1763769600000
+      },
+      shorts: {
+        examples: 8, positive: 4, negative: 4, pairs: 4,
+        updated: false, promoted: false, rejected: false, rebuilt: false,
+        candidate_accuracy: null, incumbent_accuracy: null,
+        candidate_loss: null, incumbent_loss: null,
+        holdout_pairs: 0, last_event_at: 1763769600000
+      }
+    }
+  };
+}
+
+test("model validation accepts only bounded model weights and metrics", () => {
+  const model = validateRecommendationModel(validModel());
+  assert.equal(model.algorithm, "mobster_local_pairwise_v1");
+  assert.equal(model.weights.home.query_overlap, 1.4);
+});
+
+test("model validation rejects raw event payloads and unknown fields", () => {
+  const model = validModel();
+  model.feedback_events = [{ url: "private-video-url" }];
+  assert.throws(() => validateRecommendationModel(model),
+    (error) => error instanceof RecommendationSyncError && error.code === "invalid_model");
+});
+
+test("model validation rejects oversized and non-finite weights", () => {
+  const model = validModel();
+  model.weights.home.query_overlap = 99;
+  assert.throws(() => validateRecommendationModel(model), /bounds/);
+});
+
+test("disabled sync deletes the cloud model", async () => {
+  let deleted = false;
+  const db = { collection: (name) => ({
+    doc: (uid) => ({
+      delete: async () => { deleted = name === "recommendationModels" && uid === "verified-user"; }
+    })
+  }) };
+  const result = await setRecommendationModel({ db, uid: "verified-user", enabled: false });
+  assert.equal(deleted, true);
+  assert.deepEqual(result, { enabled: false, model: null });
+});
+
+test("enabled sync stores only the validated model under the verified UID", async () => {
+  let saved;
+  const db = { collection: (name) => ({
+    doc: (uid) => ({
+      set: async (value) => { saved = { name, uid, value }; }
+    })
+  }) };
+  const result = await setRecommendationModel({
+    db, uid: "verified-user", enabled: true, model: validModel()
+  });
+  assert.equal(saved.name, "recommendationModels");
+  assert.equal(saved.uid, "verified-user");
+  assert.equal(saved.value.enabled, true);
+  assert.equal(saved.value.model.weights.home.query_overlap, 1.4);
+  assert.equal(result.enabled, true);
+});
+
+test("missing cloud model defaults to sync disabled", async () => {
+  const db = { collection: () => ({ doc: () => ({ get: async () => ({ exists: false }) }) }) };
+  assert.deepEqual(await getRecommendationModel({ db, uid: "verified-user" }),
+    { enabled: false, model: null, updatedAt: null });
+});
