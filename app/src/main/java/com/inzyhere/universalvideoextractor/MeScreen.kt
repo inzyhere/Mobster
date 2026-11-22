@@ -329,8 +329,6 @@ private fun MobsterSocialSection() {
     var status by remember { mutableStateOf<String?>(null) }
     var profileLoaded by remember { mutableStateOf(false) }
 
-    LaunchedEffect(found?.username) { followState = "not_following" }
-
     LaunchedEffect(user?.uid) {
         if (user == null) return@LaunchedEffect
         runCatching { MobsterApi.myProfile() }.onSuccess { profile ->
