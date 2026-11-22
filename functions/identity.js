@@ -225,19 +225,25 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
     if (profile.discoverable !== true) {
       throw new IdentityError("profile_not_found", "Profile not found.");
     }
+    let relationship = "none";
     if (viewerUid && viewerUid !== targetUid) {
-      const [blocked, blockedBy] = await Promise.all([
+      const [blocked, blockedBy, following, pending] = await Promise.all([
         transaction.get(db.collection("blockEdges").doc(viewerUid + "__" + targetUid)),
-        transaction.get(db.collection("blockEdges").doc(targetUid + "__" + viewerUid))
+        transaction.get(db.collection("blockEdges").doc(targetUid + "__" + viewerUid)),
+        transaction.get(db.collection("followEdges").doc(viewerUid + "__" + targetUid)),
+        transaction.get(db.collection("followRequests").doc(targetUid + "__" + viewerUid))
       ]);
       if (blocked.exists || blockedBy.exists) {
         throw new IdentityError("profile_not_found", "Profile not found.");
       }
+      if (following.exists) relationship = "following";
+      else if (pending.exists) relationship = "requested";
     }
     return {
       username: profile.username,
       displayName: typeof profile.displayName === "string" ? profile.displayName : "",
-      bio: typeof profile.bio === "string" ? profile.bio : ""
+      bio: typeof profile.bio === "string" ? profile.bio : "",
+      relationship
     };
   });
 }
