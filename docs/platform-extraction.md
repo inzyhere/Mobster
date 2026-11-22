@@ -26,7 +26,8 @@ The platform registry does not inspect another app's private player state, app d
 | TikTok | TikTok Share → Mobster | Bundled TikTok extractor attempts the shared URL, including supported short-link redirects |
 | X / Twitter | X Share → Mobster | Bundled X/Twitter extractor attempts the post URL |
 | Reddit | Reddit Share → Mobster | Bundled Reddit extractor attempts the post URL |
-| PeerTube | Share a public video URL → Mobster | Native HTTPS instance API adapter resolves public HLS playlists or progressive files; private/restricted videos are not bypassed |\n| Twitch, Vimeo, Dailymotion | App/site Share → Mobster | Bundled platform extractor attempts supported video/VOD URLs |
+| PeerTube | Share a public video URL → Mobster | Native HTTPS instance API adapter resolves public HLS playlists or progressive files; private/restricted videos are not bypassed |
+| Twitch, Vimeo, Dailymotion | App/site Share → Mobster | Bundled platform extractor attempts supported video/VOD URLs |
 | Pinterest, Bilibili, Bluesky, VK, Rumble, Kick, SoundCloud | App/site Share → Mobster | Bundled platform extractor attempts supported public URLs |
 | Snapchat Spotlight | Share a public Spotlight link → Mobster | Extractor attempts supported public Spotlight URLs; not all Stories/Discover content |
 | Snapchat / WhatsApp / Telegram local media | Share the actual video/audio file → Mobster | Imports the shared file; does not browse the app's private storage |
