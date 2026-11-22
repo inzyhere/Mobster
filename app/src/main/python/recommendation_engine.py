@@ -214,7 +214,7 @@ def _event_examples(profile, surface, now_ms=None):
             },
             "positive": 0.0, "negative": 0.0, "max_watch": 0,
             "duration": 0, "at": 0, "position": -1,
-            "reaction": None, "saved": False, "not_interested": False,
+            "reaction": None, "saved": False, "not_interested": False, "satisfaction": None,
         })
         item = row["item"]
         if event.get("title"):
@@ -247,6 +247,12 @@ def _event_examples(profile, surface, now_ms=None):
             row["not_interested"] = True
         elif kind == "undo_not_interested":
             row["not_interested"] = False
+        elif kind == "satisfied":
+            row["satisfaction"] = "positive"
+        elif kind == "not_satisfied":
+            row["satisfaction"] = "negative"
+        elif kind == "undo_satisfaction":
+            row["satisfaction"] = None
         elif kind in ("watch_complete", "replay"):
             row["positive"] += 2.2
             row["max_watch"] = max(row["max_watch"], _safe_int(event.get("value")))
@@ -271,6 +277,12 @@ def _event_examples(profile, surface, now_ms=None):
             row["negative"] += 3.0
         if row["saved"]:
             row["positive"] += 2.0
+        # Explicit satisfaction feedback outranks ambiguous passive signals.
+        # It is reversible and never inferred from session length.
+        if row["satisfaction"] == "positive":
+            row["positive"] += 3.5
+        elif row["satisfaction"] == "negative":
+            row["negative"] += 3.5
         duration = row["duration"]
         watched = row["max_watch"]
         ratio = min(1.0, watched / float(duration)) if duration > 0 else 0.0
