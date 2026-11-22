@@ -190,23 +190,27 @@ paywall bypass or anti-bot bypass is permitted.
 
 ### Five-signal adaptive quality policy
 
-The first live controller implementation is now attached to both the Home
-MediaSession player and the Shorts player. It consumes Media3 segment-throughput
-estimates, current buffered duration, supported decoder tracks, available system
-memory and recent playback failures, then applies a conservative maximum bitrate
-and video-size envelope while leaving Media3 to select among actual manifest
-representations. It deliberately does not synthesize lower-quality variants for
-single-file progressive sources. This implementation still requires compilation,
-instrumented playback checks and device measurements before it can be considered
-verified or tuned for production.
+The first live controller implementation is attached to both the Home MediaSession
+player and the Shorts Media3 player. It consumes Media3 segment-throughput estimates,
+current buffered duration, currently reported supported video tracks, available
+system memory and recent terminal playback failures. It applies a conservative
+maximum bitrate/video-size envelope while leaving Media3 to select among actual
+manifest representations. It deliberately does not synthesize lower-quality
+variants for single-file progressive sources. This implementation still requires
+compilation, instrumented playback checks and device measurements before it can be
+considered verified or tuned for production.
 
 The quality controller is designed around five live signals:
 
-- Network: measured segment throughput, latency and connection changes.
-- Device: supported codecs, decoder performance and dropped-frame pressure.
-- Memory: current memory pressure and bounded buffer/preload budget.
-- Buffer: buffered duration, rebuffer events and recent segment completion times.
-- Delivery: CDN/server response time, segment failures and source stability.
+- Network: measured segment throughput from Media3 load samples.
+- Device: supported video tracks/formats exposed by the active Media3 track groups.
+- Memory: current available RAM and Android low-memory state.
+- Buffer: live buffered duration ahead of the playback position.
+- Delivery: recent terminal playback failures within a bounded time window.
+
+Dropped-frame/decoder utilization telemetry, direct CDN response-latency sampling,
+dynamic buffer-duration changes during playback and progressive rendition
+re-resolution are still follow-up work; do not count them as implemented.
 
 For HLS/DASH, Media3's adaptive track selection uses available representations
 and these observations to select and switch quality. Upgrade decisions should be
@@ -272,14 +276,16 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 
 ## Delivery sequence
 
-1. Complete the capability-driven universal playback router and provider fallback
-   contract, then route YouTube Shorts through its official embedded player.
-2. Finish the five-signal adaptive quality controller for HLS/DASH and validate
-   dynamic buffering, device-aware track selection and progressive-source limits.
+1. Expand the first capability router into a complete source-capability contract
+   covering native streams, adaptive manifests, provider official players, generic
+   website-player fallback and clear unsupported-source handoff.
+2. Finish dynamic buffer control, dropped-frame/decoder telemetry, delivery-latency
+   sampling and safe progressive-rendition re-resolution around the live quality
+   controller.
 3. Validate download-quality deduplication, audio grouping and selected format IDs.
 4. Stabilize and execute regression tests for provider fan-out, circuit breakers,
-   bounded pools, Internet Archive playback, PeerTube native playback and format
-   selection.
+   bounded pools, Internet Archive playback, PeerTube native playback, Shorts
+   official-player lifecycle and adaptive quality selection.
 5. Validate Wikimedia Commons derivative delivery and license attribution, then
    expand the public catalog with additional compatible sources.
 6. Add PeerTube instance discovery and a health-aware instance directory.
@@ -297,16 +303,18 @@ The current Android/Python branch has a mixed discovery fan-out with YouTube,
 Internet Archive, federated PeerTube and Wikimedia Commons search; native public
 playback adapters for Reddit, PeerTube and Internet Archive; Commons discovery
 returns validated direct derivatives with license/creator metadata; YouTube Home
-and dedicated-player playback use the official embedded player; unsupported sources
-offer an explicit source-open fallback; generic public-page metadata extraction;
+Home, dedicated-player and YouTube Shorts playback use the official embedded
+player; a first capability router classifies YouTube, direct public formats and
+several known provider families; unsupported sources offer an explicit source-open
+fallback; generic public-page metadata extraction;
 a bounded yt-dlp fallback; and short-lived metadata/playback caches. YouTube Shorts
-still needs the same official-player routing and is tracked above. Internet Archive resolves public item file metadata to
+still needs the official-player routing is now wired into the Shorts inline surface. Internet Archive resolves public item file metadata to
 a source-hosted video URL. PeerTube resolves its instance API to HLS or a supported
 progressive rendition and rejects every non-public privacy level. Regression tests
 have been added for the Python bridge, but the latest branch changes have not yet
 been executed or compiled. The branch
 does not yet have official API credentials, a server-side connector broker, universal
-provider coverage, a complete capability router for every source, or verified device
-performance. Do not mark those items complete until implemented and measured.
+provider coverage, a complete capability router for every source, dynamic buffer
+control, or verified device performance. Do not mark those items complete until implemented and measured.
 
 The download analyzer now collapses duplicate extractor formats into one best option per video resolution, preserves the selected underlying format ID, and groups audio-only renditions separately. Unit tests were added for resolution deduplication, best-rendition selection and distinct unknown-container files; they have not yet been executed.
