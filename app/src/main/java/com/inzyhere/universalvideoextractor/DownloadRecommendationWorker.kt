@@ -23,6 +23,8 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 
 /**
  * Suggests one offline download at a time using local feed engagement.
@@ -64,6 +66,10 @@ class DownloadRecommendationWorker(
         }.getOrElse { JSONArray() }
         val candidates = linkedMapOf<String, Candidate>()
         val blockedAt = linkedMapOf<String, Long>()
+        val watchedUrls = linkedSetOf<String>()
+        var latestWatchedTitle = ""
+        var latestWatchedTopic = ""
+        var latestWatchedAt = 0L
 
         for (index in 0 until events.length()) {
             val event = events.optJSONObject(index) ?: continue
@@ -72,6 +78,14 @@ class DownloadRecommendationWorker(
             val type = event.optString("type")
             val at = event.optLong("at", 0L)
             if (at <= 0L || now - at > MAX_EVENT_AGE_MS) continue
+            if (type in setOf("watch_start", "watch_duration", "watch_complete", "replay")) {
+                watchedUrls.add(url)
+                if (type in setOf("watch_complete", "replay") && at >= latestWatchedAt) {
+                    latestWatchedAt = at
+                    latestWatchedTitle = event.optString("title").trim()
+                    latestWatchedTopic = event.optString("topic").trim()
+                }
+            }
             if (type in setOf("dislike", "not_interested", "swipe_away")) {
                 blockedAt[url] = at
                 continue
@@ -147,12 +161,50 @@ class DownloadRecommendationWorker(
                 }.toSet()
         }.getOrDefault(emptySet())
 
-        val best = candidates.values
+        // A completed video is a topic seed, never a notification candidate.
+        // Search for a different public video related to that viewing context and
+        // reject anything already watched, recently suggested, or downloaded.
+        val seed = candidates.values
             .asSequence()
             .filter { it.score >= MIN_SCORE && it.url !in blockedAt }
-            .filter { it.url !in recentlyRecommended && it.url !in activeOrCompletedUrls }
             .maxWithOrNull(compareBy<Candidate> { it.score }.thenBy { it.lastEngagedAt })
             ?: return Result.success()
+        val discoveryQuery = latestWatchedTopic.ifBlank { latestWatchedTitle.ifBlank { seed.title } }
+        if (discoveryQuery.isBlank()) return Result.success()
+        val profile = FeedEngagement.profile(applicationContext).apply {
+            put("seen_urls", JSONArray(watchedUrls + recentlyRecommended))
+            put("blocked_urls", JSONArray(blockedAt.keys))
+        }
+        val related = runCatching {
+            if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+            val raw = Python.getInstance().getModule("feed_bridge")
+                .callAttr("search_videos", discoveryQuery, 12, 0, profile.toString(), "search").toString()
+            val items = JSONObject(raw).optJSONArray("videos") ?: JSONArray()
+            (0 until items.length()).asSequence()
+                .mapNotNull { items.optJSONObject(it) }
+                .mapNotNull { item ->
+                    val candidateUrl = item.optString("url").trim()
+                    if ((!candidateUrl.startsWith("https://") && !candidateUrl.startsWith("http://")) ||
+                        candidateUrl in watchedUrls || candidateUrl in recentlyRecommended ||
+                        candidateUrl in activeOrCompletedUrls || candidateUrl in blockedAt ||
+                        item.optBoolean("is_live") ||
+                        item.optString("live_status").equals("is_upcoming", true)
+                    ) return@mapNotNull null
+                    Candidate(
+                        candidateUrl,
+                        item.optString("title").ifBlank { "A video related to your interests" },
+                        item.optString("platform"),
+                        item.optString("thumbnail"),
+                        score = MIN_SCORE,
+                        lastEngagedAt = now,
+                        reason = "Based on what you've been watching"
+                    )
+                }
+                .firstOrNull()
+        }.onFailure {
+            android.util.Log.w("MobsterDownloadTips", "Related-video discovery unavailable.", it)
+        }.getOrNull() ?: return Result.success()
+        val best = related
 
         return try {
             val manager = applicationContext.getSystemService(NotificationManager::class.java)
