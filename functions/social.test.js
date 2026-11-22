@@ -78,3 +78,21 @@ test("social actions reject stale username reservations that no longer match the
     error => error.code === "profile_not_found"
   );
 });
+
+
+test("follow inbox omits requests when either side has blocked the other", async () => {
+  const { listFollowRequests } = require("./social");
+  const ownerBlocked = fakeDb({
+    ...seed("private"),
+    "followRequests/bob__alice": { requesterUid: "alice", targetUid: "bob" },
+    "blockEdges/bob__alice": { blockerUid: "bob", blockedUid: "alice" }
+  });
+  assert.deepEqual(await listFollowRequests({ db: ownerBlocked, uid: "bob" }), { requests: [] });
+
+  const requesterBlocked = fakeDb({
+    ...seed("private"),
+    "followRequests/bob__alice": { requesterUid: "alice", targetUid: "bob" },
+    "blockEdges/alice__bob": { blockerUid: "alice", blockedUid: "bob" }
+  });
+  assert.deepEqual(await listFollowRequests({ db: requesterBlocked, uid: "bob" }), { requests: [] });
+});
