@@ -55,7 +55,8 @@ internal object PlaybackStreamResolver {
                     request.sourceUrl,
                     appContext.applicationInfo.nativeLibraryDir + "/libqjs.so",
                     rawHeaders.toString(),
-                    request.preferredVideoCodec.orEmpty()
+                    request.preferredVideoCodec.orEmpty(),
+                    request.maxVideoHeight ?: 0
                 ).toString()
                 val json = runCatching { JSONObject(payload) }.getOrNull()
                     ?: return@defaultRegistry MobsterExtractionEngine.Attempt.Failure(
@@ -105,11 +106,12 @@ internal object PlaybackStreamResolver {
     private fun keyFor(
         pageUrl: String,
         headersJson: String,
-        preferredVideoCodec: String? = null
+        preferredVideoCodec: String? = null,
+        maxVideoHeight: Int? = null
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest((pageUrl + "\u0000" + headersJson + "\u0000" +
-                preferredVideoCodec.orEmpty()).toByteArray(Charsets.UTF_8))
+                preferredVideoCodec.orEmpty() + "\u0000" + (maxVideoHeight ?: 0)).toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 
@@ -169,7 +171,8 @@ internal object PlaybackStreamResolver {
         pageUrl: String,
         headersJson: String,
         forceRefresh: Boolean = false,
-        preferredVideoCodec: String? = null
+        preferredVideoCodec: String? = null,
+        maxVideoHeight: Int? = null
     ): String = withContext(Dispatchers.IO) {
         when (val route = MobsterPlaybackRouter.route(pageUrl)) {
             MobsterPlaybackRouter.Route.Invalid ->
@@ -201,7 +204,7 @@ internal object PlaybackStreamResolver {
         // Playback extraction is intentionally public-media-only. Strip browser
         // cookies and non-allowlisted headers before cache-keying or provider calls.
         val safeHeadersJson = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
-        val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec)
+        val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec, maxVideoHeight)
         val keyMutex = mutexFor(key)
         val wasInFlight = keyMutex.isLocked
         keyMutex.withLock {
@@ -234,7 +237,7 @@ internal object PlaybackStreamResolver {
             }.getOrDefault(emptyMap())
             val payload = when (val result = extractionEngine.resolve(
                 MobsterExtractionEngine.Request(
-                    pageUrl, requestHeaders, forceRefresh, preferredVideoCodec
+                    pageUrl, requestHeaders, forceRefresh, preferredVideoCodec, maxVideoHeight
                 )
             )) {
                 is MobsterExtractionEngine.Attempt.Success -> {
