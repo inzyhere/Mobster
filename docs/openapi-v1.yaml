@@ -159,6 +159,43 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+  /v1/me/following:
+    get:
+      operationId: listCurrentFollowingForRecommendations
+      summary: Read the caller's followed creator handles for private feed personalization
+      description: >
+        Returns a bounded list only to the authenticated account owner. Profiles
+        hidden by either direction of a block relationship are omitted. This
+        endpoint does not publish the caller's following list.
+      security:
+        - firebaseBearer: []
+      responses:
+        "200":
+          description: Followed public handles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [followed]
+                    properties:
+                      followed:
+                        type: array
+                        maxItems: 200
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required: [username, displayName]
+                          properties:
+                            username: { type: string }
+                            displayName: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
   /v1/me/username:
     post:
       operationId: claimCurrentUsername
@@ -498,7 +535,7 @@ components:
               type: object
               maxProperties: 400
               propertyNames:
-                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|surface:(home|shorts)|duration:(unknown|short|medium|long))
+                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|followed_creator|friend_share_signal|friend_like_signal|content_quality|playability|language_match|surface:(home|shorts)|duration:(unknown|short|medium|long))
         training:
           type: object
           additionalProperties: false
@@ -564,7 +601,7 @@ components:
               type: object
               maxProperties: 400
               propertyNames:
-                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|surface:(home|shorts)|duration:(unknown|short|medium|long))
+                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|followed_creator|friend_share_signal|friend_like_signal|content_quality|playability|language_match|surface:(home|shorts)|duration:(unknown|short|medium|long))
         training:
           type: object
           additionalProperties: false
