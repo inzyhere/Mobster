@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -1270,6 +1271,7 @@ private fun FeedVideoCard(
     }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url)) }
     var creatorFollowed by remember(creatorKey) {
         mutableStateOf(
             if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
@@ -1577,6 +1579,30 @@ private fun FeedVideoCard(
                                 moreExpanded = false
                                 saved = !saved
                                 onSave()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (satisfaction == "positive") "Undo: Helpful" else "Helpful") },
+                            leadingIcon = { Icon(Icons.Outlined.ThumbUp, contentDescription = null) },
+                            onClick = {
+                                moreExpanded = false
+                                satisfaction = FeedEngagement.setSatisfaction(
+                                    context, video.url, video.title, video.uploader, video.platform,
+                                    surface = "home", duration = video.duration.toLong(),
+                                    position = -1, thumbnail = video.thumbnail, positive = true
+                                )
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (satisfaction == "negative") "Undo: Not helpful" else "Not helpful") },
+                            leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
+                            onClick = {
+                                moreExpanded = false
+                                satisfaction = FeedEngagement.setSatisfaction(
+                                    context, video.url, video.title, video.uploader, video.platform,
+                                    surface = "home", duration = video.duration.toLong(),
+                                    position = -1, thumbnail = video.thumbnail, positive = false
+                                )
                             }
                         )
                         DropdownMenuItem(
