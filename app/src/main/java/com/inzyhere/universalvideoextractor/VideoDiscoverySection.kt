@@ -362,7 +362,12 @@ fun VideoDiscoverySection(
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
-                if (FeedEngagement.shouldRefreshCloudSyncConsent(context)) {
+                if (FeedEngagement.hasPendingCloudRevocation(context)) {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { MobsterApi.retryCloudLearningRevocation(context) }
+                            .onFailure { android.util.Log.w("MobsterFeed", "Pending cloud revocation retry failed", it) }
+                    }
+                } else if (FeedEngagement.shouldRefreshCloudSyncConsent(context)) {
                     scope.launch(Dispatchers.IO) {
                         runCatching { MobsterApi.refreshCloudLearningConsent(context) }
                             .onFailure { android.util.Log.w("MobsterFeed", "Optional consent refresh unavailable; continuing locally", it) }
