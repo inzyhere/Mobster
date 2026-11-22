@@ -142,15 +142,21 @@ The privacy/security baseline is mandatory alongside this architecture.
 - No claim that future clients, APIs, E2EE, or staff panels are implemented until they exist and are tested.
 
 
-## Current implementation checkpoint
+## Current implementation checkpoint (repository state; deployment not implied)
 
-The first Firebase HTTP function boundary now exposes a small v1 contract:
+The repository contains a broader Firebase Functions v2 API foundation than the initial identity checkpoint. The following routes and service modules are present in source and have automated Node test coverage where applicable:
 
-- `GET /v1/health`: public liveness response; contains no account data.
-- `GET /v1/me`: requires a Firebase ID token in the Authorization Bearer header, verifies revocation status server-side, and returns only the Mobster principal ID.
-- `POST /v1/me/username`: derives the account UID from the verified token and atomically reserves a case-insensitive username in a Firestore transaction. A separate public profile is created with private visibility and discoverability disabled by default. Username reservation records and public-profile writes are server-only; clients cannot read or claim reservation keys.
-- Public-profile editing, visibility changes, and username lookup/search endpoints are not implemented yet. The current milestone establishes ownership and safe defaults, not a finished social discovery experience.
+- `GET /v1/health`: public liveness response.
+- `GET /v1/me`: verifies a Firebase ID token, including revocation status, and returns only the principal ID.
+- `POST /v1/me/account-profile`: synchronizes a private account projection from verified token claims; callers cannot submit identity fields.
+- `POST /v1/me/username`: atomically reserves a normalized username and creates a private, undiscoverable public-profile record.
+- `GET/PATCH /v1/me/profile`: reads and updates the authenticated owner's public-profile settings.
+- `GET /v1/profiles/{username}`: returns a minimal discoverable profile projection.
+- Social routes cover follow requests, following lists, blocks, reports, and relationship decisions.
+- `GET/PUT /v1/me/recommendation-model`: optional, consent-gated synchronization of bounded model weights; raw watch/search events are not accepted by this endpoint.
 
-This is an initial identity/API boundary, not yet a full domain API or a production deployment. The matching [OpenAPI v1 contract](openapi-v1.yaml) documents the implemented routes. Browser origins are denied unless explicitly listed in the MOBSTER_ALLOWED_WEB_ORIGINS environment variable. Native clients without an Origin header can call the endpoint. See the implementation and tests in the functions directory.
+The Android client has a Mobster API adapter for profile and social operations, while Firebase Authentication remains the identity provider. The Android sign-in flow uses Google Credential Manager to obtain a Google credential and exchanges it with Firebase Auth. YouTube OAuth remains separate. The Android app still has transitional direct-Firestore access for selected account/profile and user-owned data paths; this migration is not complete.
 
-The legacy admin bootstrap callable now uses a server-side UID allowlist configured through MOBSTER_BOOTSTRAP_ADMIN_UIDS rather than embedding an email address in source. Keep that variable out of source control and grant only explicitly approved operator UIDs.
+These are source-code capabilities, not proof that Cloud Functions have been deployed or that production configuration is complete. The OpenAPI file documents the versioned API contract. Deploying Functions may require billing configuration; do not enable billing or deploy paid resources without explicit owner approval.
+
+The admin bootstrap callable accepts only UIDs from the server-side `MOBSTER_BOOTSTRAP_ADMIN_UIDS` environment allowlist. No email address is hard-coded as an administrator. Keep the allowlist outside source control and grant only explicitly approved operator UIDs.
