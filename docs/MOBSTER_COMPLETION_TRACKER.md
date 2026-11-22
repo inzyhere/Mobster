@@ -114,3 +114,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: the receiver now reconciles the unique work state off the broadcast thread and delegates running/queued cancellation to `DownloadTaskManager.cancel()`. Running tasks stop through the control file; queued tasks are cancelled safely; paused terminal tasks have persisted headers cleaned and are removed from the visible history.
 - Status: **implemented in source; Android compilation, notification-action and process-race verification pending**.
 - Commit: `9ec6626fbc36427a8bde6874b450a11c42948aeb`.
+
+## Shorts resolver retry discipline (2026-11-23)
+
+- Audit finding: Shorts retried every non-official-player extraction error twice, even when the provider explicitly marked it non-retryable (for example, access denial or rate limiting). The retry loop also had no backoff; a transient outage could trigger immediate repeated extraction.
+- Change: retries now require an explicit transient/retryable signal or a compatible-stream/codec fallback case. Transient retries use a short increasing delay; access-denied, authentication-required and rate-limited results fail gracefully without hammering the provider. Unexpected thrown errors retry only when their message matches the transient network classifier.
+- Status: **implemented in source; Android compilation, resolver regression tests and real-provider latency measurement pending**.
+- Commit: `d8e73e3b7081929e55db23d83906d9b94f486887`.
