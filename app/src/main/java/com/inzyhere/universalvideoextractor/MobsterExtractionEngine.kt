@@ -607,14 +607,14 @@ internal object MobsterExtractionEngine {
 
             // The broad yt-dlp path is deliberately last: it runs only after all
             // matching native adapters have completed without a playable result.
-            if (fallback != null && !isCoolingDown(fallback.id)) {
+            if (fallback != null && !isCoolingDown(fallback, request)) {
                 when (val result = executeAdapter(fallback, request)) {
                     is Attempt.Success -> {
                         if (result.descriptor.isPlayable()) {
-                            providerFailures.remove(fallback.id)
+                            providerFailures.remove(failureKey(fallback, request))
                             return result
                         }
-                        recordFailure(fallback.id)
+                        recordFailure(fallback, request)
                         return Attempt.Failure(
                             "invalid_descriptor",
                             "Fallback returned no valid playable HTTP(S) media URL",
@@ -622,7 +622,7 @@ internal object MobsterExtractionEngine {
                         )
                     }
                     is Attempt.Failure -> {
-                        if (result.retryable) recordFailure(fallback.id)
+                        if (result.retryable) recordFailure(fallback, request)
                         return result
                     }
                     is Attempt.Unsupported -> Unit
@@ -641,7 +641,7 @@ internal object MobsterExtractionEngine {
             adapters: List<ProviderAdapter>,
             request: Request
         ): Attempt = coroutineScope {
-            val eligible = adapters.filterNot { isCoolingDown(it.id) }
+            val eligible = adapters.filterNot { isCoolingDown(it, request) }
             if (eligible.isEmpty()) {
                 return@coroutineScope Attempt.Unsupported("Matching native adapters are cooling down")
             }
@@ -663,11 +663,11 @@ internal object MobsterExtractionEngine {
                 when (result) {
                     is Attempt.Success -> {
                         if (result.descriptor.isPlayable()) {
-                            providerFailures.remove(adapter.id)
+                            providerFailures.remove(failureKey(adapter, request))
                             jobs.forEach { it.cancel() }
                             return@coroutineScope result
                         }
-                        recordFailure(adapter.id)
+                        recordFailure(adapter, request)
                         lastFailure = Attempt.Failure(
                             "invalid_descriptor",
                             adapter.id + " returned no valid playable HTTP(S) media URL",
@@ -677,7 +677,7 @@ internal object MobsterExtractionEngine {
                     is Attempt.Unsupported -> Unit
                     is Attempt.Failure -> {
                         lastFailure = result
-                        if (result.retryable) recordFailure(adapter.id)
+                        if (result.retryable) recordFailure(adapter, request)
                         else terminalFailure = result
                     }
                 }
@@ -720,22 +720,55 @@ internal object MobsterExtractionEngine {
             return result
         }
 
-        private fun isCoolingDown(id: String): Boolean =
-            (providerFailures[id]?.openUntilNanos ?: 0L) > System.nanoTime()
+        private fun failureKey(adapter: ProviderAdapter, request: Request): String {
+            val host = Uri.parse(request.sourceUrl).host?.lowercase().orEmpty()
+            return adapter.id + "@" + host
+        }
 
-        private fun recordFailure(id: String) {
-            providerFailures.compute(id) { _, previous ->
-                val failures = (previous?.failures ?: 0) + 1
+        private fun isCoolingDown(adapter: ProviderAdapter, request: Request): Boolean {
+            val key = failureKey(adapter, request)
+            val now = System.nanoTime()
+            val state = providerFailures[key] ?: return false
+            if (now - state.lastFailureAtNanos > FAILURE_WINDOW_NANOS) {
+                providerFailures.remove(key, state)
+                return false
+            }
+            return state.openUntilNanos > now
+        }
+
+        private fun recordFailure(adapter: ProviderAdapter, request: Request) {
+            val key = failureKey(adapter, request)
+            val now = System.nanoTime()
+            providerFailures.compute(key) { _, previous ->
+                val recent = previous?.takeIf { now - it.lastFailureAtNanos <= FAILURE_WINDOW_NANOS }
+                val failures = (recent?.failures ?: 0) + 1
                 val cooldownSeconds = if (failures < 3) 0L else
                     (15L * (1L shl (failures - 3).coerceAtMost(4))).coerceAtMost(240L)
                 FailureState(
-                    failures,
-                    System.nanoTime() + cooldownSeconds * 1_000_000_000L
+                    failures = failures,
+                    openUntilNanos = now + cooldownSeconds * 1_000_000_000L,
+                    lastFailureAtNanos = now
                 )
+            }
+            if (providerFailures.size > MAX_FAILURE_STATES) {
+                providerFailures.entries.forEach { entry ->
+                    if (now - entry.value.lastFailureAtNanos > FAILURE_WINDOW_NANOS) {
+                        providerFailures.remove(entry.key, entry.value)
+                    }
+                }
             }
         }
 
-        private data class FailureState(val failures: Int, val openUntilNanos: Long)
+        private data class FailureState(
+            val failures: Int,
+            val openUntilNanos: Long,
+            val lastFailureAtNanos: Long
+        )
+
+        private companion object {
+            const val FAILURE_WINDOW_NANOS = 600_000_000_000L
+            const val MAX_FAILURE_STATES = 512
+        }
     }
 
     fun defaultRegistry(resolver: suspend (Request) -> Attempt): ProviderRegistry =
