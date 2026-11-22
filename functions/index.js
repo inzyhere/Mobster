@@ -4,6 +4,7 @@ const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentP
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
 const { deleteMobsterAccount } = require("./account");
+const { AuthorizationError, setStaffMembership, removeStaffMembership } = require("./authorization");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -74,5 +75,68 @@ exports.claimMobsterAdmin = onCall(
     });
 
     return { success: true, message: "Administrator access assigned. Refresh your ID token." };
+  }
+);
+
+
+async function requireMobsterAdmin(request) {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in is required.");
+  const actor = await getAuth().getUser(request.auth.uid);
+  if (actor.customClaims?.admin !== true) {
+    throw new HttpsError("permission-denied", "Only a Mobster administrator can manage staff access.");
+  }
+  return actor.uid;
+}
+
+function mapAuthorizationError(error) {
+  if (!(error instanceof AuthorizationError)) {
+    console.error("Mobster staff authorization operation failed.", error);
+    return new HttpsError("internal", "Staff access could not be updated.");
+  }
+  if (error.code === "permission_denied") return new HttpsError("permission-denied", error.message);
+  if (error.code === "unauthenticated") return new HttpsError("unauthenticated", error.message);
+  return new HttpsError("invalid-argument", error.message);
+}
+
+/**
+ * Staff grants are stored in server-only documents, never in user-editable
+ * profile fields or client-writable custom claims.
+ */
+exports.setMobsterStaffMembership = onCall(
+  { enforceAppCheck: false },
+  async request => {
+    const actorUid = await requireMobsterAdmin(request);
+    const data = request.data;
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        Object.keys(data).some(key => !["uid", "role", "permissions"].includes(key))) {
+      throw new HttpsError("invalid-argument", "Provide only uid, role and explicit permissions.");
+    }
+    try {
+      return await setStaffMembership({
+        db, auth: getAuth(), actorUid,
+        targetUid: data.uid, role: data.role, permissions: data.permissions
+      });
+    } catch (error) {
+      throw mapAuthorizationError(error);
+    }
+  }
+);
+
+exports.removeMobsterStaffMembership = onCall(
+  { enforceAppCheck: false },
+  async request => {
+    const actorUid = await requireMobsterAdmin(request);
+    const data = request.data;
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        Object.keys(data).some(key => key !== "uid")) {
+      throw new HttpsError("invalid-argument", "Provide only the target uid.");
+    }
+    try {
+      return await removeStaffMembership({
+        db, auth: getAuth(), actorUid, targetUid: data.uid
+      });
+    } catch (error) {
+      throw mapAuthorizationError(error);
+    }
   }
 );
