@@ -224,9 +224,13 @@ when buffer health or delivery throughput deteriorates. The controller must also
 respect device decoder support and memory limits.
 
 For a single progressive file, there is no true in-stream bitrate adaptation.
-Mobster can only switch if the source exposes another rendition and the resolver
-can safely re-resolve it. Never claim that a lone 1080p MP4 can become a real 480p
-stream without an alternate rendition or server-side transcoding.
+Mobster now has a bounded recovery path: after a recoverable network failure, a
+known progressive rendition may be re-resolved with the next lower height ceiling
+(1080 -> 720 -> 480 -> 360 -> 240), but only if the source exposes another format.
+This is failure recovery, not seamless in-stream adaptation. Proactive switching
+based on sustained low throughput remains follow-up work. Never claim that a lone
+1080p MP4 can become a real 480p stream without an alternate rendition or
+server-side transcoding.
 
 ### Download quality presentation
 
@@ -284,8 +288,8 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 1. Expand the first capability router into a complete source-capability contract
    covering native streams, adaptive manifests, provider official players, generic
    website-player fallback and clear unsupported-source handoff.
-2. Finish direct response-latency sampling and safe progressive-rendition
-   re-resolution around the live quality controller.
+2. Add direct response-latency sampling and proactive progressive-rendition
+   switching based on sustained low throughput.
 3. Validate download-quality deduplication, audio grouping and selected format IDs.
 4. Stabilize and execute regression tests for provider fan-out, circuit breakers,
    bounded pools, Internet Archive playback, PeerTube native playback, Shorts
@@ -326,6 +330,9 @@ The current Android/Python branch includes:
 - A shared resolver fast path for direct public MP4/WebM/HLS/DASH URLs. It bypasses
   extraction and sanitizes request headers centrally, so Home, Shorts and the full
   player can reuse the same behavior.
+- Bounded progressive recovery: after a recoverable network failure, the player can
+  request the next lower real rendition through yt-dlp, retaining format-height
+  metadata and refusing to invent or transcode a missing quality.
 - Download-format deduplication: one selected best rendition per video height,
   selected format IDs retained, and audio-only options grouped separately.
 
@@ -336,7 +343,7 @@ rejects every non-public privacy level.
 Still outstanding: official API credentials, a server-side connector broker,
 broader provider coverage, a complete capability registry and website-player
 fallback contract, direct delivery-latency sampling (separate from total media-load
-duration), safe progressive re-resolution between alternate renditions, and
+duration), proactive progressive quality switching before terminal failure, and
 verified device performance.
 
 Regression tests have been added for the Python bridge and download-format selector,
