@@ -142,3 +142,44 @@ test("browser origins are denied unless explicitly allowlisted", async () => {
   assert.equal(allowed.statusCode, 200);
   assert.equal(allowed.headers["Access-Control-Allow-Origin"], "https://app.example.com");
 });
+
+
+test("profile update requires verified identity and rejects private contact fields", async () => {
+  let called = false;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-uid" }),
+    updatePublicProfile: async ({ uid, patch }) => {
+      called = true;
+      assert.equal(uid, "verified-uid");
+      assert.deepEqual(patch, { displayName: "Alice" });
+      return { username: "alice_1", displayName: "Alice", bio: "", visibility: "private", discoverable: false };
+    }
+  });
+  const unauthorized = await invoke(handler, { method: "PATCH", path: "/v1/me/profile", body: { displayName: "Alice" } });
+  assert.equal(unauthorized.statusCode, 401);
+  const rejected = await invoke(handler, {
+    method: "PATCH", path: "/v1/me/profile",
+    headers: { authorization: "Bearer valid-token" }, body: { displayName: "Alice", email: "private@example.invalid" }
+  });
+  assert.equal(rejected.statusCode, 400);
+  assert.equal(called, false);
+  const accepted = await invoke(handler, {
+    method: "PATCH", path: "/v1/me/profile",
+    headers: { authorization: "Bearer valid-token" }, body: { displayName: "Alice" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.equal(called, true);
+  assert.equal(JSON.stringify(accepted.json).includes("email"), false);
+});
+
+test("public profile lookup returns only discoverable profile data", async () => {
+  const handler = createApiHandler({
+    verifyIdToken: async () => { throw new Error("public lookup must not require auth"); },
+    getPublicProfileByUsername: async ({ requestedUsername }) => ({
+      username: requestedUsername, displayName: "Alice", bio: "Creator"
+    })
+  });
+  const result = await invoke(handler, { method: "GET", path: "/v1/profiles/alice_1" });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(result.json.data, { username: "alice_1", displayName: "Alice", bio: "Creator" });
+});

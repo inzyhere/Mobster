@@ -78,11 +78,17 @@ Public profile visibility is enforced by Firestore rules and trusted backend ope
 - Provide understandable privacy controls and avoid opt-in choices hidden in unrelated screens.
 - Avoid placing personal data in analytics, crash reports, debug logs, or notifications unless strictly necessary.
 
+## Public profile editing milestone
+
+The current API supports authenticated updates to display name, biography, visibility, and discoverability. Only those fields are accepted; email, phone, account photo URL, UID, role, and arbitrary fields are rejected. Private visibility always disables discoverability. Public username lookup returns only username, display name, and biography, and returns the same not-found response for private, undiscoverable, and unknown usernames.
+
+Profile-picture support is a separate capability: the product allows a profile picture, but this API milestone does not yet provide an upload or delivery flow. Do not reuse the private account photo URL or accept arbitrary image URLs. A later implementation must use an authenticated upload flow, validate content type and size, store under an account-scoped object key, and deliver through controlled storage access. This is separate from posts: user posts remain text, in-app voice recordings, and uploaded audio only; image/video post attachments are not permitted.
+
 ## Implementation sequence
 
 1. Audit existing local storage, Firestore documents, logs, and sync paths for sensitive data.
-2. Add privacy settings and a separate public profile model with strict rules.
-3. Implement username reservation/search through a trusted atomic operation; do not expose email/phone lookup.
+2. Add privacy settings and a separate public profile model with strict rules. (Public profile edit and username lookup API now implemented; verify with emulator rules and integration tests.)
+3. Implement username reservation/search through a trusted atomic operation; username reservation and exact discoverable lookup are implemented. Do not expose email/phone lookup.
 4. Add social graph and creator features with private-account, follow-request, block, and report semantics.
 5. Add opt-in cloud sync for sensitive personal activity.
 6. Add application-level local encryption after inventorying data and defining migration/recovery behavior.

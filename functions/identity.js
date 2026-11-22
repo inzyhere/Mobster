@@ -125,3 +125,4 @@ module.exports = {
   claimUsername,
   USERNAME_CHANGE_COOLDOWN_MS
 };
+

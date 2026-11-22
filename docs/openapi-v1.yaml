@@ -141,6 +141,112 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+  /v1/me/profile:
+    patch:
+      operationId: updateCurrentPublicProfile
+      summary: Update explicitly selected public profile fields
+      description: >
+        Requires the authenticated account. Only displayName, bio, visibility,
+        and discoverable are accepted. Email, phone, account photo URLs, roles,
+        and internal identifiers are rejected. Private visibility always forces
+        discoverable to false. Profile-picture upload is a separate future flow.
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                displayName:
+                  type: string
+                  maxLength: 40
+                bio:
+                  type: string
+                  maxLength: 160
+                visibility:
+                  type: string
+                  enum: [private, public]
+                discoverable:
+                  type: boolean
+      responses:
+        "200":
+          description: Updated public profile settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [username, displayName, bio, visibility, discoverable]
+                    properties:
+                      username: { type: string }
+                      displayName: { type: string }
+                      bio: { type: string }
+                      visibility: { type: string, enum: [private, public] }
+                      discoverable: { type: boolean }
+        "400":
+          description: Invalid or disallowed profile fields
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: Public profile has not been initialized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+  /v1/profiles/{username}:
+    get:
+      operationId: getDiscoverablePublicProfile
+      summary: Read a public, discoverable profile by username
+      description: >
+        Returns 404 for private, undiscoverable, and unknown usernames so the
+        endpoint does not reveal account existence. The response is an explicit
+        public-field projection and never includes email, phone, UID, or roles.
+      security: []
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 20
+      responses:
+        "200":
+          description: Public discoverable profile
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [username, displayName, bio]
+                    properties:
+                      username: { type: string }
+                      displayName: { type: string }
+                      bio: { type: string }
+        "404":
+          description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
 components:
   securitySchemes:
     firebaseBearer:

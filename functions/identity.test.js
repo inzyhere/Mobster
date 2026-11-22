@@ -129,3 +129,50 @@ test("initial username claim starts the 30-day change cooldown", async () => {
     (error) => error.code === "username_change_cooldown"
   );
 });
+
+
+test("profile edits accept only explicit public fields and force private profiles undiscoverable", async () => {
+  const { updatePublicProfile } = require("./identity");
+  const db = fakeDb({
+    "publicProfiles/user-1": {
+      username: "alice_1", displayName: "", bio: "", visibility: "private", discoverable: false,
+      email: "must-not-leak@example.invalid"
+    }
+  });
+  const result = await updatePublicProfile({
+    db, uid: "user-1",
+    patch: { displayName: " Alice ", bio: " Hello ", visibility: "private", discoverable: true }
+  });
+  assert.deepEqual(result, {
+    username: "alice_1", displayName: "Alice", bio: "Hello", visibility: "private", discoverable: false
+  });
+  assert.equal(db.documents.get("publicProfiles/user-1").email, "must-not-leak@example.invalid");
+});
+
+test("profile edits reject contact data, unknown fields, and oversized values", async () => {
+  const { updatePublicProfile } = require("./identity");
+  const db = fakeDb({ "publicProfiles/user-1": { username: "alice_1", visibility: "private", discoverable: false } });
+  await assert.rejects(updatePublicProfile({ db, uid: "user-1", patch: { email: "x@example.invalid" } }),
+    (error) => error.code === "invalid_profile");
+  await assert.rejects(updatePublicProfile({ db, uid: "user-1", patch: { displayName: "x".repeat(41) } }),
+    (error) => error.code === "invalid_display_name");
+  await assert.rejects(updatePublicProfile({ db, uid: "user-1", patch: { bio: "x".repeat(161) } }),
+    (error) => error.code === "invalid_bio");
+});
+
+test("public username lookup hides private or undiscoverable profiles and projects safe fields only", async () => {
+  const { getPublicProfileByUsername } = require("./identity");
+  const db = fakeDb({
+    "usernameReservations/alice_1": { uid: "user-1" },
+    "publicProfiles/user-1": {
+      username: "alice_1", displayName: "Alice", bio: "Creator", visibility: "public", discoverable: true,
+      email: "private@example.invalid", phone: "+10000000000", uid: "user-1"
+    }
+  });
+  const result = await getPublicProfileByUsername({ db, requestedUsername: "@ALICE_1" });
+  assert.deepEqual(result, { username: "alice_1", displayName: "Alice", bio: "Creator" });
+  assert.equal(JSON.stringify(result).includes("private@example.invalid"), false);
+  db.documents.get("publicProfiles/user-1").visibility = "private";
+  await assert.rejects(getPublicProfileByUsername({ db, requestedUsername: "alice_1" }),
+    (error) => error.code === "profile_not_found");
+});
