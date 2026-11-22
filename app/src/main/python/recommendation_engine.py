@@ -789,22 +789,19 @@ def rank_candidates(videos, profile=None, surface="home"):
         all_adaptive_weights = adaptive.get("weights") or {}
         if isinstance(all_adaptive_weights, dict):
             adaptive_weights = all_adaptive_weights.get(surface) or {}
-    has_adaptive_snapshot = (
+    has_adaptive_model = (
         isinstance(adaptive, dict) and
         _safe_int(adaptive.get("version")) == FEATURE_VERSION and
-        isinstance(adaptive.get("training"), dict) and
-        isinstance(adaptive.get("training", {}).get(surface), dict)
+        isinstance(adaptive_weights, dict) and bool(adaptive_weights)
     )
-    has_adaptive_model = (
-        has_adaptive_snapshot and isinstance(adaptive_weights, dict) and bool(adaptive_weights)
+    # Ranking uses only an accepted champion. Challenger fitting and holdout
+    # evaluation happen separately in build_adaptive_model after discovery.
+    # This prevents unvalidated online gradients from bypassing promotion gates.
+    learned_weights = (
+        adaptive_weights if has_adaptive_model
+        else reference_weights if isinstance(reference_weights, dict) and reference_weights
+        else dict(BASE_WEIGHTS)
     )
-    training_profile = (
-        _events_since_watermark(profile, surface, adaptive)
-        if has_adaptive_snapshot else profile
-    )
-    examples = _surface_training_examples(training_profile, surface, now)
-    initial_weights = adaptive_weights if has_adaptive_model else reference_weights
-    learned_weights, _ = _train_pairwise(examples, initial_weights)
 
     scored = []
     for index, item in enumerate(videos):
