@@ -309,8 +309,11 @@ async function setProfilePicture({ db, bucket, uid, objectPath }) {
   // delete paths inside this user's own folder; a cleanup failure must not
   // roll back a successful profile update.
   const ownedPrefix = `profilePictures/${uid}/`;
-  if (previousPhotoPath.startsWith(ownedPrefix) && previousPhotoPath !== photoPath &&
-      bucket && typeof bucket.file === "function") {
+  const previousFilename = previousPhotoPath.startsWith(ownedPrefix)
+    ? previousPhotoPath.slice(ownedPrefix.length)
+    : "";
+  if (/^[A-Za-z0-9_-]{16,80}\\.(?:jpg|jpeg|png|webp)$/i.test(previousFilename) &&
+      previousPhotoPath !== photoPath && bucket && typeof bucket.file === "function") {
     await bucket.file(previousPhotoPath).delete({ ignoreNotFound: true }).catch(error => {
       console.error("Mobster profile picture was updated but the previous image could not be removed.", {
         cleanupCode: error && error.code
