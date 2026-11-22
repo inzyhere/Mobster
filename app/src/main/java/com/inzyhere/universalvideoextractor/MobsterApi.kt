@@ -1,0 +1,135 @@
+package com.inzyhere.universalvideoextractor
+
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class MobsterPublicProfile(
+    val username: String,
+    val displayName: String,
+    val bio: String
+)
+
+data class MobsterFollowRequest(
+    val username: String,
+    val displayName: String,
+    val requestedAt: String?
+)
+
+data class MobsterFollowInbox(val requests: List<MobsterFollowRequest>)
+
+object MobsterApi {
+    // Firebase Functions default region. The function must be deployed before requests can succeed.
+    private const val BASE_URL = "https://us-central1-mobster-cac5b.cloudfunctions.net/mobsterApiV1"
+
+    private suspend fun request(
+        method: String,
+        path: String,
+        body: JSONObject? = null
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val user = FirebaseAuth.getInstance().currentUser
+            ?: throw IllegalStateException("Sign in to your Mobster account first.")
+        val token = user.getIdToken(false).await().token
+            ?: throw IllegalStateException("Could not obtain a Mobster access token.")
+        val connection = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+        }
+        try {
+            if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+            val envelope = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            if (status !in 200..299) {
+                val error = envelope.optJSONObject("error")
+                throw IllegalStateException(error?.optString("message")?.takeIf(String::isNotBlank)
+                    ?: "Mobster request failed (HTTP $status).")
+            }
+            envelope.optJSONObject("data") ?: JSONObject()
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun usernamePath(username: String): String =
+        URLEncoder.encode(username.trim().removePrefix("@"), "UTF-8").replace("+", "%20")
+
+    suspend fun claimUsername(username: String): JSONObject =
+        request("POST", "/v1/me/username", JSONObject().put("username", username))
+
+    suspend fun myProfile(): JSONObject = request("GET", "/v1/me/profile")
+
+    suspend fun updateProfile(
+        displayName: String,
+        bio: String,
+        visibility: String,
+        discoverable: Boolean
+    ): JSONObject = request(
+        "PATCH",
+        "/v1/me/profile",
+        JSONObject()
+            .put("displayName", displayName.trim())
+            .put("bio", bio.trim())
+            .put("visibility", visibility)
+            .put("discoverable", discoverable)
+    )
+
+    suspend fun findProfile(username: String): MobsterPublicProfile {
+        val data = request("GET", "/v1/profiles/${usernamePath(username)}")
+        return MobsterPublicProfile(
+            username = data.optString("username"),
+            displayName = data.optString("displayName"),
+            bio = data.optString("bio")
+        )
+    }
+
+    suspend fun follow(username: String, follow: Boolean): String {
+        val data = request(if (follow) "POST" else "DELETE",
+            "/v1/profiles/${usernamePath(username)}/follow")
+        return data.optString("status")
+    }
+
+    suspend fun block(username: String, blocked: Boolean) {
+        request(if (blocked) "POST" else "DELETE",
+            "/v1/me/blocks/${usernamePath(username)}")
+    }
+
+    suspend fun report(username: String, reason: String, details: String) {
+        request("POST", "/v1/profiles/${usernamePath(username)}/report",
+            JSONObject().put("reason", reason).put("details", details))
+    }
+
+    suspend fun followInbox(): MobsterFollowInbox {
+        val data = request("GET", "/v1/me/follow-requests")
+        val array: JSONArray = data.optJSONArray("requests") ?: JSONArray()
+        val requests = (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            MobsterFollowRequest(
+                username = item.optString("username"),
+                displayName = item.optString("displayName"),
+                requestedAt = item.optString("requestedAt").takeIf(String::isNotBlank)
+            )
+        }
+        return MobsterFollowInbox(requests)
+    }
+
+    suspend fun respondToFollowRequest(username: String, accept: Boolean) {
+        request("POST", "/v1/me/follow-requests/${usernamePath(username)}/${if (accept) "accept" else "decline"}")
+    }
+}
