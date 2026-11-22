@@ -424,7 +424,7 @@ private fun MobsterSocialSection() {
                     OutlinedButton(onClick = {
                         scope.launch {
                             busy = true; status = null; found = null
-                            try { found = MobsterApi.findProfile(lookup) }
+                            try { val profile = MobsterApi.findProfile(lookup); found = profile; followState = profile.relationship }
                             catch (e: Exception) { status = e.localizedMessage ?: "Profile not found." }
                             finally { busy = false }
                         }
