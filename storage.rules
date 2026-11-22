@@ -5,16 +5,17 @@ service firebase.storage {
       return request.auth != null && request.auth.uid == uid;
     }
 
-    function profileIsDiscoverable(uid) {
-      return firestore.get(
+    function profileIsPublicAndDiscoverable(uid) {
+      let profile = firestore.get(
         /databases/(default)/documents/publicProfiles/$(uid)
-      ).data.discoverable == true;
+      ).data;
+      return profile.visibility == 'public' && profile.discoverable == true;
     }
 
     match /profilePictures/{uid}/{fileName} {
       // Owners can always read their own picture. Other readers require the
       // owner to explicitly enable profile discoverability.
-      allow read: if signedInAs(uid) || profileIsDiscoverable(uid);
+      allow read: if signedInAs(uid) || profileIsPublicAndDiscoverable(uid);
 
       // Only the owner may upload bounded raster images to this UID's folder.
       // The API independently verifies object path and uploaded metadata.
