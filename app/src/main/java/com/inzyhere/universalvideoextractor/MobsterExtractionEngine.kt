@@ -540,7 +540,7 @@ internal object MobsterExtractionEngine {
                     val attrs = attributes(match.value)
                     attrs["src"]?.let { candidates += it to attrs["type"] }
                 }
-                Regex("""(?is)"contentUrl"\s*:\s*"((?:\\.|[^"])*)"""").findAll(html).forEach { match ->
+                Regex("\"contentUrl\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"").findAll(html).forEach { match ->
                     candidates += match.groupValues[1].replace("\\/", "/") to null
                 }
 
