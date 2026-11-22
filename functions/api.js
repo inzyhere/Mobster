@@ -118,8 +118,17 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
         return json(res, 503, { error: { code: "unavailable", message: "Profile lookup is unavailable." } });
       }
       try {
+        let viewerUid;
+        const authorization = String(getHeader(req, "Authorization"));
+        if (authorization) {
+          const tokenMatch = authorization.match(/^Bearer\\s+([^\\s]+)$/i);
+          if (!tokenMatch) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+          const claims = await verifyIdToken(tokenMatch[1], true);
+          if (!claims || typeof claims.uid !== "string" || !claims.uid) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+          viewerUid = claims.uid;
+        }
         const username = decodeURIComponent(publicProfileMatch[1]);
-        const profile = await getPublicProfileByUsername({ requestedUsername: username });
+        const profile = await getPublicProfileByUsername({ requestedUsername: username, viewerUid });
         return json(res, 200, { data: profile });
       } catch (error) {
         if (error instanceof IdentityError) {
