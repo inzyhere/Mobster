@@ -196,8 +196,10 @@ duration, supported track formats, available system memory, recoverable media-lo
 errors, slow segment-load duration and dropped-video-frame counts. It applies a
 conservative maximum bitrate/video-size envelope while leaving Media3 to select
 among actual manifest representations. A shared mutable LoadControl also adjusts
-minimum/maximum buffer targets and byte budgets during playback; downgrades react
-quickly while quality upgrades require sustained headroom. It deliberately does
+minimum/maximum buffer targets and byte budgets during playback, and applies the
+same allocator budget to speculative preloads so they cannot starve the visible
+player. Downgrades react quickly while quality upgrades require sustained headroom.
+It deliberately does
 not synthesize lower-quality variants for single-file progressive sources. This
 implementation still requires compilation, instrumented playback checks and
 device measurements before it can be considered verified or tuned for production.
