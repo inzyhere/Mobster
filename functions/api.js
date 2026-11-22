@@ -17,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, deletePost, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -173,10 +173,10 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       }
     }
 
-    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/blocks" ||
+    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/blocks" || path === "/v1/me/posts" ||
       /^\/v1\/profiles\/[^/]+\/(follow|report)$/.test(path) ||
       /^\/v1\/me\/blocks\/[^/]+$/.test(path) ||
-      /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path);
+      /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||\n      /^\/v1\/profiles\/[^/]+\/posts$/.test(path) ||\n      /^\/v1\/me\/posts\/[^/]+$/.test(path);
     if (socialRoute) {
       const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
       if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
@@ -189,6 +189,40 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       if (accessBlocked) return accessBlocked;
       const decodeName = (raw) => { try { return decodeURIComponent(raw); } catch (_) { throw new IdentityError("invalid_username", "Invalid username."); } };
       try {
+        if (path === "/v1/me/posts") {
+          if (req.method !== "POST") { res.set("Allow", "POST, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          const body = req.body;
+          if (!body || typeof body !== "object" || Array.isArray(body) ||
+              Object.keys(body).some(key => !["type", "text", "postId", "mediaPath"].includes(key)) ||
+              typeof body.type !== "string" || typeof body.postId !== "string" ||
+              (body.text !== undefined && typeof body.text !== "string") ||
+              (body.mediaPath !== undefined && typeof body.mediaPath !== "string")) {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a supported post type, postId, optional text and optional audio mediaPath only." } });
+          }
+          if (!createPost) return json(res, 503, { error: { code: "unavailable", message: "Post publishing is unavailable." } });
+          return json(res, 201, { data: await createPost({
+            uid: claims.uid, type: body.type, text: body.text === undefined ? "" : body.text,
+            postId: body.postId, mediaPath: body.mediaPath
+          }) });
+        }
+        let postMatch = path.match(/^\\/v1\\/me\\/posts\\/([^/]+)$/);
+        if (postMatch) {
+          if (req.method !== "DELETE") { res.set("Allow", "DELETE, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (req.body && typeof req.body === "object" && Object.keys(req.body).length) return json(res, 400, { error: { code: "invalid_request", message: "Deleting a post does not accept a body." } });
+          if (!deletePost) return json(res, 503, { error: { code: "unavailable", message: "Post deletion is unavailable." } });
+          return json(res, 200, { data: await deletePost({ uid: claims.uid, postId: decodeName(postMatch[1]) }) });
+        }
+        postMatch = path.match(/^\\/v1\\/profiles\\/([^/]+)\\/posts$/);
+        if (postMatch) {
+          if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (!listPosts) return json(res, 503, { error: { code: "unavailable", message: "Posts are unavailable." } });
+          const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
+          const limitValue = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
+          if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 30) return json(res, 400, { error: { code: "invalid_request", message: "Post page limit must be between 1 and 30." } });
+          return json(res, 200, { data: await listPosts({
+            uid: claims.uid, requestedUsername: decodeName(postMatch[1]), cursor, limit: limitValue
+          }) });
+        }
         if (path === "/v1/me/following") {
           if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
           if (!listFollowingUsers) return json(res, 503, { error: { code: "unavailable", message: "Following accounts are unavailable." } });
@@ -241,7 +275,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         if (error instanceof IdentityError) {
           const status = { profile_not_found:404, follow_request_not_found:404, interaction_unavailable:404,
             account_deletion_in_progress:423, cannot_follow_self:400, cannot_block_self:400, cannot_report_self:400, invalid_username:400,
-            reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400 }[error.code] || 400;
+            reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400, invalid_post_type:400, invalid_post_id:400, invalid_post_text:400, invalid_post_media:400, post_already_exists:409, post_not_found:404, invalid_cursor:400 }[error.code] || 400;
           return json(res, status, { error: { code: error.code, message: error.message || "The social action could not be completed." } });
         }
         return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
