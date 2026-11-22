@@ -179,19 +179,8 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 }
 
-internal fun youtubeVideoId(raw: String): String? {
-    val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return null
-    val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
-    val isYouTubeHost = host == "youtube.com" || host.endsWith(".youtube.com") ||
-        host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
-    return when {
-        host == "youtu.be" -> uri.lastPathSegment
-        isYouTubeHost && uri.path == "/watch" -> uri.getQueryParameter("v")
-        isYouTubeHost && uri.path?.startsWith("/shorts/") == true -> uri.pathSegments.getOrNull(1)
-        isYouTubeHost && uri.path?.startsWith("/embed/") == true -> uri.pathSegments.getOrNull(1)
-        else -> null
-    }?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,20}")) }
-}
+internal fun youtubeVideoId(raw: String): String? =
+    (MobsterPlaybackRouter.route(raw) as? MobsterPlaybackRouter.Route.OfficialPlayer)?.mediaId
 
 @Composable
 private fun PlayerScreen(
