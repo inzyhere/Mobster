@@ -701,7 +701,7 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
                 else _parse_public_search_results(body, label, domain, per_source))
 
     pool = _INDEX_POOL
-    futures = {pool.submit(fetch, kind, endpoint) for kind, endpoint in endpoints
+    futures = {pool.submit(fetch, kind, endpoint) for kind, endpoint in endpoints}
     failures, results = [], []
     deadline = time.monotonic() + 3.2
     first_result_at = None
