@@ -2174,7 +2174,6 @@ def _peertube_direct_playback(page_url, request_headers):
         "http_headers": {"User-Agent": request_headers.get("User-Agent", "Mobster/1.0")},
         "mode": "direct",
         "mime_type": ("video/webm" if urlparse(media_url).path.lower().endswith(".webm")
-                      else "video/ogg" if urlparse(media_url).path.lower().endswith(".ogv")
                       else "video/mp4"),
         "resolution_path": "peertube_official_api_file",
         "height": height,
