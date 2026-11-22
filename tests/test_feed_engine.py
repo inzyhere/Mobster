@@ -2570,5 +2570,82 @@ class AdaptiveRankerTemporalOrderingTests(unittest.TestCase):
         self.assertEqual(examples[0][0]["url"], "https://example.test/earlier")
         self.assertEqual(examples[-1][0]["url"], "https://example.test/later")
 
+class ProviderDiscoveryResilienceTests(unittest.TestCase):
+    def setUp(self):
+        with feed_bridge._PROVIDER_LOCK:
+            feed_bridge._PROVIDER_HEALTH.clear()
+            feed_bridge._PROVIDER_PROBES.clear()
+
+    def test_all_discovery_source_registries_are_defined(self):
+        self.assertIn(("ytsearch", "YouTube", None), feed_bridge.VIDEO_PLATFORM_SEARCHES)
+        self.assertIn(("websearch", "Instagram", "instagram.com"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
+        self.assertIn(("websearch", "Facebook", "facebook.com"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
+        self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.PLATFORM_SEARCHES)
+        self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.MUSIC_PLATFORM_SEARCHES)
+        self.assertIn(("bcsearch", "Bandcamp", "bandcamp.com"), feed_bridge.MUSIC_PLATFORM_SEARCHES)
+
+    def test_provider_circuit_breaker_allows_only_one_half_open_probe(self):
+        now = 1000.0
+        label, domain = "Instagram", "instagram.com"
+        for _ in range(feed_bridge._PROVIDER_FAILURE_THRESHOLD):
+            feed_bridge._record_provider_result(label, domain, False, now=now)
+        self.assertTrue(feed_bridge._provider_is_cooling_down(label, domain, now=now + 1))
+        # The cooldown is 15 seconds at the first threshold crossing.
+        self.assertFalse(feed_bridge._provider_is_cooling_down(label, domain, now=now + 16))
+        self.assertTrue(feed_bridge._provider_is_cooling_down(label, domain, now=now + 16.1))
+        feed_bridge._record_provider_result(label, domain, True, now=now + 17)
+        self.assertFalse(feed_bridge._provider_is_cooling_down(label, domain, now=now + 18))
+
+    def test_expired_half_open_probe_lease_does_not_strand_provider(self):
+        now = 2000.0
+        label, domain = "Facebook", "facebook.com"
+        for _ in range(feed_bridge._PROVIDER_FAILURE_THRESHOLD):
+            feed_bridge._record_provider_result(label, domain, False, now=now)
+        self.assertFalse(feed_bridge._provider_is_cooling_down(label, domain, now=now + 16))
+        self.assertTrue(feed_bridge._provider_is_cooling_down(label, domain, now=now + 17))
+        # An abandoned worker cannot keep the provider closed forever.
+        self.assertFalse(feed_bridge._provider_is_cooling_down(
+            label, domain, now=now + 16 + feed_bridge._PROVIDER_PROBE_LEASE_SECONDS + 1
+        ))
+
+
+class PublicPlaybackAccessPolicyTests(unittest.TestCase):
+    def test_reddit_login_wall_is_terminal_and_not_retried_as_public_media(self):
+        class LoginRequiredYDL:
+            def __init__(self, _options):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, *_args, **_kwargs):
+                raise RuntimeError("Account authentication is required")
+
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", LoginRequiredYDL):
+            result = json.loads(feed_bridge.resolve_playback_url(
+                "https://www.reddit.com/r/example/comments/14tehl2/public_post"
+            ))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error_code"], "authentication_required")
+        self.assertFalse(result["retryable"])
+
+    def test_vimeo_logged_in_only_message_is_not_marked_retryable(self):
+        class LoginRequiredYDL:
+            def __init__(self, _options):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, *_args, **_kwargs):
+                raise RuntimeError("The web client only works when logged-in")
+
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", LoginRequiredYDL):
+            result = json.loads(feed_bridge.resolve_playback_url("https://vimeo.com/1190345870"))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error_code"], "authentication_required")
+        self.assertFalse(result["retryable"])
+
+
 if __name__ == "__main__":
     unittest.main()
