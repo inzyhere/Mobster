@@ -1111,16 +1111,20 @@ private fun isTransientResolverFailure(message: String): Boolean {
 }
 
 private fun shouldRefreshShortStream(error: androidx.media3.common.PlaybackException): Boolean {
+    val codeName = error.errorCodeName.uppercase()
+    if (codeName.contains("DRM")) return false
+    if (listOf("IO", "SOURCE", "PARSING", "DECODER").any { codeName.contains(it) }) return true
     var cause: Throwable? = error
     repeat(12) {
         val current = cause ?: return false
         if (current is HttpDataSource.InvalidResponseCodeException) {
-            return current.responseCode == 401 || current.responseCode == 403 || current.responseCode == 410
+            return current.responseCode in setOf(401, 403, 404, 410, 416, 429, 500, 502, 503, 504)
         }
         val name = current.javaClass.simpleName
         if (name in setOf(
                 "UnknownHostException", "SocketTimeoutException", "ConnectException",
-                "NoRouteToHostException", "EOFException"
+                "NoRouteToHostException", "EOFException", "ParserException",
+                "UnrecognizedInputFormatException", "InvalidResponseCodeException"
             )
         ) return true
         cause = current.cause
@@ -1164,21 +1168,39 @@ private fun ShortInlinePlayer(
     LaunchedEffect(pageUrl, shouldPrepare, resolverRefreshToken) {
         if (youtubeId != null || !shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
         try {
+            val fallbackHeight = when (resolverRefreshToken) {
+                0 -> null
+                1 -> 720
+                else -> 480
+            }
             val raw = PlaybackStreamResolver.resolve(
-                context, pageUrl, resolverHeadersJson, forceRefresh = resolverRefreshToken > 0
+                context,
+                pageUrl,
+                resolverHeadersJson,
+                forceRefresh = resolverRefreshToken > 0,
+                preferredVideoCodec = if (resolverRefreshToken > 0) "avc1" else null,
+                maxVideoHeight = fallbackHeight
             )
             val result = JSONObject(raw)
             if (!result.optBoolean("ok")) {
                 val detail = result.optString("error", "This source did not provide a playable video stream.")
-                if (resolverRefreshToken == 0 && isTransientResolverFailure(detail)) {
+                val errorCode = result.optString("error_code")
+                val requiresOfficialPlayer = errorCode in setOf(
+                    "official_player_required", "invalid_source_url", "drm_restricted"
+                )
+                if (resolverRefreshToken < 2 && !requiresOfficialPlayer) {
                     android.util.Log.w(
                         "MobsterPlaybackMetrics",
-                        "surface=shorts resolver_retry_after_transient_failure page=$pageUrl"
+                        "surface=shorts resolver_fallback_retry attempt=${resolverRefreshToken + 1} code=$errorCode"
                     )
-                    resolverRefreshToken = 1
+                    resolverRefreshToken += 1
                     failure = ""
                 } else {
-                    failure = detail
+                    failure = if (requiresOfficialPlayer) {
+                        "This video must be played on its original platform."
+                    } else {
+                        "This video couldn't be played right now. Retry or open the original source."
+                    }
                 }
                 return@LaunchedEffect
             }
@@ -1234,7 +1256,12 @@ private fun ShortInlinePlayer(
                 mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
                     .createMediaSource(mediaItem)
             } else {
-                failure = "This source did not provide a playable video stream."
+                if (resolverRefreshToken < 2) {
+                    resolverRefreshToken += 1
+                    failure = ""
+                } else {
+                    failure = "This video couldn't be played right now. Retry or open the original source."
+                }
                 return@LaunchedEffect
             }
 
@@ -1246,11 +1273,11 @@ private fun ShortInlinePlayer(
         } catch (error: Exception) {
             android.util.Log.e("MobsterShorts", "Short playback preparation failed: $pageUrl", error)
             val detail = error.message ?: "Playback unavailable"
-            if (resolverRefreshToken == 0 && isTransientResolverFailure(detail)) {
-                resolverRefreshToken = 1
+            if (resolverRefreshToken < 2) {
+                resolverRefreshToken += 1
                 failure = ""
             } else {
-                failure = detail
+                failure = "This video couldn't be played right now. Retry or open the original source."
             }
         }
     }
@@ -1334,16 +1361,16 @@ private fun ShortInlinePlayer(
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
                     buffering = false
-                    if (resolverRefreshToken == 0 && shouldRefreshShortStream(error)) {
+                    if (resolverRefreshToken < 2 && shouldRefreshShortStream(error)) {
                         android.util.Log.w(
                             "MobsterPlaybackMetrics",
                             "surface=shorts stream_refresh_retry page=$pageUrl"
                         )
-                        resolverRefreshToken = 1
+                        resolverRefreshToken += 1
                         prepared = false
                         failure = ""
                     } else {
-                        failure = error.message ?: "This video format is not supported."
+                        failure = "This video couldn't be played after recovery attempts. Open the original source or try another video."
                     }
                 }
             }
@@ -1397,7 +1424,25 @@ private fun ShortInlinePlayer(
             }
         } else if (failure.isNotBlank()) {
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                Text(failure, Modifier.padding(MobsterSpacing.xl), color = Color.White)
+                Column(
+                    Modifier.fillMaxWidth().padding(MobsterSpacing.xl),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                ) {
+                    Text(failure, color = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                        TextButton(onClick = {
+                            failure = ""
+                            prepared = false
+                            resolverRefreshToken = (resolverRefreshToken + 1).coerceAtMost(2)
+                        }) { Text("Retry") }
+                        TextButton(onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(pageUrl)))
+                            }
+                        }) { Text("Open original") }
+                    }
+                }
             }
         } else if (!prepared) {
             ShortsVideoLoader()
