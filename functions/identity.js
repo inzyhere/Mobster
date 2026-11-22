@@ -226,9 +226,9 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
     const snapshot = await transaction.get(profileRef);
     if (!snapshot.exists) throw new IdentityError("profile_not_found", "Profile not found.");
     const profile = snapshot.data();
-    // Discoverability is not a substitute for public visibility. Both
-    // switches must be explicitly enabled before any profile fields are returned.
-    if (profile.visibility !== "public" || profile.discoverable !== true) {
+    // Discoverability controls whether an account can be found. Visibility
+    // controls how much profile information is exposed and whether follows need approval.
+    if (profile.discoverable !== true) {
       throw new IdentityError("profile_not_found", "Profile not found.");
     }
     let relationship = "none";
@@ -248,7 +248,9 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
     return {
       username: profile.username,
       displayName: typeof profile.displayName === "string" ? profile.displayName : "",
-      bio: typeof profile.bio === "string" ? profile.bio : "",
+      // Private profiles remain discoverable for follow requests, but their bio
+      // is not exposed until the owner changes visibility to public.
+      bio: profile.visibility === "public" && typeof profile.bio === "string" ? profile.bio : "",
       photoPath: typeof profile.photoPath === "string" ? profile.photoPath : "",
       relationship
     };
