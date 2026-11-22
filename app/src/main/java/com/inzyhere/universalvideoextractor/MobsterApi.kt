@@ -17,6 +17,7 @@ data class MobsterPublicProfile(
     val username: String,
     val displayName: String,
     val bio: String,
+    val photoPath: String,
     val relationship: String
 )
 
@@ -80,6 +81,12 @@ object MobsterApi {
 
     suspend fun myProfile(): JSONObject = request("GET", "/v1/me/profile")
 
+    suspend fun setProfilePicture(objectPath: String): JSONObject =
+        request("PUT", "/v1/me/profile-picture", JSONObject().put("objectPath", objectPath))
+
+    suspend fun removeProfilePicture(): JSONObject =
+        request("DELETE", "/v1/me/profile-picture")
+
     suspend fun updateProfile(
         displayName: String,
         bio: String,
@@ -101,6 +108,7 @@ object MobsterApi {
             username = data.optString("username"),
             displayName = data.optString("displayName"),
             bio = data.optString("bio"),
+            photoPath = data.optString("photoPath"),
             relationship = data.optString("relationship", "none")
         )
     }
