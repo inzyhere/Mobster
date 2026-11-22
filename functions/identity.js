@@ -290,17 +290,34 @@ async function setProfilePicture({ db, bucket, uid, objectPath }) {
   }
 
   const profileRef = db.collection("publicProfiles").doc(uid);
-  return db.runTransaction(async (transaction) => {
+  const previousPhotoPath = await db.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(profileRef);
     if (!snapshot.exists) {
       throw new IdentityError("profile_not_found", "Claim a username before adding a profile picture.");
     }
+    const previous = typeof snapshot.data().photoPath === "string"
+      ? snapshot.data().photoPath
+      : "";
     transaction.update(profileRef, {
       photoPath,
       updatedAt: FieldValue.serverTimestamp()
     });
-    return { photoPath };
+    return previous;
   });
+
+  // Remove the superseded object after the profile transaction commits. Only
+  // delete paths inside this user's own folder; a cleanup failure must not
+  // roll back a successful profile update.
+  const ownedPrefix = `profilePictures/${uid}/`;
+  if (previousPhotoPath.startsWith(ownedPrefix) && previousPhotoPath !== photoPath &&
+      bucket && typeof bucket.file === "function") {
+    await bucket.file(previousPhotoPath).delete({ ignoreNotFound: true }).catch(error => {
+      console.error("Mobster profile picture was updated but the previous image could not be removed.", {
+        cleanupCode: error && error.code
+      });
+    });
+  }
+  return { photoPath };
 }
 
 async function syncPrivateAccountProfile({ db, uid, claims }) {
