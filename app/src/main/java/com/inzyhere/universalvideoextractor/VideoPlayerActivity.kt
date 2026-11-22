@@ -374,16 +374,31 @@ internal fun YouTubeCustomPlayer(
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     onDownload: () -> Unit,
-    onDoubleTapLike: (() -> Unit)? = null
+    onDoubleTapLike: (() -> Unit)? = null,
+    shouldPlay: Boolean? = null,
+    onEnded: (() -> Unit)? = null,
+    showFullscreenButton: Boolean = true,
+    externalPlaybackControl: Boolean = false
 ) {
     val context = LocalContext.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
     var playing by remember(videoId) { mutableStateOf(false) }
+    var playerReady by remember(videoId) { mutableStateOf(false) }
     var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
     var muted by remember(videoId) { mutableStateOf(false) }
     var captionsEnabled by remember(videoId) { mutableStateOf(false) }
     var playerMenuExpanded by remember(videoId) { mutableStateOf(false) }
+
+    LaunchedEffect(webView, playerReady, shouldPlay) {
+        val activeWebView = webView
+        if (activeWebView != null && playerReady && shouldPlay != null) {
+            activeWebView.evaluateJavascript(
+                if (shouldPlay) "mobsterPlay()" else "mobsterPause()",
+                null
+            )
+        }
+    }
 
     LaunchedEffect(webView) {
         while (true) {
@@ -428,15 +443,22 @@ internal fun YouTubeCustomPlayer(
                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = true
+                    settings.mediaPlaybackRequiresUserGesture = shouldPlay == null
                     webChromeClient = WebChromeClient()
                     webViewClient = WebViewClient()
                     addJavascriptInterface(object {
                         @android.webkit.JavascriptInterface
+                        fun onPlayerReady() {
+                            context.mainExecutor.execute { playerReady = true }
+                        }
+
+                        @android.webkit.JavascriptInterface
                         fun onPlayerStateChanged(state: Int) {
                             context.mainExecutor.execute {
+                                val wasPlaying = playing
                                 playing = state == 1
                                 if (state == 1) onPlaybackStarted()
+                                if (state == 0 && wasPlaying) onEnded?.invoke()
                             }
                         }
 
@@ -463,6 +485,7 @@ internal fun YouTubeCustomPlayer(
                               events:{
                                 onReady:function(){
                                   window.mobsterReady=true;
+                                  MobsterBridge.onPlayerReady();
                                   window.setTimeout(mobsterEnableDefaultCaptions,700);
                                 },
                                 onStateChange:function(event){MobsterBridge.onPlayerStateChanged(event.data);},
@@ -547,27 +570,29 @@ internal fun YouTubeCustomPlayer(
             update = { webView = it }
         )
 
-        Box(
-            Modifier.fillMaxSize().pointerInput(videoId, playing) {
-                detectTapGestures(
-                    onTap = {
-                        if (playing) webView?.evaluateJavascript("mobsterPause()", null)
-                        else {
-                            webView?.evaluateJavascript("mobsterPlay()", null)
-                            onPlaybackStarted()
+        if (!externalPlaybackControl) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(videoId, playing) {
+                    detectTapGestures(
+                        onTap = {
+                            if (playing) webView?.evaluateJavascript("mobsterPause()", null)
+                            else {
+                                webView?.evaluateJavascript("mobsterPlay()", null)
+                                onPlaybackStarted()
+                            }
+                        },
+                        onDoubleTap = { point ->
+                            if (onDoubleTapLike != null) {
+                                onDoubleTapLike.invoke()
+                            } else {
+                                val delta = if (point.x >= size.width / 2f) 10 else -10
+                                webView?.evaluateJavascript("mobsterSeekRelative($delta)", null)
+                            }
                         }
-                    },
-                    onDoubleTap = { point ->
-                        if (onDoubleTapLike != null) {
-                            onDoubleTapLike.invoke()
-                        } else {
-                            val delta = if (point.x >= size.width / 2f) 10 else -10
-                            webView?.evaluateJavascript("mobsterSeekRelative($delta)", null)
-                        }
-                    }
-                )
-            }
-        )
+                    )
+                }
+            )
+        }
 
         Row(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
@@ -620,13 +645,15 @@ internal fun YouTubeCustomPlayer(
                     }
                 }
             }
-            IconButton(onClick = onToggleFullscreen) {
-                Icon(
-                    Icons.Outlined.FullscreenExit,
-                    contentDescription = "Exit fullscreen",
-                    tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
+            if (showFullscreenButton) {
+                IconButton(onClick = onToggleFullscreen) {
+                    Icon(
+                        Icons.Outlined.FullscreenExit,
+                        contentDescription = "Exit fullscreen",
+                        tint = androidx.compose.ui.graphics.Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
         MobsterSlimSeekBar(
