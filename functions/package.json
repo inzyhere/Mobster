@@ -6,7 +6,7 @@
   },
   "main": "index.js",
   "scripts": {
-    "lint": "node --check account.js && node --check index.js && node --check api.js && node --check identity.js && node --check social.js && node --check recommendation-sync.js && node --check recommendation-sync.test.js && node --check api.test.js && node --check account.test.js && node --check identity.test.js && node --check social.test.js && node --check storage-rules.test.js && node --check firestore-rules.test.js",
+    "lint": "node --check account.js && node --check authorization.js && node --check index.js && node --check api.js && node --check identity.js && node --check social.js && node --check recommendation-sync.js && node --check recommendation-sync.test.js && node --check api.test.js && node --check account.test.js && node --check authorization.test.js && node --check identity.test.js && node --check social.test.js && node --check storage-rules.test.js && node --check firestore-rules.test.js",
     "test": "node --test"
   },
   "dependencies": {
