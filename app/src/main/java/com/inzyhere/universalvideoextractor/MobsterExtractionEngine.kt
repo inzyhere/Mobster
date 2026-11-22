@@ -310,6 +310,8 @@ internal object MobsterExtractionEngine {
         override fun canHandle(uri: Uri): Boolean {
             val path = uri.path.orEmpty()
             return uri.scheme.equals("https", true) &&
+                (uri.port == -1 || uri.port == 443) &&
+                uri.userInfo.isNullOrBlank() &&
                 Regex("/videos/watch/[A-Za-z0-9_-]{16,64}/?").containsMatchIn(path)
         }
 
