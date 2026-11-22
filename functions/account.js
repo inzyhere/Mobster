@@ -88,7 +88,8 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       deleteMatchingDocuments(db, "followRequests", "requesterUid", uid),
       deleteMatchingDocuments(db, "followRequests", "targetUid", uid),
       deleteMatchingDocuments(db, "blockEdges", "blockerUid", uid),
-      deleteMatchingDocuments(db, "blockEdges", "blockedUid", uid)
+      deleteMatchingDocuments(db, "blockEdges", "blockedUid", uid),
+      deleteMatchingDocuments(db, "posts", "authorUid", uid)
     ]);
 
     // Preserve moderation evidence while removing personal account identifiers.
@@ -115,7 +116,10 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
     // Remove every reservation owned by this UID, including stale legacy claims.
     await deleteMatchingDocuments(db, "usernameReservations", "uid", uid);
 
-    await bucket.deleteFiles({ prefix: `profilePictures/${uid}/`, force: true });
+    await Promise.all([
+      bucket.deleteFiles({ prefix: `profilePictures/${uid}/`, force: true }),
+      bucket.deleteFiles({ prefix: `userPosts/${uid}/`, force: true })
+    ]);
 
     await db.collection("publicProfiles").doc(uid).delete();
     await db.collection("recommendationModels").doc(uid).delete();
