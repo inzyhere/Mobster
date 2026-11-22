@@ -77,15 +77,19 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
     title_tokens = set(_tokens(item.get("title", "")))
     creator_tokens = set(_tokens(item.get("uploader", "")))
     query_tokens = set(_tokens(query))
-    positive_interest_tokens = set()
-    for key in ("watched_titles", "searched_queries", "liked_titles",
-                "saved_titles", "youtube_liked_titles"):
-        for value in profile.get(key, []) or []:
-            positive_interest_tokens.update(_tokens(value))
-    negative_interest_tokens = set()
-    for key in ("disliked_titles", "skipped_titles"):
-        for value in profile.get(key, []) or []:
-            negative_interest_tokens.update(_tokens(value))
+    positive_interest_tokens = profile.get("_positive_interest_tokens")
+    if not isinstance(positive_interest_tokens, set):
+        positive_interest_tokens = set()
+        for key in ("watched_titles", "searched_queries", "liked_titles",
+                    "saved_titles", "youtube_liked_titles"):
+            for value in profile.get(key, []) or []:
+                positive_interest_tokens.update(_tokens(value))
+    negative_interest_tokens = profile.get("_negative_interest_tokens")
+    if not isinstance(negative_interest_tokens, set):
+        negative_interest_tokens = set()
+        for key in ("disliked_titles", "skipped_titles"):
+            for value in profile.get(key, []) or []:
+                negative_interest_tokens.update(_tokens(value))
 
     features = {"bias": 1.0, "surface:" + str(surface): 1.0}
     for token in title_tokens:
@@ -141,18 +145,24 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
 
     # Social and content-understanding signals are optional and evidence-based.
     # Missing provider or Mobster social metadata contributes exactly zero.
-    followed_names = {
-        _normalise_name(value) for value in (profile.get("followed_creators") or [])
-        if str(value or "").strip()
-    }
-    followed_ids = {
-        str(value).strip() for value in (profile.get("followed_creator_ids") or [])
-        if str(value or "").strip()
-    }
-    followed_keys = {
-        str(value).strip() for value in (profile.get("followed_creator_keys") or [])
-        if str(value or "").strip()
-    }
+    followed_names = profile.get("_followed_creator_name_set")
+    if not isinstance(followed_names, set):
+        followed_names = {
+            _normalise_name(value) for value in (profile.get("followed_creators") or [])
+            if str(value or "").strip()
+        }
+    followed_ids = profile.get("_followed_creator_id_set")
+    if not isinstance(followed_ids, set):
+        followed_ids = {
+            str(value).strip() for value in (profile.get("followed_creator_ids") or [])
+            if str(value or "").strip()
+        }
+    followed_keys = profile.get("_followed_creator_key_set")
+    if not isinstance(followed_keys, set):
+        followed_keys = {
+            str(value).strip() for value in (profile.get("followed_creator_keys") or [])
+            if str(value or "").strip()
+        }
     channel_id = str(item.get("channel_id") or item.get("creator_id") or "").strip()
     channel_url = str(item.get("channel_url") or "").strip()
     creator_key = str(item.get("platform") or "Web video") + ":" + (
@@ -894,6 +904,23 @@ def rank_candidates(videos, profile=None, surface="home"):
     personalization_strength = max(0.0, min(1.0,
         _safe_float(profile.get("personalization_strength", 0.65), 0.65)))
     now = datetime.now(timezone.utc)
+    # Build reusable feature context once per request instead of rescanning
+    # the user's interest and follow lists for every candidate.
+    feature_profile = dict(profile)
+    positive_interest_tokens = set()
+    for key in ("watched_titles", "searched_queries", "liked_titles",
+                "saved_titles", "youtube_liked_titles"):
+        for value in profile.get(key, []) or []:
+            positive_interest_tokens.update(_tokens(value))
+    negative_interest_tokens = set()
+    for key in ("disliked_titles", "skipped_titles"):
+        for value in profile.get(key, []) or []:
+            negative_interest_tokens.update(_tokens(value))
+    feature_profile["_positive_interest_tokens"] = positive_interest_tokens
+    feature_profile["_negative_interest_tokens"] = negative_interest_tokens
+    feature_profile["_followed_creator_name_set"] = followed_creator_names
+    feature_profile["_followed_creator_id_set"] = followed_creator_ids
+    feature_profile["_followed_creator_key_set"] = followed_creator_keys
     exposure_state = _recent_exposure_state(profile, surface)
 
     # Explicit feedback should affect the next ranking immediately, without
@@ -985,7 +1012,7 @@ def rank_candidates(videos, profile=None, surface="home"):
         negative += sum(event_negative[t] * 1.4 for t in title_tokens)
         negative += sum(creator_negative[t] * 0.7 for t in creator_tokens)
 
-        features = _feature_vector(item, profile, surface, query, now)
+        features = _feature_vector(item, feature_profile, surface, query, now)
         learned_score = _dot(learned_weights, features)
         novelty = 0.0 if url in seen_urls else 0.65
         popularity = features.get("popularity", 0.0) * 0.8
