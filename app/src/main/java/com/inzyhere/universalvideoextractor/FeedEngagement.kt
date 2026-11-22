@@ -252,7 +252,8 @@ object FeedEngagement {
                 .put("positive", row.optInt("positive").coerceIn(0, 100_000))
                 .put("negative", row.optInt("negative").coerceIn(0, 100_000))
                 .put("pairs", row.optInt("pairs").coerceIn(0, 100_000))
-                .put("updated", row.optBoolean("updated")))
+                .put("updated", row.optBoolean("updated"))
+                .put("last_event_at", row.optLong("last_event_at").coerceAtLeast(0L)))
         }
         val safeModel = JSONObject()
             .put("version", 1)
