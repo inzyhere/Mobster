@@ -68,6 +68,39 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+  /v1/me/account-profile:
+    post:
+      operationId: syncPrivateAccountProfile
+      summary: Synchronize the authenticated account's private profile projection
+      description: >
+        The server derives UID, email, verified name, and provider photo metadata
+        from the verified Firebase ID token. The request body must be empty.
+        This endpoint never accepts a client-supplied UID or account identity.
+      security:
+        - firebaseBearer: []
+      responses:
+        "200":
+          description: Private account profile synchronized
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+        "400":
+          description: Request body must be empty
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "503":
+          description: Account profile synchronization is unavailable
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
   /v1/me/recommendation-model:
     get:
       operationId: getRecommendationModel
