@@ -23,6 +23,7 @@ _PIPED_STATIC_INSTANCES = (
 # or unavailable index must never prevent healthy sources from returning results.
 VIDEO_PLATFORM_SEARCHES = [
     ("ytsearch", "YouTube", None),
+    ("ia_search", "Internet Archive", "archive.org"),
     ("websearch", "Instagram", "instagram.com"),
     ("websearch", "TikTok", "tiktok.com"),
     ("websearch", "Facebook", "facebook.com"),
@@ -752,7 +753,90 @@ def _discovery_entry_url(entry, prefix):
     return url if url.startswith(("https://", "http://")) else ""
 
 
+def _archive_runtime_seconds(value):
+    """Normalize Internet Archive runtime metadata to seconds."""
+    value = str(value or "").strip()
+    if not value:
+        return 0
+    try:
+        if ":" in value:
+            parts = [float(part) for part in value.split(":")]
+            total = 0.0
+            for part in parts:
+                total = total * 60.0 + part
+            return max(0, int(total))
+        return max(0, int(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _fetch_internet_archive_videos(query, per_source, offset=0):
+    """Search Internet Archive's public Advanced Search API for movie items."""
+    query = str(query or "").strip()
+    if not query:
+        query = "popular videos"
+    # Quote a phrase and escape Lucene syntax so user input cannot alter the
+    # media-type restriction or inject arbitrary query operators.
+    phrase = re.sub(r'([+\-&|!(){}\[\]^"~*?:\\/])', r'\\\1', query)
+    archive_query = 'mediatype:movies AND (title:"%s" OR description:"%s")' % (
+        phrase, phrase
+    )
+    params = [
+        ("q", archive_query),
+        ("fl[]", "identifier"),
+        ("fl[]", "title"),
+        ("fl[]", "description"),
+        ("fl[]", "creator"),
+        ("fl[]", "date"),
+        ("fl[]", "year"),
+        ("fl[]", "runtime"),
+        ("fl[]", "downloads"),
+        ("rows", str(max(1, min(50, int(per_source or 8))))),
+        ("page", str(max(1, int(offset or 0) // max(1, int(per_source or 8)) + 1))),
+        ("output", "json"),
+    ]
+    endpoint = "https://archive.org/advancedsearch.php?" + urlencode(params)
+    request = Request(endpoint, headers={
+        "User-Agent": "Mobster/1.0 (public media discovery)",
+        "Accept": "application/json",
+    })
+    with urlopen(request, timeout=3.0) as response:
+        payload = json.loads(response.read(1024 * 1024).decode("utf-8", "replace"))
+    docs = ((payload or {}).get("response") or {}).get("docs") or []
+    rows, seen = [], set()
+    for item in docs:
+        if not isinstance(item, dict):
+            continue
+        identifier = str(item.get("identifier") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", identifier) or identifier in seen:
+            continue
+        seen.add(identifier)
+        creator = item.get("creator") or ""
+        if isinstance(creator, list):
+            creator = ", ".join(str(value) for value in creator[:3])
+        title = str(item.get("title") or identifier).strip()
+        rows.append({
+            "id": identifier,
+            "webpage_url": "https://archive.org/details/" + identifier,
+            "title": title,
+            "description": str(item.get("description") or "")[:1200],
+            "extractor_key": "InternetArchive",
+            "thumbnail": "https://archive.org/services/img/" + identifier,
+            "uploader": str(creator),
+            "duration": _archive_runtime_seconds(item.get("runtime")),
+            "upload_date": str(item.get("date") or item.get("year") or ""),
+            "view_count": int(item.get("downloads") or 0),
+            "category": "Public archive",
+            "_indexed_result": True,
+        })
+        if len(rows) >= per_source:
+            break
+    return rows
+
+
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
+    if prefix == "ia_search":
+        return _fetch_internet_archive_videos(query, per_source, offset)
     if prefix == "websearch" and domain:
         search_query = (query + " short video").strip() if surface == "shorts" else query
         return _fetch_indexed_platform_page(label, domain, search_query, per_source, offset)
@@ -1055,6 +1139,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # the entire vertical feed.
         search_sources = [
             ("ytsearch", "YouTube", None),
+            ("ia_search", "Internet Archive", "archive.org"),
             ("websearch", "Instagram", "instagram.com"),
             ("websearch", "TikTok", "tiktok.com"),
             ("websearch", "Facebook", "facebook.com"),
