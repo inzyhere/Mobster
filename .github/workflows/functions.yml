@@ -1,0 +1,35 @@
+name: Functions CI
+
+on:
+  push:
+    branches: [feature/mobster-discovery-feed]
+    paths: ["functions/**", "firestore.rules", ".github/workflows/functions.yml"]
+  pull_request:
+    branches: [feature/mobster-discovery-feed]
+    paths: ["functions/**", "firestore.rules", ".github/workflows/functions.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - name: Install dependencies
+        working-directory: functions
+        run: npm ci
+      - name: Syntax checks
+        working-directory: functions
+        run: npm run lint
+      - name: Unit tests
+        working-directory: functions
+        run: npm test
+      - name: Production dependency audit
+        working-directory: functions
+        run: npm audit --omit=dev
