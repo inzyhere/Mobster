@@ -5,14 +5,19 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == uid;
     }
 
+    function accountDeletionInProgress(uid) {
+      return exists(/databases/$(database)/documents/accountDeletionJobs/$(uid))
+        && get(/databases/$(database)/documents/accountDeletionJobs/$(uid)).data.status == 'in_progress';
+    }
+
     match /users/{uid} {
       // Private account profile writes are performed by the authenticated
       // Mobster API using Admin SDK credentials. Clients are read-only here.
-      allow read: if signedInAs(uid);
+      allow read: if signedInAs(uid) && !accountDeletionInProgress(uid);
       allow create, update, delete: if false;
 
       match /savedVideos/{videoId} {
-        allow read, write: if signedInAs(uid);
+        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
       match /history/{eventId} {
@@ -53,10 +58,11 @@ service cloud.firestore {
     match /publicProfiles/{uid} {
       // Public reads are denied if the document contains fields outside the
       // explicit public schema. Firestore rules cannot redact individual fields.
-      allow get, list: if signedInAs(uid)
-        || (safePublicProfile(resource.data)
-          && resource.data.visibility == 'public'
-          && resource.data.discoverable == true);
+      allow get, list: if !accountDeletionInProgress(uid)
+        && (signedInAs(uid)
+          || (safePublicProfile(resource.data)
+            && resource.data.visibility == 'public'
+            && resource.data.discoverable == true));
       allow create, update, delete: if false;
     }
 
