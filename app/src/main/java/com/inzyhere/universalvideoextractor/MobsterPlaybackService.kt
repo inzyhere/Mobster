@@ -78,6 +78,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private lateinit var player: ExoPlayer
     private lateinit var preloadManager: DefaultPreloadManager
+    private var adaptiveQualityController: MobsterAdaptiveQualityController? = null
     private val playbackTuning by lazy(LazyThreadSafetyMode.NONE) { MobsterInstantPlaybackEngine.tuning(this) }
     private val homePreloadPolicy by lazy(LazyThreadSafetyMode.NONE) { HomePreloadPolicy(playbackTuning) }
     @Volatile private var adaptiveTuning: MobsterInstantPlaybackEngine.Tuning? = null
@@ -270,6 +271,7 @@ class MobsterPlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
         player = preloadBuilder.buildExoPlayer(playerBuilder)
+        adaptiveQualityController = MobsterAdaptiveQualityController(this, player, "home")
         // Prefer broadly hardware-supported AVC when an adaptive manifest offers
         // multiple codecs. This is a preference, not a claim that every device's
         // VP9 decoder is broken; decoder fallback remains enabled above.
@@ -693,6 +695,8 @@ class MobsterPlaybackService : MediaSessionService() {
         mediaSession?.release()
         mediaSession = null
         if (::player.isInitialized) {
+            adaptiveQualityController?.release()
+            adaptiveQualityController = null
             player.stop()
             player.clearMediaItems()
             if (::preloadManager.isInitialized) preloadManager.release()
