@@ -495,10 +495,18 @@ def _surface_training_examples(profile, surface, now=None):
     """Build bounded features for one feed surface from consented local events."""
     now = now or datetime.now(timezone.utc)
     query = str((profile or {}).get("active_query") or "")
+    # Do not let the target feedback label leak into its own feature vector.
+    # These aggregates are derived from the same event window being evaluated.
+    training_profile = dict(profile or {})
+    for key in ("watched_titles", "searched_queries", "liked_titles",
+                "saved_titles", "disliked_titles", "skipped_titles"):
+        training_profile[key] = []
+    training_profile["creator_affinity"] = {}
+    training_profile["topic_affinity"] = {}
     rows = []
     for item, label, weight in _event_examples(profile or {}, surface):
         features = _feature_vector(
-            item, profile or {}, surface,
+            item, training_profile, surface,
             str(item.get("context_query") or query), now
         )
         rows.append((item, label, weight, features))
