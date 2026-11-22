@@ -710,8 +710,8 @@ fun ResolvedMediaPlayer(
         }
     }
     var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
-    var automaticRefreshAttempted by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
-    var automaticDecoderRecoveryAttempted by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
+    var automaticNetworkRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
+    var automaticDecoderRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
@@ -941,26 +941,35 @@ fun ResolvedMediaPlayer(
                         cause.javaClass.simpleName + ":" + (cause.message ?: "").take(140)
                     }
                     android.util.Log.w("MobsterPlayer", "Playback cause chain: " + causeSummary)
-                    val recoverableNetworkFailure = causes.any { cause ->
-                        val name = cause.javaClass.simpleName
-                        name.contains("HttpDataSource", ignoreCase = true) ||
-                            name.contains("InvalidResponseCode", ignoreCase = true) ||
-                            name in setOf("UnknownHostException", "SocketTimeoutException",
-                                "ConnectException", "NoRouteToHostException")
-                    }
-                    val decoderFailure = causes.any { cause ->
-                        val name = cause.javaClass.simpleName
-                        name.contains("MediaCodec", ignoreCase = true) ||
-                            name.contains("Decoder", ignoreCase = true) ||
-                            name.contains("VideoRenderer", ignoreCase = true)
-                    }
-                    val shouldRefreshNetwork = recoverableNetworkFailure && !automaticRefreshAttempted
-                    val shouldRefreshDecoder = decoderFailure && !automaticDecoderRecoveryAttempted
+                    val recoverableNetworkFailure =
+                        playbackError.errorCodeName.contains("NETWORK", ignoreCase = true) ||
+                        causes.any { cause ->
+                            val name = cause.javaClass.simpleName
+                            name.contains("HttpDataSource", ignoreCase = true) ||
+                                name.contains("InvalidResponseCode", ignoreCase = true) ||
+                                name.contains("Cronet", ignoreCase = true) ||
+                                name.contains("NetworkException", ignoreCase = true) ||
+                                name.contains("QuicException", ignoreCase = true) ||
+                                name.contains("UrlRequestException", ignoreCase = true) ||
+                                name in setOf("UnknownHostException", "SocketTimeoutException",
+                                    "InterruptedIOException", "ConnectException", "NoRouteToHostException")
+                        }
+                    val decoderFailure =
+                        playbackError.errorCodeName.contains("DECOD", ignoreCase = true) ||
+                        causes.any { cause ->
+                            val name = cause.javaClass.simpleName
+                            name.contains("MediaCodec", ignoreCase = true) ||
+                                name.contains("Decoder", ignoreCase = true) ||
+                                name.contains("VideoRenderer", ignoreCase = true)
+                        }
+                    val shouldRefreshNetwork = recoverableNetworkFailure && automaticNetworkRecoveryAttempts < 2
+                    val shouldRefreshDecoder = decoderFailure && automaticDecoderRecoveryAttempts < 2
                     if (shouldRefreshNetwork || shouldRefreshDecoder) {
-                        // Refresh the original public page once for each failure class.
-                        // Adaptive manifests can then select a compatible rendition.
-                        if (shouldRefreshNetwork) automaticRefreshAttempted = true
-                        if (shouldRefreshDecoder) automaticDecoderRecoveryAttempted = true
+                        // Permit at most two retries per failure class. This covers
+                        // expiring CDN URLs and transient segment failures without
+                        // creating an unbounded resolve/reprepare loop.
+                        if (shouldRefreshNetwork) automaticNetworkRecoveryAttempts++
+                        if (shouldRefreshDecoder) automaticDecoderRecoveryAttempts++
                         playerFailure = ""
                         error = if (shouldRefreshDecoder) {
                             "Trying a compatible video stream…"
