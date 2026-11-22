@@ -193,12 +193,17 @@ object MobsterApi {
     }
 
     suspend fun publishRecommendationModelIfPromoted(context: Context, model: JSONObject?) {
-        if (!FeedEngagement.cloudLearningSyncEnabled(context) || model == null) return
+        if (!FeedEngagement.cloudLearningSyncEnabled(context) ||
+            !FeedEngagement.shouldAttemptCloudModelSync(context) || model == null) return
         val training = model.optJSONObject("training") ?: return
         val changed = listOf("home", "shorts").any { surface ->
             training.optJSONObject(surface)?.optBoolean("updated") == true
         }
-        if (changed) setRecommendationModelSync(true, model)
+        if (changed) {
+            FeedEngagement.markCloudModelSyncAttempt(context)
+            setRecommendationModelSync(true, model)
+            FeedEngagement.markCloudModelSyncSuccess(context)
+        }
     }
 
     suspend fun followInbox(): MobsterFollowInbox {
