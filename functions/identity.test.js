@@ -131,7 +131,7 @@ test("initial username claim starts the 30-day change cooldown", async () => {
 });
 
 
-test("profile edits accept only explicit public fields and force private profiles undiscoverable", async () => {
+test("profile edits accept explicit discoverability independently of account privacy", async () => {
   const { updatePublicProfile } = require("./identity");
   const db = fakeDb({
     "publicProfiles/user-1": {
@@ -144,7 +144,7 @@ test("profile edits accept only explicit public fields and force private profile
     patch: { displayName: " Alice ", bio: " Hello ", visibility: "private", discoverable: true }
   });
   assert.deepEqual(result, {
-    username: "alice_1", displayName: "Alice", bio: "Hello", visibility: "private", discoverable: false
+    username: "alice_1", displayName: "Alice", bio: "Hello", visibility: "private", discoverable: true
   });
   assert.equal(db.documents.get("publicProfiles/user-1").email, undefined);
   assert.deepEqual(Object.keys(db.documents.get("publicProfiles/user-1")).sort(), [
@@ -164,7 +164,7 @@ test("profile edits reject contact data, unknown fields, and oversized values", 
     (error) => error.code === "invalid_bio");
 });
 
-test("public username lookup hides private or undiscoverable profiles and projects safe fields only", async () => {
+test("username lookup permits explicitly discoverable private profiles and hides undiscoverable profiles", async () => {
   const { getPublicProfileByUsername } = require("./identity");
   const db = fakeDb({
     "usernameReservations/alice_1": { uid: "user-1" },
@@ -177,6 +177,9 @@ test("public username lookup hides private or undiscoverable profiles and projec
   assert.deepEqual(result, { username: "alice_1", displayName: "Alice", bio: "Creator" });
   assert.equal(JSON.stringify(result).includes("private@example.invalid"), false);
   db.documents.get("publicProfiles/user-1").visibility = "private";
+  const privateProfile = await getPublicProfileByUsername({ db, requestedUsername: "alice_1" });
+  assert.equal(privateProfile.username, "alice_1");
+  db.documents.get("publicProfiles/user-1").discoverable = false;
   await assert.rejects(getPublicProfileByUsername({ db, requestedUsername: "alice_1" }),
     (error) => error.code === "profile_not_found");
 });
