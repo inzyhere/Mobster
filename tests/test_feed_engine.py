@@ -2849,14 +2849,18 @@ class PeerTubeOfficialPlaybackTests(unittest.TestCase):
         self.assertEqual(result["height"], 720)
         self.assertEqual(result["resolution_path"], "peertube_official_api_file")
 
-    def test_peertube_rejects_password_protected_or_non_https_media(self):
-        protected = {"privacy": {"id": 3},
-                     "files": [{"fileUrl": "https://video.example/video.mp4", "height": 720}]}
-        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(protected)):
-            self.assertIsNone(feed_bridge._peertube_direct_playback(
-                "https://video.example/videos/watch/12345678-1234-1234-1234-123456789abc", {}
-            ))
-        insecure = {"privacy": {"id": 1},
+    def test_peertube_rejects_non_public_or_non_https_media(self):
+        for privacy in ({"id": 2, "label": "Internal"},
+                        {"id": 3, "label": "Unlisted"},
+                        {"id": 4, "label": "Private"},
+                        {"id": 5, "label": "Password protected"}):
+            protected = {"privacy": privacy,
+                         "files": [{"fileUrl": "https://video.example/video.mp4", "height": 720}]}
+            with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(protected)):
+                self.assertIsNone(feed_bridge._peertube_direct_playback(
+                    "https://video.example/videos/watch/12345678-1234-1234-1234-123456789abc", {}
+                ))
+        insecure = {"privacy": {"id": 1, "label": "Public"},
                     "files": [{"fileUrl": "http://video.example/video.mp4", "height": 720}]}
         with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(insecure)):
             self.assertIsNone(feed_bridge._peertube_direct_playback(
