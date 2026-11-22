@@ -780,6 +780,27 @@ def rank_candidates(videos, profile=None, surface="home"):
     now = datetime.now(timezone.utc)
     exposure_state = _recent_exposure_state(profile, surface)
 
+    # Explicit feedback should affect the next ranking immediately, without
+    # fitting or applying an unvalidated challenger model in the scoring path.
+    event_positive = Counter()
+    event_negative = Counter()
+    creator_positive = Counter()
+    creator_negative = Counter()
+    for feedback_item, label, weight in _event_examples(profile, surface, now):
+        title_terms = _tokens(feedback_item.get("title"))
+        creator_terms = _tokens(feedback_item.get("uploader"))
+        bounded_signal = min(4.0, max(0.0, _safe_float(weight)))
+        if label > 0:
+            for token in title_terms:
+                event_positive[token] += bounded_signal
+            for token in creator_terms:
+                creator_positive[token] += bounded_signal
+        else:
+            for token in title_terms:
+                event_negative[token] += bounded_signal
+            for token in creator_terms:
+                creator_negative[token] += bounded_signal
+
     reference = profile.get("reference_ranker") or {}
     reference_weights = {}
     if isinstance(reference, dict) and _safe_int(reference.get("version")) == FEATURE_VERSION:
@@ -817,6 +838,8 @@ def rank_candidates(videos, profile=None, surface="home"):
         topic = str(item.get("category") or item.get("topic") or "")
         positive = sum(watched[t] * 0.9 + searched[t] * 0.45 + liked[t] * 2.2
                        for t in title_tokens)
+        positive += sum(event_positive[t] * 1.4 for t in title_tokens)
+        positive += sum(creator_positive[t] * 0.7 for t in creator_tokens)
         positive += sum(youtube_liked[t] * 2.6 for t in title_tokens)
         positive += sum(saved[t] * 1.5 for t in title_tokens)
         if creator_tokens:
@@ -830,6 +853,8 @@ def rank_candidates(videos, profile=None, surface="home"):
                         if set(_tokens(name)) & title_tokens)
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
                        for t in title_tokens)
+        negative += sum(event_negative[t] * 1.4 for t in title_tokens)
+        negative += sum(creator_negative[t] * 0.7 for t in creator_tokens)
 
         features = _feature_vector(item, profile, surface, query, now)
         learned_score = _dot(learned_weights, features)
