@@ -60,7 +60,10 @@ function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, setProfile
       if (!claims || typeof claims.uid !== "string" || !claims.uid) {
         return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
       }
-      if (req.body && typeof req.body === "object" && Object.keys(req.body).length > 0) {
+      const body = req.body;
+      const emptyBody = body === undefined || body === null || body === "" ||
+        (typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === 0);
+      if (!emptyBody) {
         return json(res, 400, { error: { code: "invalid_request", message: "Account deletion does not accept a request body." } });
       }
       const authTime = Number(claims.auth_time);
