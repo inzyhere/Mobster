@@ -66,7 +66,7 @@ class AdaptiveRankerTests(unittest.TestCase):
         now = int(__import__("time").time() * 1000)
         events = []
         for surface in ("home", "shorts"):
-            for index, kind in enumerate(("like", "like", "dislike", "dislike")):
+            for index, kind in enumerate(("like", "like", "like", "like", "dislike", "dislike", "dislike", "dislike")):
                 events.append({
                     "type": kind,
                     "url": "https://media.example.test/%s/%s" % (surface, index),
@@ -122,8 +122,8 @@ class AdaptiveRankerTests(unittest.TestCase):
         home = updated["training"]["home"]
         self.assertTrue(home["updated"])
         self.assertTrue(home["rebuilt"])
-        self.assertEqual(home["positive"], 3)
-        self.assertEqual(home["negative"], 2)
+        self.assertEqual(home["positive"], 5)
+        self.assertEqual(home["negative"], 4)
         self.assertEqual(home["last_event_at"], now)
 
     def test_reaction_switch_rebuilds_model_and_retracts_old_label(self):
@@ -148,10 +148,40 @@ class AdaptiveRankerTests(unittest.TestCase):
         home = updated["training"]["home"]
         self.assertTrue(home["rebuilt"])
         self.assertTrue(home["updated"])
-        self.assertEqual(home["positive"], 1)
-        self.assertEqual(home["negative"], 3)
+        self.assertEqual(home["positive"], 3)
+        self.assertEqual(home["negative"], 5)
         self.assertEqual(home["last_event_at"], now)
         self.assertFalse(updated["training"]["shorts"]["updated"])
+
+    def test_challenger_is_promoted_only_after_held_out_loss_improves(self):
+        profile = self._profile()
+        challenger = dict(recommendation_engine.BASE_WEIGHTS)
+        challenger["query_overlap"] = 4.0
+        with patch.object(recommendation_engine, "_train_pairwise",
+                          return_value=(challenger, 4)):
+            model = recommendation_engine.build_adaptive_model(profile)
+        home = model["training"]["home"]
+        self.assertTrue(home["promoted"])
+        self.assertFalse(home["rejected"])
+        self.assertGreater(home["holdout_pairs"], 0)
+        self.assertLess(home["candidate_loss"], home["incumbent_loss"])
+        self.assertEqual(model["weights"]["home"]["query_overlap"], 4.0)
+
+    def test_non_improving_challenger_is_rejected_and_incumbent_kept(self):
+        profile = self._profile()
+        incumbent = dict(recommendation_engine.BASE_WEIGHTS)
+        profile["adaptive_ranker"] = {
+            "version": recommendation_engine.FEATURE_VERSION,
+            "weights": {"home": incumbent, "shorts": incumbent},
+            "training": {},
+        }
+        with patch.object(recommendation_engine, "_train_pairwise",
+                          return_value=(dict(incumbent), 4)):
+            model = recommendation_engine.build_adaptive_model(profile)
+        home = model["training"]["home"]
+        self.assertFalse(home["promoted"])
+        self.assertTrue(home["rejected"])
+        self.assertEqual(model["weights"]["home"], incumbent)
 
     def test_small_feedback_batch_does_not_promote_a_new_model(self):
         profile = self._profile()
