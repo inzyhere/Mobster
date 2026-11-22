@@ -17,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   return async function mobsterApi(req, res) {
@@ -85,7 +85,7 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
       }
     }
 
-    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/blocks" ||
+    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/blocks" ||
       /^\/v1\/profiles\/[^/]+\/(follow|report)$/.test(path) ||
       /^\/v1\/me\/blocks\/[^/]+$/.test(path) ||
       /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path);
@@ -99,6 +99,11 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
       if (!claims || typeof claims.uid !== "string" || !claims.uid) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
       const decodeName = (raw) => { try { return decodeURIComponent(raw); } catch (_) { throw new IdentityError("invalid_username", "Invalid username."); } };
       try {
+        if (path === "/v1/me/following") {
+          if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (!listFollowingUsers) return json(res, 503, { error: { code: "unavailable", message: "Following accounts are unavailable." } });
+          return json(res, 200, { data: await listFollowingUsers({ uid: claims.uid }) });
+        }
         if (path === "/v1/me/blocks") {
           if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
           if (!listBlockedUsers) return json(res, 503, { error: { code: "unavailable", message: "Blocked accounts are unavailable." } });
