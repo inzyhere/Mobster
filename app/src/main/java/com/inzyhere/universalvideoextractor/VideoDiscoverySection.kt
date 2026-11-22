@@ -1383,7 +1383,7 @@ private fun FeedVideoCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(video.title, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (video.license.isNotBlank()) {
+                    if (video.sourceUrl.isNotBlank() || video.license.isNotBlank()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "Source: " + video.platform,
@@ -1395,8 +1395,8 @@ private fun FeedVideoCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(" · ", style = MaterialTheme.typography.labelSmall)
-                            Text(
+                            if (video.license.isNotBlank()) Text(" · ", style = MaterialTheme.typography.labelSmall)
+                            if (video.license.isNotBlank()) Text(
                                 video.license,
                                 modifier = Modifier.clickable(enabled = video.licenseUrl.startsWith("https://")) {
                                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.licenseUrl))) }
