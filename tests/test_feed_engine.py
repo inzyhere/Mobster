@@ -2867,6 +2867,23 @@ class PeerTubeOfficialPlaybackTests(unittest.TestCase):
                 "https://video.example/videos/watch/12345678-1234-1234-1234-123456789abc", {}
             ))
 
+    def test_peerTube_page_resolves_through_official_api_before_ytdlp(self):
+        payload = {
+            "name": "Public PeerTube Film",
+            "privacy": {"id": 1, "label": "Public"},
+            "streamingPlaylists": [
+                {"playlistUrl": "https://video.example/hls/master.m3u8"}
+            ],
+        }
+        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(payload)), \
+             patch.object(feed_bridge.yt_dlp, "YoutubeDL") as ydl:
+            result = json.loads(feed_bridge.resolve_playback_url(
+                "https://video.example/videos/watch/12345678-1234-1234-1234-123456789abc"
+            ))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["resolution_path"], "peertube_official_api_hls")
+        ydl.assert_not_called()
+
     def test_peertube_api_failure_falls_back_without_auth_bypass(self):
         with patch.object(feed_bridge, "urlopen", side_effect=RuntimeError("API unavailable")):
             self.assertIsNone(feed_bridge._peertube_direct_playback(
