@@ -92,6 +92,9 @@ created or a provider has approved Mobster.
 **Internet Archive playback path:** Search results are metadata-only until the user opens one. Mobster then reads the public Item Metadata API, rejects private/dark items and unsafe or non-video filenames, selects a supported MP4/M4V/WebM/OGV file, and streams the source-hosted `archive.org/download/{identifier}/{filename}` URL through Media3. It does not mirror the file or imply that every item is licensed for redistribution; license and rights metadata remain attached to the resolved descriptor. If no supported public file is present, normal extractor resolution or an honest unsupported/unavailable fallback applies.
 
 
+**PeerTube playback path:** Mobster uses the canonical instance URL from SepiaSearch, then requests that instance's public `GET /api/v1/videos/{id}` endpoint. It prefers the instance-provided HLS playlist and falls back to a supported progressive file at or below 1080p. Password-protected/private results and non-HTTPS delivery URLs are not used. If the API is unavailable or exposes no supported media, the existing public yt-dlp resolver remains the fallback; it does not add credentials or bypass restrictions.
+
+
 ### YouTube
 
 The Data API search.list is useful for discovery metadata, but it is quota
