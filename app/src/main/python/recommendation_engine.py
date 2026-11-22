@@ -571,7 +571,15 @@ def build_adaptive_model(profile):
             }
             continue
 
-        rebuild = any(
+        # If the last accepted snapshot still lacked either class, keep
+        # rebuilding from full history as new events arrive until both classes
+        # are represented. This avoids losing early feedback behind a watermark.
+        needs_more_examples = (
+            isinstance(old_stats, dict) and bool(old_stats) and
+            (_safe_int(old_stats.get("positive")) < 2 or
+             _safe_int(old_stats.get("negative")) < 2)
+        )
+        rebuild = needs_more_examples or any(
             str(event.get("type") or "") in state_change_types
             for event in surface_events
         )
