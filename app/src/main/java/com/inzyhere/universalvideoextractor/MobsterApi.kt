@@ -37,7 +37,8 @@ object MobsterApi {
         method: String,
         path: String,
         body: JSONObject? = null,
-        forceRefreshToken: Boolean = false
+        forceRefreshToken: Boolean = false,
+        readTimeoutMs: Int = 15_000
     ): JSONObject = withContext(Dispatchers.IO) {
         val user = FirebaseAuth.getInstance().currentUser
             ?: throw IllegalStateException("Sign in to your Mobster account first.")
@@ -46,7 +47,7 @@ object MobsterApi {
         val connection = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10_000
-            readTimeout = 15_000
+            readTimeout = readTimeoutMs
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Accept", "application/json")
             if (body != null) {
@@ -78,7 +79,12 @@ object MobsterApi {
         request("POST", "/v1/me/account-profile")
 
     /** Permanently deletes the signed-in Mobster account after server-verified recent reauthentication. */
-    suspend fun deleteAccount(): JSONObject = request("DELETE", "/v1/me/account", forceRefreshToken = true)
+    suspend fun deleteAccount(): JSONObject = request(
+        "DELETE",
+        "/v1/me/account",
+        forceRefreshToken = true,
+        readTimeoutMs = 130_000
+    )
 
     suspend fun claimUsername(username: String): JSONObject =
         request("POST", "/v1/me/username", JSONObject().put("username", username))
