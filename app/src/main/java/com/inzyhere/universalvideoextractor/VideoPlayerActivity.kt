@@ -392,6 +392,18 @@ internal fun YouTubeCustomPlayer(
     var playerMenuExpanded by remember(videoId) { mutableStateOf(false) }
     var fullscreenControlsVisible by remember(videoId) { mutableStateOf(true) }
     var controlsInteractionVersion by remember(videoId) { mutableIntStateOf(0) }
+    var playbackFeedback by remember(videoId) { mutableStateOf("") }
+    var feedbackVersion by remember(videoId) { mutableIntStateOf(0) }
+    fun showPlaybackFeedback(value: String) {
+        playbackFeedback = value
+        feedbackVersion += 1
+    }
+    LaunchedEffect(feedbackVersion) {
+        if (playbackFeedback.isNotBlank()) {
+            delay(700)
+            playbackFeedback = ""
+        }
+    }
     fun revealFullscreenControls() {
         if (isFullscreen) {
             fullscreenControlsVisible = true
@@ -609,8 +621,10 @@ internal fun YouTubeCustomPlayer(
                                 revealFullscreenControls()
                             } else if (playing) {
                                 webView?.evaluateJavascript("mobsterPause()", null)
+                                showPlaybackFeedback("pause")
                             } else {
                                 webView?.evaluateJavascript("mobsterPlay()", null)
+                                showPlaybackFeedback("play")
                                 onPlaybackStarted()
                             }
                         },
@@ -693,13 +707,30 @@ internal fun YouTubeCustomPlayer(
             }
         }
         }
+        if (playbackFeedback.isNotBlank()) {
+            Box(
+                Modifier.align(Alignment.Center).size(64.dp)
+                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (playbackFeedback == "play") Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                    contentDescription = null,
+                    tint = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+        }
         if (isFullscreen && fullscreenControlsVisible) {
             IconButton(
                 onClick = {
                     revealFullscreenControls()
-                    if (playing) webView?.evaluateJavascript("mobsterPause()", null)
-                    else {
+                    if (playing) {
+                        webView?.evaluateJavascript("mobsterPause()", null)
+                        showPlaybackFeedback("pause")
+                    } else {
                         webView?.evaluateJavascript("mobsterPlay()", null)
+                        showPlaybackFeedback("play")
                         onPlaybackStarted()
                     }
                 },
@@ -808,6 +839,19 @@ fun ResolvedMediaPlayer(
     var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
     var playbackBuffering by remember(pageUrl) { mutableStateOf(false) }
+    var audioOnlyPlayback by remember(pageUrl) { mutableStateOf(false) }
+    var playbackFeedback by remember(pageUrl) { mutableStateOf("") }
+    var feedbackVersion by remember(pageUrl) { mutableIntStateOf(0) }
+    fun showPlaybackFeedback(value: String) {
+        playbackFeedback = value
+        feedbackVersion += 1
+    }
+    LaunchedEffect(feedbackVersion) {
+        if (playbackFeedback.isNotBlank()) {
+            delay(700)
+            playbackFeedback = ""
+        }
+    }
     var gestureMessage by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl, requestHeadersJson, resolveAttempt) {
         if (retryDelayMs > 0L) {
@@ -997,6 +1041,7 @@ fun ResolvedMediaPlayer(
         } else {
         LaunchedEffect(player) {            val audioOnlyPreference = context.getSharedPreferences("mobster_playback_state", 0)
                 .getBoolean("audio_only", false)
+            audioOnlyPlayback = audioOnlyPreference
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnlyPreference).build()
             playbackBinder?.setAudioOnly(audioOnlyPreference)
             var lastRecordedSecond = 0L
@@ -1345,7 +1390,7 @@ fun ResolvedMediaPlayer(
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
                 }
-                if (!firstFrameRendered || playbackBuffering) {
+                if (playbackBuffering || (!audioOnlyPlayback && !firstFrameRendered)) {
                     Box(
                         Modifier.fillMaxSize().background(
                             androidx.compose.ui.graphics.Color.Black.copy(alpha = if (firstFrameRendered) .28f else .12f)
@@ -1371,8 +1416,10 @@ fun ResolvedMediaPlayer(
                                         revealFullscreenControls()
                                     } else if (player.isPlaying) {
                                         player.pause()
+                                        showPlaybackFeedback("pause")
                                     } else {
                                         player.play()
+                                        showPlaybackFeedback("play")
                                     }
                                 },
                                 onDoubleTap = { point ->
@@ -1465,11 +1512,31 @@ fun ResolvedMediaPlayer(
                     }
                 }
                 }
+                if (playbackFeedback.isNotBlank()) {
+                    Box(
+                        Modifier.align(Alignment.Center).size(64.dp)
+                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (playbackFeedback == "play") Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                            contentDescription = null,
+                            tint = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                }
                 if (isFullscreen && fullscreenControlsVisible) {
                     IconButton(
                         onClick = {
                             revealFullscreenControls()
-                            if (playerIsPlaying) player.pause() else player.play()
+                            if (playerIsPlaying) {
+                                player.pause()
+                                showPlaybackFeedback("pause")
+                            } else {
+                                player.play()
+                                showPlaybackFeedback("play")
+                            }
                         },
                         modifier = Modifier.align(Alignment.Center).size(68.dp)
                             .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), CircleShape)
