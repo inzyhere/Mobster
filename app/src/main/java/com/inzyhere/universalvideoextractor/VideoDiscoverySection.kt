@@ -192,6 +192,8 @@ fun VideoDiscoverySection(
     var refreshMode by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
+    // A source opened in Browser must not immediately auto-start again when Home regains focus.
+    var suppressedAutoPlayUrl by remember { mutableStateOf("") }
     var fullscreenPlayerUrl by remember { mutableStateOf("") }
     val hostActivity = remember(context) { findMobsterActivity(context) }
     val originalRequestedOrientation = remember(hostActivity) {
@@ -812,13 +814,22 @@ fun VideoDiscoverySection(
                 video to abs((info.offset + info.size / 2) - center)
             }.minByOrNull { it.second }?.first
         }.distinctUntilChanged().debounce(180).collect { candidate ->
-            if (candidate == null) {
+            if (candidate == null || candidate.url == suppressedAutoPlayUrl) {
+                // A Home player is service-owned, so removing its card from the
+                // composition does not stop playback by itself. Stop it explicitly.
                 if (activePlayer != null) {
                     context.startService(Intent(context, MobsterPlaybackService::class.java)
                         .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
                     activePlayer = null
                 }
             } else if (candidate.url != manuallyClosedVideo && activePlayer?.url != candidate.url) {
+                // Stop the previous service-owned item before handing ownership to
+                // the newly centred card; otherwise the old audio can outlive its view.
+                if (activePlayer != null) {
+                    context.startService(Intent(context, MobsterPlaybackService::class.java)
+                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                }
+                suppressedAutoPlayUrl = ""
                 manuallyClosedVideo = ""
                 activePlayer = candidate
             }
@@ -1032,13 +1043,21 @@ fun VideoDiscoverySection(
                 onPlay = {
                     FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video), thumbnail = video.thumbnail)
                     rememberWatched(context, video.title)
-                    // Reuse the player composable in a full-screen overlay. No
-                    // separate Activity is launched, so Home remains underneath.
+                    // Explicit user play overrides a previous "Open original" suppression.
+                    suppressedAutoPlayUrl = ""
                     manuallyClosedVideo = ""
                     activePlayer = video
                 },
                 onDownload = { downloadTarget = video },
                 onOpen = {
+                    // Transfer playback ownership to Browser: stop the Home service
+                    // before launching the original source and suppress this card's
+                    // automatic restart when the user returns to the feed.
+                    suppressedAutoPlayUrl = video.url
+                    fullscreenPlayerUrl = ""
+                    context.startService(Intent(context, MobsterPlaybackService::class.java)
+                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                    activePlayer = null
                     context.startActivity(Intent(context, BrowserActivity::class.java).apply {
                         putExtra(BrowserActivity.EXTRA_START_URL, video.url)
                     })
