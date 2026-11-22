@@ -272,7 +272,7 @@ test("profile edits reject contact data, unknown fields, and oversized values", 
     (error) => error.code === "invalid_bio");
 });
 
-test("username lookup requires both public visibility and discoverability", async () => {
+test("username lookup exposes limited previews for discoverable private profiles", async () => {
   const { getPublicProfileByUsername } = require("./identity");
   const db = fakeDb({
     "usernameReservations/alice_1": { uid: "user-1" },
@@ -282,12 +282,13 @@ test("username lookup requires both public visibility and discoverability", asyn
     }
   });
   const result = await getPublicProfileByUsername({ db, requestedUsername: "@ALICE_1" });
-  assert.deepEqual(result, { username: "alice_1", displayName: "Alice", bio: "Creator", relationship: "none" });
+  assert.deepEqual(result, { username: "alice_1", displayName: "Alice", bio: "Creator", photoPath: "", relationship: "none" });
   assert.equal(JSON.stringify(result).includes("private@example.invalid"), false);
   db.documents.get("publicProfiles/user-1").visibility = "private";
-  await assert.rejects(getPublicProfileByUsername({ db, requestedUsername: "alice_1" }),
-    (error) => error.code === "profile_not_found");
-  db.documents.get("publicProfiles/user-1").visibility = "public";
+  const privatePreview = await getPublicProfileByUsername({ db, requestedUsername: "alice_1" });
+  assert.equal(privatePreview.username, "alice_1");
+  assert.equal(privatePreview.displayName, "Alice");
+  assert.equal(privatePreview.bio, "");
   db.documents.get("publicProfiles/user-1").discoverable = false;
   await assert.rejects(getPublicProfileByUsername({ db, requestedUsername: "alice_1" }),
     (error) => error.code === "profile_not_found");
