@@ -2628,6 +2628,7 @@ class ProviderDiscoveryResilienceTests(unittest.TestCase):
 
     def test_all_discovery_source_registries_are_defined(self):
         self.assertIn(("ytsearch", "YouTube", None), feed_bridge.VIDEO_PLATFORM_SEARCHES)
+        self.assertIn(("ia_search", "Internet Archive", "archive.org"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
         self.assertIn(("websearch", "Instagram", "instagram.com"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
         self.assertIn(("websearch", "Facebook", "facebook.com"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
         self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.PLATFORM_SEARCHES)
@@ -2738,8 +2739,7 @@ class InternetArchiveDiscoveryTests(unittest.TestCase):
             rows = feed_bridge._fetch_internet_archive_videos("public film", 8, 0)
 
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["platform"] if "platform" in rows[0] else "Internet Archive",
-                         "Internet Archive")
+        self.assertEqual(rows[0]["extractor_key"], "InternetArchive")
         self.assertEqual(rows[0]["webpage_url"],
                          "https://archive.org/details/sample_public_film")
         self.assertEqual(rows[0]["duration"], 135)
