@@ -8,11 +8,8 @@ service cloud.firestore {
     function accountDeletionInProgress(uid) {
       return exists(/databases/$(database)/documents/accountDeletionJobs/$(uid))
         && (
-          get(/databases/$(database)/documents/accountDeletionJobs/$(uid)).data.status == 'in_progress'
-          || (
-            get(/databases/$(database)/documents/accountDeletionJobs/$(uid)).data.status == 'retryable'
-            && get(/databases/$(database)/documents/accountDeletionJobs/$(uid)).data.recoveryFailed == true
-          )
+          get(/databases/$(database)/documents/accountDeletionJobs/$(uid)).data.status != 'retryable'
+          || get(/databases/$(database)/documents/accountDeletionJobs/$(uid)).data.recoveryFailed == true
         );
     }
 
