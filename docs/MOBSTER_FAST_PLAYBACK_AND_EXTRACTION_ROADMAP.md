@@ -72,11 +72,14 @@ Always report p50 and p95, sample count, provider, network class, device class a
 - Provider circuit breakers allow one leased half-open probe after cooldown.
 - SoundCloud music search receives a modestly longer aggregation window, while
   first results from other providers can still return early.
+- Discovery, index fetches, YouTube search, thumbnails, Piped and Shorts refill now
+  use process-wide bounded worker pools. A two-request admission limit applies
+  backpressure instead of creating unbounded nested thread pools.
 - Reddit/Vimeo login-required failures and other access restrictions are terminal,
   typed outcomes rather than generic retryable errors.
 - Adaptive playback prefers H.264/AVC when available. Media3 decoder fallback is
   enabled; player diagnostics capture error codes and cause classes, and network or
-  decoder failures each get one controlled re-resolution attempt.
+  decoder failures each get at most two controlled re-resolution attempts.
 
 No APK build or real-device verification has been performed for these latest changes.
 
