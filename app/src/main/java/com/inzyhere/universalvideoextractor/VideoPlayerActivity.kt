@@ -765,32 +765,15 @@ fun ResolvedMediaPlayer(
                 }
                 headers.toString()
             }.getOrDefault(requestHeadersJson)
-            // Direct public media URLs already identify their delivery format.
-            // Route them straight to Media3 instead of paying the extraction cost.
-            val route = MobsterPlaybackRouter.route(pageUrl)
-            val raw = when (route) {
-                is MobsterPlaybackRouter.Route.NativeMedia -> {
-                    val directHeaders = runCatching { JSONObject(resolverHeaders) }
-                        .getOrDefault(JSONObject())
-                    JSONObject()
-                        .put("ok", true)
-                        .put("url", pageUrl)
-                        .put("mime_type", route.mimeType.orEmpty())
-                        .put("http_headers", directHeaders)
-                        .toString()
-                }
-                MobsterPlaybackRouter.Route.Invalid -> JSONObject()
-                    .put("ok", false)
-                    .put("error", "This source URL is invalid or uses an unsupported scheme.")
-                    .toString()
-                else -> PlaybackStreamResolver.resolve(
-                    context,
-                    pageUrl,
-                    resolverHeaders,
-                    forceRefresh = resolveAttempt > 0,
-                    preferredVideoCodec = if (preferAvcOnNextResolve) "avc1" else null
-                )
-            }
+            // The shared resolver owns capability routing, safe header filtering,
+            // direct-media fast paths and provider adapter selection for every surface.
+            val raw = PlaybackStreamResolver.resolve(
+                context,
+                pageUrl,
+                resolverHeaders,
+                forceRefresh = resolveAttempt > 0,
+                preferredVideoCodec = if (preferAvcOnNextResolve) "avc1" else null
+            )
             val json = JSONObject(raw)
             if (json.optBoolean("ok")) {
                 streamUrl = json.optString("url")
