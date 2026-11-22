@@ -878,22 +878,23 @@ private fun ShortVideoPage(
                 ShortActionButton(
                     Icons.Outlined.ClosedCaption,
                     if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
-                selected = subtitlesEnabled,
-                selectedColor = Color(0xFFFFD166)
-            ) {
-                val player = playbackCoordinator.player
-                val hasTextTracks = player.currentTracks.groups.any { group ->
-                    group.type == androidx.media3.common.C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
-                }
-                if (!hasTextTracks) {
-                    Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
-                } else {
-                    subtitlesEnabled = !subtitlesEnabled
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(
-                            androidx.media3.common.C.TRACK_TYPE_TEXT,
-                            !subtitlesEnabled
-                        ).build()
+                    selected = subtitlesEnabled,
+                    selectedColor = Color(0xFFFFD166)
+                ) {
+                    val player = playbackCoordinator.player
+                    val hasTextTracks = player.currentTracks.groups.any { group ->
+                        group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
+                            group.isSupported && group.length > 0
+                    }
+                    if (!hasTextTracks) {
+                        Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        subtitlesEnabled = !subtitlesEnabled
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(
+                                androidx.media3.common.C.TRACK_TYPE_TEXT,
+                                !subtitlesEnabled
+                            ).build()
                     }
                 }
             }
@@ -921,19 +922,19 @@ private fun ShortVideoPage(
                     if (!usesOfficialYouTubePlayer) {
                         DropdownMenuItem(
                             text = { Text(if (muted) "Unmute" else "Mute") },
-                        leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
-                        onClick = { moreExpanded = false; muted = !muted }
-                    )
+                            leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
+                            onClick = { moreExpanded = false; muted = !muted }
+                        )
                         DropdownMenuItem(
                             text = { Text("Choose subtitle language") },
-                        leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
-                        onClick = {
-                            moreExpanded = false
-                            showShortsSubtitleSelectionDialog(context, playbackCoordinator.player)
-                            subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
-                                playbackCoordinator.player.trackSelectionParameters.disabledTrackTypes
-                        }
-                    )
+                            leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
+                            onClick = {
+                                moreExpanded = false
+                                showShortsSubtitleSelectionDialog(context, playbackCoordinator.player)
+                                subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
+                                    playbackCoordinator.player.trackSelectionParameters.disabledTrackTypes
+                            }
+                        )
                     }
                     DropdownMenuItem(
                         text = { Text(if (disliked) "Remove dislike" else "Dislike") },
