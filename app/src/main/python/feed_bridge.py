@@ -2184,6 +2184,24 @@ def _peertube_direct_playback(page_url, request_headers):
     }
 
 
+def _playback_format_selector(height_limit=0, force_avc=False, fallback=False):
+    """Build a bounded yt-dlp selector without ever widening a requested ceiling."""
+    try:
+        limit = int(height_limit or 0)
+    except (TypeError, ValueError):
+        limit = 0
+    selector = "[height<=%d]" % (max(144, min(1080, limit)) if limit else 1080)
+    if force_avc:
+        return "best" + selector + "[vcodec^=avc1]/bestvideo" + selector + "[vcodec^=avc1]+bestaudio"
+    if fallback:
+        return "best" + selector + "/bestvideo" + selector + "+bestaudio/best" + selector
+    return (
+        "best" + selector + "[vcodec^=avc1]/bestvideo" + selector +
+        "[vcodec^=avc1]+bestaudio/best" + selector +
+        "/bestvideo" + selector + "+bestaudio/best" + selector
+    )
+
+
 def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_video_codec=None,
                         max_video_height=None):
     """Resolve permitted media, optionally limiting fallback to a lower progressive rendition."""
@@ -2224,11 +2242,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             "cachedir": False,
             # Prefer broadly hardware-decodable AVC. A recovery request may lower
             # the ceiling to another real rendition exposed by the provider.
-            "format": (
-                "best" + height_selector + "[vcodec^=avc1]/bestvideo" + height_selector +
-                "[vcodec^=avc1]+bestaudio/best" + height_selector +
-                "/bestvideo" + height_selector + "+bestaudio/best" + height_selector
-            ),
+            "format": _playback_format_selector(height_limit),
             "socket_timeout": 12,
             "retries": 1,
             "extractor_retries": 1,
@@ -2239,10 +2253,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             # Decoder recovery is allowed to request a strict AVC-only stream.
             # If the source has no compatible rendition, fail clearly instead
             # of selecting the same VP9 stream that just failed in Media3.
-            options["format"] = (
-                "best" + height_selector + "[vcodec^=avc1]/"
-                "bestvideo" + height_selector + "[vcodec^=avc1]+bestaudio"
-            )
+            options["format"] = _playback_format_selector(height_limit, force_avc=True)
             options["socket_timeout"] = 8
             options["retries"] = 0
             options["extractor_retries"] = 0
@@ -2259,10 +2270,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         # returned immediately; a fallback must never become an access bypass.
         fallback_options = dict(options)
         if not force_avc:
-            fallback_options["format"] = (
-                "best" + height_selector + "/bestvideo" + height_selector +
-                "+bestaudio/best" + height_selector
-            )
+            fallback_options["format"] = _playback_format_selector(height_limit, fallback=True)
         info = None
         last_error = None
         attempt_options_list = (options,) if force_avc else (options, fallback_options)
