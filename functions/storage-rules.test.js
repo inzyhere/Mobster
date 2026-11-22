@@ -18,8 +18,7 @@ test("profile picture storage enforces size and raster MIME restrictions", () =>
   assert.match(rules, /image\/\(jpeg\|png\|webp\)/);
 });
 
-test("profile pictures are public only when profile visibility and discoverability are both enabled", () => {
-  assert.match(rules, /profile\.visibility == 'public'/);
-  assert.match(rules, /profile\.discoverable == true/);
-  assert.match(rules, /signedInAs\(uid\) \|\| profileIsPublicAndDiscoverable\(uid\)/);
+test("profile pictures are readable by others only for discoverable accounts", () => {
+  assert.match(rules, /profileIsDiscoverable\(uid\)/);
+  assert.match(rules, /signedInAs\(uid\) \|\| profileIsDiscoverable\(uid\)/);
 });
