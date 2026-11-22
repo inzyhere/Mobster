@@ -17,8 +17,30 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
+
+  async function accountAccessGate(uid, res) {
+    if (!isAccountDeletionInProgress) return null;
+    try {
+      if (await isAccountDeletionInProgress(uid)) {
+        return json(res, 423, {
+          error: {
+            code: "account_deletion_in_progress",
+            message: "This account is being deleted. Finish or retry account deletion before using Mobster."
+          }
+        });
+      }
+    } catch (_) {
+      return json(res, 503, {
+        error: {
+          code: "account_state_unavailable",
+          message: "Mobster account status could not be verified. Try again shortly."
+        }
+      });
+    }
+    return null;
+  }
 
   return async function mobsterApi(req, res) {
     const origin = getHeader(req, "Origin");
@@ -120,6 +142,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, syncPrivateAccou
       if (!claims || typeof claims.uid !== "string" || !claims.uid) {
         return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
       }
+      const accessBlocked = await accountAccessGate(claims.uid, res);
+      if (accessBlocked) return accessBlocked;
       try {
         if (req.method === "GET") {
           if (!getRecommendationModel) return json(res, 503, { error: { code: "unavailable", message: "Recommendation sync is unavailable." } });
@@ -160,6 +184,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, syncPrivateAccou
         return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
       }
       if (!claims || typeof claims.uid !== "string" || !claims.uid) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      const accessBlocked = await accountAccessGate(claims.uid, res);
+      if (accessBlocked) return accessBlocked;
       const decodeName = (raw) => { try { return decodeURIComponent(raw); } catch (_) { throw new IdentityError("invalid_username", "Invalid username."); } };
       try {
         if (path === "/v1/me/following") {
@@ -240,6 +266,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, syncPrivateAccou
           try { claims = await verifyIdToken(tokenMatch[1], true); }
           catch (_) { return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } }); }
           if (!claims || typeof claims.uid !== "string" || !claims.uid) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+          const accessBlocked = await accountAccessGate(claims.uid, res);
+          if (accessBlocked) return accessBlocked;
           viewerUid = claims.uid;
         }
         const username = decodeURIComponent(publicProfileMatch[1]);
