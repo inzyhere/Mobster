@@ -860,12 +860,10 @@ fun ResolvedMediaPlayer(
                 ) {
                     Text(error, color = androidx.compose.ui.graphics.Color.White)
                     Spacer(Modifier.height(12.dp))
-                    if (
-                        (error.contains("anti-bot verification", ignoreCase = true) ||
-                            error.contains("Proof-of-Origin token", ignoreCase = true)) &&
-                        (pageUrl.contains("youtube.com", ignoreCase = true) ||
-                            pageUrl.contains("youtu.be", ignoreCase = true))
-                    ) {
+                    if (pageUrl.startsWith("https://") || pageUrl.startsWith("http://")) {
+                        // A source may be metadata-only, login-gated or unsupported
+                        // by native playback. Offer the permitted original player
+                        // instead of leaving the user at a dead-end error screen.
                         OutlinedButton(onClick = {
                             runCatching {
                                 context.startActivity(Intent(context, BrowserActivity::class.java).apply {
@@ -873,7 +871,7 @@ fun ResolvedMediaPlayer(
                                 })
                             }
                         }) {
-                            Text("Open in Mobster Browser")
+                            Text("Open source in Mobster Browser")
                         }
                         Spacer(Modifier.height(6.dp))
                         OutlinedButton(onClick = {
@@ -881,7 +879,7 @@ fun ResolvedMediaPlayer(
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl)))
                             }
                         }) {
-                            Text("Open original YouTube video")
+                            Text("Open with another app")
                         }
                         Spacer(Modifier.height(8.dp))
                     }
