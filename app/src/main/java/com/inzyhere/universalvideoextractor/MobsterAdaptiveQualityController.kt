@@ -213,7 +213,7 @@ internal class MobsterAdaptiveQualityController(
         val sizeDowngrade = decoderMaxWidth < lastAppliedMaxWidth || decoderMaxHeight < lastAppliedMaxHeight
         val bitrateUpgrade = finalCap > lastAppliedBitrate
         val bitrateDowngrade = finalCap < lastAppliedBitrate
-        val upgradeRequested = (bitrateUpgrade && finalCap >= (lastAppliedBitrate * 1.08).toLong()) || sizeUpgrade
+        val upgradeRequested = bitrateUpgrade || sizeUpgrade
         val downgradeRequested = bitrateDowngrade || sizeDowngrade
 
         // Downgrades apply immediately to protect playback. Upgrades need sustained
