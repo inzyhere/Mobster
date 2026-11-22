@@ -1390,15 +1390,17 @@ private fun ShortInlinePlayer(
                 AsyncImage(model = thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
-        } else if (!isActive || !prepared || failure.isNotBlank()) {
+        } else if (!isActive) {
             if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
-            if (isActive && failure.isBlank()) ShortsVideoLoader()
-            else if (isActive && failure.isNotBlank()) {
-                Text(failure, Modifier.align(Alignment.Center).padding(MobsterSpacing.xl), color = Color.White)
+        } else if (failure.isNotBlank()) {
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                Text(failure, Modifier.padding(MobsterSpacing.xl), color = Color.White)
             }
+        } else if (!prepared) {
+            ShortsVideoLoader()
         } else {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -1406,7 +1408,7 @@ private fun ShortInlinePlayer(
                     SwipeThroughPlayerView(ctx).apply {
                         player = coordinator.player
                         useController = false
-                        resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     }
                 },
@@ -1414,7 +1416,7 @@ private fun ShortInlinePlayer(
                 onRelease = { view -> view.player = null }
             )
             if (!firstFrameRendered || buffering) {
-                Box(Modifier.align(Alignment.Center)) { ShortsVideoLoader() }
+                ShortsVideoLoader()
             }
         }
     }
@@ -1438,16 +1440,16 @@ private class SwipeThroughPlayerView(context: Context) : PlayerView(context) {
 
 @Composable
 private fun ShortsVideoLoader() {
-    Surface(
-        shape = RoundedCornerShape(MobsterCorners.card),
-        color = Color.Black.copy(alpha = .62f)
+    // One viewport-sized loading layer belongs to the active player. Do not
+    // compose a second poster/player-shaped card over the same video surface.
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .52f)),
+        contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(27.dp),
-                color = Color.White,
-                strokeWidth = 2.5.dp
-            )
-        }
+        CircularProgressIndicator(
+            modifier = Modifier.size(32.dp),
+            color = Color.White,
+            strokeWidth = 2.5.dp
+        )
     }
 }
