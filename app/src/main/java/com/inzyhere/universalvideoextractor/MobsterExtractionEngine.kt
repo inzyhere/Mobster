@@ -27,7 +27,8 @@ internal object MobsterExtractionEngine {
         val sourceUrl: String,
         val headers: Map<String, String> = emptyMap(),
         val forceRefresh: Boolean = false,
-        val preferredVideoCodec: String? = null
+        val preferredVideoCodec: String? = null,
+        val maxVideoHeight: Int? = null
     )
 
     data class Descriptor(
@@ -820,6 +821,12 @@ internal object MobsterExtractionEngine {
             if (candidates.isEmpty()) return Attempt.Unsupported("No adapter registered")
 
             val fallback = candidates.filterIsInstance<YtDlpFallbackAdapter>().firstOrNull()
+            // Progressive quality fallback must inspect the source's alternate
+            // formats instead of accepting the same first native rendition again.
+            if (request.maxVideoHeight != null) {
+                return fallback?.resolve(request)
+                    ?: Attempt.Unsupported("No fallback adapter can inspect alternate renditions")
+            }
             val nativeAdapters = candidates.filterNot { it is YtDlpFallbackAdapter }
             val nativeResult = if (nativeAdapters.isEmpty()) {
                 Attempt.Unsupported("No native provider adapter matched")
