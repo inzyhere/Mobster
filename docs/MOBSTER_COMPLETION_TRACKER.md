@@ -128,3 +128,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: torrent registry writes now use synchronous `commit()` on the engine's serialized command executor and log an explicit error if Android cannot persist the registry.
 - Status: **implemented in source; native-engine compilation, process-death recovery and storage-failure handling pending**.
 - Commit: `5c88c719e787ffae3b8facfb9db229436ab9ffba`.
+
+## BitTorrent acceptance requires durable recovery state (2026-11-23)
+
+- Follow-up: merely logging a failed registry write still allowed the engine to accept a magnet or .torrent transfer that could be forgotten after process death.
+- Change: `persistTasks()` now reports success. New magnet and .torrent transfers are not handed to libtorrent unless their recovery identity and options have been committed; failed persistence rolls back the in-memory entry and removes the copied descriptor where applicable.
+- Status: **implemented in source; Kotlin/native compilation and storage-failure simulation pending**.
+- Commit: `34e0f34b533f9e5eb90a54d1d2ace23113fa1a5a`.
