@@ -303,6 +303,23 @@ No architecture can guarantee millisecond cold extraction from arbitrary public
 websites. The practical target is near-instant cached navigation and first results,
 plus aggressive but bounded concurrency and fast first-frame delivery.
 
+## Continuous engineering self-audit
+
+Every implementation batch must include a proactive review of the affected code,
+not just the requested feature. Inspect call sites and lifecycle ownership,
+concurrency/cancellation, stale state, resource cleanup, network and provider
+failure paths, privacy/credential handling, accessibility and performance.
+
+When an issue is found, fix it in the same batch when the change is bounded and
+safe; otherwise record a concrete follow-up with its impact and dependency. Add
+focused regression tests for corrected behavior and run available checks before
+claiming success. A test being added is not the same as a test passing; a code review
+is not a substitute for compilation; compilation is not a substitute for device
+playback and network-condition verification.
+
+Do not ask the user to manually inspect every small change. Keep a running
+engineering checklist and report only meaningful blockers or verification gaps.
+
 ## Security, rights and privacy
 
 - Never ship provider client secrets in the Android APK. Use a shared backend token
