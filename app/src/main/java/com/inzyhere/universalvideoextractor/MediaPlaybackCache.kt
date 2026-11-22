@@ -153,8 +153,8 @@ private class ManifestAwareDataSource(
         val normalizedPath = dataSpec.uri.path.orEmpty().lowercase()
         val query = dataSpec.uri.query.orEmpty().lowercase()
         val isManifest = path.endsWith(".m3u8") || path.endsWith(".mpd") ||
-            path.endsWith(".m3u") || normalizedPath.contains("/manifest/") ||
-            normalizedPath.endsWith("/manifest") || normalizedPath.contains("/playlist/") ||
+            path.endsWith(".m3u") || path in setOf("manifest", "playlist", "master", "index") ||
+            normalizedPath.endsWith("/manifest") || normalizedPath.endsWith("/playlist") ||
             query.contains("manifest") || query.contains("playlist") ||
             query.contains("format=m3u8") || query.contains("type=m3u8")
         val selected = (if (isManifest) manifestFactory else cachedFactory).createDataSource()
