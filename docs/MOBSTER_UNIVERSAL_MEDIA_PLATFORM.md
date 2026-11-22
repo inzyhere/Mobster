@@ -213,9 +213,11 @@ and correct handling when a broadcast ends. Do not promise low-latency or ultra-
 latency playback unless the provider's manifest and delivery path actually support it.
 
 Current status: Media3 already understands HLS/DASH live manifests at the playback
-engine level, but Mobster has not yet completed live discovery metadata, explicit
-live/VOD classification, live UI state, DVR/live-edge controls, or dedicated live
-reconnect tests. A .m3u8 suffix alone does not prove a URL is a live broadcast.
+engine level. The native player now observes Media3's live-window state and shows a
+LIVE action that seeks to the default live position. Mobster has not yet completed
+live discovery metadata, explicit live/VOD classification, full DVR-window controls,
+low-latency tuning, or dedicated live reconnect/network-change tests. A .m3u8 suffix
+alone does not prove a URL is a live broadcast.
 
 ### Five-signal adaptive quality policy
 
@@ -380,8 +382,9 @@ rejects every non-public privacy level.
 Still outstanding: official API credentials, a server-side connector broker,
 broader provider coverage, a complete capability registry and website-player
 fallback contract, proactive progressive quality switching before terminal failure,
-complete live-stream discovery/classification/UI/reconnect behavior, and verified
-device performance. Upstream resource-open timing is now instrumented, but it has
+complete live-stream discovery/classification, full DVR controls, reconnect/network-
+change behavior and verified device performance. The initial Media3 LIVE indicator
+and seek-to-live action are implemented but remain uncompiled and unverified. Upstream resource-open timing is now instrumented, but it has
 not yet been compiled or measured on real networks.
 
 Regression tests have been added for the Python bridge and download-format selector,
