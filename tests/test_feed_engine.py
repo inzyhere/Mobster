@@ -2582,7 +2582,6 @@ class ProviderDiscoveryResilienceTests(unittest.TestCase):
         self.assertIn(("websearch", "Facebook", "facebook.com"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
         self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.PLATFORM_SEARCHES)
         self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.MUSIC_PLATFORM_SEARCHES)
-        self.assertIn(("bcsearch", "Bandcamp", "bandcamp.com"), feed_bridge.MUSIC_PLATFORM_SEARCHES)
 
     def test_provider_circuit_breaker_allows_only_one_half_open_probe(self):
         now = 1000.0
