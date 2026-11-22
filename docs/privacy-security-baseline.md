@@ -97,3 +97,12 @@ Profile-picture support is a separate capability: the product allows a profile p
 ## Verification gate
 
 A feature is not privacy-complete merely because the UI hides a field. Verify Firestore rules with emulator tests, inspect API payloads and logs, test cross-account access, test private-profile discovery, and test data deletion/retention. Do not claim encryption or privacy guarantees that have not been tested.
+
+
+## Social graph and safety milestone
+
+The versioned API supports trusted follow/unfollow, private-account follow requests, block/unblock, and profile reports. Public profiles are followed directly; private profiles create pending requests that only the target account can accept or decline. Blocking removes follow edges and pending requests in both directions, and a block in either direction prevents new follow interactions.
+
+The follow-request inbox returns only username and display name. Reports are stored in a server-only moderation collection with reporter and target principal IDs, a fixed reason category, bounded optional details, status, and server timestamp. Firestore rules explicitly deny client access to follow edges, follow requests, block edges, and reports. All mutations require a verified bearer token and derive the actor UID from that token.
+
+Follower/following lists and counts, notification delivery, moderator review tooling, abuse-rate limiting, report retention/deletion, and account-deletion cascades are not included in this milestone and must not be treated as implemented.
