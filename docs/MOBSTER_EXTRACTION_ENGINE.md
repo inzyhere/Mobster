@@ -13,8 +13,9 @@ The Android core defines:
   provider ID, and optional expiry.
 - ProviderAdapter: provider matching and asynchronous extraction.
 - ProviderRegistry: deterministic adapter ordering and duplicate-ID protection.
-- Engine: bounded concurrent work, per-adapter timeout, cancellation propagation,
-  invalid-result rejection, and provider circuit-breaker cooldown.
+- Engine: bounded concurrent adapter attempts, first-valid-native-result racing,
+  per-adapter timeout, cancellation propagation, invalid-result rejection, and
+  per-host circuit-breaker cooldown.
 - DirectMediaAdapter: native zero-extraction path for direct MP4-family, WebM, MOV,
   MKV, HLS, and DASH URLs.
 - RedditPublicMediaAdapter: reads public Reddit post JSON and resolves Reddit-hosted
@@ -30,12 +31,14 @@ The Android core defines:
 1. Validate an HTTP(S) source URL; reject malformed URLs and embedded user-info.
 2. Match registered adapters by priority.
 3. Resolve direct media without invoking a page extractor.
-4. Try native provider adapters before the generic yt-dlp fallback.
-5. Bound active extraction work (default: 3 concurrent requests).
-6. Time out a slow adapter (default: 12 seconds), preserve coroutine cancellation,
+4. Race matching native adapters concurrently; return the first structurally
+   playable descriptor and cancel slower sibling attempts.
+5. If no native adapter succeeds, invoke yt-dlp as the final broad fallback.
+6. Bound active adapter work globally (default: 3 concurrent adapter attempts).
+7. Time out each adapter (default: 12 seconds), preserve coroutine cancellation,
    and reject descriptors without valid playable HTTP(S) URLs.
-7. Temporarily cool down repeatedly failing adapters so one broken provider does
-   not consume every extraction slot.
+8. Cool down failing adapter+host pairs, expire stale failure state, and bound
+   the circuit-breaker table so one website cannot disable extraction elsewhere.
 
 ## Provider policy
 
@@ -46,11 +49,12 @@ visibility does not guarantee playback availability.
 
 ## Integration status
 
-The engine is now wired into PlaybackStreamResolver while preserving the
-resolver's single-flight locking, short-lived signed-URL cache, and force-refresh
-behavior. Direct media and public Reddit-hosted video use native adapters. Other
-provider pages still use the yt-dlp fallback until a dedicated adapter is added
-and verified. This is a staged migration, not a claim that yt-dlp has been removed.
+The engine is wired into PlaybackStreamResolver with single-flight request
+coalescing, a short-lived signed-URL cache, expiry-aware TTLs and force-refresh
+behavior. Direct media, public Reddit, PeerTube public API and standard public-page
+metadata have native paths. Matching native adapters race concurrently; yt-dlp
+remains the broad final fallback for most third-party providers. This is a staged
+migration, not a claim that every website is playable.
 
 ## Next implementation steps
 
