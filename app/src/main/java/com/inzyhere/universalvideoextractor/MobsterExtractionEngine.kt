@@ -625,7 +625,7 @@ internal object MobsterExtractionEngine {
                         if (result.retryable) recordFailure(fallback, request)
                         return result
                     }
-                    is Attempt.Unsupported -> Unit
+                    is Attempt.Unsupported -> providerFailures.remove(failureKey(fallback, request))
                 }
             }
 
@@ -674,7 +674,7 @@ internal object MobsterExtractionEngine {
                             retryable = true
                         )
                     }
-                    is Attempt.Unsupported -> Unit
+                    is Attempt.Unsupported -> providerFailures.remove(failureKey(adapter, request))
                     is Attempt.Failure -> {
                         lastFailure = result
                         if (result.retryable) recordFailure(adapter, request)
@@ -755,6 +755,13 @@ internal object MobsterExtractionEngine {
                     if (now - entry.value.lastFailureAtNanos > FAILURE_WINDOW_NANOS) {
                         providerFailures.remove(entry.key, entry.value)
                     }
+                }
+                val overflow = (providerFailures.size - MAX_FAILURE_STATES).coerceAtLeast(0)
+                if (overflow > 0) {
+                    providerFailures.entries
+                        .sortedBy { it.value.lastFailureAtNanos }
+                        .take(overflow)
+                        .forEach { providerFailures.remove(it.key, it.value) }
                 }
             }
         }
