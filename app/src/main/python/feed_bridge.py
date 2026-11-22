@@ -26,6 +26,7 @@ _PIPED_STATIC_INSTANCES = (
 VIDEO_PLATFORM_SEARCHES = [
     ("ytsearch", "YouTube", None),
     ("ia_search", "Internet Archive", "archive.org"),
+    ("peertube_search", "PeerTube", "sepiasearch.org"),
     ("websearch", "Instagram", "instagram.com"),
     ("websearch", "TikTok", "tiktok.com"),
     ("websearch", "Facebook", "facebook.com"),
@@ -914,7 +915,80 @@ def _fetch_internet_archive_videos(query, per_source, offset=0):
     return rows
 
 
+def _fetch_sepia_search_videos(query, per_source, offset=0):
+    """Search the public federated PeerTube index through its documented API."""
+    query = str(query or "").strip()
+    if not query:
+        return []
+    count = max(1, min(30, int(per_source or 8)))
+    params = urlencode({
+        "search": query,
+        "start": max(0, int(offset or 0)),
+        "count": count,
+        "sort": "-match",
+        "nsfw": "false",
+    })
+    endpoint = "https://sepiasearch.org/api/v1/search/videos?" + params
+    request = Request(endpoint, headers={
+        "User-Agent": "Mobster/1.0 (federated public video discovery)",
+        "Accept": "application/json",
+    })
+    with urlopen(request, timeout=3.0) as response:
+        payload = json.loads(response.read(2 * 1024 * 1024).decode("utf-8", "replace"))
+    data = (payload or {}).get("data") or []
+    rows, seen = [], set()
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        video_url = str(item.get("url") or "").strip()
+        account = item.get("account") or {}
+        host = str(item.get("host") or account.get("host") or "").strip().lower()
+        uuid = str(item.get("uuid") or "").strip()
+        if not video_url and host and uuid and re.fullmatch(r"[a-z0-9.-]{1,253}", host):
+            video_url = "https://" + host + "/videos/watch/" + uuid
+        parsed = urlparse(video_url)
+        if (parsed.scheme != "https" or not parsed.hostname or
+                parsed.username or parsed.password or parsed.port not in (None, 443)):
+            continue
+        if video_url in seen:
+            continue
+        seen.add(video_url)
+        thumbnail = str(item.get("thumbnailUrl") or item.get("thumbnail") or "")
+        if not thumbnail:
+            thumbnail_path = str(item.get("thumbnailPath") or item.get("previewPath") or "")
+            if thumbnail_path.startswith("https://"):
+                thumbnail = thumbnail_path
+            elif thumbnail_path.startswith("/") and parsed.hostname:
+                thumbnail = "https://" + parsed.hostname + thumbnail_path
+        channel = item.get("channel") or {}
+        licence = item.get("licence") or item.get("license") or {}
+        language = item.get("language") or {}
+        rows.append({
+            "id": uuid or video_url,
+            "webpage_url": video_url,
+            "title": str(item.get("name") or item.get("title") or "PeerTube video"),
+            "description": str(item.get("description") or "")[:1200],
+            "extractor_key": "PeerTube",
+            "thumbnail": thumbnail,
+            "uploader": str(account.get("displayName") or account.get("name") or
+                            channel.get("displayName") or channel.get("name") or ""),
+            "duration": _safe_nonnegative_int(item.get("duration")),
+            "upload_date": str(item.get("publishedAt") or item.get("createdAt") or ""),
+            "view_count": _safe_nonnegative_int(item.get("views")),
+            "like_count": _safe_nonnegative_int(item.get("likes")),
+            "license": str(licence.get("label") or ""),
+            "language": str(language.get("id") or ""),
+            "category": str((item.get("category") or {}).get("label") or ""),
+            "_indexed_result": True,
+        })
+        if len(rows) >= count:
+            break
+    return rows
+
+
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
+    if prefix == "peertube_search":
+        return _fetch_sepia_search_videos(query, per_source, offset)
     if prefix == "ia_search":
         return _fetch_internet_archive_videos(query, per_source, offset)
     if prefix == "websearch" and domain:
