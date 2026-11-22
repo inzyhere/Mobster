@@ -188,6 +188,35 @@ provider's own player remains the correct route when its terms, authentication,
 DRM or delivery design require it. No cookie forwarding, DRM circumvention,
 paywall bypass or anti-bot bypass is permitted.
 
+### Live-streaming capability (required product scope)
+
+Live internet streams are a first-class Mobster media type, not a later downloader
+feature. The universal search model and resolver must distinguish live broadcasts
+from ordinary VOD so ranking, playback controls, buffering and recovery can use the
+right behavior.
+
+Permitted playback routes:
+
+- Public HLS live manifests -> Media3 HLS with live-window and live-edge support.
+- Public MPEG-DASH dynamic manifests -> Media3 DASH with live-window support.
+- Public direct live media -> native playback only when the transport is genuinely
+  continuous and supported; do not treat an ordinary MP4 URL as a live stream.
+- Provider-hosted broadcasts -> official provider player when required by its API,
+  terms, authentication model or delivery design.
+- Private, login-only, DRM-protected or unsupported broadcasts -> explain the
+  limitation and offer the source handoff; never bypass access controls.
+
+The shared player must eventually expose a clear LIVE state, live-edge/seek-to-live
+behavior where the manifest supports it, a sensible live DVR window when available,
+latency-aware buffer policy, reconnect with bounded backoff, network-change recovery,
+and correct handling when a broadcast ends. Do not promise low-latency or ultra-low-
+latency playback unless the provider's manifest and delivery path actually support it.
+
+Current status: Media3 already understands HLS/DASH live manifests at the playback
+engine level, but Mobster has not yet completed live discovery metadata, explicit
+live/VOD classification, live UI state, DVR/live-edge controls, or dedicated live
+reconnect tests. A .m3u8 suffix alone does not prove a URL is a live broadcast.
+
 ### Five-signal adaptive quality policy
 
 The live controller is attached to both the Home MediaSession player and the Shorts
@@ -210,12 +239,16 @@ The quality controller is designed around five live signals:
 - Device: supported video tracks/formats plus dropped-frame counts in a rolling window.
 - Memory: current available RAM and Android low-memory state.
 - Buffer: live buffered duration ahead of the playback position.
-- Delivery: recoverable media-load errors and slow media-load durations in a bounded
-  window. Load duration is a coarse response-plus-transfer health signal, not a
-  separately measured CDN time-to-first-byte or server-load metric.
+- Delivery: upstream resource-open duration, Media3 segment throughput, recoverable
+  media-load errors and slow-load counts. Resource-open duration includes connection
+  setup and response headers; it is not pure TTFB or server processing time.
 
-Direct CDN response-latency sampling and progressive rendition re-resolution are
-still follow-up work; do not count them as implemented.
+The shared upstream DataSource now measures resource-open duration for network
+requests and emits bounded rolling p50/p95 samples. This measures connection setup
+plus response-header/open time, not pure server TTFB; body transfer is measured
+separately by Media3. It is a useful delivery-latency signal, not a claim about CDN
+server processing time. Proactive progressive rendition re-resolution remains
+follow-up work.
 
 For HLS/DASH, Media3's adaptive track selection uses available representations
 and these observations to select and switch quality. Upgrade decisions should be
@@ -288,22 +321,25 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 1. Expand the first capability router into a complete source-capability contract
    covering native streams, adaptive manifests, provider official players, generic
    website-player fallback and clear unsupported-source handoff.
-2. Add direct response-latency sampling and proactive progressive-rendition
-   switching based on sustained low throughput.
-3. Validate download-quality deduplication, audio grouping and selected format IDs.
-4. Stabilize and execute regression tests for provider fan-out, circuit breakers,
+2. Use upstream resource-open latency together with segment throughput to tune
+   delivery health decisions; add proactive progressive-rendition switching based
+   on sustained low throughput.
+3. Complete live-stream classification, live UI/live-edge controls, reconnect policy
+   and HLS/DASH live regression coverage.
+4. Validate download-quality deduplication, audio grouping and selected format IDs.
+5. Stabilize and execute regression tests for provider fan-out, circuit breakers,
    bounded pools, Internet Archive playback, PeerTube native playback, Shorts
    official-player lifecycle and adaptive quality selection.
-5. Validate Wikimedia Commons derivative delivery and license attribution, then
+6. Validate Wikimedia Commons derivative delivery and license attribution, then
    expand the public catalog with additional compatible sources.
-6. Add PeerTube instance discovery and a health-aware instance directory.
-7. Build a server-side connector registry and secret/token broker; add official
+7. Add PeerTube instance discovery and a health-aware instance directory.
+8. Build a server-side connector registry and secret/token broker; add official
    YouTube/Vimeo/SoundCloud connectors where credentials and terms permit.
-8. Replace search-engine HTML scraping as the primary source with official APIs,
+9. Replace search-engine HTML scraping as the primary source with official APIs,
    open catalogs, feeds and provider-owned public endpoints. Keep generic web search
    as a best-effort fallback only.
-9. Build query understanding, ranking, deduplication, freshness and source diversity.
-10. Add synthetic provider tests, load tests, device benchmarks and regression gates.
+10. Build query understanding, ranking, deduplication, freshness and source diversity.
+11. Add synthetic provider tests, load tests, device benchmarks and regression gates.
 
 ## Honest implementation status
 
@@ -343,9 +379,10 @@ rejects every non-public privacy level.
 
 Still outstanding: official API credentials, a server-side connector broker,
 broader provider coverage, a complete capability registry and website-player
-fallback contract, direct delivery-latency sampling (separate from total media-load
-duration), proactive progressive quality switching before terminal failure, and
-verified device performance.
+fallback contract, proactive progressive quality switching before terminal failure,
+complete live-stream discovery/classification/UI/reconnect behavior, and verified
+device performance. Upstream resource-open timing is now instrumented, but it has
+not yet been compiled or measured on real networks.
 
 Regression tests have been added for the Python bridge and download-format selector,
 but the latest branch changes have not yet been executed or compiled. Do not treat
