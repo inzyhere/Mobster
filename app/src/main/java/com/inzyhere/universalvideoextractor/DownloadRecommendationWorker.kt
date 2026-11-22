@@ -172,7 +172,7 @@ class DownloadRecommendationWorker(
         val discoveryQuery = latestWatchedTopic.ifBlank { latestWatchedTitle.ifBlank { seed.title } }
         if (discoveryQuery.isBlank()) return Result.success()
         val profile = FeedEngagement.profile(applicationContext).apply {
-            put("seen_urls", JSONArray(watchedUrls + recentlyRecommended))
+            put("seen_urls", JSONArray(watchedUrls + recentlyRecommended + seed.url))
             put("blocked_urls", JSONArray(blockedAt.keys))
         }
         val related = runCatching {
@@ -185,7 +185,7 @@ class DownloadRecommendationWorker(
                 .mapNotNull { item ->
                     val candidateUrl = item.optString("url").trim()
                     if ((!candidateUrl.startsWith("https://") && !candidateUrl.startsWith("http://")) ||
-                        candidateUrl in watchedUrls || candidateUrl in recentlyRecommended ||
+                        candidateUrl in watchedUrls || candidateUrl == seed.url || candidateUrl in recentlyRecommended ||
                         candidateUrl in activeOrCompletedUrls || candidateUrl in blockedAt ||
                         item.optBoolean("is_live") ||
                         item.optString("live_status").equals("is_upcoming", true)
