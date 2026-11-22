@@ -84,6 +84,19 @@ class PlaybackFormatSelectorTests(unittest.TestCase):
             "Kick", "kick.com", "https://kick.com/categories"
         ))
 
+    def test_twitch_public_channel_routes_are_discoverable(self):
+        self.assertTrue(feed_bridge._is_video_page_url(
+            "Twitch", "twitch.tv", "https://www.twitch.tv/somecreator"
+        ))
+        self.assertFalse(feed_bridge._is_video_page_url(
+            "Twitch", "twitch.tv", "https://www.twitch.tv/directory"
+        ))
+
+    def test_youtube_live_watch_routes_are_discoverable(self):
+        self.assertTrue(feed_bridge._is_video_page_url(
+            "YouTube", "youtube.com", "https://www.youtube.com/live/abcdefghijk"
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()
