@@ -1,0 +1,128 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { deleteMobsterAccount } = require("./account");
+
+function fakeDb(seed = {}) {
+  const docs = new Map(Object.entries(seed));
+  const makeRef = path => ({
+    path,
+    async delete() { docs.delete(path); }
+  });
+  return {
+    docs,
+    collection(name) {
+      return {
+        doc(id) { return makeRef(name + "/" + id); },
+        where(field, operator, value) {
+          assert.equal(operator, "==");
+          return {
+            limit(max) {
+              return {
+                async get() {
+                  const rows = [...docs.entries()]
+                    .filter(([path, data]) => path.startsWith(name + "/") && data[field] === value)
+                    .slice(0, max)
+                    .map(([path, data]) => ({ ref: makeRef(path), data: () => data }));
+                  return { docs: rows, size: rows.length, empty: rows.length === 0 };
+                }
+              };
+            }
+          };
+        }
+      };
+    },
+    batch() {
+      const operations = [];
+      return {
+        delete(ref) { operations.push(["delete", ref.path]); },
+        update(ref, patch) { operations.push(["update", ref.path, patch]); },
+        async commit() {
+          for (const [operation, path, patch] of operations) {
+            if (operation === "delete") docs.delete(path);
+            else {
+              const current = docs.get(path);
+              if (!current) throw new Error("missing document " + path);
+              for (const [key, value] of Object.entries(patch)) {
+                if ((key === "reporterUid" && patch.reporterAccountDeleted === true) ||
+                    (key === "reportedUid" && patch.reportedAccountDeleted === true)) {
+                  delete current[key];
+                } else current[key] = value;
+              }
+            }
+          }
+        }
+      };
+    },
+    async recursiveDelete(ref) {
+      for (const path of [...docs.keys()]) {
+        if (path === ref.path || path.startsWith(ref.path + "/")) docs.delete(path);
+      }
+    }
+  };
+}
+
+test("account deletion removes private data, identity, social edges and profile media", async () => {
+  const uid = "deleted-user";
+  const db = fakeDb({
+    ["users/" + uid]: { uid },
+    ["users/" + uid + "/history/event-1"]: { url: "https://example.invalid/video" },
+    ["users/" + uid + "/savedVideos/video-1"]: { title: "Private save" },
+    ["publicProfiles/" + uid]: { username: "gone_user" },
+    ["usernameReservations/gone_user"]: { uid },
+    ["recommendationModels/" + uid]: { enabled: true },
+    "followEdges/a": { followerUid: uid, followedUid: "other" },
+    "followEdges/b": { followerUid: "other", followedUid: uid },
+    "followRequests/a": { requesterUid: uid, targetUid: "other" },
+    "followRequests/b": { requesterUid: "other", targetUid: uid },
+    "blockEdges/a": { blockerUid: uid, blockedUid: "other" },
+    "blockEdges/b": { blockerUid: "other", blockedUid: uid },
+    "userReports/owned": { reporterUid: uid, reportedUid: "other", reason: "spam" },
+    "userReports/about": { reporterUid: "other", reportedUid: uid, reason: "harassment" }
+  });
+  let deletedAuthUid = null;
+  let deletedStoragePrefix = null;
+  const result = await deleteMobsterAccount({
+    db,
+    bucket: { async deleteFiles({ prefix }) { deletedStoragePrefix = prefix; } },
+    auth: { async deleteUser(value) { deletedAuthUid = value; } },
+    uid
+  });
+
+  assert.deepEqual(result, { deleted: true });
+  assert.equal(deletedAuthUid, uid);
+  assert.equal(deletedStoragePrefix, "profilePictures/deleted-user/");
+  for (const path of [
+    "users/" + uid, "users/" + uid + "/history/event-1",
+    "users/" + uid + "/savedVideos/video-1", "publicProfiles/" + uid,
+    "usernameReservations/gone_user", "recommendationModels/" + uid,
+    "followEdges/a", "followEdges/b", "followRequests/a", "followRequests/b",
+    "blockEdges/a", "blockEdges/b"
+  ]) assert.equal(db.docs.has(path), false, path);
+  assert.equal(db.docs.get("userReports/owned").reporterAccountDeleted, true);
+  assert.equal("reporterUid" in db.docs.get("userReports/owned"), false);
+  assert.equal(db.docs.get("userReports/about").reportedAccountDeleted, true);
+  assert.equal("reportedUid" in db.docs.get("userReports/about"), false);
+});
+
+test("account deletion does not delete the Firebase identity when storage cleanup fails", async () => {
+  let authDeleted = false;
+  const db = fakeDb({ "users/deleted-user": { uid: "deleted-user" } });
+  await assert.rejects(
+    deleteMobsterAccount({
+      db,
+      bucket: { async deleteFiles() { throw new Error("storage unavailable"); } },
+      auth: { async deleteUser() { authDeleted = true; } },
+      uid: "deleted-user"
+    }),
+    /storage unavailable/
+  );
+  assert.equal(authDeleted, false);
+  assert.equal(db.docs.has("users/deleted-user"), true);
+});
+
+test("account deletion rejects missing identity", async () => {
+  await assert.rejects(
+    deleteMobsterAccount({ db: fakeDb(), auth: { async deleteUser() {} }, uid: "" }),
+    error => error.code === "unauthenticated"
+  );
+});
