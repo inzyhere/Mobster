@@ -59,7 +59,6 @@ class DownloadActionReceiver : BroadcastReceiver() {
                 val format = intent.getStringExtra(DownloadWorker.KEY_FORMAT).orEmpty()
                 val title = intent.getStringExtra(DownloadWorker.KEY_TITLE).orEmpty()
                 if (url.isBlank() || format.isBlank()) return
-                controlFile.delete()
                 val data = Data.Builder()
                     .putString(DownloadWorker.KEY_URL, url)
                     .putString(DownloadWorker.KEY_FORMAT, format)
@@ -72,19 +71,31 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     .putLong(DownloadWorker.KEY_SCHEDULED_AT,
                         intent.getLongExtra(DownloadWorker.KEY_SCHEDULED_AT, 0L))
                     .build()
-                val scheduledAt = data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
-                val remainingDelay = (scheduledAt - System.currentTimeMillis()).coerceAtLeast(0L)
-                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                    .setConstraints(DownloadWorker.networkConstraints(context))
-                    .setInitialDelay(remainingDelay, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .setInputData(data)
-                    .addTag(DownloadWorker.TAG)
-                    .build()
-                DownloadTaskManager.record(context, request.id, data)
-                WorkManager.getInstance(context).enqueueUniqueWork(
-                    uniqueName, ExistingWorkPolicy.REPLACE, request
-                )
-                NotificationManagerCompat.from(context).cancel(pausedNotificationId(jobDir))
+                val pending = goAsync()
+                Thread {
+                    try {
+                        controlFile.delete()
+                        val scheduledAt = data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
+                        val remainingDelay = (scheduledAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                            .setConstraints(DownloadWorker.networkConstraints(context))
+                            .setInitialDelay(remainingDelay, java.util.concurrent.TimeUnit.MILLISECONDS)
+                            .setInputData(data)
+                            .addTag(DownloadWorker.TAG)
+                            .build()
+                        // Flush the new work UUID's recovery snapshot without
+                        // blocking Android's notification broadcast thread.
+                        DownloadTaskManager.record(context, request.id, data)
+                        WorkManager.getInstance(context).enqueueUniqueWork(
+                            uniqueName, ExistingWorkPolicy.REPLACE, request
+                        ).result.get()
+                        NotificationManagerCompat.from(context).cancel(pausedNotificationId(jobDir))
+                    } catch (error: Exception) {
+                        android.util.Log.e("MobsterDownload", "Could not resume the paused download.", error)
+                    } finally {
+                        pending.finish()
+                    }
+                }.start()
             }
         }
     }
