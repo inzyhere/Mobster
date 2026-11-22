@@ -121,3 +121,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: retries now require an explicit transient/retryable signal or a compatible-stream/codec fallback case. Transient retries use a short increasing delay; access-denied, authentication-required and rate-limited results fail gracefully without hammering the provider. Unexpected thrown errors retry only when their message matches the transient network classifier.
 - Status: **implemented in source; Android compilation, resolver regression tests and real-provider latency measurement pending**.
 - Commit: `d8e73e3b7081929e55db23d83906d9b94f486887`.
+
+## BitTorrent task-registry durability (2026-11-23)
+
+- Audit finding: the native torrent engine persisted its accepted task list, paused IDs and sequential-download IDs with asynchronous SharedPreferences `apply()`. A process death immediately after adding or changing a transfer could occur before those recovery identities reached disk.
+- Change: torrent registry writes now use synchronous `commit()` on the engine's serialized command executor and log an explicit error if Android cannot persist the registry.
+- Status: **implemented in source; native-engine compilation, process-death recovery and storage-failure handling pending**.
+- Commit: `5c88c719e787ffae3b8facfb9db229436ab9ffba`.
