@@ -1150,6 +1150,7 @@ private fun ShortInlinePlayer(
     var buffering by remember(pageUrl) { mutableStateOf(true) }
     var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
     var historyRecorded by remember(pageUrl) { mutableStateOf(false) }
+    var lastYoutubeWatchSecond by remember(pageUrl) { mutableStateOf(0L) }
     var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
     var resolverRefreshToken by remember(pageUrl) { mutableIntStateOf(0) }
 
@@ -1374,6 +1375,15 @@ private fun ShortInlinePlayer(
                     onDoubleTapLike = onDoubleTapLike,
                     shouldPlay = shouldPlay,
                     onEnded = onEnded,
+                    onProgress = { positionMs, _ ->
+                        val second = positionMs / 1000L
+                        if (second >= lastYoutubeWatchSecond + 5L) {
+                            FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
+                                video.uploader, video.platform, value = second,
+                                duration = video.duration.toLong(), surface = "shorts")
+                            lastYoutubeWatchSecond = second
+                        }
+                    },
                     showFullscreenButton = false
                 )
             } else if (thumbnail.isNotBlank()) {
