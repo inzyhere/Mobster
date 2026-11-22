@@ -1239,7 +1239,7 @@ def _fetch_youtube_live_page(query, per_source, offset=0):
         "search_query": (str(query or "").strip() + " live").strip(),
         # YouTube's native Live search filter; unlike a text-only query this
         # asks the provider to scope results to live broadcasts.
-        "sp": "EgJAAQ%3D%3D",
+        "sp": "EgJAAQ==",
     })
     options = {
         "quiet": True, "no_warnings": True, "skip_download": True,
