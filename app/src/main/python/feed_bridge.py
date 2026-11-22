@@ -41,6 +41,14 @@ VIDEO_PLATFORM_SEARCHES = [
     ("websearch", "Kick", "kick.com"),
 ]
 
+# Only providers whose discovery responses carry an explicit live-state field
+# belong in the Live surface. Generic search-index matches cannot prove that a
+# stream is currently broadcasting and are discarded by the live-state filter.
+LIVE_PLATFORM_SEARCHES = [
+    ("ytsearch", "YouTube", None),
+    ("peertube_search", "PeerTube", "sepiasearch.org"),
+]
+
 PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
     ("scsearch", "SoundCloud", "soundcloud.com"),
 ]
@@ -1483,9 +1491,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     query = (query or "").strip()
     limit = max(1, min(int(limit or 24), 32))
     page = max(0, int(page or 0))
-    if surface == "music":
+    if surface == "live":
+        search_sources = LIVE_PLATFORM_SEARCHES
+    elif surface == "music":
         search_sources = MUSIC_PLATFORM_SEARCHES
-    elif surface in ("videos", "home", "live"):
+    elif surface in ("videos", "home"):
         search_sources = VIDEO_PLATFORM_SEARCHES
     else:
         search_sources = PLATFORM_SEARCHES
