@@ -505,6 +505,26 @@ def _surface_training_examples(profile, surface, now=None):
     return rows
 
 
+
+def _events_since_watermark(profile, surface, model=None):
+    """Return only not-yet-trained events for an incremental learner update."""
+    profile = profile if isinstance(profile, dict) else {}
+    model = model if isinstance(model, dict) else (profile.get("adaptive_ranker") or {})
+    training = model.get("training") if isinstance(model, dict) else {}
+    row = training.get(surface) if isinstance(training, dict) else {}
+    watermark = max(0, _safe_int((row or {}).get("last_event_at")))
+    if watermark <= 0:
+        return profile
+    delta = dict(profile)
+    delta["feedback_events"] = [
+        event for event in (profile.get("feedback_events", []) or [])
+        if isinstance(event, dict)
+        and str(event.get("surface") or "home") == surface
+        and _safe_int(event.get("at")) > watermark
+    ]
+    return delta
+
+
 def build_adaptive_model(profile):
     """Incrementally update bounded on-device weights from newly observed feedback.
 
@@ -530,14 +550,8 @@ def build_adaptive_model(profile):
             prior = {}
         old_stats = previous_training.get(surface) or {}
         watermark = max(0, _safe_int(old_stats.get("last_event_at")))
-        surface_events = [
-            event for event in all_events
-            if isinstance(event, dict)
-            and str(event.get("surface") or "home") == surface
-            and _safe_int(event.get("at")) > watermark
-        ]
-        delta_profile = dict(profile)
-        delta_profile["feedback_events"] = surface_events
+        delta_profile = _events_since_watermark(profile, surface, previous)
+        surface_events = delta_profile.get("feedback_events", []) or []
         examples = _surface_training_examples(delta_profile, surface)
         positives = sum(1 for row in examples if row[1] > 0)
         negatives = sum(1 for row in examples if row[1] < 0)
@@ -609,14 +623,23 @@ def rank_candidates(videos, profile=None, surface="home"):
         all_weights = reference.get("weights") or {}
         if isinstance(all_weights, dict):
             reference_weights = all_weights.get(surface) or all_weights.get("home") or {}
-    examples = _surface_training_examples(profile, surface, now)
     adaptive = profile.get("adaptive_ranker") or {}
     adaptive_weights = {}
     if isinstance(adaptive, dict) and _safe_int(adaptive.get("version")) == FEATURE_VERSION:
         all_adaptive_weights = adaptive.get("weights") or {}
         if isinstance(all_adaptive_weights, dict):
             adaptive_weights = all_adaptive_weights.get(surface) or {}
-    initial_weights = adaptive_weights if isinstance(adaptive_weights, dict) and adaptive_weights else reference_weights
+    has_adaptive_model = (
+        isinstance(adaptive, dict) and
+        _safe_int(adaptive.get("version")) == FEATURE_VERSION and
+        isinstance(adaptive_weights, dict) and bool(adaptive_weights)
+    )
+    training_profile = (
+        _events_since_watermark(profile, surface, adaptive)
+        if has_adaptive_model else profile
+    )
+    examples = _surface_training_examples(training_profile, surface, now)
+    initial_weights = adaptive_weights if has_adaptive_model else reference_weights
     learned_weights, _ = _train_pairwise(examples, initial_weights)
 
     scored = []
