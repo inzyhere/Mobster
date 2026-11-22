@@ -225,6 +225,22 @@ object FeedEngagement {
             .putBoolean("cloud_learning_sync_enabled", enabled).apply()
     }
 
+    fun shouldAttemptCloudModelSync(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val lastAttempt = prefs.getLong("cloud_model_sync_attempt_at", 0L)
+        return System.currentTimeMillis() - lastAttempt >= 15L * 60L * 1000L
+    }
+
+    fun markCloudModelSyncAttempt(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("cloud_model_sync_attempt_at", System.currentTimeMillis()).apply()
+    }
+
+    fun markCloudModelSyncSuccess(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("cloud_model_sync_success_at", System.currentTimeMillis()).apply()
+    }
+
     fun localAdaptiveRankerModel(context: Context): JSONObject? = adaptiveModel(context)
 
     /** Import only model weights/aggregate metrics; local event watermarks never cross devices. */
