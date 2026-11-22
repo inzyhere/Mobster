@@ -1,6 +1,19 @@
 const { FieldValue } = require("firebase-admin/firestore");
 
 const DELETE_BATCH_SIZE = 400;
+const DELETE_LEASE_MS = 3 * 60 * 1000;
+
+function accountDeletionError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function timestampMillis(value) {
+  if (value instanceof Date) return value.getTime();
+  if (value && typeof value.toMillis === "function") return value.toMillis();
+  return 0;
+}
 
 async function deleteMatchingDocuments(db, collectionName, field, uid, transform) {
   while (true) {
@@ -44,8 +57,28 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
     throw new Error("Recursive account cleanup is unavailable; account deletion was not finalized.");
   }
 
-  await auth.updateUser(uid, { disabled: true });
+  const deletionJobRef = db.collection("accountDeletionJobs").doc(uid);
+  const now = Date.now();
+  await db.runTransaction(async transaction => {
+    const snapshot = await transaction.get(deletionJobRef);
+    const previous = snapshot.exists ? snapshot.data() : {};
+    if (previous.status === "in_progress" && timestampMillis(previous.leaseUntil) > now) {
+      throw accountDeletionError(
+        "account_deletion_in_progress",
+        "Account deletion is already running. Retry after a short wait."
+      );
+    }
+    transaction.set(deletionJobRef, {
+      status: "in_progress",
+      attempt: Number.isSafeInteger(previous.attempt) ? previous.attempt + 1 : 1,
+      startedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      leaseUntil: new Date(now + DELETE_LEASE_MS)
+    }, { merge: true });
+  });
+
   try {
+    await auth.updateUser(uid, { disabled: true });
     // Remove relationships in both directions so no orphaned social edges
     // continue to reference the deleted UID.
     await Promise.all([
@@ -92,6 +125,13 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
 
     // Delete the Firebase identity last, after all Mobster-owned data is removed.
     await auth.deleteUser(uid);
+    // The Auth deletion is final. A stale job marker is harmless and can be
+    // cleaned later; never turn a successful deletion into a reported failure.
+    await deletionJobRef.delete().catch(cleanupError => {
+      console.error("Mobster account deletion completed but its job marker remains.", {
+        cleanupCode: cleanupError && cleanupError.code
+      });
+    });
     return { deleted: true };
   } catch (error) {
     // Restore sign-in if a transient cleanup failure left the account partially
@@ -99,6 +139,12 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
     try {
       await auth.updateUser(uid, { disabled: false });
     } catch (recoveryError) {
+      await deletionJobRef.set({
+        status: "retryable",
+        recoveryFailed: true,
+        leaseUntil: new Date(0),
+        updatedAt: FieldValue.serverTimestamp()
+      }, { merge: true }).catch(() => {});
       console.error("Mobster account cleanup failed and sign-in recovery also failed.", {
         cleanupCode: error && error.code,
         recoveryCode: recoveryError && recoveryError.code
@@ -108,6 +154,16 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       fatal.cause = error;
       throw fatal;
     }
+    await deletionJobRef.set({
+      status: "retryable",
+      recoveryFailed: false,
+      leaseUntil: new Date(0),
+      updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true }).catch(markerError => {
+      console.error("Mobster account cleanup is retryable but its job marker could not be updated.", {
+        markerCode: markerError && markerError.code
+      });
+    });
     throw error;
   }
 }
