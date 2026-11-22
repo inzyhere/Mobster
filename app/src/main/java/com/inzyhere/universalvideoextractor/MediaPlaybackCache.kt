@@ -151,16 +151,22 @@ private class ManifestAwareDataSource(
     override fun open(dataSpec: DataSpec): Long {
         val path = dataSpec.uri.path.orEmpty().substringAfterLast('/').lowercase()
         val normalizedPath = dataSpec.uri.path.orEmpty().lowercase()
-        val query = dataSpec.uri.query.orEmpty().lowercase()
+        val queryParameters = dataSpec.uri.queryParameterNames.associate { name ->
+            name.lowercase() to dataSpec.uri.getQueryParameter(name).orEmpty().lowercase()
+        }
+        val queryHints = queryParameters.filterKeys {
+            it in setOf("format", "type", "mime", "protocol", "manifest_type")
+        }.values
+        val hasManifestQuery = queryParameters.keys.any {
+            it in setOf("manifest", "playlist", "manifest_url", "playlist_url")
+        } || queryHints.any {
+            it == "hls" || it == "mpd" || it.contains("m3u8") ||
+                it.contains("mpegurl") || it.contains("dash")
+        }
         val isManifest = path.endsWith(".m3u8") || path.endsWith(".mpd") ||
             path.endsWith(".m3u") || path in setOf("manifest", "playlist", "master", "index") ||
             normalizedPath.endsWith("/manifest") || normalizedPath.endsWith("/playlist") ||
-            query.contains("manifest") || query.contains("playlist") ||
-            query.contains("format=m3u8") || query.contains("type=m3u8") ||
-            query.contains("format=hls") || query.contains("type=hls") ||
-            query.contains("mpegurl") || query.contains("format=mpd") ||
-            query.contains("type=mpd") || query.contains("type=dash") ||
-            query.contains("dash+xml")
+            hasManifestQuery
         val selected = (if (isManifest) manifestFactory else cachedFactory).createDataSource()
         transferListeners.forEach(selected::addTransferListener)
         active = selected
