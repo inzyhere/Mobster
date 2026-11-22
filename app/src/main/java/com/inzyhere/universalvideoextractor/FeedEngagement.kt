@@ -90,6 +90,12 @@ object FeedEngagement {
         return System.currentTimeMillis() - prefs.getLong(key, 0L) >= 15L * 60L * 1000L
     }
 
+    fun markFollowedCreatorsRefreshAttempt(context: Context) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("followed_creators_checked_" + uid, System.currentTimeMillis()).apply()
+    }
+
     fun saveFollowedCreators(context: Context, names: List<String>) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
