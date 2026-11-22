@@ -1,8 +1,11 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
+import android.net.Uri
 
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -12,6 +15,7 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.UUID
 
 data class MobsterPublicProfile(
     val username: String,
@@ -28,6 +32,15 @@ data class MobsterFollowRequest(
 )
 
 data class MobsterFollowInbox(val requests: List<MobsterFollowRequest>)
+
+data class MobsterPost(
+    val postId: String, val type: String, val text: String, val mediaPath: String?,
+    val mediaContentType: String?, val mediaSize: Long?, val createdAt: String?
+)
+data class MobsterPostPage(
+    val username: String, val displayName: String, val photoPath: String,
+    val posts: List<MobsterPost>, val nextCursor: String?
+)
 
 object MobsterApi {
     // Firebase Functions default region. The function must be deployed before requests can succeed.
@@ -290,6 +303,72 @@ object MobsterApi {
             setRecommendationModelSync(true, model)
             FeedEngagement.markCloudModelSyncSuccess(context)
         }
+    }
+
+    /** Publish a text-only post. Media fields are intentionally not accepted here. */
+    suspend fun publishTextPost(text: String): MobsterPost {
+        require(text.isNotBlank() && text.length <= 2000) { "Text posts must contain 1–2000 characters." }
+        val postId = UUID.randomUUID().toString()
+        val data = request("POST", "/v1/me/posts", JSONObject()
+            .put("type", "text").put("text", text.trim()).put("postId", postId))
+        return MobsterPost(data.optString("postId"), data.optString("type"),
+            data.optString("text"), null, null, null, null)
+    }
+
+    /** Upload audio, then let the API verify Storage metadata before publishing its post document. */
+    suspend fun publishAudioPost(context: Context, uri: Uri, caption: String = "", voiceRecording: Boolean = false): MobsterPost {
+        require(caption.length <= 500) { "Audio captions must be 500 characters or fewer." }
+        val user = FirebaseAuth.getInstance().currentUser
+            ?: throw IllegalStateException("Sign in to your Mobster account first.")
+        val contentType = context.contentResolver.getType(uri)?.substringBefore(";")?.lowercase()
+            ?: throw IllegalArgumentException("The selected file has no supported audio type.")
+        val allowed = setOf("audio/aac", "audio/flac", "audio/mp4", "audio/mpeg",
+            "audio/ogg", "audio/opus", "audio/wav", "audio/webm", "audio/x-wav")
+        require(contentType in allowed) { "Only audio files can be attached to Mobster posts." }
+        val postId = UUID.randomUUID().toString()
+        val path = "userPosts/\${user.uid}/$postId/media"
+        val metadata = StorageMetadata.Builder()
+            .setContentType(contentType)
+            .setCustomMetadata("ownerUid", user.uid)
+            .setCustomMetadata("postId", postId)
+            .build()
+        val storageRef = FirebaseStorage.getInstance().reference.child(path)
+        withContext(Dispatchers.IO) { storageRef.putFile(uri, metadata).await() }
+        try {
+            val data = request("POST", "/v1/me/posts", JSONObject()
+                .put("type", if (voiceRecording) "voice" else "audio")
+                .put("text", caption.trim()).put("postId", postId).put("mediaPath", path))
+            return MobsterPost(data.optString("postId"), data.optString("type"),
+                data.optString("text"), data.optString("mediaPath"), contentType, null, null)
+        } catch (error: Exception) {
+            runCatching { withContext(Dispatchers.IO) { storageRef.delete().await() } }
+            throw error
+        }
+    }
+
+    suspend fun posts(username: String, cursor: String? = null, limit: Int = 20): MobsterPostPage {
+        require(limit in 1..30) { "Post page size must be between 1 and 30." }
+        val query = buildString {
+            append("?limit=").append(limit)
+            if (!cursor.isNullOrBlank()) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
+        }
+        val data = request("GET", "/v1/profiles/\${usernamePath(username)}/posts$query")
+        val profile = data.optJSONObject("profile") ?: JSONObject()
+        val array = data.optJSONArray("posts") ?: JSONArray()
+        val items = (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            MobsterPost(item.optString("postId"), item.optString("type"), item.optString("text"),
+                item.optString("mediaPath").takeIf(String::isNotBlank),
+                item.optString("mediaContentType").takeIf(String::isNotBlank),
+                item.optLong("mediaSize").takeIf { item.has("mediaSize") && !item.isNull("mediaSize") },
+                item.optString("createdAt").takeIf(String::isNotBlank))
+        }
+        return MobsterPostPage(profile.optString("username"), profile.optString("displayName"),
+            profile.optString("photoPath"), items, data.optString("nextCursor").takeIf(String::isNotBlank))
+    }
+
+    suspend fun deletePost(postId: String) {
+        request("DELETE", "/v1/me/posts/\${URLEncoder.encode(postId, "UTF-8")}")
     }
 
     suspend fun followInbox(): MobsterFollowInbox {
