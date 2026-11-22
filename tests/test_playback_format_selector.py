@@ -35,6 +35,24 @@ class PlaybackFormatSelectorTests(unittest.TestCase):
         self.assertIn("[height<=1080]", feed_bridge._playback_format_selector(9999))
         self.assertIn("[height<=144]", feed_bridge._playback_format_selector(1))
 
+    def test_live_playback_metadata_is_explicit(self):
+        metadata = feed_bridge._live_playback_metadata({
+            "is_live": True,
+            "live_status": "is_live",
+        })
+        self.assertEqual(metadata, {"is_live": True, "live_status": "is_live"})
+
+    def test_upcoming_stream_is_not_mislabelled_as_live_now(self):
+        metadata = feed_bridge._live_playback_metadata({
+            "is_live": False,
+            "live_status": "is_upcoming",
+        })
+        self.assertEqual(metadata, {"is_live": False, "live_status": "is_upcoming"})
+
+    def test_live_status_without_boolean_can_identify_live(self):
+        metadata = feed_bridge._live_playback_metadata({"live_status": "is_live"})
+        self.assertTrue(metadata["is_live"])
+
 
 if __name__ == "__main__":
     unittest.main()
