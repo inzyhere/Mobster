@@ -506,48 +506,65 @@ def _surface_training_examples(profile, surface, now=None):
 
 
 def build_adaptive_model(profile):
-    """Create a bounded on-device model snapshot from accumulated local feedback.
+    """Incrementally update bounded on-device weights from newly observed feedback.
 
-    This is continual supervised learning from explicit and contextual feedback,
-    not autonomous code rewriting. A surface is updated only after enough
-    positive and negative examples exist; otherwise its last model is retained.
+    Each surface has an event-time watermark. The same events are never trained
+    repeatedly; when a batch is too small to form positive/negative comparisons,
+    its watermark is not advanced and those events are reconsidered with later
+    feedback. This prevents repeated-request overfitting.
     """
     profile = profile if isinstance(profile, dict) else {}
     previous = profile.get("adaptive_ranker") or {}
     previous_weights = previous.get("weights") if isinstance(previous, dict) else {}
+    previous_training = previous.get("training") if isinstance(previous, dict) else {}
     if not isinstance(previous_weights, dict):
         previous_weights = {}
+    if not isinstance(previous_training, dict):
+        previous_training = {}
+    all_events = profile.get("feedback_events", []) or []
     output_weights = {}
     stats = {}
     for surface in ("home", "shorts"):
-        examples = _surface_training_examples(profile, surface)
-        positives = sum(1 for row in examples if row[1] > 0)
-        negatives = sum(1 for row in examples if row[1] < 0)
         prior = previous_weights.get(surface) or {}
         if not isinstance(prior, dict):
             prior = {}
+        old_stats = previous_training.get(surface) or {}
+        watermark = max(0, _safe_int(old_stats.get("last_event_at")))
+        surface_events = [
+            event for event in all_events
+            if isinstance(event, dict)
+            and str(event.get("surface") or "home") == surface
+            and _safe_int(event.get("at")) > watermark
+        ]
+        delta_profile = dict(profile)
+        delta_profile["feedback_events"] = surface_events
+        examples = _surface_training_examples(delta_profile, surface)
+        positives = sum(1 for row in examples if row[1] > 0)
+        negatives = sum(1 for row in examples if row[1] < 0)
+        learned = dict(prior) if prior else dict(BASE_WEIGHTS)
+        pair_count = 0
+        updated = False
+        next_watermark = watermark
         if positives >= 2 and negatives >= 2:
-            learned, pair_count = _train_pairwise(
-                examples, initial_weights=prior, epochs=3, learning_rate=0.025
+            candidate, pair_count = _train_pairwise(
+                examples, initial_weights=learned, epochs=3, learning_rate=0.025
             )
-            # Keep the model sparse and bounded to limit storage and drift.
-            learned = {
-                key: max(-5.0, min(5.0, _safe_float(value)))
-                for key, value in learned.items()
-                if isinstance(key, str) and len(key) <= 120
-            }
-            output_weights[surface] = learned
-            stats[surface] = {
-                "examples": len(examples), "positive": positives,
-                "negative": negatives, "pairs": pair_count,
-                "updated": pair_count > 0,
-            }
-        else:
-            output_weights[surface] = dict(prior) if prior else dict(BASE_WEIGHTS)
-            stats[surface] = {
-                "examples": len(examples), "positive": positives,
-                "negative": negatives, "pairs": 0, "updated": False,
-            }
+            if pair_count > 0:
+                learned = {
+                    key: max(-5.0, min(5.0, _safe_float(value)))
+                    for key, value in candidate.items()
+                    if isinstance(key, str) and len(key) <= 120
+                }
+                next_watermark = max(
+                    [_safe_int(event.get("at")) for event in surface_events] + [watermark]
+                )
+                updated = next_watermark > watermark
+        output_weights[surface] = learned
+        stats[surface] = {
+            "examples": len(examples), "positive": positives,
+            "negative": negatives, "pairs": pair_count,
+            "updated": updated, "last_event_at": next_watermark,
+        }
     return {
         "version": FEATURE_VERSION,
         "algorithm": "mobster_local_pairwise_v1",
