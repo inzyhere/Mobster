@@ -210,7 +210,7 @@ object FeedEngagement {
                     "impression", "watch_start", "watch_duration", "watch_complete",
                     "replay", "like", "unlike", "dislike", "undislike", "save", "unsave",
                     "not_interested", "undo_not_interested", "swipe_away",
-                    "satisfied", "not_satisfied", "undo_satisfaction"
+                    "satisfied", "not_satisfied", "undo_satisfaction", "share"
                 )) feedbackEvents.put(JSONObject(event.toString()))
         }
         val personalizationStrength = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -221,8 +221,12 @@ object FeedEngagement {
                     .getString("followed_creators_" + uid, "[]"))
             }.getOrElse { JSONArray() }
         } ?: JSONArray()
+        val followedCreatorKeys = context.getSharedPreferences(
+            "mobster_creator_follows", Context.MODE_PRIVATE
+        ).getStringSet("followed", emptySet()).orEmpty()
         val profile = JSONObject()
             .put("followed_creators", followedCreators)
+            .put("followed_creator_keys", JSONArray(followedCreatorKeys.toList()))
             .put("personalization_strength", personalizationStrength)
             .put("watched_titles", watched).put("searched_queries", searched)
             .put("liked_titles", currentLiked).put("disliked_titles", currentDisliked)
