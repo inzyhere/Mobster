@@ -362,6 +362,8 @@ fun VideoDiscoverySection(
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
+                runCatching { MobsterApi.syncRecommendationModel(context) }
+                    .onFailure { android.util.Log.w("MobsterFeed", "Optional recommendation sync unavailable; continuing locally", it) }
                 val profile = FeedEngagement.profile(context)
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
                 Python.getInstance().getModule("feed_bridge")
@@ -371,6 +373,8 @@ fun VideoDiscoverySection(
             val json = JSONObject(raw)
             json.optJSONObject("adaptive_ranker")?.let { model ->
                 FeedEngagement.saveAdaptiveRankerModel(context, model)
+                runCatching { MobsterApi.publishRecommendationModelIfPromoted(context, model) }
+                    .onFailure { android.util.Log.w("MobsterFeed", "Optional recommendation upload failed", it) }
             }
             page = requestedPage
             if (!json.optBoolean("ok")) {
