@@ -362,6 +362,10 @@ fun VideoDiscoverySection(
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
+                scope.launch(Dispatchers.IO) {
+                    runCatching { MobsterApi.refreshFollowingRecommendations(context) }
+                        .onFailure { android.util.Log.w("MobsterFeed", "Following-based recommendations unavailable; using local ranking", it) }
+                }
                 if (FeedEngagement.hasPendingCloudRevocation(context)) {
                     scope.launch(Dispatchers.IO) {
                         runCatching { MobsterApi.retryCloudLearningRevocation(context) }
