@@ -330,7 +330,16 @@ private fun MobsterSocialSection() {
     var profileLoaded by remember { mutableStateOf(false) }
 
     LaunchedEffect(user?.uid) {
-        if (user == null) return@LaunchedEffect
+        if (user == null) {
+            username = ""
+            displayName = ""
+            bio = ""
+            profileLoaded = false
+            inbox = emptyList()
+            blockedUsers = emptyList()
+            return@LaunchedEffect
+        }
+        profileLoaded = false
         runCatching { MobsterApi.myProfile() }.onSuccess { profile ->
             username = profile.optString("username")
             displayName = profile.optString("displayName")
