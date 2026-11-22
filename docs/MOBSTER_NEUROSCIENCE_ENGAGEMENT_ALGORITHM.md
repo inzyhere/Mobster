@@ -87,7 +87,7 @@ Do not merge these into watch-time alone. Use pairwise ranking only for candidat
 
 ## 5B. Cross-device model sync (explicit opt-in)
 
-Cross-device sync is disabled by default and is available only to a signed-in Mobster account after the user enables it in Me → Personalization. Consent is bound to the current Mobster UID. Signing out or switching accounts makes the local consent flag inapplicable to the other account.
+Cross-device sync is disabled by default and is available only to a signed-in Mobster account after the user enables it in Me → Personalization. Consent is account-level and bound to the current Mobster UID. A newly signed-in device refreshes that account-level choice and imports the model only when consent is enabled. Revocation is represented by a model-free server tombstone so other devices do not mistake an opt-out for first-time setup. Signing out or switching accounts makes the local consent flag inapplicable to the other account.
 
 Only the bounded champion model snapshot is uploaded: surface-specific feature weights and aggregate training/evaluation counters. Raw watch events, searches, URLs, titles, creator names, and history are not sent by this sync path. The backend validates the model schema and numeric bounds, stores it in a server-only Firestore collection, and returns it only to the authenticated owner. Disabling sync immediately stops local uploads and requests deletion of the cloud snapshot; if offline, the UI explains that cloud deletion must be retried while connected.
 
