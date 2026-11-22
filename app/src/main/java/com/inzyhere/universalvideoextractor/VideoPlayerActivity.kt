@@ -808,9 +808,12 @@ fun ResolvedMediaPlayer(
                 }
             } else {
                 val detail = json.optString("error", "This source did not expose a playable stream.")
-                if (!automaticRefreshAttempted && isTransientPlaybackResolutionFailure(detail)) {
-                    automaticRefreshAttempted = true
+                val retryableFailure = json.optBoolean("retryable") ||
+                    isTransientPlaybackResolutionFailure(detail)
+                if (retryableFailure && automaticNetworkRecoveryAttempts < 2) {
+                    automaticNetworkRecoveryAttempts++
                     error = "Retrying stream resolution…"
+                    delay(350L * automaticNetworkRecoveryAttempts)
                     resolveAttempt += 1
                     return@LaunchedEffect
                 }
@@ -822,9 +825,10 @@ fun ResolvedMediaPlayer(
         } catch (e: Exception) {
             android.util.Log.e("MobsterPlayer", "Playback URL resolution failed: $pageUrl", e)
             val detail = e.message ?: "Could not resolve this video."
-            if (!automaticRefreshAttempted && isTransientPlaybackResolutionFailure(detail)) {
-                automaticRefreshAttempted = true
+            if (isTransientPlaybackResolutionFailure(detail) && automaticNetworkRecoveryAttempts < 2) {
+                automaticNetworkRecoveryAttempts++
                 error = "Retrying stream resolution…"
+                delay(350L * automaticNetworkRecoveryAttempts)
                 resolveAttempt += 1
                 return@LaunchedEffect
             }
