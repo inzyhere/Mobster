@@ -1610,7 +1610,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             f for f in formats
             if f.get("url") and f.get("url") != page_url and
             ("m3u8" in str(f.get("protocol", "")).lower() or
-             "dash" in str(f.get("protocol", "")).lower())
+             "dash" in str(f.get("protocol", "")).lower()) and
+            (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))
         ]
         try:
             duration = float(info.get("duration") or 0)
@@ -1640,7 +1641,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             })
         requested = info.get("requested_formats") or []
         if len(requested) >= 2:
-            video = next((f for f in requested if f.get("vcodec") not in (None, "none")), None)
+            video = next((f for f in requested if f.get("vcodec") not in (None, "none")
+                          and (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))), None)
             audio = next((f for f in requested if f.get("acodec") not in (None, "none")), None)
             if (video and audio and video.get("url") and audio.get("url")
                     and video.get("url") != page_url and audio.get("url") != page_url):
@@ -1660,6 +1662,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             f for f in formats if f.get("url")
             and f.get("vcodec") not in (None, "none")
             and f.get("acodec") in (None, "none")
+            and (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))
         ]
         audio_only = [
             f for f in formats if f.get("url")
@@ -1687,6 +1690,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             and f.get("url") != page_url
             and f.get("vcodec") not in (None, "none")
             and f.get("acodec") not in (None, "none")
+            and (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))
             # A manifest may advertise a higher resolution than a progressive
             # file, but short clips should prefer the direct file for fast start.
             and "m3u8" not in str(f.get("protocol") or "").lower()
@@ -1722,7 +1726,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 "mode": "manifest", "mime_type": manifest_mime,
             })
         if (info.get("url") and info.get("url") != page_url
-                and info.get("vcodec") != "none" and info.get("acodec") != "none"):
+                and info.get("vcodec") != "none" and info.get("acodec") != "none"
+                and (not force_avc or str(info.get("vcodec") or "").lower().startswith("avc1"))):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
