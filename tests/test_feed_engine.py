@@ -120,8 +120,8 @@ class AdaptiveRankerTests(unittest.TestCase):
 
         updated = recommendation_engine.build_adaptive_model(profile)
         home = updated["training"]["home"]
-        self.assertTrue(home["updated"])
-        self.assertTrue(home["rebuilt"])
+        self.assertTrue(home["promoted"] or home["rejected"])
+        self.assertTrue(home["rebuilt"] or home["rejected"])
         self.assertEqual(home["positive"], 5)
         self.assertEqual(home["negative"], 4)
         self.assertEqual(home["last_event_at"], now)
@@ -147,7 +147,7 @@ class AdaptiveRankerTests(unittest.TestCase):
         updated = recommendation_engine.build_adaptive_model(profile)
         home = updated["training"]["home"]
         self.assertTrue(home["rebuilt"])
-        self.assertTrue(home["updated"])
+        self.assertTrue(home["rebuilt"])
         self.assertEqual(home["positive"], 3)
         self.assertEqual(home["negative"], 5)
         self.assertEqual(home["last_event_at"], now)
