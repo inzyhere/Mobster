@@ -104,7 +104,7 @@ def _get_search_cache(key, now=None):
         entry = _SEARCH_RESULT_CACHE.get(key)
         if not entry:
             return None
-        expires_at, payload = entry
+        created_at, expires_at, payload = entry
         if expires_at <= now:
             _SEARCH_RESULT_CACHE.pop(key, None)
             return None
@@ -112,7 +112,7 @@ def _get_search_cache(key, now=None):
         try:
             result = json.loads(payload)
             result["cache_hit"] = True
-            result["cache_age_ms"] = max(0, int((expires_at - now) * 1000))
+            result["cache_age_ms"] = max(0, int((now - created_at) * 1000))
             return json.dumps(result)
         except Exception:
             _SEARCH_RESULT_CACHE.pop(key, None)
@@ -128,7 +128,7 @@ def _put_search_cache(key, payload, surface, now=None):
         # Cache only successful non-empty metadata responses; never cache errors.
         ttl = _SEARCH_CACHE_TTL_SECONDS.get(str(surface or "home"), 20.0)
         with _SEARCH_CACHE_LOCK:
-            _SEARCH_RESULT_CACHE[key] = (now + ttl, payload)
+            _SEARCH_RESULT_CACHE[key] = (now, now + ttl, payload)
             _SEARCH_RESULT_CACHE.move_to_end(key)
             while len(_SEARCH_RESULT_CACHE) > _SEARCH_CACHE_MAX_ENTRIES:
                 _SEARCH_RESULT_CACHE.popitem(last=False)
