@@ -226,6 +226,16 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
     const snapshot = await transaction.get(profileRef);
     if (!snapshot.exists) throw new IdentityError("profile_not_found", "Profile not found.");
     const profile = snapshot.data();
+    const deletionJob = await transaction.get(
+      db.collection("accountDeletionJobs").doc(targetUid)
+    );
+    const deletionState = deletionJob.exists ? deletionJob.data() : null;
+    if (deletionState && (
+      deletionState.status === "in_progress" ||
+      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+    )) {
+      throw new IdentityError("profile_not_found", "Profile not found.");
+    }
     // Discoverability controls whether an account can be found. Visibility
     // controls how much profile information is exposed and whether follows need approval.
     if (profile.discoverable !== true) {
