@@ -380,17 +380,21 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     }
 
     fun startDownload() {
-        val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs/${java.util.UUID.randomUUID()}")
+        val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mobster_jobs/${java.util.UUID.randomUUID()}")
+        val requestData = Data.Builder()
+            .putString(DownloadWorker.KEY_URL, url.trim())
+            .putString(DownloadWorker.KEY_FORMAT, selected)
+            .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Mobster download" })
+            .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+            .build()
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(DownloadWorker.networkConstraints(context))
-            .setInputData(Data.Builder()
-                .putString(DownloadWorker.KEY_URL, url.trim())
-                .putString(DownloadWorker.KEY_FORMAT, selected)
-                .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Vidzap download" })
-                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
-                .build())
+            .setInputData(requestData)
             .addTag(DownloadWorker.TAG)
             .build()
+        // Persist the input snapshot before enqueueing so queued jobs remain
+        // controllable even before WorkManager publishes the first progress update.
+        DownloadTaskManager.record(context, request.id, requestData)
         WorkManager.getInstance(context).enqueueUniqueWork(
             DownloadWorker.uniqueName(jobDir.name), ExistingWorkPolicy.REPLACE, request
         )
