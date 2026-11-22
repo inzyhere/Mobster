@@ -33,5 +33,5 @@ test("profile-picture access is blocked while account deletion is in progress", 
 
 test("profile storage remains locked when sign-in recovery fails", () => {
   assert.match(rules, /data\.recoveryFailed == true/);
-  assert.match(rules, /data\.status == 'retryable'/);
+  assert.match(rules, /data\.status != 'retryable'/);
 });
