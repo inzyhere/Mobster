@@ -582,15 +582,36 @@ internal object MobsterExtractionEngine {
                         "PeerTube did not expose a supported public HLS playlist or progressive file"
                     )
                 val isHls = playlistUrl != null
+                val liveStatus = json.optString("liveStatus").ifBlank {
+                    json.optString("live_status")
+                }.lowercase()
+                val isLive = json.optBoolean("isLive") || json.optBoolean("is_live") ||
+                    liveStatus == "is_live"
+                val mimeType = if (isHls) "application/x-mpegURL" else progressive?.mimeType
+                val mediaHeaders = mapOf("Referer" to request.sourceUrl, "User-Agent" to userAgent)
+                val providerPayload = JSONObject()
+                    .put("ok", true)
+                    .put("url", selected)
+                    .put("video_url", "")
+                    .put("audio_url", "")
+                    .put("title", json.optString("name", "PeerTube video"))
+                    .put("mime_type", mimeType.orEmpty())
+                    .put("http_headers", JSONObject(mediaHeaders))
+                    .put("mode", if (isHls) "manifest" else "direct")
+                    .put("is_live", isLive)
+                    .put("live_status", liveStatus.ifBlank { if (isLive) "is_live" else "not_live" })
+                    .put("height", progressive?.height ?: 0)
+                    .toString()
                 Attempt.Success(
                     Descriptor(
                         providerId = id,
                         sourcePageUrl = request.sourceUrl,
                         mediaUrl = selected,
-                        mimeType = if (isHls) "application/x-mpegURL" else progressive?.mimeType,
+                        mimeType = mimeType,
                         deliveryType = if (isHls) DeliveryType.HLS else DeliveryType.PROGRESSIVE,
-                        headers = mapOf("Referer" to request.sourceUrl, "User-Agent" to userAgent),
-                        title = json.optString("name", "PeerTube video")
+                        headers = mediaHeaders,
+                        title = json.optString("name", "PeerTube video"),
+                        providerPayload = providerPayload
                     )
                 )
             } catch (error: Exception) {
