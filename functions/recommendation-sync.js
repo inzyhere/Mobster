@@ -140,23 +140,33 @@ async function setRecommendationModel({ db, uid, enabled, model }) {
     throw new RecommendationSyncError("invalid_consent", "A recommendation-sync consent choice is required.");
   }
   const ref = db.collection("recommendationModels").doc(uid);
-  if (!enabled) {
-    // Keep a model-free revocation marker so other opted-in devices do not
-    // mistake a deliberate opt-out for a never-configured account.
-    await ref.set({
-      enabled: false,
-      model: null,
-      updatedAt: FieldValue.serverTimestamp()
-    });
-    return { enabled: false, model: null };
-  }
-  const safeModel = validateRecommendationModel(model);
-  await ref.set({
-    enabled: true,
-    model: safeModel,
-    updatedAt: FieldValue.serverTimestamp()
+  const value = enabled
+    ? {
+        enabled: true,
+        model: validateRecommendationModel(model),
+        updatedAt: FieldValue.serverTimestamp()
+      }
+    : {
+        // Keep a model-free revocation marker so other opted-in devices do not
+        // mistake a deliberate opt-out for a never-configured account.
+        enabled: false,
+        model: null,
+        updatedAt: FieldValue.serverTimestamp()
+      };
+  await db.runTransaction(async transaction => {
+    const deletion = await transaction.get(db.collection("accountDeletionJobs").doc(uid));
+    const state = deletion.exists ? deletion.data() : null;
+    if (state && (
+      state.status === "in_progress" ||
+      (state.status === "retryable" && state.recoveryFailed === true)
+    )) {
+      throw new RecommendationSyncError("account_deletion_in_progress", "This account is being deleted.");
+    }
+    transaction.set(ref, value);
   });
-  return { enabled: true, model: safeModel };
+  return enabled
+    ? { enabled: true, model: value.model }
+    : { enabled: false, model: null };
 }
 
 module.exports = {
