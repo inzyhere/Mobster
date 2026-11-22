@@ -757,7 +757,7 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         search_query = (query + " short video").strip() if surface == "shorts" else query
         return _fetch_indexed_platform_page(label, domain, search_query, per_source, offset)
 
-    search_query = query if not domain else "%s site:%s" % (query, domain)
+    search_query = query if not domain or prefix == "scsearch" else "%s site:%s" % (query, domain)
     if surface == "shorts":
         search_query = (search_query + (" #shorts" if prefix == "ytsearch" else " short video")).strip()
     search_term = "%s%d:%s" % (prefix, offset + per_source, search_query)
