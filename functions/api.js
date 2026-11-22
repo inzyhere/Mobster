@@ -16,7 +16,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, claimUsername, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, claimUsername, updatePublicProfile, getPublicProfileByUsername, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   return async function mobsterApi(req, res) {
@@ -28,7 +28,7 @@ function createApiHandler({ verifyIdToken, claimUsername, allowedOrigins = [] })
         return json(res, 403, { error: { code: "origin_not_allowed", message: "This origin is not allowed." } });
       }
       res.set("Access-Control-Allow-Origin", origin);
-      res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
       res.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
       res.set("Access-Control-Max-Age", "3600");
     }
@@ -44,9 +44,32 @@ function createApiHandler({ verifyIdToken, claimUsername, allowedOrigins = [] })
       return json(res, 200, { data: { status: "ok", apiVersion: "v1" } });
     }
 
-    if (path === API_PREFIX + "/me" || path === API_PREFIX + "/me/username") {
+    const publicProfileMatch = path.match(/^\/v1\/profiles\/([^/]+)$/);
+    if (publicProfileMatch) {
+      if (req.method !== "GET") {
+        res.set("Allow", "GET, OPTIONS");
+        return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+      }
+      if (!getPublicProfileByUsername) {
+        return json(res, 503, { error: { code: "unavailable", message: "Profile lookup is unavailable." } });
+      }
+      try {
+        const username = decodeURIComponent(publicProfileMatch[1]);
+        const profile = await getPublicProfileByUsername({ requestedUsername: username });
+        return json(res, 200, { data: profile });
+      } catch (error) {
+        if (error instanceof IdentityError) {
+          const status = error.code === "profile_not_found" ? 404 : 400;
+          return json(res, status, { error: { code: error.code, message: error.message } });
+        }
+        return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
+      }
+    }
+
+    if ([API_PREFIX + "/me", API_PREFIX + "/me/username", API_PREFIX + "/me/profile"].includes(path)) {
       const isUsernameRoute = path.endsWith("/username");
-      const allowedMethod = isUsernameRoute ? "POST" : "GET";
+      const isProfileRoute = path.endsWith("/profile");
+      const allowedMethod = isUsernameRoute ? "POST" : (isProfileRoute ? "PATCH" : "GET");
       if (req.method !== allowedMethod) {
         res.set("Allow", allowedMethod + ", OPTIONS");
         return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
@@ -68,8 +91,28 @@ function createApiHandler({ verifyIdToken, claimUsername, allowedOrigins = [] })
         return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
       }
 
-      if (!isUsernameRoute) {
+      if (!isUsernameRoute && !isProfileRoute) {
         return json(res, 200, { data: { principalId: claims.uid, authenticated: true } });
+      }
+
+      if (isProfileRoute) {
+        if (!updatePublicProfile || !req.body || typeof req.body !== "object" ||
+            Array.isArray(req.body) || Object.keys(req.body).length === 0) {
+          return json(res, 400, { error: { code: "invalid_request", message: "Provide profile fields to update." } });
+        }
+        try {
+          const result = await updatePublicProfile({ uid: claims.uid, patch: req.body });
+          return json(res, 200, { data: result });
+        } catch (error) {
+          if (error instanceof IdentityError) {
+            const statuses = { profile_not_found: 404, invalid_profile: 400, invalid_display_name: 400,
+              invalid_bio: 400, invalid_visibility: 400, invalid_discoverability: 400 };
+            return json(res, statuses[error.code] || 400, {
+              error: { code: error.code, message: error.message || "The profile could not be updated." }
+            });
+          }
+          return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
+        }
       }
 
       if (!claimUsername || !req.body || typeof req.body !== "object" ||

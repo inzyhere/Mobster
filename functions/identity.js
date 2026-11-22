@@ -119,10 +119,105 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
   });
 }
 
+function validateProfilePatch(patch) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    throw new IdentityError("invalid_profile", "Provide profile fields to update.");
+  }
+  const allowed = new Set(["displayName", "bio", "visibility", "discoverable"]);
+  if (Object.keys(patch).length === 0 || Object.keys(patch).some((key) => !allowed.has(key))) {
+    throw new IdentityError("invalid_profile", "Only displayName, bio, visibility, and discoverable may be changed.");
+  }
+  const normalized = {};
+  if (Object.prototype.hasOwnProperty.call(patch, "displayName")) {
+    if (typeof patch.displayName !== "string" || patch.displayName.trim().length > 40) {
+      throw new IdentityError("invalid_display_name", "Display name must be 40 characters or fewer.");
+    }
+    normalized.displayName = patch.displayName.trim();
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, "bio")) {
+    if (typeof patch.bio !== "string" || patch.bio.trim().length > 160) {
+      throw new IdentityError("invalid_bio", "Bio must be 160 characters or fewer.");
+    }
+    normalized.bio = patch.bio.trim();
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, "visibility")) {
+    if (patch.visibility !== "private" && patch.visibility !== "public") {
+      throw new IdentityError("invalid_visibility", "Visibility must be private or public.");
+    }
+    normalized.visibility = patch.visibility;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, "discoverable")) {
+    if (typeof patch.discoverable !== "boolean") {
+      throw new IdentityError("invalid_discoverability", "Discoverable must be a boolean.");
+    }
+    normalized.discoverable = patch.discoverable;
+  }
+  return normalized;
+}
+
+async function updatePublicProfile({ db, uid, patch }) {
+  if (!uid) throw new IdentityError("unauthenticated", "Sign in is required.");
+  const normalized = validateProfilePatch(patch);
+  const profileRef = db.collection("publicProfiles").doc(uid);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(profileRef);
+    if (!snapshot.exists) {
+      throw new IdentityError("profile_not_found", "Claim a username before editing your public profile.");
+    }
+    const current = snapshot.data();
+    const nextVisibility = normalized.visibility || current.visibility || "private";
+    const nextDiscoverable = nextVisibility === "public"
+      ? (Object.prototype.hasOwnProperty.call(normalized, "discoverable")
+          ? normalized.discoverable
+          : current.discoverable === true)
+      : false;
+    const updated = {
+      ...normalized,
+      visibility: nextVisibility,
+      discoverable: nextDiscoverable,
+      updatedAt: FieldValue.serverTimestamp()
+    };
+    transaction.set(profileRef, { ...current, ...updated });
+    return {
+      username: current.username,
+      displayName: Object.prototype.hasOwnProperty.call(updated, "displayName") ? updated.displayName : (current.displayName || ""),
+      bio: Object.prototype.hasOwnProperty.call(updated, "bio") ? updated.bio : (current.bio || ""),
+      visibility: nextVisibility,
+      discoverable: nextDiscoverable
+    };
+  });
+}
+
+async function getPublicProfileByUsername({ db, requestedUsername }) {
+  const username = normalizeUsername(requestedUsername);
+  const reservationRef = db.collection("usernameReservations").doc(username);
+  return db.runTransaction(async (transaction) => {
+    const reservation = await transaction.get(reservationRef);
+    if (!reservation.exists || typeof reservation.data().uid !== "string") {
+      throw new IdentityError("profile_not_found", "Profile not found.");
+    }
+    const profileRef = db.collection("publicProfiles").doc(reservation.data().uid);
+    const snapshot = await transaction.get(profileRef);
+    if (!snapshot.exists) throw new IdentityError("profile_not_found", "Profile not found.");
+    const profile = snapshot.data();
+    if (profile.visibility !== "public" || profile.discoverable !== true) {
+      throw new IdentityError("profile_not_found", "Profile not found.");
+    }
+    return {
+      username: profile.username,
+      displayName: typeof profile.displayName === "string" ? profile.displayName : "",
+      bio: typeof profile.bio === "string" ? profile.bio : ""
+    };
+  });
+}
+
 module.exports = {
   IdentityError,
   normalizeUsername,
   claimUsername,
+  validateProfilePatch,
+  updatePublicProfile,
+  getPublicProfileByUsername,
   USERNAME_CHANGE_COOLDOWN_MS
 };
 
