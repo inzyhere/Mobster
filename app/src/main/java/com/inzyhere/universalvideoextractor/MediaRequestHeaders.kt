@@ -12,12 +12,13 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Carries sanitized page/request context into extraction and playback.
- * Browser cookies may be forwarded in-memory for the current request. If a
- * queued download needs them, they are encrypted at rest with an Android
- * Keystore AES-GCM key and decrypted only inside the worker. They are never
- * placed in WorkManager input data, plain-text files or cloud-synced records.
- * Authorization, proxy credentials and arbitrary headers are never forwarded.
+ * Carries sanitized page/request context into public extraction and playback.
+ * Browser cookies are excluded from public extraction. An explicitly user-started
+ * browser download may retain its optional session cookie, encrypted at rest with
+ * an Android Keystore AES-GCM key and decrypted only inside that download worker.
+ * Cookies are never placed in WorkManager input data, plain-text files or
+ * cloud-synced records. Authorization, proxy credentials and arbitrary headers
+ * are never forwarded.
  */
 object MediaRequestHeaders {
     private const val KEY_ALIAS = "mobster_media_request_cookie_v1"
