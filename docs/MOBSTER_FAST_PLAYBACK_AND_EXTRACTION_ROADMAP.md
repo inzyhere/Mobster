@@ -1,0 +1,65 @@
+# Mobster fast playback and native extraction roadmap
+
+Last reviewed: 2026-11-22
+
+## Current code path (verified in this branch)
+
+Playback is deliberately split into resolution and media delivery:
+
+1. Direct progressive files and HLS/DASH manifests are recognized without yt-dlp.
+2. Public Reddit-hosted video posts have a native public-JSON adapter.
+3. Other supported provider pages fall through to the bundled yt-dlp bridge.
+4. Media3 handles playback after resolution; the resolver does not decode or render media.
+
+The adapter registry is real and is used by `PlaybackStreamResolver`. However, the native provider set is currently small: direct URLs and Reddit public media. **Most third-party website pages still use yt-dlp.** The existence of the adapter interface is not evidence that YouTube, Instagram, TikTok, Vimeo, Facebook or every other provider has a native implementation.
+
+## Existing latency controls
+
+- Direct media URL fast path.
+- One in-flight resolution per page URL + request-header key.
+- Short-lived in-memory resolved-URL cache (45-second default, capped at 24 entries).
+- Signed URL expiry parsing and safety margin.
+- Bounded concurrent extraction (three permits).
+- Per-adapter timeout (12 seconds).
+- Provider failure cooldown after repeated failures.
+- Feed-side concurrent provider discovery, per-provider deadlines and provider isolation.
+- Existing playback/preload/cache infrastructure is separate from extraction.
+
+These are implementation controls, not measured performance guarantees. No claim of instant playback or provider-wide success should be made without device/provider measurements.
+
+## Native adapter promotion rules
+
+A provider adapter may replace yt-dlp for a provider only when all of the following are true:
+
+1. It uses an official API, a documented public metadata endpoint, or public page metadata that the provider permits.
+2. It works without importing browser cookies, account tokens, private app state, or bypassing bot/access controls.
+3. It returns a validated HTTP(S) media descriptor, correct headers, MIME/delivery type, expiry information and useful metadata.
+4. It handles rate limits, access denials, malformed responses and transient failures distinctly.
+5. It has deterministic fixture tests plus public, policy-safe smoke tests where possible.
+6. It is compared against the fallback for success rate, p50/p95 resolve time, first-frame latency, rebuffering, bandwidth and failure recovery.
+7. A failed native adapter can fall back only when the failure is genuinely retryable. Explicit provider denials and privacy/access restrictions must not be retried through another path to bypass them.
+
+Do not scrape private endpoints, reuse another app's session, defeat anti-bot systems, or decrypt DRM. Some providers do not expose a lawful public playback API to third-party apps; those providers must use their official player, approved SDK/API, or external handoff instead of a fabricated native extractor.
+
+## Priority order
+
+1. **Instrumentation first:** tag every resolution with adapter ID, cache hit/miss, resolve duration, error class, manifest/progressive mode and expiry. Do not log full signed URLs, cookies or sensitive headers.
+2. **Native adapter test harness:** fixture-based tests for adapter selection, URL validation, timeout, retry classification, expiry and header propagation.
+3. **Provider adapters:** implement one provider at a time only after its permitted public interface is documented. Keep yt-dlp as fallback for compatible public URLs.
+4. **Playback quality:** measure time-to-first-frame and rebuffer ratio independently from extraction time. Tune preloading based on network class, data saver, memory pressure and user intent.
+5. **Rollout:** compare native and fallback paths on real devices, keep a kill switch per provider and roll back adapters that regress reliability.
+
+## Performance definitions
+
+- Resolve latency: request start to validated playable descriptor.
+- First-frame latency: user playback intent to first rendered video frame.
+- Rebuffer ratio: stalled playback time / total playback time.
+- Cache hit rate: valid resolver cache hits / eligible resolution requests.
+- Extraction success rate: playable descriptors / eligible public requests.
+- Preload usefulness: prefetched items actually played before expiry / prefetched items.
+
+Always report p50 and p95, sample count, provider, network class, device class and test date. Averages alone hide slow-tail failures.
+
+## Current honest status
+
+The direct and Reddit native paths are implemented. yt-dlp remains the broad compatibility fallback and is still the default page-extraction route for most providers. The fast-path/cache/concurrency mechanisms exist, but need test and real-device validation. This roadmap is not a declaration that native extraction coverage or playback performance is complete.
