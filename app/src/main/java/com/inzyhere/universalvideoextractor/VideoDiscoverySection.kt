@@ -136,7 +136,7 @@ private data class FeedPlaylist(
 
 private fun isGenericHomeDiscoveryQuery(value: String): Boolean {
     val query = value.trim().lowercase()
-    return query in setOf("popular videos", "trending videos", "for you") ||
+    return query.isBlank() || query in setOf("popular videos", "trending videos", "for you") ||
         query.startsWith("trending videos in ") ||
         query.startsWith("popular entertainment videos in ")
 }
@@ -178,7 +178,7 @@ fun VideoDiscoverySection(
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
     var query by remember { mutableStateOf("") }
-    var feedQuery by remember { mutableStateOf("popular videos") }
+    var feedQuery by remember { mutableStateOf("") }
     var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
     var playlists by remember { mutableStateOf(emptyList<FeedPlaylist>()) }
     var loading by remember { mutableStateOf(true) }
@@ -277,9 +277,9 @@ fun VideoDiscoverySection(
                 playlists = emptyList()
                 page = 0
                 hasMore = false
-                feedQuery = term.ifBlank { "popular videos" }
+                feedQuery = term.trim()
                 query = feedQuery
-                message = "Search results · ${returned.size} videos"
+                message = "Search results"
                 activePlayer = null
                 manuallyClosedVideo = ""
                 val saved = org.json.JSONArray().apply {
@@ -413,7 +413,7 @@ fun VideoDiscoverySection(
                 val profile = FeedEngagement.profile(context)
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", search, 24, requestedPage, profile.toString(), "home").toString()
+                    .callAttr("search_videos", search, 10, requestedPage, profile.toString(), "home").toString()
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
@@ -438,7 +438,7 @@ fun VideoDiscoverySection(
                         message = "No new videos yet. Keep scrolling or pull to try again."
                     } else {
                         retryPage = requestedPage + 1
-                        message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
+                        message = if (videos.isEmpty()) "Finding recommendations…" else "Finding more recommendations…"
                     }
                 } else {
                     hasMore = false
@@ -446,7 +446,7 @@ fun VideoDiscoverySection(
                         refreshing = false
                         refreshMode = false
                     }
-                    if (videos.isEmpty()) message = json.optString("error", "Couldn't load the feed.")
+                    if (videos.isEmpty()) message = "Recommendations are temporarily unavailable. Pull to retry."
                 }
             } else {
                 val array = json.optJSONArray("videos")
@@ -561,32 +561,10 @@ fun VideoDiscoverySection(
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
                         .putString("feed_items", durableItems.toString())
                         .putString(cacheKey, raw).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
-                    val sourceCounts = json.optJSONObject("source_counts")
-                    val sourceSummary = buildList {
-                        if (sourceCounts != null) {
-                            val keys = sourceCounts.keys()
-                            while (keys.hasNext()) {
-                                val platformName = keys.next()
-                                val count = sourceCounts.optInt(platformName)
-                                if (count > 0) add("$platformName $count")
-                            }
-                        }
-                    }
-                    val providerErrors = json.optJSONArray("provider_errors")
-                    val failedSourceCount = providerErrors?.length() ?: 0
                     message = if (videos.isEmpty()) {
-                        "No matching videos found. Pull to retry."
+                        "No recommendations available right now. Pull to retry."
                     } else {
-                        buildString {
-                            append("${videos.size} videos")
-                            if (sourceSummary.isNotEmpty()) {
-                                append(" · ").append(sourceSummary.joinToString(" · "))
-                            }
-                            if (failedSourceCount > 0) {
-                                append(" · ").append(failedSourceCount)
-                                append(if (failedSourceCount == 1) " source temporarily unavailable" else " sources temporarily unavailable")
-                            }
-                        }
+                        "Recommended for you"
                     }
                 }
             }
@@ -610,9 +588,9 @@ fun VideoDiscoverySection(
                     }
                 } else {
                     message = if (videos.isEmpty()) {
-                        "Discovery failed (${error.javaClass.simpleName}): ${error.message ?: "No additional details"}"
+                        "Recommendations are temporarily unavailable. Pull to retry."
                     } else {
-                        "Couldn't load more videos (${error.javaClass.simpleName}): ${error.message ?: "Unknown error"}"
+                        "Couldn't load more recommendations. Try again shortly."
                     }
                 }
             }
@@ -640,26 +618,6 @@ fun VideoDiscoverySection(
         }
     }
 
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        context.getSharedPreferences("mobster_discovery", 0).edit()
-            .putBoolean("location_permission_granted", granted).apply()
-        if (granted) scope.launch {
-            val region = regionalDiscoveryLabel(context)
-            val regionalQuery = "trending videos in " + region
-            val entertainmentQuery = "popular entertainment videos in " + region
-            query = regionalQuery
-            feedQuery = regionalQuery
-            page = 0
-            hasMore = true
-            load(regionalQuery, 0, false)
-            // load() owns a single in-flight slot. Run the second cold-start
-            // lane only after the regional request releases that slot.
-            load(entertainmentQuery, 0, true)
-        }
-    }
-
     LaunchedEffect(Unit) {
         val prefs = context.getSharedPreferences("mobster_discovery", 0)
         val restored = withContext(Dispatchers.IO) {
@@ -684,7 +642,11 @@ fun VideoDiscoverySection(
                 }
             }.getOrElse { emptyList() }
         }
-        val savedQuery = prefs.getString("last_query", "popular videos") ?: "popular videos"
+        val savedQuery = (prefs.getString("last_query", "") ?: "").takeUnless {
+            it.equals("popular videos", true) || it.equals("trending videos", true) ||
+                it.startsWith("trending videos in ", true) ||
+                it.startsWith("popular entertainment videos in ", true)
+        }.orEmpty()
         val savedPage = prefs.getInt("last_page", -1)
         if (restored.isNotEmpty() && savedPage >= 0) {
             videos = restored.distinctBy { it.url }
@@ -698,26 +660,11 @@ fun VideoDiscoverySection(
             !prefs.getBoolean("cold_start_recommendations_initialized", false)
         if (isFirstDiscovery) {
             prefs.edit().putBoolean("cold_start_recommendations_initialized", true).apply()
-            val hasCoarseLocation = androidx.core.content.ContextCompat.checkSelfPermission(
-                context, android.Manifest.permission.ACCESS_COARSE_LOCATION
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (!hasCoarseLocation && !prefs.getBoolean("location_permission_prompted", false)) {
-                prefs.edit().putBoolean("location_permission_prompted", true).apply()
-                // Approximate location only. Country-level discovery still works
-                // when the user declines or Android has no recent location fix.
-                locationPermissionLauncher.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
-            }
-            val region = regionalDiscoveryLabel(context)
-            val regionalQuery = "trending videos in " + region
-            val entertainmentQuery = "popular entertainment videos in " + region
-            query = regionalQuery
-            feedQuery = regionalQuery
+            query = ""
+            feedQuery = ""
             page = 0
             hasMore = true
-            load(regionalQuery, 0, false)
-            // load() owns a single in-flight slot. Run the second cold-start
-            // lane only after the regional request releases that slot.
-            load(entertainmentQuery, 0, true)
+            load("", 0, false)
             return@LaunchedEffect
         }
 
@@ -906,7 +853,7 @@ fun VideoDiscoverySection(
                 retryScheduled = false
                 requestGeneration += 1
                 hasMore = true
-                feedQuery = feedQuery.ifBlank { query.ifBlank { "popular videos" } }
+                feedQuery = feedQuery.ifBlank { query }
                 // Rotate the generic discovery lane on every manual refresh.
                 // Re-requesting page 0 replayed the same lane and its page cache.
                 val prefs = context.getSharedPreferences("mobster_discovery", 0)
@@ -956,31 +903,22 @@ fun VideoDiscoverySection(
                 personalizedFeedCategories(context).forEach { category ->
                     Surface(
                         onClick = {
-                            val term = if (category == "For you") {
-                                val watched = context.getSharedPreferences("mobster_discovery", 0)
-                                    .getString("watched_titles", "").orEmpty()
-                                val topic = watched.split("\\n").take(12)
-                                    .flatMap { it.lowercase().split(Regex("[^a-z0-9]+")) }
-                                    .filter { it.length > 3 }
-                                    .groupingBy { it }.eachCount().entries
-                                    .sortedByDescending { it.value }.take(3).joinToString(" ") { it.key }
-                                if (topic.isBlank()) "popular videos" else "$topic videos"
-                            } else "$category videos"
+                            val term = if (category == "For you") "" else "$category videos"
                             query = term
                             feedQuery = term
-                            FeedEngagement.record(context, "search", "", term)
+                            if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)
                             page = 0; hasMore = true
                             scope.launch { load(term, 0, false) }
                         },
                         shape = RoundedCornerShape(MobsterCorners.control),
-                        color = if ((category == "For you" && feedQuery == "popular videos") ||
+                        color = if ((category == "For you" && feedQuery.isBlank()) ||
                             (category != "For you" && feedQuery == "$category videos")) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(category, Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                             style = MaterialTheme.typography.labelLarge,
-                            color = if ((category == "For you" && feedQuery == "popular videos") ||
+                            color = if ((category == "For you" && feedQuery.isBlank()) ||
                                 (category != "For you" && feedQuery == "$category videos")) {
                                 MaterialTheme.colorScheme.onPrimaryContainer
                             } else MaterialTheme.colorScheme.onSurface)
@@ -1099,7 +1037,7 @@ fun VideoDiscoverySection(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 hasMore && videos.isNotEmpty() -> Surface(
-                    onClick = { scope.launch { load(query, page + 1, true) } },
+                    onClick = { scope.launch { load(feedQuery, page + 1, true) } },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant
