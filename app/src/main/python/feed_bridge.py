@@ -1868,6 +1868,105 @@ def _internet_archive_direct_playback(page_url, request_headers):
     }
 
 
+def _peertube_direct_playback(page_url, request_headers):
+    """Resolve a public PeerTube video through its instance's official REST API."""
+    parsed = urlparse(page_url or "")
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    match = re.search(r"/videos/watch/([A-Za-z0-9_-]{6,64})/?$", parsed.path or "")
+    if not match:
+        return None
+    video_id = match.group(1)
+    host = parsed.hostname.lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.username or parsed.password or port not in (None, 443):
+        return None
+    endpoint = "https://" + host + "/api/v1/videos/" + quote(video_id, safe="")
+    request = Request(endpoint, headers={
+        "User-Agent": "Mobster/1.0 (public PeerTube playback)",
+        "Accept": "application/json",
+    })
+    try:
+        with urlopen(request, timeout=3.0) as response:
+            payload = json.loads(response.read(2 * 1024 * 1024).decode("utf-8", "replace"))
+    except Exception:
+        # A missing/blocked API must not prevent the normal public yt-dlp path.
+        return None
+    if not isinstance(payload, dict):
+        return None
+    privacy = payload.get("privacy") or {}
+    if isinstance(privacy, dict) and privacy.get("id") not in (None, 1, 2):
+        return None
+    if payload.get("isLive") and payload.get("state", {}).get("id") not in (None, 1):
+        return None
+
+    def safe_media_url(value):
+        value = str(value or "").strip()
+        media = urlparse(value)
+        try:
+            media_port = media.port
+        except ValueError:
+            return ""
+        if (media.scheme != "https" or not media.hostname or media.username or
+                media.password or media_port not in (None, 443)):
+            return ""
+        return value
+
+    title = str(payload.get("name") or payload.get("title") or "")
+    description = str(payload.get("description") or "")[:1200]
+    playlists = payload.get("streamingPlaylists") or []
+    if isinstance(playlists, list):
+        for playlist in playlists:
+            if not isinstance(playlist, dict):
+                continue
+            manifest_url = safe_media_url(playlist.get("playlistUrl"))
+            if manifest_url:
+                return {
+                    "ok": True, "url": manifest_url, "video_url": "", "audio_url": "",
+                    "title": title, "description": description, "subtitles": [],
+                    "http_headers": {"User-Agent": request_headers.get("User-Agent", "Mobster/1.0")},
+                    "mode": "manifest", "mime_type": "application/x-mpegURL",
+                    "resolution_path": "peertube_official_api_hls",
+                }
+
+    files = payload.get("files") or []
+    candidates = []
+    if isinstance(files, list):
+        for item in files:
+            if not isinstance(item, dict) or item.get("hasVideo") is False:
+                continue
+            media_url = safe_media_url(item.get("fileUrl"))
+            if not media_url:
+                continue
+            resolution = item.get("resolution") or {}
+            try:
+                height = int(item.get("height") or
+                             (resolution.get("id") if isinstance(resolution, dict) else 0) or 0)
+            except (TypeError, ValueError, OverflowError):
+                height = 0
+            try:
+                size = int(item.get("size") or 0)
+            except (TypeError, ValueError, OverflowError):
+                size = 0
+            candidates.append((0 if 0 < height <= 1080 else 1, height or 0, -size, media_url, item))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda entry: (entry[0], -entry[1], entry[2]))
+    _, height, _, media_url, selected = candidates[0]
+    return {
+        "ok": True, "url": media_url, "video_url": "", "audio_url": "",
+        "title": title, "description": description, "subtitles": [],
+        "http_headers": {"User-Agent": request_headers.get("User-Agent", "Mobster/1.0")},
+        "mode": "direct", "mime_type": "video/mp4",
+        "resolution_path": "peertube_official_api_file",
+        "height": height,
+        "content_length": selected.get("size") or 0,
+    }
+
+
 def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_video_codec=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
@@ -1889,6 +1988,9 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             archive_media = _internet_archive_direct_playback(page_url, request_headers)
             if archive_media:
                 return json.dumps(archive_media)
+            peertube_media = _peertube_direct_playback(page_url, request_headers)
+            if peertube_media:
+                return json.dumps(peertube_media)
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
