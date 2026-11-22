@@ -82,8 +82,8 @@ migration, not a claim that every website is playable.
   VP9 if the extractor ignores the requested selector). Enabled decoder fallback
   remains active, and player logs now record renderer error codes
   and cause classes without logging signed source URLs.
-- Network and decoder failures each receive at most two bounded automatic
-  re-resolution attempts per playback session.
+- Network failures receive at most two bounded re-resolution attempts; decoder
+  failures receive one strict AVC re-resolution attempt per playback session.
 
 These changes are source-level changes and have not yet been built or device-tested.
 
