@@ -52,7 +52,8 @@ internal class MobsterAdaptiveQualityController(
         bitrateEstimate: Long
     ) {
         if (released || totalBytesLoaded <= 0L || totalLoadTimeMs <= 0) return
-        val measured = (totalBytesLoaded * 8_000L / totalLoadTimeMs).coerceAtLeast(1L)
+        val measured = bitrateEstimate.takeIf { it > 0L }
+            ?: (totalBytesLoaded * 8_000L / totalLoadTimeMs).coerceAtLeast(1L)
         // Ignore implausible spikes from tiny cached loads; otherwise use a
         // smoothed estimate so quality does not oscillate between adjacent tiers.
         if (totalBytesLoaded >= 32 * 1024L) {
