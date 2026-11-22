@@ -85,7 +85,18 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
   } catch (error) {
     // Restore sign-in if a transient cleanup failure left the account partially
     // intact. A subsequent retry safely repeats the idempotent deletion steps.
-    await auth.updateUser(uid, { disabled: false }).catch(() => {});
+    try {
+      await auth.updateUser(uid, { disabled: false });
+    } catch (recoveryError) {
+      console.error("Mobster account cleanup failed and sign-in recovery also failed.", {
+        cleanupCode: error && error.code,
+        recoveryCode: recoveryError && recoveryError.code
+      });
+      const fatal = new Error("Account cleanup failed and sign-in could not be restored. Contact Mobster support.");
+      fatal.code = "account_recovery_failed";
+      fatal.cause = error;
+      throw fatal;
+    }
     throw error;
   }
 }
