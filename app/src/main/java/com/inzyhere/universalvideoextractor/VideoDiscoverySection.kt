@@ -897,9 +897,26 @@ fun VideoDiscoverySection(
                 Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Discover", style = MaterialTheme.typography.titleLarge,
+                Surface(
+                    modifier = Modifier.size(36.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            "M",
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+                Text(
+                    "Mobster",
+                    style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.SemiBold)
+                    fontWeight = FontWeight.SemiBold
+                )
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onSearch) {
                     Icon(Icons.Outlined.Search, contentDescription = "Search")
