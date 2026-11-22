@@ -2505,3 +2505,32 @@ class SocialAndContentContextRankingTests(unittest.TestCase):
         self.assertEqual(rich["playability"], 0.0)
         self.assertEqual(rich["language_match"], 1.0)
 
+
+class ShareAndFollowedCreatorKeyTests(unittest.TestCase):
+    def test_existing_creator_follow_key_is_used_as_social_context(self):
+        item = {
+            "url": "https://youtube.com/shorts/abc",
+            "title": "A creator clip",
+            "uploader": "Unknown Name",
+            "platform": "YouTube",
+            "channel_id": "UCcreator",
+            "duration": 30,
+        }
+        features = recommendation_engine._feature_vector(
+            item, {"followed_creator_keys": ["YouTube:UCcreator"]}, "shorts"
+        )
+        self.assertEqual(features["followed_creator"], 1.0)
+
+    def test_share_is_a_reversible_low_weight_positive_training_signal(self):
+        now = int(__import__("time").time() * 1000)
+        events = [{
+            "type": "share", "url": "https://example.test/shared",
+            "title": "A useful science clip", "creator": "Science Lab",
+            "platform": "Web", "surface": "shorts", "duration": 30,
+            "at": now, "position": 0,
+        }]
+        examples = recommendation_engine._event_examples({"feedback_events": events}, "shorts")
+        self.assertEqual(len(examples), 1)
+        self.assertEqual(examples[0][1], 1)
+        self.assertLess(examples[0][2], 1.0)
+
