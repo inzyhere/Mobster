@@ -3141,5 +3141,63 @@ class PublicPlaybackAccessPolicyTests(unittest.TestCase):
         self.assertFalse(result["retryable"])
 
 
+
+
+class MobsterLiveDiscoverySurfaceTests(unittest.TestCase):
+    def test_live_surface_only_returns_provider_confirmed_current_streams(self):
+        entries = [
+            {
+                "id": "live-now", "webpage_url": "https://www.youtube.com/watch?v=live-now",
+                "title": "Live music now", "extractor_key": "Youtube",
+                "is_live": True, "live_status": "is_live",
+            },
+            {
+                "id": "upcoming", "webpage_url": "https://www.youtube.com/watch?v=upcoming",
+                "title": "Upcoming concert", "extractor_key": "Youtube",
+                "is_live": False, "live_status": "is_upcoming",
+            },
+            {
+                "id": "ended", "webpage_url": "https://www.youtube.com/watch?v=ended",
+                "title": "Yesterday's concert", "extractor_key": "Youtube",
+                "is_live": False, "live_status": "was_live",
+            },
+            {
+                "id": "vod", "webpage_url": "https://www.youtube.com/watch?v=vod",
+                "title": "Recorded concert", "extractor_key": "Youtube",
+                "is_live": False, "live_status": "not_live",
+            },
+        ]
+        with patch.object(feed_bridge, "VIDEO_PLATFORM_SEARCHES", [("ytsearch", "YouTube", None)]), \\
+             patch.object(feed_bridge, "_fetch_platform_page", return_value=entries):
+            payload = json.loads(feed_bridge._search_videos_impl("music", 10, 0, "{}", "live"))
+
+        self.assertTrue(payload["ok"])
+        self.assertEqual(
+            [item["id"] for item in payload["videos"]],
+            ["live-now"],
+        )
+        self.assertTrue(payload["videos"][0]["is_live"])
+
+    def test_blank_home_query_uses_discovery_lanes_not_a_popular_videos_search(self):
+        observed_queries = []
+        entry = {
+            "id": "candidate", "webpage_url": "https://www.youtube.com/watch?v=candidate",
+            "title": "A discovered video", "extractor_key": "Youtube",
+        }
+
+        def fetch_page(prefix, label, domain, query, surface, offset, per_source):
+            observed_queries.append(query)
+            return [entry]
+
+        with patch.object(feed_bridge, "VIDEO_PLATFORM_SEARCHES", [("ytsearch", "YouTube", None)]), \\
+             patch.object(feed_bridge, "_fetch_platform_page", side_effect=fetch_page):
+            payload = json.loads(feed_bridge._search_videos_impl("", 10, 0, "{}", "home"))
+
+        self.assertTrue(payload["ok"])
+        self.assertTrue(observed_queries)
+        self.assertNotIn("popular videos", observed_queries)
+        self.assertNotEqual(observed_queries[0], "")
+
+
 if __name__ == "__main__":
     unittest.main()
