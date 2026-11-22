@@ -589,7 +589,9 @@ def build_adaptive_model(profile):
     """Learn bounded local weights and promote only on held-out improvement."""
     profile = profile if isinstance(profile, dict) else {}
     previous = profile.get("adaptive_ranker") or {}
-    previous_weights = previous.get("weights") if isinstance(previous, dict) else {}
+    if not isinstance(previous, dict):
+        previous = {}
+    previous_weights = previous.get("weights") or {}
     previous_training = previous.get("training") if isinstance(previous, dict) else {}
     if not isinstance(previous_weights, dict):
         previous_weights = {}
@@ -787,14 +789,18 @@ def rank_candidates(videos, profile=None, surface="home"):
         all_adaptive_weights = adaptive.get("weights") or {}
         if isinstance(all_adaptive_weights, dict):
             adaptive_weights = all_adaptive_weights.get(surface) or {}
-    has_adaptive_model = (
+    has_adaptive_snapshot = (
         isinstance(adaptive, dict) and
         _safe_int(adaptive.get("version")) == FEATURE_VERSION and
-        isinstance(adaptive_weights, dict) and bool(adaptive_weights)
+        isinstance(adaptive.get("training"), dict) and
+        isinstance(adaptive.get("training", {}).get(surface), dict)
+    )
+    has_adaptive_model = (
+        has_adaptive_snapshot and isinstance(adaptive_weights, dict) and bool(adaptive_weights)
     )
     training_profile = (
         _events_since_watermark(profile, surface, adaptive)
-        if has_adaptive_model else profile
+        if has_adaptive_snapshot else profile
     )
     examples = _surface_training_examples(training_profile, surface, now)
     initial_weights = adaptive_weights if has_adaptive_model else reference_weights
