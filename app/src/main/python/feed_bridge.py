@@ -1100,6 +1100,15 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     for item in videos:
         source_counts[item["platform"]] = source_counts.get(item["platform"], 0) + 1
 
+    # Normalize only the tie-break input order. Every candidate still competes
+    # in one global ranking call; this prevents provider completion races from
+    # changing the order of otherwise equal-scoring candidates.
+    configured_platform_order = [label for _prefix, label, _domain in search_sources]
+    platform_priority = {label: index for index, label in enumerate(configured_platform_order)}
+    videos.sort(key=lambda item: platform_priority.get(
+        item.get("platform", ""), len(platform_priority)
+    ))
+
     # Rank the complete candidate pool together. Per-provider ranking followed
     # by round-robin interleaving destroys cross-platform comparisons: a weak
     # candidate from one source can be forced above a much better candidate
