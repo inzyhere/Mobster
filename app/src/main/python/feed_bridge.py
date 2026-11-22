@@ -55,6 +55,17 @@ _PROVIDER_MAX_COOLDOWN_SECONDS = 240
 _PROVIDER_PROBE_LEASE_SECONDS = 20
 _PROVIDER_MAX_STATES = 64
 
+# Process-wide worker budgets prevent overlapping feed requests from creating
+# unbounded nested ThreadPoolExecutors on low-memory Android devices.
+_DISCOVERY_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mobster-discovery")
+_INDEX_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mobster-index")
+_YOUTUBE_SEARCH_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-yt-search")
+_YOUTUBE_DISCOVERY_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-yt-discovery")
+_THUMBNAIL_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-thumbnails")
+_PIPED_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="mobster-piped")
+_SHORTS_FALLBACK_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-shorts-fallback")
+_DISCOVERY_ADMISSION = threading.BoundedSemaphore(2)
+
 
 def _youtube_video_id(page_url):
     """Extract a public YouTube video ID without accepting non-YouTube hosts."""
@@ -186,7 +197,7 @@ def _piped_public_fallback(page_url):
             }
         return None
 
-    pool = ThreadPoolExecutor(max_workers=4)
+    pool = _PIPED_POOL
     futures = {pool.submit(fetch_instance, instance): instance
                for instance in _piped_instance_urls()[:4]}
     pending = set(futures)
@@ -205,7 +216,8 @@ def _piped_public_fallback(page_url):
                 if result:
                     return result
     finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        for future in pending:
+            future.cancel()
     return None
 
 def _provider_key(label, domain):
@@ -582,8 +594,8 @@ def _enrich_missing_thumbnails(items, maximum=12):
     targets = [item for item in items if item.get("_indexed_result") and not item.get("thumbnail")][:maximum]
     if not targets:
         return items
-    pool = ThreadPoolExecutor(max_workers=min(8, len(targets)))
-    futures = {pool.submit(_fetch_open_graph_thumbnail, item["url"]): item for item in targets}
+    pool = _THUMBNAIL_POOL
+    futures = {pool.submit(_fetch_open_graph_thumbnail, item["url"]): item for item in targets
     try:
         done, _pending = wait(set(futures), timeout=0.35)
         for future in done:
@@ -595,7 +607,8 @@ def _enrich_missing_thumbnails(items, maximum=12):
             except Exception:
                 pass
     finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        for future in futures:
+            future.cancel()
     return items
 
 def _fetch_youtube_html_page(query, per_source):
@@ -624,7 +637,7 @@ def _fetch_youtube_html_page(query, per_source):
 
 def _fetch_youtube_discovery(query, per_source, offset=0):
     """Try public YouTube HTML and indexed results without serial timeout stacking."""
-    pool = ThreadPoolExecutor(max_workers=2)
+    pool = _YOUTUBE_DISCOVERY_POOL
     futures = {
         pool.submit(_fetch_youtube_html_page, query, per_source),
         pool.submit(_fetch_indexed_platform_page, "YouTube", "youtube.com", query, per_source, offset),
@@ -636,7 +649,7 @@ def _fetch_youtube_discovery(query, per_source, offset=0):
         while futures and time.monotonic() < deadline:
             remaining = deadline - time.monotonic()
             if first_result_at is not None:
-                remaining = min(remaining, max(0.0, first_result_at + aggregation_window - time.monotonic()))
+                remaining = min(remaining, max(0.0, first_result_at + 0.35 - time.monotonic()))
             if remaining <= 0:
                 break
             done, futures = wait(futures, timeout=remaining, return_when=FIRST_COMPLETED)
@@ -650,7 +663,8 @@ def _fetch_youtube_discovery(query, per_source, offset=0):
                 except Exception:
                     pass
     finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        for future in futures:
+            future.cancel()
     unique, seen = [], set()
     for row in results:
         url = row.get("webpage_url") or row.get("url") or row.get("id")
@@ -686,8 +700,8 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
                 if kind == "rss"
                 else _parse_public_search_results(body, label, domain, per_source))
 
-    pool = ThreadPoolExecutor(max_workers=3)
-    futures = {pool.submit(fetch, kind, endpoint) for kind, endpoint in endpoints}
+    pool = _INDEX_POOL
+    futures = {pool.submit(fetch, kind, endpoint) for kind, endpoint in endpoints
     failures, results = [], []
     deadline = time.monotonic() + 3.2
     first_result_at = None
@@ -712,7 +726,8 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
                 except Exception as exc:
                     failures.append(str(exc)[:90])
     finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        for future in futures:
+            future.cancel()
     unique, seen = [], set()
     for row in results:
         url = row.get("webpage_url") or row.get("url") or row.get("id")
@@ -768,7 +783,7 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         # Race native yt-dlp search against the public HTML/index fallbacks.
         # The old serial chain could take 14+ seconds, longer than either
         # Home's or Shorts' overall discovery deadline, yielding false empty feeds.
-        pool = ThreadPoolExecutor(max_workers=2)
+        pool = _YOUTUBE_SEARCH_POOL
         futures = {pool.submit(native_search), pool.submit(_fetch_youtube_discovery, query, per_source, offset)}
         results = []
         deadline = time.monotonic() + 3.4
@@ -791,7 +806,8 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
                     except Exception:
                         pass
         finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+            for future in futures:
+                future.cancel()
         unique, seen = [], set()
         for row in results:
             url = row.get("webpage_url") or row.get("original_url") or row.get("url") or row.get("id")
@@ -983,7 +999,7 @@ def _discovery_has_more(source_has_more, generic_discovery):
     return bool(source_has_more or generic_discovery)
 
 
-def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
+def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='home'):
     """Build one mixed feed from YouTube plus Google-indexed public video pages on other platforms."""
     query = (query or "").strip() or "popular videos"
     limit = max(1, min(int(limit or 24), 32))
@@ -1059,7 +1075,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # Return a useful first batch on a bounded deadline. The previous
     # executor context manager waited for every provider (up to 9 seconds),
     # so one slow Google-indexed source held the entire Home feed hostage.
-    pool = ThreadPoolExecutor(max_workers=min(10, len(search_sources)))
+    pool = _DISCOVERY_POOL
     futures = {}
     playlist_future = None
     playlists = []
@@ -1117,7 +1133,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 # Keep a brief aggregation window after the first source returns.
                 # Long waits here delayed the first visible Home/Shorts cards even
                 # when one provider had already produced usable candidates.
-                remaining = min(remaining, max(0.0, first_result_at + 0.35 - time.monotonic()))
+                remaining = min(remaining, max(0.0, first_result_at + aggregation_window - time.monotonic()))
             if remaining <= 0:
                 break
             done, pending = wait(
@@ -1181,7 +1197,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 first_result_at = time.monotonic()
     finally:
         # Do not block this request while slow providers finish in the background.
-        pool.shutdown(wait=False, cancel_futures=True)
+        for future in pending:
+            future.cancel()
     if playlist_future is not None and playlist_future in pending:
         # Playlist discovery is best-effort and must never hold up video results.
         pending.discard(playlist_future)
@@ -1217,7 +1234,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                 source for source in search_sources
                 if not _provider_is_cooling_down(source[1], source[2])
             ]
-            fallback_pool = ThreadPoolExecutor(max_workers=min(10, max(1, len(fallback_sources))))
+            fallback_pool = _SHORTS_FALLBACK_POOL
             fallback_futures = {
                 fallback_pool.submit(
                     _fetch_platform_page, prefix, label, domain,
@@ -1284,7 +1301,8 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                             errors.append("%s Shorts fallback: %s" % (fallback_label, str(exc)[:100]))
             finally:
                 # Slow fallback searches must not hold up an already usable feed.
-                fallback_pool.shutdown(wait=False, cancel_futures=True)
+                for future in fallback_pending:
+                    future.cancel()
 
     # Rank within each platform, then round-robin the ranked queues. Ranking
     # the combined list after mixing used to undo the platform balance: a single
@@ -1335,6 +1353,23 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         ),
     })
 
+
+
+def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
+    """Bound concurrent discovery requests and apply backpressure under load."""
+    if not _DISCOVERY_ADMISSION.acquire(timeout=0.12):
+        return json.dumps({
+            "ok": False,
+            "query": (query or "").strip() or "popular videos",
+            "error": "Discovery is busy refreshing other sources. Please retry shortly.",
+            "retryable": True,
+            "videos": [],
+            "has_more": True,
+        })
+    try:
+        return _search_videos_impl(query, limit, page, profile_json, surface)
+    finally:
+        _DISCOVERY_ADMISSION.release()
 
 
 def _subtitle_language_code(value):
