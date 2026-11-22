@@ -376,3 +376,22 @@ test("authenticated profile lookup reports existing follow and pending-request s
   const following = await getPublicProfileByUsername({ db, requestedUsername: "alice_1", viewerUid: "bob" });
   assert.equal(following.relationship, "following");
 });
+
+
+test("public profile lookup hides accounts while deletion is in progress", async () => {
+  const { getPublicProfileByUsername } = require("./identity");
+  const db = fakeDb({
+    "usernameReservations/alice_1": { uid: "alice" },
+    "publicProfiles/alice": {
+      username: "alice_1", displayName: "Alice", bio: "Creator",
+      visibility: "public", discoverable: true
+    },
+    "accountDeletionJobs/alice": {
+      status: "in_progress", leaseUntil: new Date(Date.now() + 60_000)
+    }
+  });
+  await assert.rejects(
+    getPublicProfileByUsername({ db, requestedUsername: "alice_1" }),
+    error => error.code === "profile_not_found"
+  );
+});
