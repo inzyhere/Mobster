@@ -289,6 +289,7 @@ fun VideoDiscoverySection(
                 hasMore = false
                 feedQuery = term.trim()
                 query = feedQuery
+                categoriesRevision += 1
                 message = "Search results"
                 activePlayer = null
                 manuallyClosedVideo = ""
