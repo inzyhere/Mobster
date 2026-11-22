@@ -303,7 +303,8 @@ internal object MobsterExtractionEngine {
             val uri = Uri.parse(raw)
             uri.scheme.equals("https", true) &&
                 !uri.host.isNullOrBlank() &&
-                uri.userInfo.isNullOrBlank()
+                uri.userInfo.isNullOrBlank() &&
+                (uri.port == -1 || uri.port == 443)
         }.getOrDefault(false)
 
         override fun canHandle(uri: Uri): Boolean {
@@ -396,7 +397,9 @@ internal object MobsterExtractionEngine {
                     val url = file.optString("fileUrl")
                     if (!isSafeHttpsMediaUrl(url)) return@mapNotNull null
                     val resolution = file.optJSONObject("resolution")
-                    val height = file.optInt("height", resolution?.optInt("id") ?: 0)
+                    val declaredHeight = file.optInt("height", 0)
+                    val height = if (declaredHeight > 0) declaredHeight
+                        else resolution?.optInt("id") ?: 0
                     if (height <= 0) return@mapNotNull null
                     val extension = Uri.parse(url).lastPathSegment.orEmpty()
                         .substringAfterLast('.', "").lowercase()
