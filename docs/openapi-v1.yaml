@@ -244,10 +244,13 @@ paths:
       operationId: getDiscoverablePublicProfile
       summary: Read a public, discoverable profile by username
       description: >
-        Returns 404 for private, undiscoverable, and unknown usernames so the
-        endpoint does not reveal account existence. The response is an explicit
-        public-field projection and never includes email, phone, UID, or roles.
-      security: []
+        Returns 404 for private, undiscoverable, unknown, or blocked profiles.
+        A bearer token is optional; when supplied, both directions of the block
+        relationship are enforced. The response never includes contact data or
+        internal identifiers.
+      security:
+        - firebaseBearer: []
+        - {}
       parameters:
         - in: path
           name: username
