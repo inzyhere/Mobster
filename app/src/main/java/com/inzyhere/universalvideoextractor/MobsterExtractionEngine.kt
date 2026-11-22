@@ -25,7 +25,8 @@ internal object MobsterExtractionEngine {
     data class Request(
         val sourceUrl: String,
         val headers: Map<String, String> = emptyMap(),
-        val forceRefresh: Boolean = false
+        val forceRefresh: Boolean = false,
+        val preferredVideoCodec: String? = null
     )
 
     data class Descriptor(
