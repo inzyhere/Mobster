@@ -618,6 +618,30 @@ class PlaybackCodecPreferenceTests(unittest.TestCase):
         self.assertEqual(result["url"], "https://cdn.example.test/avc-720.mp4")
 
 
+    def test_decoder_recovery_requests_avc_only_and_reports_when_unavailable(self):
+        observed_formats = []
+        class NoAvcYoutubeDL:
+            def __init__(self, options):
+                observed_formats.append(options.get("format", ""))
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, *_args, **_kwargs):
+                raise RuntimeError("Requested format is not available")
+
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", NoAvcYoutubeDL):
+            result = json.loads(feed_bridge.resolve_playback_url(
+                "https://example.test/watch/vp9-only",
+                preferred_video_codec="avc1"
+            ))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error_code"], "compatible_codec_unavailable")
+        self.assertFalse(result["retryable"])
+        self.assertEqual(len(observed_formats), 2)
+        self.assertTrue(all("vcodec^=avc1" in value for value in observed_formats))
+
+
 class PlaylistDiscoveryTests(unittest.TestCase):
     def test_youtube_playlist_filter_returns_playlist_entities_only(self):
         from urllib.parse import urlparse, parse_qs
