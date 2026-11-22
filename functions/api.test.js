@@ -285,3 +285,54 @@ test("following recommendation endpoint is authenticated and owner-scoped", asyn
   });
 });
 
+
+test("private account-profile sync derives all identity fields from verified token claims", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async (_token, checkRevoked) => {
+      assert.equal(checkRevoked, true);
+      return {
+        uid: "trusted-account",
+        email: "private@example.invalid",
+        email_verified: true,
+        name: "Verified Name",
+        picture: "https://accounts.example.invalid/avatar"
+      };
+    },
+    syncPrivateAccountProfile: async (args) => {
+      received = args;
+      return { synced: true };
+    }
+  });
+
+  const denied = await invoke(handler, {
+    method: "POST", path: "/v1/me/account-profile",
+    body: { uid: "attacker", email: "attacker@example.invalid" }
+  });
+  assert.equal(denied.statusCode, 401);
+
+  const rejectedBody = await invoke(handler, {
+    method: "POST", path: "/v1/me/account-profile",
+    headers: { authorization: "Bearer valid-token" },
+    body: { uid: "attacker", email: "attacker@example.invalid" }
+  });
+  assert.equal(rejectedBody.statusCode, 400);
+  assert.equal(received, undefined);
+
+  const accepted = await invoke(handler, {
+    method: "POST", path: "/v1/me/account-profile",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.deepEqual(received, {
+    uid: "trusted-account",
+    claims: {
+      uid: "trusted-account",
+      email: "private@example.invalid",
+      email_verified: true,
+      name: "Verified Name",
+      picture: "https://accounts.example.invalid/avatar"
+    }
+  });
+  assert.deepEqual(accepted.json.data, { synced: true });
+});
