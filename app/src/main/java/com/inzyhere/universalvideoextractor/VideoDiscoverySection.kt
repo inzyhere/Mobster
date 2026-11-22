@@ -119,7 +119,9 @@ private data class FeedVideo(
     val creatorAvatar: String = "",
     val sourceUrl: String = "",
     val license: String = "",
-    val licenseUrl: String = ""
+    val licenseUrl: String = "",
+    val isLive: Boolean = false,
+    val liveStatus: String = ""
 )
 
 private data class FeedPlaylist(
@@ -246,7 +248,8 @@ fun VideoDiscoverySection(
                             item.optLong("view_count"), item.optLong("like_count"),
                             item.optLong("channel_follower_count"), item.optString("channel_id"),
                             item.optString("channel_url"), item.optString("creator_avatar"), item.optString("source_url"),
-                            item.optString("license"), item.optString("license_url")))
+                            item.optString("license"), item.optString("license_url"),
+                            item.optBoolean("is_live"), item.optString("live_status")))
                     }
                 }
             }.distinctBy { it.url }
@@ -276,7 +279,8 @@ fun VideoDiscoverySection(
                             .put("channel_id", item.channelId).put("channel_url", item.channelUrl)
                             .put("creator_avatar", item.creatorAvatar)
                             .put("source_url", item.sourceUrl).put("license", item.license)
-                            .put("license_url", item.licenseUrl))
+                            .put("license_url", item.licenseUrl)
+                            .put("is_live", item.isLive).put("live_status", item.liveStatus))
                     }
                 }
                 context.getSharedPreferences("mobster_discovery", 0).edit()
@@ -335,7 +339,8 @@ fun VideoDiscoverySection(
                                         item.optLong("view_count"), item.optLong("like_count"),
                                         item.optLong("channel_follower_count"), item.optString("channel_id"),
                                 item.optString("channel_url"), item.optString("creator_avatar"), item.optString("source_url"),
-                            item.optString("license"), item.optString("license_url"))
+                            item.optString("license"), item.optString("license_url"),
+                                        item.optBoolean("is_live"), item.optString("live_status"))
                                 )
                             }
                         }
@@ -450,7 +455,8 @@ fun VideoDiscoverySection(
                             item.optLong("channel_follower_count"),
                             item.optString("channel_id"), item.optString("channel_url"),
                             item.optString("creator_avatar"), item.optString("source_url"),
-                            item.optString("license"), item.optString("license_url")
+                            item.optString("license"), item.optString("license_url"),
+                            item.optBoolean("is_live"), item.optString("live_status")
                         ))
                     }
                 }
@@ -657,7 +663,8 @@ fun VideoDiscoverySection(
                                 item.optLong("channel_follower_count"),
                             item.optString("channel_id"), item.optString("channel_url"),
                             item.optString("creator_avatar"), item.optString("source_url"),
-                            item.optString("license"), item.optString("license_url")
+                            item.optString("license"), item.optString("license_url"),
+                            item.optBoolean("is_live"), item.optString("live_status")
                         ))
                     }
                 }
@@ -1385,6 +1392,21 @@ private fun FeedVideoCard(
                         }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = "Play video",
                             modifier = Modifier.size(54.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (video.isLive) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        color = androidx.compose.ui.graphics.Color(0xFFD32F2F)
+                    ) {
+                        Text(
+                            "LIVE",
+                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            color = androidx.compose.ui.graphics.Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
                 if (video.duration > 0) {
