@@ -824,7 +824,7 @@ internal object MobsterExtractionEngine {
             // Progressive quality fallback must inspect the source's alternate
             // formats instead of accepting the same first native rendition again.
             if (request.maxVideoHeight != null) {
-                return fallback?.resolve(request)
+                return fallback?.extract(request)
                     ?: Attempt.Unsupported("No fallback adapter can inspect alternate renditions")
             }
             val nativeAdapters = candidates.filterNot { it is YtDlpFallbackAdapter }
