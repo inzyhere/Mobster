@@ -5,7 +5,9 @@ import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -26,30 +28,52 @@ object MobsterBackend {
         get() = auth.currentUser
 
     suspend fun signIn(context: Context): FirebaseUser {
+        val googleToken = obtainGoogleIdToken(context)
+        val firebaseCredential = GoogleAuthProvider.getCredential(googleToken.idToken, null)
+        return auth.signInWithCredential(firebaseCredential).await().user
+            ?: throw IllegalStateException("Firebase did not return a Mobster account.")
+    }
+
+    /**
+     * Credential Manager's account-filtered Google ID option can report
+     * NoCredentialException on devices where the Google sign-in UI is still
+     * available but no previously-authorized credential is surfaced. Fall
+     * back to Google's explicit sign-in option so the user can choose an
+     * account instead of seeing a dead-end "no credentials available" error.
+     */
+    private suspend fun obtainGoogleIdToken(context: Context): GoogleIdTokenCredential {
         val webClientId = context.getString(R.string.default_web_client_id)
         require(webClientId.isNotBlank()) { "Firebase Google sign-in client ID is missing." }
 
+        val credentialManager = CredentialManager.create(context)
         val googleOption = GetGoogleIdOption.Builder()
             .setServerClientId(webClientId)
             .setFilterByAuthorizedAccounts(false)
             .setAutoSelectEnabled(false)
             .build()
-        val request = GetCredentialRequest.Builder()
+        val primaryRequest = GetCredentialRequest.Builder()
             .addCredentialOption(googleOption)
             .build()
-        val credentialManager = CredentialManager.create(context)
-        val result = credentialManager.getCredential(context, request)
+
+        val result = try {
+            credentialManager.getCredential(context, primaryRequest)
+        } catch (_: NoCredentialException) {
+            // Explicit Google button flow can display account selection even
+            // when the ID-option flow has no credential to return.
+            val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
+            val fallbackRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(signInOption)
+                .build()
+            credentialManager.getCredential(context, fallbackRequest)
+        }
+
         val credential = result.credential
         if (credential !is CustomCredential ||
             credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
         ) {
             throw IllegalStateException("Google did not return a supported sign-in credential.")
         }
-
-        val googleToken = GoogleIdTokenCredential.createFrom(credential.data)
-        val firebaseCredential = GoogleAuthProvider.getCredential(googleToken.idToken, null)
-        return auth.signInWithCredential(firebaseCredential).await().user
-            ?: throw IllegalStateException("Firebase did not return a Mobster account.")
+        return GoogleIdTokenCredential.createFrom(credential.data)
     }
 
     /**
@@ -59,23 +83,7 @@ object MobsterBackend {
     suspend fun reauthenticate(context: Context): FirebaseUser {
         val current = auth.currentUser
             ?: throw IllegalStateException("Sign in to your Mobster account first.")
-        val webClientId = context.getString(R.string.default_web_client_id)
-        require(webClientId.isNotBlank()) { "Firebase Google sign-in client ID is missing." }
-        val googleOption = GetGoogleIdOption.Builder()
-            .setServerClientId(webClientId)
-            .setFilterByAuthorizedAccounts(false)
-            .setAutoSelectEnabled(false)
-            .build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleOption)
-            .build()
-        val credential = CredentialManager.create(context).getCredential(context, request).credential
-        if (credential !is CustomCredential ||
-            credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-        ) {
-            throw IllegalStateException("Google did not return a supported sign-in credential.")
-        }
-        val googleToken = GoogleIdTokenCredential.createFrom(credential.data)
+        val googleToken = obtainGoogleIdToken(context)
         val firebaseCredential = GoogleAuthProvider.getCredential(googleToken.idToken, null)
         current.reauthenticate(firebaseCredential).await()
         return current
