@@ -390,6 +390,24 @@ internal fun YouTubeCustomPlayer(
     var muted by remember(videoId) { mutableStateOf(false) }
     var captionsEnabled by remember(videoId) { mutableStateOf(false) }
     var playerMenuExpanded by remember(videoId) { mutableStateOf(false) }
+    var fullscreenControlsVisible by remember(videoId) { mutableStateOf(true) }
+    var controlsInteractionVersion by remember(videoId) { mutableIntStateOf(0) }
+    fun revealFullscreenControls() {
+        if (isFullscreen) {
+            fullscreenControlsVisible = true
+            controlsInteractionVersion += 1
+        }
+    }
+
+    LaunchedEffect(isFullscreen) {
+        if (isFullscreen) revealFullscreenControls()
+    }
+    LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion) {
+        if (isFullscreen && fullscreenControlsVisible) {
+            delay(3_000)
+            fullscreenControlsVisible = false
+        }
+    }
 
     LaunchedEffect(webView, playerReady, shouldPlay) {
         val activeWebView = webView
@@ -577,13 +595,17 @@ internal fun YouTubeCustomPlayer(
                 Modifier.fillMaxSize().pointerInput(videoId, playing) {
                     detectTapGestures(
                         onTap = {
-                            if (playing) webView?.evaluateJavascript("mobsterPause()", null)
-                            else {
+                            if (isFullscreen) {
+                                revealFullscreenControls()
+                            } else if (playing) {
+                                webView?.evaluateJavascript("mobsterPause()", null)
+                            } else {
                                 webView?.evaluateJavascript("mobsterPlay()", null)
                                 onPlaybackStarted()
                             }
                         },
                         onDoubleTap = { point ->
+                            revealFullscreenControls()
                             if (onDoubleTapLike != null) {
                                 onDoubleTapLike.invoke()
                             } else {
@@ -596,11 +618,13 @@ internal fun YouTubeCustomPlayer(
             )
         }
 
+        if (!isFullscreen || fullscreenControlsVisible) {
         Row(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = {
+                revealFullscreenControls()
                 webView?.evaluateJavascript("mobsterToggleCaptions()") { value ->
                     val result = runCatching {
                         org.json.JSONTokener(value).nextValue() as? String
@@ -620,7 +644,7 @@ internal fun YouTubeCustomPlayer(
                 )
             }
             Box {
-                IconButton(onClick = { playerMenuExpanded = true }) {
+                IconButton(onClick = { revealFullscreenControls(); playerMenuExpanded = true }) {
                     Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
                         tint = androidx.compose.ui.graphics.Color.White)
                 }
@@ -648,7 +672,7 @@ internal fun YouTubeCustomPlayer(
                 }
             }
             if (showFullscreenButton) {
-                IconButton(onClick = onToggleFullscreen) {
+                IconButton(onClick = { revealFullscreenControls(); onToggleFullscreen() }) {
                     Icon(
                         Icons.Outlined.FullscreenExit,
                         contentDescription = "Exit fullscreen",
@@ -658,16 +682,41 @@ internal fun YouTubeCustomPlayer(
                 }
             }
         }
+        }
+        if (isFullscreen && fullscreenControlsVisible) {
+            IconButton(
+                onClick = {
+                    revealFullscreenControls()
+                    if (playing) webView?.evaluateJavascript("mobsterPause()", null)
+                    else {
+                        webView?.evaluateJavascript("mobsterPlay()", null)
+                        onPlaybackStarted()
+                    }
+                },
+                modifier = Modifier.align(Alignment.Center).size(68.dp)
+                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), CircleShape)
+            ) {
+                Icon(
+                    if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    contentDescription = if (playing) "Pause" else "Play",
+                    tint = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+        }
+        if (!isFullscreen || fullscreenControlsVisible) {
         MobsterSlimSeekBar(
             positionMs = currentPositionMs,
             durationMs = totalDurationMs,
             onSeek = { target ->
+                revealFullscreenControls()
                 webView?.evaluateJavascript("mobsterSeek(${target / 1000f})", null)
                 currentPositionMs = target
             },
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp)
         )
+        }
     }
 
     DisposableEffect(videoId) {
@@ -1154,10 +1203,29 @@ fun ResolvedMediaPlayer(
             var canSeekToLive by remember(player) {
                 mutableStateOf(player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION))
             }
+            var playerIsPlaying by remember(player) { mutableStateOf(player.isPlaying) }
+            var fullscreenControlsVisible by remember(player) { mutableStateOf(true) }
+            var controlsInteractionVersion by remember(player) { mutableIntStateOf(0) }
+            fun revealFullscreenControls() {
+                if (isFullscreen) {
+                    fullscreenControlsVisible = true
+                    controlsInteractionVersion += 1
+                }
+            }
+            LaunchedEffect(isFullscreen) {
+                if (isFullscreen) revealFullscreenControls()
+            }
+            LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion) {
+                if (isFullscreen && fullscreenControlsVisible) {
+                    delay(3_000)
+                    fullscreenControlsVisible = false
+                }
+            }
             LaunchedEffect(player) {
                 while (true) {
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
+                    playerIsPlaying = player.isPlaying
                     isLiveStream = player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
                         player.isCurrentMediaItemLive
                     canSeekToLive = player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)
@@ -1269,9 +1337,16 @@ fun ResolvedMediaPlayer(
                         .pointerInput(player, onDoubleTapLike) {
                             detectTapGestures(
                                 onTap = {
-                                    if (player.isPlaying) player.pause() else player.play()
+                                    if (isFullscreen) {
+                                        revealFullscreenControls()
+                                    } else if (player.isPlaying) {
+                                        player.pause()
+                                    } else {
+                                        player.play()
+                                    }
                                 },
                                 onDoubleTap = { point ->
+                                    revealFullscreenControls()
                                     if (onDoubleTapLike != null) {
                                         onDoubleTapLike.invoke()
                                     } else {
@@ -1288,11 +1363,13 @@ fun ResolvedMediaPlayer(
 
                 // Keep the two minimal controls and hairline seek track available
                 // over the poster as well as after the first decoded frame.
+                if (!isFullscreen || fullscreenControlsVisible) {
                 Row(
                     Modifier.align(Alignment.TopEnd).padding(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = {
+                        revealFullscreenControls()
                         val hasTextTracks = player.currentTracks.groups.any { group ->
                             group.type == C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
                         }
@@ -1312,7 +1389,7 @@ fun ResolvedMediaPlayer(
                         )
                     }
                     Box {
-                        IconButton(onClick = { playerMenuExpanded = true }) {
+                        IconButton(onClick = { revealFullscreenControls(); playerMenuExpanded = true }) {
                             Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
                                 tint = androidx.compose.ui.graphics.Color.White)
                         }
@@ -1348,7 +1425,7 @@ fun ResolvedMediaPlayer(
                             }
                         }
                     }
-                    IconButton(onClick = onToggleFullscreen) {
+                    IconButton(onClick = { revealFullscreenControls(); onToggleFullscreen() }) {
                         Icon(
                             if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                             contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
@@ -1357,16 +1434,37 @@ fun ResolvedMediaPlayer(
                         )
                     }
                 }
+                }
+                if (isFullscreen && fullscreenControlsVisible) {
+                    IconButton(
+                        onClick = {
+                            revealFullscreenControls()
+                            if (playerIsPlaying) player.pause() else player.play()
+                        },
+                        modifier = Modifier.align(Alignment.Center).size(68.dp)
+                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), CircleShape)
+                    ) {
+                        Icon(
+                            if (playerIsPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (playerIsPlaying) "Pause" else "Play",
+                            tint = androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                }
+                if (!isFullscreen || fullscreenControlsVisible) {
                 MobsterSlimSeekBar(
                     positionMs = currentPosition,
                     durationMs = totalDuration,
                     onSeek = { target ->
+                        revealFullscreenControls()
                         player.seekTo(target)
                         currentPosition = target
                     },
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
+                }
         }
         }
         }
