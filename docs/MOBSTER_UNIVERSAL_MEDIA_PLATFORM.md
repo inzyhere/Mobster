@@ -166,6 +166,8 @@ Official references:
 - https://sepiasearch.org/api/v1/search/videos
 - https://docs.joinmastodon.org/methods/search/
 - https://www.mediawiki.org/wiki/Wikimedia_APIs
+- https://www.mediawiki.org/wiki/API:Search
+- https://www.mediawiki.org/wiki/Extension:TimedMediaHandler/API
 
 ## Performance and load objectives
 
