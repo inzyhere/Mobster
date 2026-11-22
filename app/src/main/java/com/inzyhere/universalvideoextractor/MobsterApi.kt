@@ -1,3 +1,4 @@
+import android.content.Context
 package com.inzyhere.universalvideoextractor
 
 import com.google.firebase.auth.FirebaseAuth
@@ -123,6 +124,46 @@ object MobsterApi {
     suspend fun report(username: String, reason: String, details: String) {
         request("POST", "/v1/profiles/${usernamePath(username)}/report",
             JSONObject().put("reason", reason).put("details", details))
+    }
+
+    suspend fun recommendationModel(): JSONObject =
+        request("GET", "/v1/me/recommendation-model")
+
+    suspend fun setRecommendationModelSync(enabled: Boolean, model: JSONObject? = null): JSONObject {
+        val body = JSONObject().put("enabled", enabled)
+        if (model != null) body.put("model", model)
+        return request("PUT", "/v1/me/recommendation-model", body)
+    }
+
+    /** Sync only the bounded model snapshot; raw watch/search events never leave the device. */
+    suspend fun syncRecommendationModel(context: Context) {
+        if (!FeedEngagement.cloudLearningSyncEnabled(context)) return
+        val remote = recommendationModel()
+        val local = FeedEngagement.localAdaptiveRankerModel(context)
+        if (!remote.optBoolean("enabled")) {
+            setRecommendationModelSync(true, local)
+            return
+        }
+        val cloud = remote.optJSONObject("model")
+        val localTime = local?.optString("trained_at").orEmpty()
+        val cloudTime = cloud?.optString("trained_at").orEmpty()
+        when {
+            cloud != null && (local == null || cloudTime > localTime) -> {
+                FeedEngagement.importAdaptiveRankerModel(context, cloud)
+            }
+            local != null && (cloud == null || localTime > cloudTime) -> {
+                setRecommendationModelSync(true, local)
+            }
+        }
+    }
+
+    suspend fun publishRecommendationModelIfPromoted(context: Context, model: JSONObject?) {
+        if (!FeedEngagement.cloudLearningSyncEnabled(context) || model == null) return
+        val training = model.optJSONObject("training") ?: return
+        val changed = listOf("home", "shorts").any { surface ->
+            training.optJSONObject(surface)?.optBoolean("updated") == true
+        }
+        if (changed) setRecommendationModelSync(true, model)
     }
 
     suspend fun followInbox(): MobsterFollowInbox {
