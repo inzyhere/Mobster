@@ -19,6 +19,43 @@ _PIPED_STATIC_INSTANCES = (
     "https://api.piped.yt",
 )
 
+# Explicit discovery source registries. Keep provider failures isolated: a slow
+# or unavailable index must never prevent healthy sources from returning results.
+VIDEO_PLATFORM_SEARCHES = [
+    ("ytsearch", "YouTube", None),
+    ("websearch", "Instagram", "instagram.com"),
+    ("websearch", "TikTok", "tiktok.com"),
+    ("websearch", "Facebook", "facebook.com"),
+    ("websearch", "Vimeo", "vimeo.com"),
+    ("websearch", "Dailymotion", "dailymotion.com"),
+    ("websearch", "Reddit", "reddit.com"),
+    ("websearch", "X", "x.com"),
+    ("websearch", "Rumble", "rumble.com"),
+    ("websearch", "Twitch", "twitch.tv"),
+]
+
+PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
+    ("scsearch", "SoundCloud", "soundcloud.com"),
+]
+
+MUSIC_PLATFORM_SEARCHES = [
+    ("ytsearch", "YouTube", None),
+    ("scsearch", "SoundCloud", "soundcloud.com"),
+    ("bcsearch", "Bandcamp", "bandcamp.com"),
+]
+
+# Bounded, per-provider circuit-breaker state. A half-open probe lease prevents
+# every concurrent feed request from hitting a provider immediately after its
+# cooldown expires. The lease expires even if a timed-out worker never reports.
+_PROVIDER_LOCK = threading.RLock()
+_PROVIDER_HEALTH = {}
+_PROVIDER_PROBES = {}
+_PROVIDER_FAILURE_THRESHOLD = 3
+_PROVIDER_BASE_COOLDOWN_SECONDS = 15
+_PROVIDER_MAX_COOLDOWN_SECONDS = 240
+_PROVIDER_PROBE_LEASE_SECONDS = 20
+_PROVIDER_MAX_STATES = 64
+
 
 def _youtube_video_id(page_url):
     """Extract a public YouTube video ID without accepting non-YouTube hosts."""
@@ -178,27 +215,47 @@ def _provider_key(label, domain):
 
 def _provider_is_cooling_down(label, domain, now=None):
     now = time.monotonic() if now is None else now
+    key = _provider_key(label, domain)
     with _PROVIDER_LOCK:
-        state = _PROVIDER_HEALTH.get(_provider_key(label, domain)) or {}
-        return float(state.get("open_until", 0.0)) > now
+        state = _PROVIDER_HEALTH.get(key) or {}
+        open_until = float(state.get("open_until", 0.0))
+        if open_until > now:
+            return True
+        if int(state.get("failures", 0)) >= _PROVIDER_FAILURE_THRESHOLD:
+            # Cooldown has elapsed: allow exactly one half-open health probe.
+            probe_until = float(_PROVIDER_PROBES.get(key, 0.0))
+            if probe_until > now:
+                return True
+            _PROVIDER_PROBES[key] = now + _PROVIDER_PROBE_LEASE_SECONDS
+        return False
 
 
 def _record_provider_result(label, domain, success, now=None):
     now = time.monotonic() if now is None else now
     key = _provider_key(label, domain)
     with _PROVIDER_LOCK:
+        _PROVIDER_PROBES.pop(key, None)
         state = _PROVIDER_HEALTH.setdefault(key, {"failures": 0, "open_until": 0.0})
         if success:
             state["failures"] = 0
             state["open_until"] = 0.0
-            return
-        failures = int(state.get("failures", 0)) + 1
-        state["failures"] = failures
-        if failures >= _PROVIDER_FAILURE_THRESHOLD:
-            exponent = min(4, failures - _PROVIDER_FAILURE_THRESHOLD)
-            cooldown = min(_PROVIDER_MAX_COOLDOWN_SECONDS,
-                           _PROVIDER_BASE_COOLDOWN_SECONDS * (2 ** exponent))
-            state["open_until"] = now + cooldown
+        else:
+            failures = int(state.get("failures", 0)) + 1
+            state["failures"] = failures
+            if failures >= _PROVIDER_FAILURE_THRESHOLD:
+                exponent = min(4, failures - _PROVIDER_FAILURE_THRESHOLD)
+                cooldown = min(_PROVIDER_MAX_COOLDOWN_SECONDS,
+                               _PROVIDER_BASE_COOLDOWN_SECONDS * (2 ** exponent))
+                state["open_until"] = now + cooldown
+        # Fixed provider registries should stay small, but cap state defensively.
+        if len(_PROVIDER_HEALTH) > _PROVIDER_MAX_STATES:
+            stale = sorted(
+                _PROVIDER_HEALTH.items(),
+                key=lambda item: float(item[1].get("open_until", 0.0))
+            )
+            for stale_key, _ in stale[:len(_PROVIDER_HEALTH) - _PROVIDER_MAX_STATES]:
+                _PROVIDER_HEALTH.pop(stale_key, None)
+                _PROVIDER_PROBES.pop(stale_key, None)
 
 
 def _platform_name(url, extractor="", fallback=""):
