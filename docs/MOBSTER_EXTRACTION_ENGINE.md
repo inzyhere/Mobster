@@ -32,6 +32,8 @@ The Android core defines:
 - Internet Archive Advanced Search connector for public movie metadata; it returns
   item pages and metadata only. Actual file selection, rights checks and native
   playback resolution remain a separate step.
+- SepiaSearch federated PeerTube search connector, with safe HTTPS origin validation,
+  pagination, NSFW filtering, language and licence metadata.
 
 ## Resolution order
 
