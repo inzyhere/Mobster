@@ -28,8 +28,7 @@ exports.mobsterApiV1 = onRequest(
       const job = await db.collection("accountDeletionJobs").doc(uid).get();
       if (!job.exists) return false;
       const data = job.data();
-      return data.status === "in_progress" ||
-        (data.status === "retryable" && data.recoveryFailed === true);
+      return data.status !== "retryable" || data.recoveryFailed === true;
     },
     verifyDeletionRetry: async token => {
       const claims = await getAuth().verifyIdToken(token, false);
