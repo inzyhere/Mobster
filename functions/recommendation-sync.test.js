@@ -51,10 +51,22 @@ test("model validation rejects oversized and non-finite weights", () => {
   assert.throws(() => validateRecommendationModel(model), /bounds/);
 });
 
-test("model validation rejects feature keys outside the ranker schema", () => {
+test("cloud model validation rejects lexical keys that could reveal interests or identities", () => {
+  for (const key of ["email:user_example_com", "word:celebrity_gossip", "creator:orbital_lab",
+    "creator_word:alice", "platform:youtube"]) {
+    const model = validModel();
+    model.weights.home[key] = 0.5;
+    assert.throws(() => validateRecommendationModel(model), /unsupported features/);
+  }
+});
+
+test("cloud model validation accepts only aggregate ranking features", () => {
   const model = validModel();
-  model.weights.home["email:user_example_com"] = 0.5;
-  assert.throws(() => validateRecommendationModel(model), /unsupported features/);
+  model.weights.home["surface:home"] = 0.4;
+  model.weights.home["duration:short"] = 0.2;
+  const safe = validateRecommendationModel(model);
+  assert.equal(safe.weights.home["surface:home"], 0.4);
+  assert.equal(safe.weights.home["duration:short"], 0.2);
 });
 
 test("disabled sync deletes model data but retains a revocation tombstone", async () => {
