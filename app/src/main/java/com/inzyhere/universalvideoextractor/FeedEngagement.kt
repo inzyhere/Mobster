@@ -275,7 +275,7 @@ object FeedEngagement {
      */
     fun saveAdaptiveRankerModel(context: Context, candidate: JSONObject?): Boolean {
         candidate ?: return false
-        if (candidate.toString().length > 160 * 1024 ||
+        if (candidate.toString().length > 64 * 1024 ||
             candidate.optInt("version") != 1 ||
             candidate.optString("algorithm") != "mobster_local_pairwise_v1") return false
         val sourceWeights = candidate.optJSONObject("weights") ?: return false
@@ -285,7 +285,7 @@ object FeedEngagement {
             val source = sourceWeights.optJSONObject(surface) ?: continue
             val safe = JSONObject()
             val keys = source.keys()
-            while (keys.hasNext() && totalWeights < 800) {
+            while (keys.hasNext() && totalWeights < 400) {
                 val key = keys.next()
                 if (key.length !in 1..120) continue
                 val value = source.optDouble(key, Double.NaN)
