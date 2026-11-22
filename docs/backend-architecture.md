@@ -20,7 +20,7 @@ The Android app uses Firebase Authentication for Mobster identity and Cloud Fire
 - Profile writes use merge semantics and preserve the original creation timestamp.
 - Firestore rules allow a user to read and update only their own private profile. Clients cannot assign roles or admin claims.
 - `POST /v1/me/username` reserves a normalized 3–20 character handle through a trusted transaction. Handles are case-insensitive, reserved names are blocked, and changes are limited to once per 30 days. The server creates a separate `publicProfiles/{uid}` document; it starts private and undiscoverable, with no email, phone, private avatar URL, or copied private display name.
-- Clients cannot write public profile documents or read/write username reservation records. Public-profile reads by other users require both public visibility and discoverability. Public-profile editing, visibility controls, and username lookup/search routes are not implemented in this checkpoint.
+- Clients cannot write public profile documents or read/write username reservation records. Public-profile reads by other users require explicit discoverability. Profile-picture uploads use owner-scoped Firebase Storage paths, strict image MIME/size rules, and a server-validated object-path attachment API; arbitrary image URLs are rejected.
 - Local app data remains on-device unless a feature explicitly syncs it. Signing in does not silently upload watch history or raw engagement events.
 
 ## Privacy and encryption baseline
