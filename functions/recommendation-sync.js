@@ -107,14 +107,18 @@ function validateRecommendationModel(model) {
 async function getRecommendationModel({ db, uid }) {
   if (!uid) throw new RecommendationSyncError("unauthenticated", "Sign in is required.");
   const snapshot = await db.collection("recommendationModels").doc(uid).get();
-  if (!snapshot.exists) return { enabled: false, model: null, updatedAt: null };
+  if (!snapshot.exists) return { configured: false, enabled: false, model: null, updatedAt: null };
   const data = snapshot.data() || {};
-  if (data.enabled !== true) return { enabled: false, model: null, updatedAt: null };
+  if (data.enabled !== true) {
+    const updatedAt = data.updatedAt && typeof data.updatedAt.toDate === "function"
+      ? data.updatedAt.toDate().toISOString() : null;
+    return { configured: true, enabled: false, model: null, updatedAt };
+  }
   let model = null;
   try { model = validateRecommendationModel(data.model); } catch (_) { model = null; }
   const updatedAt = data.updatedAt && typeof data.updatedAt.toDate === "function"
     ? data.updatedAt.toDate().toISOString() : null;
-  return { enabled: true, model, updatedAt };
+  return { configured: true, enabled: true, model, updatedAt };
 }
 
 async function setRecommendationModel({ db, uid, enabled, model }) {
@@ -124,7 +128,13 @@ async function setRecommendationModel({ db, uid, enabled, model }) {
   }
   const ref = db.collection("recommendationModels").doc(uid);
   if (!enabled) {
-    await ref.delete();
+    // Keep a model-free revocation marker so other opted-in devices do not
+    // mistake a deliberate opt-out for a never-configured account.
+    await ref.set({
+      enabled: false,
+      model: null,
+      updatedAt: FieldValue.serverTimestamp()
+    });
     return { enabled: false, model: null };
   }
   const safeModel = validateRecommendationModel(model);
