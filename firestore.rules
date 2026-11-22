@@ -85,6 +85,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Recommendation model snapshots are written only by the authenticated API.
+    // They contain bounded ranking weights, never raw viewing or search events.
+    match /recommendationModels/{uid} {
+      allow read, write: if false;
+    }
+
     // Social graph and moderation records are server-owned; clients use /v1 APIs.
     match /followEdges/{edgeId} { allow read, write: if false; }
     match /followRequests/{requestId} { allow read, write: if false; }
