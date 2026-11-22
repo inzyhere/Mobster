@@ -1728,7 +1728,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # A fallback fan-out is expensive. Run it only when the primary search
         # produced no usable Shorts at all; keep its deadline short so an empty
         # primary response does not add several more seconds to cold start.
-        if len(videos) < limit:
+        if not videos:
             fallback_queries = ("viral short videos", "trending reels",
                                 "popular creator clips")
             # Refill Shorts from every eligible video platform, not just YouTube.
@@ -1747,7 +1747,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                 for index, (prefix, label, domain) in enumerate(fallback_sources)
             }
             fallback_pending = set(fallback_futures)
-            fallback_deadline = time.monotonic() + 2.0
+            fallback_deadline = time.monotonic() + 1.4
             try:
                 # Collect the full short deadline rather than stopping after
                 # the first platform supplies eight clips. Otherwise one fast
