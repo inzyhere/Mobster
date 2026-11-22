@@ -71,11 +71,20 @@ test("cloud model validation accepts only aggregate ranking features", () => {
 
 test("disabled sync deletes model data but retains a revocation tombstone", async () => {
   let saved;
-  const db = { collection: (name) => ({
-    doc: (uid) => ({
-      set: async (value) => { saved = { name, uid, value }; }
-    })
-  }) };
+  const db = {
+    collection: (name) => ({
+      doc: (uid) => ({
+        get: async () => ({ exists: false }),
+        set: async (value) => { saved = { name, uid, value }; }
+      })
+    }),
+    async runTransaction(callback) {
+      return callback({
+        get: reference => reference.get(),
+        set: (reference, value) => reference.set(value)
+      });
+    }
+  };
   const result = await setRecommendationModel({ db, uid: "verified-user", enabled: false });
   assert.equal(saved.name, "recommendationModels");
   assert.equal(saved.uid, "verified-user");
@@ -86,11 +95,20 @@ test("disabled sync deletes model data but retains a revocation tombstone", asyn
 
 test("enabled sync stores only the validated model under the verified UID", async () => {
   let saved;
-  const db = { collection: (name) => ({
-    doc: (uid) => ({
-      set: async (value) => { saved = { name, uid, value }; }
-    })
-  }) };
+  const db = {
+    collection: (name) => ({
+      doc: (uid) => ({
+        get: async () => ({ exists: false }),
+        set: async (value) => { saved = { name, uid, value }; }
+      })
+    }),
+    async runTransaction(callback) {
+      return callback({
+        get: reference => reference.get(),
+        set: (reference, value) => reference.set(value)
+      });
+    }
+  };
   const result = await setRecommendationModel({
     db, uid: "verified-user", enabled: true, model: validModel()
   });
@@ -117,4 +135,33 @@ test("missing cloud model defaults to sync disabled", async () => {
   const db = { collection: () => ({ doc: () => ({ get: async () => ({ exists: false }) }) }) };
   assert.deepEqual(await getRecommendationModel({ db, uid: "verified-user" }),
     { configured: false, enabled: false, model: null, updatedAt: null });
+});
+
+
+test("cloud model sync refuses writes while account deletion is active", async () => {
+  const db = {
+    collection: name => ({
+      doc: uid => ({
+        async get() {
+          return name === "accountDeletionJobs" && uid === "deleting-user"
+            ? { exists: true, data: () => ({ status: "in_progress" }) }
+            : { exists: false };
+        },
+        async set() { throw new Error("model write must not happen"); }
+      })
+    }),
+    async runTransaction(callback) {
+      return callback({
+        get: reference => reference.get(),
+        set: (reference, value) => reference.set(value)
+      });
+    }
+  };
+  await assert.rejects(
+    setRecommendationModel({
+      db, uid: "deleting-user", enabled: false, model: null
+    }),
+    error => error instanceof RecommendationSyncError &&
+      error.code === "account_deletion_in_progress"
+  );
 });
