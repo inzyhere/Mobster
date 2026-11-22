@@ -1571,6 +1571,9 @@ private fun FeedVideoCard(
                 }
                 FeedActionButton(Icons.Outlined.Download, "Download", modifier = Modifier.weight(1f)) { onDownload() }
                 FeedActionButton(Icons.Outlined.Share, "Share", modifier = Modifier.weight(1f)) {
+                    FeedEngagement.record(context, "share", video.url, video.title,
+                        video.uploader, video.platform, surface = "home",
+                        duration = video.duration.toLong())
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, video.url)
