@@ -223,7 +223,7 @@ object FeedEngagement {
         } ?: JSONArray()
         val followedCreatorKeys = context.getSharedPreferences(
             "mobster_creator_follows", Context.MODE_PRIVATE
-        ).getStringSet("followed", emptySet()).orEmpty()
+        ).getStringSet("followed", mutableSetOf<String>()).orEmpty()
         val profile = JSONObject()
             .put("followed_creators", followedCreators)
             .put("followed_creator_keys", JSONArray(followedCreatorKeys.toList()))
