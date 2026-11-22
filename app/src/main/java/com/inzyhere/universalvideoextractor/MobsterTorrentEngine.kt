@@ -191,7 +191,12 @@ object MobsterTorrentEngine {
             // ADD_TORRENT alert on libtorrent's alert thread.
             magnets[id] = magnetUri
             if (sequentialDownload) sequentialIds.add(id) else sequentialIds.remove(id)
-            persistTasks(app)
+            if (!persistTasks(app)) {
+                magnets.remove(id)
+                sequentialIds.remove(id)
+                android.util.Log.e("MobsterTorrent", "Rejected magnet $id because its recovery record could not be saved.")
+                return@execute
+            }
             runCatching { session?.download(magnetUri, saveDir, flags) }
                 .onFailure { error ->
                     magnets.remove(id)
@@ -245,7 +250,13 @@ object MobsterTorrentEngine {
             val flags = if (sequentialDownload) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
             magnets[id] = TORRENT_FILE_PREFIX + descriptor.absolutePath
             if (sequentialDownload) sequentialIds.add(id) else sequentialIds.remove(id)
-            persistTasks(app)
+            if (!persistTasks(app)) {
+                magnets.remove(id)
+                sequentialIds.remove(id)
+                descriptor.delete()
+                android.util.Log.e("MobsterTorrent", "Rejected torrent file $id because its recovery record could not be saved.")
+                return@execute
+            }
             runCatching {
                 session?.download(TorrentInfo(descriptor), torrentDirectory(app), null, null, null, flags)
             }.onFailure { error ->
@@ -600,7 +611,7 @@ object MobsterTorrentEngine {
         return File(torrentDirectory(context), "$id$RESUME_SUFFIX")
     }
 
-    private fun persistTasks(context: Context) {
+    private fun persistTasks(context: Context): Boolean {
         val values = magnets.entries.map { (id, magnet) -> "$id\t$magnet" }.toSet()
         // Torrent task identities are the recovery index for magnet and
         // descriptor sources. Flush them before the command executor proceeds
@@ -614,8 +625,10 @@ object MobsterTorrentEngine {
             .commit()
         if (!persisted) {
             android.util.Log.e("MobsterTorrent", "Could not durably persist the torrent task registry.")
+            return false
         }
         mutableHasSavedTasks.value = values.isNotEmpty()
+        return true
     }
 
     private fun refreshSnapshots() {
