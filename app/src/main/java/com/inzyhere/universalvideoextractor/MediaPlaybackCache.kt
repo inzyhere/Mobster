@@ -116,6 +116,67 @@ private class MeasuringDataSource(
 }
 
 /**
+ * Keeps mutable HLS/DASH playlists out of the disk cache. A playlist is control
+ * metadata that must be refreshed by the manifest tracker; caching it like a
+ * media segment can pin playback to a stale live window. Media segments and
+ * progressive resources continue through the bounded shared cache.
+ *
+ * This intentionally bypasses only recognizable manifest paths. Providers that
+ * hide manifests behind extensionless URLs still require content-type-aware
+ * handling in a later resolver/source layer.
+ */
+@OptIn(UnstableApi::class)
+private class ManifestAwareDataSourceFactory(
+    private val manifestFactory: DataSource.Factory,
+    private val cachedFactory: DataSource.Factory
+) : DataSource.Factory {
+    override fun createDataSource(): DataSource =
+        ManifestAwareDataSource(manifestFactory, cachedFactory)
+}
+
+@OptIn(UnstableApi::class)
+private class ManifestAwareDataSource(
+    private val manifestFactory: DataSource.Factory,
+    private val cachedFactory: DataSource.Factory
+) : DataSource {
+    private val transferListeners = mutableListOf<androidx.media3.datasource.TransferListener>()
+    private var active: DataSource? = null
+
+    override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+        transferListeners += transferListener
+        active?.addTransferListener(transferListener)
+    }
+
+    @Throws(IOException::class)
+    override fun open(dataSpec: DataSpec): Long {
+        val path = dataSpec.uri.path.orEmpty().substringAfterLast('/').lowercase()
+        val isManifest = path.endsWith(".m3u8") || path.endsWith(".mpd") ||
+            path.endsWith(".m3u")
+        val selected = (if (isManifest) manifestFactory else cachedFactory).createDataSource()
+        transferListeners.forEach(selected::addTransferListener)
+        active = selected
+        return selected.open(dataSpec)
+    }
+
+    @Throws(IOException::class)
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        requireNotNull(active) { "DataSource must be opened before reading" }
+            .read(buffer, offset, length)
+
+    override fun getUri(): Uri? = active?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        active?.responseHeaders ?: emptyMap()
+
+    @Throws(IOException::class)
+    override fun close() {
+        val current = active
+        active = null
+        current?.close()
+    }
+}
+
+/**
  * Shared bounded playback cache. The full player and Shorts reuse recently viewed
  * media segments without keeping entire videos in memory.
  *
@@ -203,10 +264,11 @@ object MediaPlaybackCache {
             context.applicationContext,
             httpFactory(context.applicationContext, headers)
         )
-        return CacheDataSource.Factory()
+        val measuredUpstream = MeasuringDataSourceFactory(upstream)
+        val cachedMedia = CacheDataSource.Factory()
             .setCache(cache(context))
             .setCacheKeyFactory(cacheKeyFactory)
-            .setUpstreamDataSourceFactory(MeasuringDataSourceFactory(upstream))
+            .setUpstreamDataSourceFactory(measuredUpstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .setEventListener(object : CacheDataSource.EventListener {
                 override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
@@ -220,6 +282,7 @@ object MediaPlaybackCache {
                     Log.w("MobsterPlaybackMetrics", "media_cache_ignored reason=$reason")
                 }
             })
+        return ManifestAwareDataSourceFactory(measuredUpstream, cachedMedia)
     }
 
     fun mediaSourceFactory(context: Context, headers: Map<String, String> = emptyMap()) =
