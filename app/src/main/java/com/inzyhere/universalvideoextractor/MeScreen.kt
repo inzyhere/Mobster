@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.content.Context
 import android.content.ContextWrapper
 import android.app.Activity
@@ -12,6 +13,7 @@ import com.google.android.gms.auth.api.identity.RevokeAccessRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,13 +25,17 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.google.firebase.auth.FirebaseAuth
 
 @Composable
@@ -48,6 +54,42 @@ fun MeScreen(
     var showLibrary by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
+    var profilePhotoPath by remember { mutableStateOf("") }
+    var profilePhoto by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var profilePhotoBusy by remember { mutableStateOf(false) }
+    val signedInUid = FirebaseAuth.getInstance().currentUser?.uid
+    val profilePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            profilePhotoBusy = true
+            try {
+                val path = MobsterProfilePictureStorage.upload(context, uri)
+                profilePhotoPath = path
+                val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
+                profilePhoto = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                Toast.makeText(context, "Profile picture updated.", Toast.LENGTH_SHORT).show()
+            } catch (error: Exception) {
+                Toast.makeText(context, error.localizedMessage ?: "Could not update profile picture.", Toast.LENGTH_LONG).show()
+            } finally {
+                profilePhotoBusy = false
+            }
+        }
+    }
+
+    LaunchedEffect(signedInUid) {
+        profilePhotoPath = ""
+        profilePhoto = null
+        if (signedInUid != null) {
+            runCatching {
+                val profile = MobsterApi.myProfile()
+                val path = profile.optString("photoPath")
+                if (path.isNotBlank()) {
+                    val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
+                    profilePhoto = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    profilePhotoPath = path
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         saved = FeedEngagement.savedEntries(context)
@@ -187,13 +229,28 @@ fun MeScreen(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(54.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(54.dp),
+                        onClick = { if (!profilePhotoBusy) profilePhotoPicker.launch("image/*") }
+                    ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(displayName.trim().firstOrNull()?.uppercase() ?: "M",
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold)
+                            if (profilePhoto != null) {
+                                Image(
+                                    bitmap = profilePhoto!!,
+                                    contentDescription = "Change profile picture",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Text(
+                                    if (profilePhotoBusy) "…" else displayName.trim().firstOrNull()?.uppercase() ?: "M",
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                     Column(Modifier.weight(1f).padding(start = MobsterSpacing.sm),
