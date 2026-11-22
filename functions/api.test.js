@@ -544,3 +544,24 @@ test("account API fails closed when deletion state cannot be checked", async () 
   assert.equal(result.statusCode, 503);
   assert.equal(result.json.error.code, "account_state_unavailable");
 });
+
+
+test("account deletion endpoint remains reachable while the account access lock is active", async () => {
+  let deleteCalls = 0;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "deleting-user", auth_time: Math.floor(Date.now() / 1000) }),
+    isAccountDeletionInProgress: async () => true,
+    deleteAccount: async ({ uid }) => {
+      assert.equal(uid, "deleting-user");
+      deleteCalls += 1;
+      return { deleted: true };
+    }
+  });
+  const result = await invoke(handler, {
+    method: "DELETE",
+    path: "/v1/me/account",
+    headers: { authorization: "Bearer fresh-token" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(deleteCalls, 1);
+});
