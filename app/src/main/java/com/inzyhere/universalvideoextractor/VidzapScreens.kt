@@ -37,6 +37,7 @@ fun DownloadsScreen() {
     val torrentDownloads by MobsterTorrentEngine.downloads.collectAsState()
     val hasSavedTorrentTasks by MobsterTorrentEngine.hasSavedTasks.collectAsState()
     var showAddTorrent by remember { mutableStateOf(false) }
+    var selectedDownloadsTab by remember { mutableStateOf("In progress") }
     var magnetDraft by remember { mutableStateOf("") }
     var sequentialTorrent by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -184,7 +185,20 @@ fun DownloadsScreen() {
             }
             TextButton(onClick = { showAddTorrent = true }) { Text("Add torrent") }
         }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+        ) {
+            listOf("In progress", "Saved files").forEach { tab ->
+                FilterChip(
+                    selected = selectedDownloadsTab == tab,
+                    onClick = { selectedDownloadsTab = tab },
+                    label = { Text(tab) }
+                )
+            }
+        }
 
+        if (selectedDownloadsTab == "In progress") {
         if (wifiOnlyEnabled && !isWifi && (queuedCount > 0 || torrentDownloads.isNotEmpty())) {
             Surface(
                 Modifier.fillMaxWidth(),
@@ -368,6 +382,8 @@ fun DownloadsScreen() {
             Text("No downloads in progress.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
+        }
+        if (selectedDownloadsTab == "Saved files") {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -405,6 +421,7 @@ fun DownloadsScreen() {
                     }
                 }
             }
+        }
         }
     }
 
