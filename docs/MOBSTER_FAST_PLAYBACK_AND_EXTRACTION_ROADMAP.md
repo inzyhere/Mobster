@@ -83,6 +83,29 @@ Always report p50 and p95, sample count, provider, network class, device class a
 
 No APK build or real-device verification has been performed for these latest changes.
 
+## Performance acceptance targets (not yet measured)
+
+These are engineering targets for a controlled 10 Mbps connection, under 50 ms
+network RTT, a warm app process and a mid-range Android device. They are not
+claims about current performance and must be measured on real devices.
+
+| Area | Target |
+|---|---:|
+| Resolver in-memory cache hit | p95 <= 25 ms |
+| First useful discovery card | p50 <= 1.0 s; p95 <= 3.0 s |
+| Native public-page extraction | p50 <= 500 ms; p95 <= 1.5 s |
+| yt-dlp fallback extraction | p50 <= 2.5 s; p95 <= 8 s |
+| Progressive source first frame | p50 <= 1.5 s; p95 <= 3 s |
+| HLS/DASH first frame | p50 <= 2 s; p95 <= 4 s |
+| Slow-provider impact after first result | <= 350 ms aggregation window |
+| Active extraction attempts | <= 3 |
+| Concurrent discovery requests | <= 2 |
+| Media segment cache | <= 256 MiB, disk-backed LRU |
+
+Every benchmark must report p50/p95/p99, cold vs warm cache, provider, network
+class, codec, device model, rebuffer ratio, failure rate, CPU and memory. Never
+combine cache hits with fresh network extractions into one latency number.
+
 ## Current honest status
 
 The direct, Reddit, PeerTube and standard public-page metadata paths are implemented. yt-dlp remains the broad compatibility fallback and is still the default page-extraction route for most providers. The fast-path/cache/concurrency mechanisms exist, but need test and real-device validation. This roadmap is not a declaration that native extraction coverage or playback performance is complete.
