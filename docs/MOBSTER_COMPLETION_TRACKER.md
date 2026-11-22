@@ -135,3 +135,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: `persistTasks()` now reports success. New magnet and .torrent transfers are not handed to libtorrent unless their recovery identity and options have been committed; failed persistence rolls back the in-memory entry and removes the copied descriptor where applicable.
 - Status: **implemented in source; Kotlin/native compilation and storage-failure simulation pending**.
 - Commit: `34e0f34b533f9e5eb90a54d1d2ace23113fa1a5a`.
+
+## Download queue persistence moved off the UI thread (2026-11-23)
+
+- Follow-up performance audit: the new synchronous task snapshot commit was being called directly from a Compose click handler. That protected recovery metadata but could block the UI during storage stalls.
+- Change: download snapshot persistence and WorkManager enqueue now run on `Dispatchers.IO`; the analysis card is cleared and success is shown only after both operations complete. Queue errors remain visible and are logged rather than being reported as successful.
+- Status: **implemented in source; Android compilation, UI responsiveness and enqueue-failure tests pending**.
+- Commit: `1467c390aa71c77090c7ce920340abe544c9716e`.
