@@ -1511,9 +1511,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             home_region = query[len(regional_prefix):].strip()
             break
     generic_home = (surface == "home" and not normalized_query) or normalized_query in {"popular videos", "trending videos", "for you"} or bool(home_region)
-    generic_shorts = surface == "shorts" and query.lower() in {
-        "popular short videos reels shorts", "popular shorts", "trending shorts"
-    }
+    generic_shorts = surface == "shorts" and (
+        not normalized_query or normalized_query in {
+            "popular short videos reels shorts", "popular shorts", "trending shorts"
+        }
+    )
     home_lanes = (
         "music performances", "gaming highlights", "sports highlights",
         "comedy clips", "technology videos", "movie trailers",
