@@ -970,6 +970,11 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
                             "uploader": entry.get("uploader") or entry.get("channel") or "",
                             "duration": int(entry.get("duration") or 0),
                             "upload_date": entry.get("upload_date") or "",
+                            "category": entry.get("category") or (
+                                (entry.get("categories") or [""])[0]
+                                if isinstance(entry.get("categories"), list) else ""
+                            ),
+                            "language": entry.get("language") or entry.get("audio_language") or entry.get("original_language") or "",
                             "view_count": int(entry.get("view_count") or 0),
                             "like_count": int(entry.get("like_count") or 0),
                             "channel_follower_count": int(entry.get("channel_follower_count") or entry.get("follower_count") or 0),
