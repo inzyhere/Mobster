@@ -20,10 +20,11 @@ function boundedInteger(value, maximum = 100000) {
 
 function validateRecommendationModel(model) {
   if (model === null || model === undefined) return null;
-  if (!isObject(model) ||
+  if (!isObject(model) || JSON.stringify(model).length > 64 * 1024 ||
       Object.keys(model).some((key) => !["version", "algorithm", "trained_at", "weights", "training"].includes(key)) ||
       model.version !== 1 || model.algorithm !== "mobster_local_pairwise_v1" ||
       typeof model.trained_at !== "string" || model.trained_at.length > 40 ||
+      !Number.isFinite(Date.parse(model.trained_at)) ||
       !isObject(model.weights) || !isObject(model.training)) {
     throw new RecommendationSyncError("invalid_model", "The recommendation model format is invalid.");
   }
