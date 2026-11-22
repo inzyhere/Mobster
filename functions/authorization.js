@@ -7,8 +7,7 @@ const MAX_PERMISSIONS = 80;
 function deletionIsActive(snapshot) {
   if (!snapshot || !snapshot.exists) return false;
   const data = snapshot.data() || {};
-  return data.status === "in_progress" ||
-    (data.status === "retryable" && data.recoveryFailed === true);
+  return data.status !== "retryable" || data.recoveryFailed === true;
 }
 
 class AuthorizationError extends Error {
