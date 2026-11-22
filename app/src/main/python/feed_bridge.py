@@ -1900,7 +1900,8 @@ def _peertube_direct_playback(page_url, request_headers):
     privacy = payload.get("privacy") or {}
     if isinstance(privacy, dict) and privacy.get("id") not in (None, 1, 2):
         return None
-    if payload.get("isLive") and payload.get("state", {}).get("id") not in (None, 1):
+    state = payload.get("state") or {}
+    if payload.get("isLive") and isinstance(state, dict) and state.get("id") not in (None, 1):
         return None
 
     def safe_media_url(value):
@@ -1941,6 +1942,9 @@ def _peertube_direct_playback(page_url, request_headers):
             media_url = safe_media_url(item.get("fileUrl"))
             if not media_url:
                 continue
+            extension = os.path.splitext(urlparse(media_url).path.lower())[1]
+            if extension not in (".mp4", ".m4v", ".webm", ".ogv"):
+                continue
             resolution = item.get("resolution") or {}
             try:
                 height = int(item.get("height") or
@@ -1960,7 +1964,10 @@ def _peertube_direct_playback(page_url, request_headers):
         "ok": True, "url": media_url, "video_url": "", "audio_url": "",
         "title": title, "description": description, "subtitles": [],
         "http_headers": {"User-Agent": request_headers.get("User-Agent", "Mobster/1.0")},
-        "mode": "direct", "mime_type": "video/mp4",
+        "mode": "direct",
+        "mime_type": ("video/webm" if urlparse(media_url).path.lower().endswith(".webm")
+                      else "video/ogg" if urlparse(media_url).path.lower().endswith(".ogv")
+                      else "video/mp4"),
         "resolution_path": "peertube_official_api_file",
         "height": height,
         "content_length": selected.get("size") or 0,
