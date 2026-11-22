@@ -24,6 +24,23 @@ exports.mobsterApiV1 = onRequest(
   { cors: false, timeoutSeconds: 120, memory: "512MiB" },
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
+    verifyDeletionRetry: async token => {
+      const claims = await getAuth().verifyIdToken(token, false);
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) {
+        throw new Error("Invalid account deletion retry identity.");
+      }
+      // This server-only marker is written only after the initial request has
+      // passed the five-minute recent-authentication check.
+      const [user, job] = await Promise.all([
+        getAuth().getUser(claims.uid),
+        db.collection("accountDeletionJobs").doc(claims.uid).get()
+      ]);
+      const status = job.exists ? job.data().status : null;
+      if (!user || !job.exists || !["in_progress", "retryable"].includes(status)) {
+        throw new Error("No recoverable account deletion exists.");
+      }
+      return claims;
+    },
     syncPrivateAccountProfile: (args) => syncPrivateAccountProfile({ db, ...args }),
     setProfilePicture: (args) => setProfilePicture({ db, bucket, ...args }),
     claimUsername: ({ uid, requestedUsername }) => claimUsername({
