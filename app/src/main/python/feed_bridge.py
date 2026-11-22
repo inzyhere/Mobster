@@ -1091,28 +1091,16 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     # Rank within each platform, then round-robin the ranked queues. Ranking
     # the combined list after mixing used to undo the platform balance: a single
     # high-scoring provider could occupy nearly every visible feed slot.
-    grouped = {}
+    source_counts = {}
     for item in videos:
-        grouped.setdefault(item["platform"], []).append(item)
-    source_counts = {platform: len(items) for platform, items in grouped.items()}
-    ranked_groups = {
-        platform: recommendation_engine.rank_candidates(items, profile, surface)
-        for platform, items in grouped.items()
-    }
-    mixed = []
-    # Provider futures complete in nondeterministic order. Keep the feed's
-    # configured source order stable so the first visible platform does not
-    # flip between refreshes merely because one network request won a race.
-    configured_platform_order = [label for _prefix, label, _domain in search_sources]
-    platform_priority = {label: index for index, label in enumerate(configured_platform_order)}
-    platform_order = sorted(
-        ranked_groups,
-        key=lambda platform: (platform_priority.get(platform, len(platform_priority)), platform),
-    )
-    while any(ranked_groups.values()):
-        for platform in platform_order:
-            if ranked_groups[platform]:
-                mixed.append(ranked_groups[platform].pop(0))
+        source_counts[item["platform"]] = source_counts.get(item["platform"], 0) + 1
+
+    # Rank the complete candidate pool together. Per-provider ranking followed
+    # by round-robin interleaving destroys cross-platform comparisons: a weak
+    # candidate from one source can be forced above a much better candidate
+    # from another. The ranker now scores globally and applies platform,
+    # creator and topic diversity as a final constrained re-rank.
+    mixed = recommendation_engine.rank_candidates(videos, profile, surface)
     # Resolve public poster metadata concurrently when search indexes omit images.
     mixed = _enrich_missing_thumbnails(mixed, maximum=min(16, limit))
 
