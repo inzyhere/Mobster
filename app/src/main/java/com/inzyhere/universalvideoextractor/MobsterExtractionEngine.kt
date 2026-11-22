@@ -278,6 +278,112 @@ internal object MobsterExtractionEngine {
         }
     }
 
+    /**
+     * Resolves public PeerTube videos through the instance's documented public
+     * videos API. No account token, browser cookie or private endpoint is used.
+     */
+    class PeerTubePublicMediaAdapter : ProviderAdapter {
+        override val id = "peertube-public"
+        override val priority = 15
+        private val userAgent = "Mobster/1.0 (Android; public media resolver)"
+
+        override fun canHandle(uri: Uri): Boolean {
+            val path = uri.path.orEmpty()
+            return uri.scheme.equals("https", true) &&
+                Regex("/videos/watch/[A-Za-z0-9_-]{16,64}/?").containsMatchIn(path)
+        }
+
+        override suspend fun extract(request: Request): Attempt = withContext(Dispatchers.IO) {
+            val page = parsePublicUri(request.sourceUrl)
+                ?: return@withContext Attempt.Failure("peertube_invalid_url", "Invalid PeerTube URL")
+            val match = Regex("/videos/watch/([A-Za-z0-9_-]{16,64})").find(page.path.orEmpty())
+                ?: return@withContext Attempt.Unsupported()
+            val videoId = match.groupValues[1]
+            val apiUrl = URL("https://" + page.host + "/api/v1/videos/" + videoId)
+            val connection = try {
+                (apiUrl.openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 4_000
+                    readTimeout = 4_500
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", userAgent)
+                    setRequestProperty("Accept", "application/json")
+                }
+            } catch (error: Exception) {
+                return@withContext Attempt.Failure(
+                    "peertube_connection_failed",
+                    error.message?.take(200) ?: "PeerTube API connection failed",
+                    retryable = true
+                )
+            }
+
+            try {
+                when (val status = connection.responseCode) {
+                    401, 403 -> return@withContext Attempt.Failure(
+                        "peertube_access_denied",
+                        "This PeerTube video is not publicly available",
+                        retryable = false
+                    )
+                    404 -> return@withContext Attempt.Unsupported("No public PeerTube video at this URL")
+                    429 -> return@withContext Attempt.Failure(
+                        "peertube_rate_limited", "PeerTube is rate-limiting public metadata", true
+                    )
+                    in 500..599 -> return@withContext Attempt.Failure(
+                        "peertube_server_error", "PeerTube instance returned HTTP " + status, true
+                    )
+                    in 200..299 -> Unit
+                    else -> return@withContext Attempt.Unsupported("PeerTube public API did not accept this URL")
+                }
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val json = runCatching { JSONObject(body) }.getOrNull()
+                    ?: return@withContext Attempt.Failure(
+                        "peertube_invalid_metadata", "PeerTube returned invalid public metadata", true
+                    )
+
+                val playlist = json.optJSONArray("streamingPlaylists") ?: JSONArray()
+                val playlistUrl = (0 until playlist.length()).asSequence()
+                    .mapNotNull { playlist.optJSONObject(it)?.optString("playlistUrl") }
+                    .firstOrNull { isHttpUrl(it) && it.substringBefore('?').endsWith(".m3u8", true) }
+
+                val files = json.optJSONArray("files") ?: JSONArray()
+                val progressive = (0 until files.length()).mapNotNull { index ->
+                    val file = files.optJSONObject(index) ?: return@mapNotNull null
+                    val url = sequenceOf(file.optString("fileUrl"), file.optString("fileDownloadUrl"))
+                        .firstOrNull { isHttpUrl(it) } ?: return@mapNotNull null
+                    val resolution = file.optJSONObject("resolution")?.optInt("id")
+                        ?: file.optInt("resolution", 0)
+                    Triple(url, resolution, file.optString("mimeType"))
+                }.maxByOrNull { it.second }
+
+                val selected = playlistUrl ?: progressive?.first
+                    ?: return@withContext Attempt.Unsupported(
+                        "PeerTube did not expose a public HLS playlist or progressive file"
+                    )
+                val isHls = playlistUrl != null
+                Attempt.Success(
+                    Descriptor(
+                        providerId = id,
+                        sourcePageUrl = request.sourceUrl,
+                        mediaUrl = selected,
+                        mimeType = if (isHls) "application/x-mpegURL"
+                            else progressive?.third?.takeIf { it.startsWith("video/") } ?: "video/mp4",
+                        deliveryType = if (isHls) DeliveryType.HLS else DeliveryType.PROGRESSIVE,
+                        headers = mapOf("Referer" to request.sourceUrl, "User-Agent" to userAgent),
+                        title = json.optString("name", "PeerTube video")
+                    )
+                )
+            } catch (error: Exception) {
+                Attempt.Failure(
+                    "peertube_public_extraction_failed",
+                    error.message?.take(220) ?: "PeerTube public extraction failed",
+                    retryable = true
+                )
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+
     /** Keeps the existing yt-dlp bridge behind the same adapter contract. */
     class YtDlpFallbackAdapter(
         private val resolver: suspend (Request) -> Attempt
@@ -373,6 +479,7 @@ internal object MobsterExtractionEngine {
         ProviderRegistry(listOf(
             DirectMediaAdapter(),
             RedditPublicMediaAdapter(),
+            PeerTubePublicMediaAdapter(),
             YtDlpFallbackAdapter(resolver)
         ))
 
