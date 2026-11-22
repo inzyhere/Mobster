@@ -22,6 +22,8 @@ The Android app uses Firebase Authentication for Mobster identity and Cloud Fire
 - `POST /v1/me/username` reserves a normalized 3–20 character handle through a trusted transaction. Handles are case-insensitive, reserved names are blocked, and changes are limited to once per 30 days. The server creates a separate `publicProfiles/{uid}` document; it starts private and undiscoverable, with no email, phone, private avatar URL, or copied private display name.
 - Clients cannot write public profile documents or read/write username reservation records. Public-profile reads by other users require explicit discoverability. Profile-picture uploads use owner-scoped Firebase Storage paths, strict image MIME/size rules, and a server-validated object-path attachment API; arbitrary image URLs are rejected.
 - Local app data remains on-device unless a feature explicitly syncs it. Signing in does not silently upload watch history or raw engagement events.
+- Staff access is separate from public/private user profiles. `staffMemberships/{uid}` stores an explicit manager/employee role, bounded namespaced permissions, active status and update attribution. `staffMembershipAudit` records assignment/removal events. Both collections are server-only; clients cannot read or write them.
+- The bootstrap UID allowlist is the only path to administrator custom claims. Administrators can assign or remove manager/employee memberships through protected callables. Staff roles do not imply broad permissions: every non-admin action must be checked against an explicit permission grant through the shared authorization module.
 
 ## Privacy and encryption baseline
 
@@ -37,7 +39,7 @@ These are intended domains, not a declaration that the collections or APIs alrea
 - users/{uid}/history/{eventId}: user-owned history, subject to retention and sync controls.
 - users/{uid}/engagementEvents/{eventId}: consented, append-only feed feedback for recommendation learning.
 - channels/{channelId}, follows/{edgeId}, posts/{postId}, comments/{commentId}: Mobster-owned social graph and creator content.
-- Staff memberships and permission grants: separately governed, server-authoritative records; never client-writable role fields on user profiles.
+- `staffMemberships/{uid}` and `staffMembershipAudit/{auditId}`: implemented server-authoritative staff access records; never client-writable role fields on user profiles.
 
 ## Runtime and service boundaries
 
