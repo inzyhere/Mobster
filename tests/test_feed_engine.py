@@ -183,6 +183,29 @@ class AdaptiveRankerTests(unittest.TestCase):
         self.assertTrue(home["rejected"])
         self.assertEqual(model["weights"]["home"], incumbent)
 
+    def test_no_feedback_does_not_create_baseline_adaptive_weights(self):
+        model = recommendation_engine.build_adaptive_model({})
+        self.assertEqual(model["weights"], {})
+        self.assertFalse(model["training"]["home"]["updated"])
+        self.assertFalse(model["training"]["shorts"]["updated"])
+
+    def test_reference_weights_are_the_challenger_incumbent(self):
+        profile = self._profile()
+        reference = dict(recommendation_engine.BASE_WEIGHTS)
+        reference["query_overlap"] = 4.5
+        profile["reference_ranker"] = {
+            "version": recommendation_engine.FEATURE_VERSION,
+            "weights": {"home": reference, "shorts": reference},
+        }
+        challenger = dict(recommendation_engine.BASE_WEIGHTS)
+        challenger["query_overlap"] = 2.0
+        with patch.object(recommendation_engine, "_train_pairwise",
+                          return_value=(challenger, 4)):
+            model = recommendation_engine.build_adaptive_model(profile)
+        self.assertTrue(model["training"]["home"]["rejected"])
+        self.assertEqual(model["weights"], {})
+        self.assertEqual(profile["reference_ranker"]["weights"]["home"], reference)
+
     def test_small_feedback_batch_does_not_promote_a_new_model(self):
         profile = self._profile()
         profile["feedback_events"] = profile["feedback_events"][:1]
