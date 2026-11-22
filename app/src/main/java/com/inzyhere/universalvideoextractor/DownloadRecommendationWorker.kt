@@ -21,6 +21,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import android.net.Uri
 import java.net.HttpURLConnection
 import java.net.URL
 import com.chaquo.python.Python
@@ -146,6 +147,10 @@ class DownloadRecommendationWorker(
             }
         }.getOrDefault(emptySet())
 
+        val watchedContentKeys = watchedUrls.map(::contentIdentity).toSet()
+        val recentContentKeys = recentlyRecommended.map(::contentIdentity).toSet()
+        val blockedContentKeys = blockedAt.keys.map(::contentIdentity).toSet()
+
         val activeOrCompletedUrls = runCatching {
             WorkManager.getInstance(applicationContext).getWorkInfosByTag(DownloadWorker.TAG).get()
                 .filter { work ->
@@ -160,6 +165,8 @@ class DownloadRecommendationWorker(
                         .getString(DownloadWorker.KEY_URL)?.takeIf(String::isNotBlank)
                 }.toSet()
         }.getOrDefault(emptySet())
+
+        val activeOrCompletedContentKeys = activeOrCompletedUrls.map(::contentIdentity).toSet()
 
         // A completed video is a topic seed, never a notification candidate.
         // Search for a different public video related to that viewing context and
@@ -191,10 +198,14 @@ class DownloadRecommendationWorker(
                     val candidateTitle = item.optString("title").ifBlank { "A video related to your interests" }
                     val normalizedSeedTitle = seed.title.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
                     val normalizedCandidateTitle = candidateTitle.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+                    val candidateContentKey = contentIdentity(candidateUrl)
                     if ((!candidateUrl.startsWith("https://") && !candidateUrl.startsWith("http://")) ||
                         normalizedCandidateTitle == normalizedSeedTitle ||
-                        candidateUrl in watchedUrls || candidateUrl == seed.url || candidateUrl in recentlyRecommended ||
-                        candidateUrl in activeOrCompletedUrls || candidateUrl in blockedAt ||
+                        candidateContentKey in watchedContentKeys ||
+                        candidateContentKey == contentIdentity(seed.url) ||
+                        candidateContentKey in recentContentKeys ||
+                        candidateContentKey in activeOrCompletedContentKeys ||
+                        candidateContentKey in blockedContentKeys ||
                         item.optBoolean("is_live") ||
                         item.optString("live_status").equals("is_upcoming", true)
                     ) return@mapNotNull null
@@ -269,6 +280,55 @@ class DownloadRecommendationWorker(
         }
     }
 
+    /**
+     * Normalize common provider URL variants so tracking parameters, alternate
+     * watch paths, and mobile/short-link forms do not produce duplicate tips.
+     */
+    private fun contentIdentity(rawUrl: String): String {
+        val uri = Uri.parse(rawUrl.trim())
+        val host = uri.host.orEmpty().lowercase().removePrefix("www.")
+        val segments = uri.pathSegments
+        fun after(marker: String): String? {
+            val index = segments.indexOfFirst { it.equals(marker, ignoreCase = true) }
+            return segments.getOrNull(index + 1)?.takeIf(String::isNotBlank)
+        }
+        val providerId = when {
+            host == "youtu.be" -> segments.firstOrNull()
+            host == "youtube.com" || host == "m.youtube.com" ||
+                host == "music.youtube.com" || host == "youtube-nocookie.com" ->
+                uri.getQueryParameter("v")
+                    ?: after("shorts") ?: after("embed") ?: after("live")
+            host == "instagram.com" || host == "m.instagram.com" ->
+                after("reel") ?: after("p") ?: after("tv")
+            host == "facebook.com" || host == "m.facebook.com" || host == "fb.watch" ->
+                uri.getQueryParameter("v") ?: after("reel") ?: after("videos")
+            host == "archive.org" ->
+                after("details") ?: after("download")
+            else -> after("videos") ?: after("w")
+        }
+        if (!providerId.isNullOrBlank()) {
+            val provider = when {
+                host.contains("youtube") || host == "youtu.be" -> "youtube"
+                host.contains("instagram") -> "instagram"
+                host.contains("facebook") || host == "fb.watch" -> "facebook"
+                host == "archive.org" -> "archive"
+                else -> host
+            }
+            return "$provider:$providerId"
+        }
+        val ignoredParameters = setOf(
+            "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+            "fbclid", "gclid", "igsh", "si", "feature", "ref", "ref_src", "t"
+        )
+        val normalized = uri.buildUpon().clearQuery().fragment(null)
+        uri.queryParameterNames.sorted().filterNot { it.lowercase() in ignoredParameters }.forEach { key ->
+            uri.getQueryParameters(key).sorted().forEach { value ->
+                normalized.appendQueryParameter(key, value)
+            }
+        }
+        return normalized.build().toString().trimEnd('/').ifBlank { rawUrl.trim() }
+    }
+
     private fun loadNotificationPoster(rawUrl: String): Bitmap? {
         if (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://")) return null
         var connection: HttpURLConnection? = null
@@ -315,7 +375,7 @@ class DownloadRecommendationWorker(
         private const val CHANNEL_ID = "mobster_download_suggestions"
         private const val NOTIFICATION_ID = 0x4D0B
         private const val MIN_SCORE = 4
-        private const val COOLDOWN_MS = 24L * 60L * 60L * 1000L
+        private const val COOLDOWN_MS = 36L * 60L * 60L * 1000L
         private const val MAX_EVENT_AGE_MS = 30L * 24L * 60L * 60L * 1000L
         const val UNIQUE_WORK_NAME = "mobster-smart-download-suggestions"
 
