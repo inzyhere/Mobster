@@ -216,3 +216,10 @@ test("report route rejects caller-supplied extra fields",async()=>{
  const r=await invoke(handler,{method:"POST",path:"/v1/profiles/bob_22/report",headers:{authorization:"Bearer token"},body:{reason:"spam",email:"private@example.invalid"}});
  assert.equal(r.statusCode,400);assert.equal(called,false);
 });
+
+test("blocked-account inbox is authenticated and scoped to verified UID",async()=>{
+ let requestedUid;
+ const handler=createApiHandler({verifyIdToken:async()=>({uid:"verified"}),listBlockedUsers:async({uid})=>{requestedUid=uid;return{blocked:[]};}});
+ const r=await invoke(handler,{method:"GET",path:"/v1/me/blocks",headers:{authorization:"Bearer token"}});
+ assert.equal(r.statusCode,200);assert.equal(requestedUid,"verified");
+});
