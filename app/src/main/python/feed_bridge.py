@@ -595,7 +595,7 @@ def _enrich_missing_thumbnails(items, maximum=12):
     if not targets:
         return items
     pool = _THUMBNAIL_POOL
-    futures = {pool.submit(_fetch_open_graph_thumbnail, item["url"]): item for item in targets
+    futures = {pool.submit(_fetch_open_graph_thumbnail, item["url"]): item for item in targets}
     try:
         done, _pending = wait(set(futures), timeout=0.35)
         for future in done:
