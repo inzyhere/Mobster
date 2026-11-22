@@ -708,8 +708,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection") }
         }
-
-    
+    }
 }
 
 @Composable
