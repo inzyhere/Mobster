@@ -8,6 +8,9 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import java.io.IOException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -34,6 +37,10 @@ internal class MobsterAdaptiveQualityController(
     private var lastEstimateAtMs = 0L
     private var recentDeliveryFailures = 0
     private var failureWindowStartedAtMs = 0L
+    private var recentSlowLoads = 0
+    private var slowLoadWindowStartedAtMs = 0L
+    private var recentDroppedFrames = 0
+    private var droppedFrameWindowStartedAtMs = 0L
     private var lastAppliedBitrate = Int.MAX_VALUE
     private var lastAppliedMaxWidth = 1920
     private var lastAppliedMaxHeight = 1080
@@ -75,6 +82,62 @@ internal class MobsterAdaptiveQualityController(
         applyPolicy("playback_error")
     }
 
+    override fun onLoadCompleted(
+        eventTime: AnalyticsListener.EventTime,
+        loadEventInfo: LoadEventInfo,
+        mediaLoadData: MediaLoadData
+    ) {
+        if (released || mediaLoadData.dataType != C.DATA_TYPE_MEDIA) return
+        val now = SystemClock.elapsedRealtime()
+        val durationMs = loadEventInfo.loadDurationMs.coerceAtLeast(0L)
+        if (durationMs >= SLOW_LOAD_THRESHOLD_MS) {
+            if (slowLoadWindowStartedAtMs == 0L || now - slowLoadWindowStartedAtMs > FAILURE_WINDOW_MS) {
+                slowLoadWindowStartedAtMs = now
+                recentSlowLoads = 0
+            }
+            recentSlowLoads = (recentSlowLoads + 1).coerceAtMost(4)
+        } else if (durationMs > 0L && recentSlowLoads > 0) {
+            recentSlowLoads = (recentSlowLoads - 1).coerceAtLeast(0)
+        }
+        applyPolicy("media_load_completed")
+    }
+
+    override fun onLoadError(
+        eventTime: AnalyticsListener.EventTime,
+        loadEventInfo: LoadEventInfo,
+        mediaLoadData: MediaLoadData,
+        error: IOException,
+        wasCanceled: Boolean
+    ) {
+        if (released || wasCanceled || mediaLoadData.dataType != C.DATA_TYPE_MEDIA) return
+        recordDeliveryFailure("media_load_error")
+    }
+
+    override fun onDroppedVideoFrames(
+        eventTime: AnalyticsListener.EventTime,
+        droppedFrames: Int,
+        elapsedMs: Long
+    ) {
+        if (released || droppedFrames <= 0) return
+        val now = SystemClock.elapsedRealtime()
+        if (droppedFrameWindowStartedAtMs == 0L || now - droppedFrameWindowStartedAtMs > FRAME_WINDOW_MS) {
+            droppedFrameWindowStartedAtMs = now
+            recentDroppedFrames = 0
+        }
+        recentDroppedFrames = (recentDroppedFrames + droppedFrames).coerceAtMost(120)
+        applyPolicy("dropped_frames")
+    }
+
+    private fun recordDeliveryFailure(reason: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (failureWindowStartedAtMs == 0L || now - failureWindowStartedAtMs > FAILURE_WINDOW_MS) {
+            failureWindowStartedAtMs = now
+            recentDeliveryFailures = 0
+        }
+        recentDeliveryFailures = (recentDeliveryFailures + 1).coerceAtMost(4)
+        applyPolicy(reason)
+    }
+
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (!released) applyPolicy("playback_state")
     }
@@ -89,6 +152,14 @@ internal class MobsterAdaptiveQualityController(
         if (now - failureWindowStartedAtMs > FAILURE_WINDOW_MS) {
             recentDeliveryFailures = 0
             failureWindowStartedAtMs = 0L
+        }
+        if (now - slowLoadWindowStartedAtMs > FAILURE_WINDOW_MS) {
+            recentSlowLoads = 0
+            slowLoadWindowStartedAtMs = 0L
+        }
+        if (now - droppedFrameWindowStartedAtMs > FRAME_WINDOW_MS) {
+            recentDroppedFrames = 0
+            droppedFrameWindowStartedAtMs = 0L
         }
         val freshThroughput = throughputEwmaBps > 0L &&
             now - lastEstimateAtMs <= THROUGHPUT_STALE_MS
@@ -112,16 +183,28 @@ internal class MobsterAdaptiveQualityController(
             else -> MAX_VIDEO_BITRATE_BPS
         }
         val (decoderMaxWidth, decoderMaxHeight) = supportedVideoMaxSize()
-        val deliveryPenalty = when (recentDeliveryFailures) {
-            0 -> 1.0
-            1 -> 0.72
-            2 -> 0.52
-            else -> 0.38
+        val deliveryPenalty = when {
+            recentDeliveryFailures >= 3 -> 0.38
+            recentDeliveryFailures == 2 -> 0.52
+            recentDeliveryFailures == 1 -> 0.72
+            recentSlowLoads >= 3 -> 0.58
+            recentSlowLoads == 2 -> 0.72
+            recentSlowLoads == 1 -> 0.86
+            else -> 1.0
         }
         val deliveryCap = if (networkCap == Int.MAX_VALUE.toLong()) {
             MAX_VIDEO_BITRATE_BPS
         } else (networkCap * deliveryPenalty).toLong()
-        val finalCap = minOf(networkCap, memoryCap, deliveryCap)
+        // Sustained decoder pressure is a separate device-capability signal.
+        // Recover gradually as the rolling dropped-frame window expires.
+        val decoderPenalty = when {
+            recentDroppedFrames >= 45 -> 0.52
+            recentDroppedFrames >= 20 -> 0.72
+            recentDroppedFrames >= 8 -> 0.88
+            else -> 1.0
+        }
+        val decoderCap = (MAX_VIDEO_BITRATE_BPS * decoderPenalty).toLong()
+        val finalCap = minOf(networkCap, memoryCap, deliveryCap, decoderCap)
             .coerceIn(MIN_VIDEO_BITRATE_BPS, MAX_VIDEO_BITRATE_BPS).toInt()
 
         if (finalCap != lastAppliedBitrate || decoderMaxWidth != lastAppliedMaxWidth || decoderMaxHeight != lastAppliedMaxHeight) {
@@ -137,7 +220,8 @@ internal class MobsterAdaptiveQualityController(
                 "surface=$surface adaptive_quality_cap_bps=$finalCap max_width=$decoderMaxWidth max_height=$decoderMaxHeight " +
                     "buffer_ms=${(player.bufferedPosition - player.currentPosition).coerceAtLeast(0)} " +
                     "throughput_bps=${if (freshThroughput) throughputEwmaBps else 0} " +
-                    "memory_mb=${memoryInfo.availMem / (1024 * 1024)} delivery_failures=$recentDeliveryFailures reason=$reason"
+                    "memory_mb=${memoryInfo.availMem / (1024 * 1024)} delivery_failures=$recentDeliveryFailures " +
+                    "slow_loads=$recentSlowLoads dropped_frames=$recentDroppedFrames reason=$reason"
             )
         }
     }
@@ -190,6 +274,8 @@ internal class MobsterAdaptiveQualityController(
     private companion object {
         const val THROUGHPUT_STALE_MS = 20_000L
         const val FAILURE_WINDOW_MS = 18_000L
+        const val FRAME_WINDOW_MS = 15_000L
+        const val SLOW_LOAD_THRESHOLD_MS = 1_800L
         const val MIN_VIDEO_BITRATE_BPS = 180_000L
         const val MAX_VIDEO_BITRATE_BPS = 16_000_000L
     }
