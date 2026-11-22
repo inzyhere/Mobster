@@ -1,0 +1,171 @@
+package com.inzyhere.universalvideoextractor
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+
+/**
+ * Live adaptive-quality guard layered over Media3's native adaptive track selector.
+ *
+ * Media3 still chooses between the manifest's actual representations. This
+ * controller only applies a conservative upper bitrate/size envelope using
+ * measured delivery throughput, decoder support, memory pressure, buffer health
+ * and recent delivery errors. It never invents renditions or transcodes a file.
+ */
+internal class MobsterAdaptiveQualityController(
+    context: Context,
+    private val player: ExoPlayer,
+    private val surface: String
+) : Player.Listener, AnalyticsListener {
+
+    private val appContext = context.applicationContext
+    private val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    private val memoryInfo = ActivityManager.MemoryInfo()
+    private var throughputEwmaBps = 0L
+    private var lastEstimateAtMs = 0L
+    private var recentDeliveryFailures = 0
+    private var failureWindowStartedAtMs = 0L
+    private var lastAppliedBitrate = Int.MAX_VALUE
+    private var lastAppliedMaxHeight = 1080
+    private var released = false
+
+    init {
+        player.addListener(this)
+        player.addAnalyticsListener(this)
+        applyPolicy("initial")
+    }
+
+    override fun onBandwidthEstimate(
+        eventTime: AnalyticsListener.EventTime,
+        totalLoadTimeMs: Int,
+        totalBytesLoaded: Long,
+        bitrateEstimate: Long
+    ) {
+        if (released || totalBytesLoaded <= 0L || totalLoadTimeMs <= 0) return
+        val measured = (totalBytesLoaded * 8_000L / totalLoadTimeMs).coerceAtLeast(1L)
+        // Ignore implausible spikes from tiny cached loads; otherwise use a
+        // smoothed estimate so quality does not oscillate between adjacent tiers.
+        if (totalBytesLoaded >= 32 * 1024L) {
+            throughputEwmaBps = if (throughputEwmaBps <= 0L) measured
+            else (throughputEwmaBps * 0.72 + measured * 0.28).toLong()
+            lastEstimateAtMs = SystemClock.elapsedRealtime()
+            applyPolicy("throughput")
+        }
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+        if (released) return
+        val now = SystemClock.elapsedRealtime()
+        if (failureWindowStartedAtMs == 0L || now - failureWindowStartedAtMs > FAILURE_WINDOW_MS) {
+            failureWindowStartedAtMs = now
+            recentDeliveryFailures = 0
+        }
+        recentDeliveryFailures = (recentDeliveryFailures + 1).coerceAtMost(4)
+        applyPolicy("playback_error")
+    }
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        if (!released) applyPolicy("playback_state")
+    }
+
+    override fun onTracksChanged(tracks: Tracks) {
+        if (!released) applyPolicy("tracks")
+    }
+
+    private fun applyPolicy(reason: String) {
+        if (released) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - failureWindowStartedAtMs > FAILURE_WINDOW_MS) {
+            recentDeliveryFailures = 0
+            failureWindowStartedAtMs = 0L
+        }
+        val freshThroughput = throughputEwmaBps > 0L &&
+            now - lastEstimateAtMs <= THROUGHPUT_STALE_MS
+        val networkCap = if (freshThroughput) {
+            (throughputEwmaBps * when {
+                player.bufferedPosition - player.currentPosition < 2_000L -> 0.58
+                player.bufferedPosition - player.currentPosition < 5_000L -> 0.68
+                player.bufferedPosition - player.currentPosition > 12_000L -> 0.86
+                else -> 0.76
+            }).toLong().coerceIn(MIN_VIDEO_BITRATE_BPS, MAX_VIDEO_BITRATE_BPS)
+        } else {
+            // Without a useful segment sample, retain Media3's unconstrained ABR
+            // behavior rather than making a guess from Android's link estimate.
+            Int.MAX_VALUE.toLong()
+        }
+
+        activityManager.getMemoryInfo(memoryInfo)
+        val memoryCap = when {
+            memoryInfo.lowMemory || memoryInfo.availMem < 160L * 1024L * 1024L -> 1_200_000L
+            memoryInfo.availMem < 280L * 1024L * 1024L -> 2_500_000L
+            else -> MAX_VIDEO_BITRATE_BPS
+        }
+        val decoderMaxHeight = supportedVideoMaxHeight()
+        val deliveryPenalty = when (recentDeliveryFailures) {
+            0 -> 1.0
+            1 -> 0.72
+            2 -> 0.52
+            else -> 0.38
+        }
+        val deliveryCap = if (networkCap == Int.MAX_VALUE.toLong()) {
+            MAX_VIDEO_BITRATE_BPS
+        } else (networkCap * deliveryPenalty).toLong()
+        val finalCap = minOf(networkCap, memoryCap, deliveryCap)
+            .coerceIn(MIN_VIDEO_BITRATE_BPS, MAX_VIDEO_BITRATE_BPS).toInt()
+
+        if (finalCap != lastAppliedBitrate || decoderMaxHeight != lastAppliedMaxHeight) {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setMaxVideoBitrate(finalCap)
+                .setMaxVideoSize(1920, decoderMaxHeight)
+                .build()
+            lastAppliedBitrate = finalCap
+            lastAppliedMaxHeight = decoderMaxHeight
+            Log.i(
+                "MobsterPlaybackMetrics",
+                "surface=$surface adaptive_quality_cap_bps=$finalCap max_height=$decoderMaxHeight " +
+                    "buffer_ms=${(player.bufferedPosition - player.currentPosition).coerceAtLeast(0)} " +
+                    "throughput_bps=${if (freshThroughput) throughputEwmaBps else 0} " +
+                    "memory_mb=${memoryInfo.availMem / (1024 * 1024)} delivery_failures=$recentDeliveryFailures reason=$reason"
+            )
+        }
+    }
+
+    private fun supportedVideoMaxHeight(): Int {
+        var maximum = 1080
+        var foundSupportedVideo = false
+        player.currentTracks.groups.forEach { group ->
+            if (group.type != C.TRACK_TYPE_VIDEO) return@forEach
+            for (index in 0 until group.length) {
+                if (!group.isTrackSupported(index)) continue
+                val format = group.getTrackFormat(index)
+                if (format.height > 0 && format.height != C.NO_VALUE) {
+                    maximum = maxOf(if (foundSupportedVideo) maximum else 0, format.height)
+                    foundSupportedVideo = true
+                }
+            }
+        }
+        return if (foundSupportedVideo) maximum.coerceIn(144, 2160) else 1080
+    }
+
+    fun release() {
+        if (released) return
+        released = true
+        player.removeListener(this)
+        player.removeAnalyticsListener(this)
+    }
+
+    private companion object {
+        const val THROUGHPUT_STALE_MS = 20_000L
+        const val FAILURE_WINDOW_MS = 18_000L
+        const val MIN_VIDEO_BITRATE_BPS = 180_000L
+        const val MAX_VIDEO_BITRATE_BPS = 16_000_000L
+    }
+}
