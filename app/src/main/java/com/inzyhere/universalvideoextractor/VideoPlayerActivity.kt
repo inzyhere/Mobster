@@ -931,7 +931,7 @@ fun ResolvedMediaPlayer(
                     // Do not log source URLs: signed CDN URLs may contain temporary tokens.
                     android.util.Log.e(
                         "MobsterPlayer",
-                        "Media3 error=\${playbackError.errorCodeName} code=\${playbackError.errorCode}",
+                        "Media3 error=${playbackError.errorCodeName} code=${playbackError.errorCode}",
                         playbackError
                     )
                     firstFrameRendered = false
