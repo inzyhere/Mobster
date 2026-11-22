@@ -35,10 +35,11 @@ async function deleteMatchingDocuments(db, collectionName, field, uid, transform
 /**
  * Delete one authenticated user's Mobster-owned account data.
  *
- * The Auth account is temporarily disabled during cleanup so new authenticated
- * API requests cannot recreate private data while deletion is in progress.
- * If cleanup fails, the account is re-enabled so the user can retry. The
- * operation is idempotent; moderation reports remain with account IDs removed.
+ * A server-only deletion lease blocks API and direct client data access while
+ * cleanup is in progress. The Auth identity stays enabled until the final
+ * deletion step, so an interrupted operation can be retried without locking
+ * the owner out. The operation is idempotent; moderation evidence is retained
+ * with account identifiers removed.
  */
 async function deleteMobsterAccount({ db, bucket, auth, uid }) {
   if (!uid || typeof uid !== "string") {
@@ -46,8 +47,7 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
     error.code = "unauthenticated";
     throw error;
   }
-  if (!db || !auth || typeof auth.deleteUser !== "function" ||
-      typeof auth.updateUser !== "function") {
+  if (!db || !auth || typeof auth.deleteUser !== "function") {
     throw new Error("Account deletion is temporarily unavailable.");
   }
   if (!bucket || typeof bucket.deleteFiles !== "function") {
@@ -78,7 +78,8 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
   });
 
   try {
-    await auth.updateUser(uid, { disabled: true });
+    // API and Firestore/Storage rules reject all other account access while
+    // this server-only deletion lease is active.
     // Remove relationships in both directions so no orphaned social edges
     // continue to reference the deleted UID.
     await Promise.all([
@@ -134,36 +135,18 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
     });
     return { deleted: true };
   } catch (error) {
-    // Restore sign-in if a transient cleanup failure left the account partially
-    // intact. A subsequent retry safely repeats the idempotent deletion steps.
-    try {
-      await auth.updateUser(uid, { disabled: false });
-    } catch (recoveryError) {
-      await deletionJobRef.set({
-        status: "retryable",
-        recoveryFailed: true,
-        leaseUntil: new Date(0),
-        updatedAt: FieldValue.serverTimestamp()
-      }, { merge: true }).catch(() => {});
-      console.error("Mobster account cleanup failed and sign-in recovery also failed.", {
-        cleanupCode: error && error.code,
-        recoveryCode: recoveryError && recoveryError.code
-      });
-      const fatal = new Error("Account cleanup failed and sign-in could not be restored. Contact Mobster support.");
-      fatal.code = "account_recovery_failed";
-      fatal.cause = error;
-      throw fatal;
-    }
+    // Keep the Auth identity enabled. A normal failure releases the access
+    // lock so the owner can use the account again and reauthenticate for retry.
     await deletionJobRef.set({
       status: "retryable",
       recoveryFailed: false,
       leaseUntil: new Date(0),
       updatedAt: FieldValue.serverTimestamp()
     }, { merge: true }).catch(async markerError => {
-      // If Firestore is unavailable after sign-in was restored, try removing
-      // the lock so the owner is not left unable to use their account.
+      // If Firestore is unavailable, try clearing the lock. If both operations
+      // fail, the in-progress marker remains resumable after the lease expires.
       await deletionJobRef.delete().catch(deleteError => {
-        console.error("Mobster account cleanup recovery could not update or clear its job marker.", {
+        console.error("Mobster account cleanup could not update or clear its job marker.", {
           markerCode: markerError && markerError.code,
           deleteCode: deleteError && deleteError.code
         });
