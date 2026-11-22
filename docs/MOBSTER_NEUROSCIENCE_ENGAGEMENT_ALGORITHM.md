@@ -64,6 +64,14 @@ Train separate heads or calibrated labels for:
 
 Do not merge these into watch-time alone. Use pairwise ranking only for candidates compared within the same observed session. Keep session-level train/validation splits to prevent leakage.
 
+## 3A. Social discovery and global multi-provider ranking
+
+Mobster ranks one merged candidate pool across providers rather than ranking each provider independently and then forcing a round-robin sequence. This allows a relevant candidate from any eligible source to compete on the same user-value features. A constrained re-ranker then limits repeated platforms, creators and topics while preserving the strongest available candidates.
+
+For signed-in users, the private `GET /v1/me/following` endpoint returns only the account owner's followed public handles. The Android client refreshes a bounded cache asynchronously (15-minute freshness window); feed startup never waits for this request. Followed creator names contribute a modest explicit social-context boost when candidate creator metadata matches. Missing matches have no effect. Blocked relationships are excluded from the endpoint response. The endpoint is private and never exposes the user's following list publicly.
+
+The ranker also accepts optional, bounded candidate metadata for friend shares/likes, content quality, playability and language fit. These fields are neutral when absent; Mobster must not invent social proof or quality labels. Friend-level signals must be derived only from Mobster-native, permissioned interactions and only after an appropriate privacy design and disclosure. Do not import private activity from third-party platforms.
+
 ## 4. Candidate generation and ranking pipeline
 
 1. **Eligibility:** public, permitted, non-DRM sources; apply block, privacy, age/safety and moderation rules before ranking.
