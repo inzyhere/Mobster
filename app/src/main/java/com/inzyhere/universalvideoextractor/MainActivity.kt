@@ -277,6 +277,7 @@ private fun ExtractorApp(initialAnalyzeUrl: String? = null, clipboardUrl: String
 @Composable
 private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, initialAnalyzeUrl: String? = null, clipboardUrl: String? = null) {
     val context = LocalContext.current
+    val downloadScope = rememberCoroutineScope()
     var activeTab by remember { mutableIntStateOf(0) }
     var homeReselectKey by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
@@ -392,21 +393,33 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             .setInputData(requestData)
             .addTag(DownloadWorker.TAG)
             .build()
-        // Persist the input snapshot before enqueueing so queued jobs remain
-        // controllable even before WorkManager publishes the first progress update.
-        DownloadTaskManager.record(context, request.id, requestData)
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            DownloadWorker.uniqueName(jobDir.name), ExistingWorkPolicy.REPLACE, request
-        )
-        Toast.makeText(context, "Downloading started...", Toast.LENGTH_SHORT).show()
-        // The toast confirms queueing; dismiss the analysis card immediately.
-        title = ""
-        formats = emptyList()
-        selected = ""
-        diagnostics = ""
-        analyzed = true
-        status = "Search for a video or open a website to get started."
-        busy = false
+        // SharedPreferences.commit() is intentionally kept off the Compose UI
+        // thread. Only clear the analysis card after the durable snapshot and
+        // WorkManager enqueue have both succeeded.
+        busy = true
+        downloadScope.launch {
+            val queued = runCatching {
+                withContext(Dispatchers.IO) {
+                    DownloadTaskManager.record(context, request.id, requestData)
+                    WorkManager.getInstance(context).enqueueUniqueWork(
+                        DownloadWorker.uniqueName(jobDir.name), ExistingWorkPolicy.REPLACE, request
+                    ).result.get()
+                }
+            }
+            if (queued.isSuccess) {
+                Toast.makeText(context, "Downloading started...", Toast.LENGTH_SHORT).show()
+                title = ""
+                formats = emptyList()
+                selected = ""
+                diagnostics = ""
+                analyzed = true
+                status = "Search for a video or open a website to get started."
+            } else {
+                status = "Could not queue this download. Please try again."
+                android.util.Log.e("MobsterDownload", "Could not persist and enqueue download.", queued.exceptionOrNull())
+            }
+            busy = false
+        }
     }
 
     var menuExpanded by remember { mutableStateOf(false) }
