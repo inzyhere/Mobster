@@ -18,6 +18,11 @@ This tracker separates code implementation from verified behaviour. A pushed cha
 - Playback telemetry records resolver latency, cache/preload events, first-frame timing and rebuffering.
 - Durable downloads include queue controls, scheduling, Wi-Fi transport constraints, resumable range downloads and the native BitTorrent engine.
 
+- Backend v1 identity/profile foundation now includes verified Firebase-token principal checks, private account-profile synchronization through the Mobster API, username reservation, public-profile read/update, discoverability, follow/block/report operations, and consent-gated recommendation-model sync.
+- Private `users/{uid}` root documents are owner-readable but no longer client-writable; the API replaces the root with an explicit schema, stores email only when the verified token says `email_verified=true`, and strips unexpected legacy root fields. Existing user subcollections are unaffected.
+- Profile-picture backend support uses owner-scoped `profilePictures/{uid}/` objects, JPEG/PNG/WebP-only uploads up to 5 MB, server-side metadata/path validation, and Storage rules that allow public reads only for discoverable profiles. Android now has a Storage upload/read helper and Mobster API methods; Me-screen picker/display wiring and device verification remain pending.
+- Added static policy tests for Firestore and Storage rules plus identity/profile-picture API tests. These are committed but remain unverified because current GitHub Actions jobs never expose executed steps.
+
 ## Extraction engine status
 
 - The provider-neutral Kotlin engine is integrated into PlaybackStreamResolver.
@@ -36,7 +41,7 @@ This tracker separates code implementation from verified behaviour. A pushed cha
 ## CI runner allocation status
 
 - The Android workflow now runs on pushes to `feature/mobster-discovery-feed` as well as `main`, and prints the certificate from the APK actually produced after the build.
-- Latest inspected push run: https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/44947400334. Its job completed in about three seconds with `runner_id=0`, an empty runner name and `steps=[]`. No checkout, test or Gradle task ran. This is a hosted-runner allocation/billing/account-policy issue until GitHub provides an annotation or assigns a runner; changing app source cannot fix a job that never starts.
+- Latest inspected runs on the current feature branch: Functions CI push run https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/45056754400 (job 137313577800) and Android validation push run https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/45056754425 (job 137313578149). Both complete in roughly 3–4 seconds with `steps=[]`; the job-log endpoint returns no log blob. No checkout, npm test, Python test, or Gradle task is visible as having run. This matches the earlier pre-runner-startup symptom, but the exact GitHub-side cause remains unconfirmed. Do not label source tests as failed or passed until a runner actually executes them.
 - Check the account's Actions included compute balance, billing status, repository Actions policy and GitHub Status. If those are clear and runner allocation still fails, send GitHub Support the run and job IDs. Do not add a payment method or increase a spending limit unless the user explicitly chooses to enable paid usage.
 
 ## Still requiring external verification
