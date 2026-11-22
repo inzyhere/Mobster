@@ -34,7 +34,9 @@ function validateRecommendationModel(model) {
   const fixedFeatures = new Set([
     "bias", "has_thumbnail", "query_overlap", "history_overlap",
     "negative_history_overlap", "creator_affinity", "topic_affinity",
-    "freshness", "popularity", "novelty"
+    "freshness", "popularity", "novelty", "followed_creator",
+    "friend_share_signal", "friend_like_signal", "content_quality",
+    "playability", "language_match"
   ]);
 
   for (const surface of ["home", "shorts"]) {
