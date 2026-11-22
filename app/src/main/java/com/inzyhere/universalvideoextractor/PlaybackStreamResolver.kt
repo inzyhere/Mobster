@@ -62,9 +62,9 @@ internal object PlaybackStreamResolver {
                     )
                 if (!json.optBoolean("ok")) {
                     return@defaultRegistry MobsterExtractionEngine.Attempt.Failure(
-                        "extraction_failed",
+                        json.optString("error_code", "extraction_failed"),
                         json.optString("error", "The provider could not resolve this media"),
-                        retryable = true
+                        retryable = json.optBoolean("retryable", false)
                     )
                 }
                 val mediaUrl = json.optString("url")
