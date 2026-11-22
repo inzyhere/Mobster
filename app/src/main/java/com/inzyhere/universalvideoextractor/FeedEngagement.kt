@@ -210,7 +210,7 @@ object FeedEngagement {
                     "impression", "watch_start", "watch_duration", "watch_complete",
                     "replay", "like", "unlike", "dislike", "undislike", "save", "unsave",
                     "not_interested", "undo_not_interested", "swipe_away",
-                    "satisfied", "not_satisfied", "undo_satisfaction", "share"
+                    "satisfied", "not_satisfied", "undo_satisfaction", "share_intent"
                 )) feedbackEvents.put(JSONObject(event.toString()))
         }
         val personalizationStrength = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
