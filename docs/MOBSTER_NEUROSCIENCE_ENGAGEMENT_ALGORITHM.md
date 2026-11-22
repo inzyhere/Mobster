@@ -91,10 +91,10 @@ The current implementation uses a bounded, per-surface pairwise learner:
 
 1. Android stores a capped local event history and the latest accepted Home/Shorts weight snapshots in app-private preferences.
 2. Feed requests pass the bounded feedback window and the saved model into the Python ranker. No raw history or weights are uploaded by this learning path.
-3. New additive feedback is trained once per event-time watermark, rather than retraining on every feed refresh.
-4. Explicit preference-state changes (like/dislike switches, unlike, unsave, not-interested undo and satisfaction undo) trigger a rebuild from the bounded event window. This retracts labels that were previously learned and prevents an old preference from becoming permanent.
-5. Home and Shorts have independent weights. Weight values and feature keys are bounded; the event history and persisted model are size-limited.
-6. The next eligible feedback batch continues from the accepted local weights. A batch without enough positive and negative examples does not train a new pairwise update.
+3. When new feedback arrives, the learner refits against the full bounded event window, combining new one-sided feedback with earlier examples instead of requiring every small batch to contain both likes and dislikes.
+4. Event-time watermarks prevent refitting the same unchanged data on every feed refresh. The model is rebuilt from a transparent baseline on each new eligible window, avoiding cumulative gradient drift.
+5. Explicit preference-state changes (like/dislike switches, unlike, unsave, not-interested undo and satisfaction undo) are reflected by replaying current event state. If a reversal leaves too little evidence, stale learned preferences are reset to baseline until enough examples return.
+6. Home and Shorts have independent weights. Weight values and feature keys are bounded; the event history and persisted model are size-limited. A pairwise update requires at least two positive and two negative examples.
 
 This is continual model learning, **not self-modifying application code**. The learner cannot rewrite its own source, change permissions, or ship itself. It adjusts ranking weights only. The current runtime does not yet perform a statistically powered online champion/challenger experiment or automatic rollback based on user-satisfaction outcomes; that is a separate evaluation milestone and must be implemented before claiming autonomous quality assurance.
 
