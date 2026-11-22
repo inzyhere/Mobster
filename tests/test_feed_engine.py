@@ -664,7 +664,7 @@ class PlaybackCodecPreferenceTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error_code"], "compatible_codec_unavailable")
         self.assertFalse(result["retryable"])
-        self.assertEqual(len(observed_formats), 2)
+        self.assertEqual(len(observed_formats), 1)
         self.assertTrue(all("vcodec^=avc1" in value for value in observed_formats))
 
 
