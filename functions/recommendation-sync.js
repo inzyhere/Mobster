@@ -39,14 +39,14 @@ function validateRecommendationModel(model) {
     const safe = {};
     for (const [key, value] of Object.entries(source)) {
       totalWeights += 1;
-      if (key.length < 1 || key.length > 120 || !Number.isFinite(value) || Math.abs(value) > 5) {
+      if (key.length < 1 || key.length > 120 || ["__proto__", "constructor", "prototype"].includes(key) || !Number.isFinite(value) || Math.abs(value) > 5) {
         throw new RecommendationSyncError("invalid_model", "Model weights exceed the supported bounds.");
       }
       safe[key] = value;
     }
     weights[surface] = safe;
   }
-  if (totalWeights === 0 || totalWeights > 800 ||
+  if (totalWeights === 0 || totalWeights > 400 ||
       Object.keys(model.weights).some((key) => !["home", "shorts"].includes(key))) {
     throw new RecommendationSyncError("invalid_model", "The model must contain bounded Home or Shorts weights.");
   }
