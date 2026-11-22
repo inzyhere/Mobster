@@ -34,6 +34,7 @@ internal class MobsterAdaptiveQualityController(
     private var recentDeliveryFailures = 0
     private var failureWindowStartedAtMs = 0L
     private var lastAppliedBitrate = Int.MAX_VALUE
+    private var lastAppliedMaxWidth = 1920
     private var lastAppliedMaxHeight = 1080
     private var released = false
 
@@ -108,7 +109,7 @@ internal class MobsterAdaptiveQualityController(
             memoryInfo.availMem < 280L * 1024L * 1024L -> 2_500_000L
             else -> MAX_VIDEO_BITRATE_BPS
         }
-        val decoderMaxHeight = supportedVideoMaxHeight()
+        val (decoderMaxWidth, decoderMaxHeight) = supportedVideoMaxSize()
         val deliveryPenalty = when (recentDeliveryFailures) {
             0 -> 1.0
             1 -> 0.72
@@ -121,16 +122,17 @@ internal class MobsterAdaptiveQualityController(
         val finalCap = minOf(networkCap, memoryCap, deliveryCap)
             .coerceIn(MIN_VIDEO_BITRATE_BPS, MAX_VIDEO_BITRATE_BPS).toInt()
 
-        if (finalCap != lastAppliedBitrate || decoderMaxHeight != lastAppliedMaxHeight) {
+        if (finalCap != lastAppliedBitrate || decoderMaxWidth != lastAppliedMaxWidth || decoderMaxHeight != lastAppliedMaxHeight) {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setMaxVideoBitrate(finalCap)
-                .setMaxVideoSize(1920, decoderMaxHeight)
+                .setMaxVideoSize(decoderMaxWidth, decoderMaxHeight)
                 .build()
             lastAppliedBitrate = finalCap
+            lastAppliedMaxWidth = decoderMaxWidth
             lastAppliedMaxHeight = decoderMaxHeight
             Log.i(
                 "MobsterPlaybackMetrics",
-                "surface=$surface adaptive_quality_cap_bps=$finalCap max_height=$decoderMaxHeight " +
+                "surface=$surface adaptive_quality_cap_bps=$finalCap max_width=$decoderMaxWidth max_height=$decoderMaxHeight " +
                     "buffer_ms=${(player.bufferedPosition - player.currentPosition).coerceAtLeast(0)} " +
                     "throughput_bps=${if (freshThroughput) throughputEwmaBps else 0} " +
                     "memory_mb=${memoryInfo.availMem / (1024 * 1024)} delivery_failures=$recentDeliveryFailures reason=$reason"
@@ -152,21 +154,27 @@ internal class MobsterAdaptiveQualityController(
         return false
     }
 
-    private fun supportedVideoMaxHeight(): Int {
-        var maximum = 1080
+    private fun supportedVideoMaxSize(): Pair<Int, Int> {
+        var maximumWidth = 1920
+        var maximumHeight = 1080
         var foundSupportedVideo = false
         player.currentTracks.groups.forEach { group ->
             if (group.type != C.TRACK_TYPE_VIDEO) return@forEach
             for (index in 0 until group.length) {
                 if (!group.isTrackSupported(index)) continue
                 val format = group.getTrackFormat(index)
-                if (format.height > 0 && format.height != C.NO_VALUE) {
-                    maximum = maxOf(if (foundSupportedVideo) maximum else 0, format.height)
+                if (format.width > 0 && format.height > 0) {
+                    maximumWidth = maxOf(if (foundSupportedVideo) maximumWidth else 0, format.width)
+                    maximumHeight = maxOf(if (foundSupportedVideo) maximumHeight else 0, format.height)
                     foundSupportedVideo = true
                 }
             }
         }
-        return if (foundSupportedVideo) maximum.coerceIn(144, 2160) else 1080
+        return if (foundSupportedVideo) {
+            maximumWidth.coerceIn(144, 3840) to maximumHeight.coerceIn(144, 3840)
+        } else {
+            1920 to 1080
+        }
     }
 
     fun release() {
