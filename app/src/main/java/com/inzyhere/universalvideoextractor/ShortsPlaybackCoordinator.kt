@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
@@ -100,6 +101,11 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             true
         )
         setHandleAudioBecomingNoisy(true)
+        // Prefer AVC when the manifest exposes it; retain Media3 decoder
+        // fallback and use the device-supported track groups for the final cap.
+        trackSelectionParameters = trackSelectionParameters.buildUpon()
+            .setPreferredVideoMimeType(MimeTypes.VIDEO_H264)
+            .build()
     }
     private val adaptiveQualityController =
         MobsterAdaptiveQualityController(appContext, player, "shorts")
