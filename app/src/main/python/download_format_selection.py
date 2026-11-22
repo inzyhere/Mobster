@@ -8,6 +8,9 @@ resolution while preserving the selected format ID used by the download worker.
 import re
 
 
+_IMAGE_EXTENSIONS = {"webp", "jpg", "jpeg", "png", "avif", "gif", "bmp", "tif", "tiff"}
+
+
 def _number(value):
     try:
         return float(value or 0)
@@ -50,7 +53,7 @@ def dedupe_download_formats(formats):
             height = int(item.get("height") or 0)
         except (TypeError, ValueError):
             height = 0
-        if height <= 0:
+        if height <= 0 and str(item.get("ext") or "").lower() not in _IMAGE_EXTENSIONS:
             resolution_text = str(item.get("resolution") or "")
             match = re.search(r"(?<!\d)(\d{3,4})p(?!\d)", resolution_text, re.IGNORECASE)
             if match is None:
