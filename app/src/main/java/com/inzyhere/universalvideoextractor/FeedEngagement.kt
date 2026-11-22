@@ -261,6 +261,10 @@ object FeedEngagement {
                 .put("incumbent_accuracy", row.optDouble("incumbent_accuracy", Double.NaN)
                     .takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: JSONObject.NULL)
                 .put("holdout_pairs", row.optInt("holdout_pairs").coerceIn(0, 100_000))
+                .put("candidate_loss", row.optDouble("candidate_loss", Double.NaN)
+                    .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(100.0) ?: JSONObject.NULL)
+                .put("incumbent_loss", row.optDouble("incumbent_loss", Double.NaN)
+                    .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(100.0) ?: JSONObject.NULL)
                 .put("last_event_at", row.optLong("last_event_at").coerceAtLeast(0L)))
         }
         val safeModel = JSONObject()
