@@ -212,6 +212,56 @@ class AdaptiveRankerTests(unittest.TestCase):
         self.assertEqual(features["topic_affinity"], 0.0)
         self.assertGreater(features["query_overlap"], 0.0)
 
+    def test_rejected_challenger_resets_stale_weights_after_reaction_switch(self):
+        profile = self._profile()
+        initial_events = list(profile["feedback_events"])
+        now = max(event["at"] for event in initial_events) + 10_000
+        profile["feedback_events"].extend([
+            {
+                "type": "like", "url": "https://media.example.test/home/new-like-1",
+                "title": "Space science new item one", "creator": "Creator A",
+                "platform": "Web", "surface": "home", "duration": 100,
+                "value": 90, "at": now, "position": 0,
+            },
+            {
+                "type": "like", "url": "https://media.example.test/home/new-like-2",
+                "title": "Space science new item two", "creator": "Creator B",
+                "platform": "Web", "surface": "home", "duration": 100,
+                "value": 90, "at": now + 1, "position": 0,
+            },
+            {
+                "type": "dislike", "url": "https://media.example.test/home/0",
+                "title": "Space science discovery 0", "creator": "Creator 0",
+                "platform": "Web", "surface": "home", "duration": 100,
+                "value": 90, "at": now + 2, "position": 0,
+            },
+        ])
+        champion = dict(recommendation_engine.BASE_WEIGHTS)
+        champion["query_overlap"] = 4.5
+        home_watermark = max(event["at"] for event in initial_events if event["surface"] == "home")
+        shorts_watermark = max(event["at"] for event in initial_events if event["surface"] == "shorts")
+        profile["adaptive_ranker"] = {
+            "version": recommendation_engine.FEATURE_VERSION,
+            "algorithm": "mobster_local_pairwise_v1",
+            "trained_at": "2026-11-21T00:00:00.000Z",
+            "weights": {"home": champion, "shorts": champion},
+            "training": {
+                "home": {"last_event_at": home_watermark, "positive": 4, "negative": 4},
+                "shorts": {"last_event_at": shorts_watermark, "positive": 4, "negative": 4},
+            },
+        }
+
+        with patch.object(recommendation_engine, "_train_pairwise",
+                          return_value=(dict(recommendation_engine.BASE_WEIGHTS), 4)):
+            model = recommendation_engine.build_adaptive_model(profile)
+        home = model["training"]["home"]
+        self.assertTrue(home["rejected"])
+        self.assertTrue(home["rebuilt"])
+        self.assertTrue(home["updated"])
+        self.assertEqual(home["positive"], 5)
+        self.assertEqual(home["negative"], 5)
+        self.assertEqual(model["weights"]["home"], recommendation_engine.BASE_WEIGHTS)
+
     def test_no_feedback_does_not_create_baseline_adaptive_weights(self):
         model = recommendation_engine.build_adaptive_model({})
         self.assertEqual(model["weights"], {})
