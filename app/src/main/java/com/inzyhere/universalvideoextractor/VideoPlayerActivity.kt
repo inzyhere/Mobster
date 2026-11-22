@@ -377,6 +377,7 @@ internal fun YouTubeCustomPlayer(
     onDoubleTapLike: (() -> Unit)? = null,
     shouldPlay: Boolean? = null,
     onEnded: (() -> Unit)? = null,
+    onProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     showFullscreenButton: Boolean = true,
     externalPlaybackControl: Boolean = false
 ) {
@@ -418,6 +419,7 @@ internal fun YouTubeCustomPlayer(
                             .toLong().coerceAtLeast(0L)
                         currentPositionMs = position
                         totalDurationMs = duration
+                        onProgress?.invoke(position, duration)
                     }
                     // Keep the JavaScript callback's return type explicitly Unit.
                     Unit
