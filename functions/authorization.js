@@ -20,7 +20,7 @@ function normalizePermissions(value) {
     typeof item === "string" ? item.trim().toLowerCase() : ""
   ))];
   if (permissions.some(permission =>
-    !PERMISSION_PATTERN.test(permission) || permission === "admin:*"
+    permission.length > 64 || !PERMISSION_PATTERN.test(permission) || permission === "admin:*"
   )) {
     throw new AuthorizationError("invalid_permissions", "Permissions must use explicit namespaced grants such as reports:read.");
   }
@@ -34,7 +34,7 @@ async function requirePermission({ db, uid, claims = {}, permission }) {
   if (typeof permission !== "string" || !PERMISSION_PATTERN.test(permission)) {
     throw new AuthorizationError("invalid_permission", "A valid permission is required.");
   }
-  if (claims.admin === true) return { uid, role: "admin", permissions: ["*"] };
+  if (claims?.admin === true) return { uid, role: "admin", permissions: ["*"] };
 
   const snapshot = await db.collection("staffMemberships").doc(uid).get();
   if (!snapshot.exists) {
@@ -87,6 +87,8 @@ async function setStaffMembership({ db, auth, actorUid, targetUid, role, permiss
       actorUid,
       targetUid,
       action: "staff_membership_assigned",
+      previousRole: existing.exists ? existing.data().role : null,
+      previousPermissions: existing.exists ? existing.data().permissions || [] : [],
       role,
       permissions: grants,
       createdAt: FieldValue.serverTimestamp()
@@ -103,7 +105,6 @@ async function removeStaffMembership({ db, auth, actorUid, targetUid }) {
   if (actor.customClaims?.admin !== true) {
     throw new AuthorizationError("permission_denied", "Only a Mobster administrator can manage staff access.");
   }
-  await auth.getUser(targetUid);
   const membershipRef = db.collection("staffMemberships").doc(targetUid);
   const auditRef = db.collection("staffMembershipAudit").doc();
   await db.runTransaction(async tx => {
