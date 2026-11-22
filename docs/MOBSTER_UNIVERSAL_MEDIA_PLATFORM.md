@@ -156,10 +156,9 @@ Official reference:
 
 ### PeerTube, Mastodon and Wikimedia
 
-PeerTube exposes a documented per-instance video search endpoint and supports global search through an external index when enabled. Framasoft identifies SepiaSearch as its promoted global PeerTube search index. Mastodon's v2
+PeerTube exposes a documented per-instance video search endpoint and supports global search through an external index when enabled. Framasoft identifies SepiaSearch as its promoted global PeerTube search index. Mobster searches Commons file pages, then batches the resulting titles through the TimedMediaHandler `videoinfo` API to retrieve video derivatives and machine-readable license/creator metadata. It chooses a validated HTTPS derivative, preferring non-VP9 mobile-friendly transcodes when available, while retaining the Commons file page as the attribution source. Mastodon's v2
 search behavior depends on the queried instance's search backend and authentication
-state. Wikimedia provides public APIs for searching and reusing media; attribution
-and license information must be preserved.
+state.
 
 Official references:
 - https://docs.joinpeertube.org/api-rest-reference/api/operations/getvideos.html
