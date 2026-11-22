@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Pause
@@ -392,6 +393,7 @@ internal fun YouTubeCustomPlayer(
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
     var muted by remember(videoId) { mutableStateOf(false) }
     var captionsEnabled by remember(videoId) { mutableStateOf(false) }
+    var playerMenuExpanded by remember(videoId) { mutableStateOf(false) }
 
     LaunchedEffect(webView) {
         while (true) {
@@ -581,25 +583,6 @@ internal fun YouTubeCustomPlayer(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isFullscreen) {
-                IconButton(onClick = onDownload) {
-                    Icon(Icons.Outlined.Download, contentDescription = "Download",
-                        tint = androidx.compose.ui.graphics.Color.White,
-                        modifier = Modifier.size(20.dp))
-                }
-            }
-            IconButton(onClick = {
-                webView?.evaluateJavascript("mobsterToggleMute()") { value ->
-                    muted = value.trim() == "true"
-                }
-            }) {
-                Icon(
-                    if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                    contentDescription = if (muted) "Unmute" else "Mute",
-                    tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
             IconButton(onClick = {
                 webView?.evaluateJavascript("mobsterToggleCaptions()") { value ->
                     val result = runCatching {
@@ -619,13 +602,43 @@ internal fun YouTubeCustomPlayer(
                     modifier = Modifier.size(20.dp)
                 )
             }
+            Box {
+                IconButton(onClick = { playerMenuExpanded = true }) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
+                        tint = androidx.compose.ui.graphics.Color.White)
+                }
+                DropdownMenu(
+                    expanded = playerMenuExpanded,
+                    onDismissRequest = { playerMenuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(if (muted) "Unmute" else "Mute") },
+                        leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
+                        onClick = {
+                            playerMenuExpanded = false
+                            webView?.evaluateJavascript("mobsterToggleMute()") { value ->
+                                muted = value.trim() == "true"
+                            }
+                        }
+                    )
+                    if (isFullscreen) {
+                        DropdownMenuItem(
+                            text = { Text("Download") },
+                            leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                            onClick = { playerMenuExpanded = false; onDownload() }
+                        )
+                    }
+                }
+            }
             IconButton(onClick = onToggleFullscreen) {
-                Icon(Icons.Outlined.FullscreenExit, contentDescription = "Exit fullscreen",
+                Icon(
+                    Icons.Outlined.FullscreenExit,
+                    contentDescription = "Exit fullscreen",
                     tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(20.dp))
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
-
         MobsterSlimSeekBar(
             positionMs = currentPositionMs,
             durationMs = totalDurationMs,
@@ -996,6 +1009,17 @@ fun ResolvedMediaPlayer(
             }
         }
         var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
+        var subtitlesEnabled by remember(pageUrl) { mutableStateOf(false) }
+        var playerMenuExpanded by remember(pageUrl) { mutableStateOf(false) }
+        DisposableEffect(player) {
+            val trackListener = object : Player.Listener {
+                override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                    subtitlesEnabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                }
+            }
+            player.addListener(trackListener)
+            onDispose { player.removeListener(trackListener) }
+        }
         LaunchedEffect(player, pageUrl, autoplayMuted) {
             muted = autoplayMuted
             player.volume = if (autoplayMuted) 0f else 1f
@@ -1131,33 +1155,59 @@ fun ResolvedMediaPlayer(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = {
-                        muted = !muted
-                        player.volume = if (muted) 0f else 1f
-                    }) {
-                        Icon(
-                            if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                            contentDescription = if (muted) "Unmute" else "Mute",
-                            tint = androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(onClick = {
-                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                        val hasTextTracks = player.currentTracks.groups.any { group ->
+                            group.type == C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
+                        }
+                        if (!hasTextTracks) {
+                            Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            subtitlesEnabled = !subtitlesEnabled
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled).build()
                         }
                     }) {
                         Icon(
                             Icons.Outlined.ClosedCaption,
-                            contentDescription = "Subtitles",
-                            tint = androidx.compose.ui.graphics.Color.White,
+                            contentDescription = if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
+                            tint = if (subtitlesEnabled) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    if (isFullscreen) {
-                        IconButton(onClick = onDownload) {
-                            Icon(Icons.Outlined.Download, contentDescription = "Download",
-                                tint = androidx.compose.ui.graphics.Color.White,
-                                modifier = Modifier.size(20.dp))
+                    Box {
+                        IconButton(onClick = { playerMenuExpanded = true }) {
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
+                                tint = androidx.compose.ui.graphics.Color.White)
+                        }
+                        DropdownMenu(
+                            expanded = playerMenuExpanded,
+                            onDismissRequest = { playerMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (muted) "Unmute" else "Mute") },
+                                leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
+                                onClick = {
+                                    playerMenuExpanded = false
+                                    muted = !muted
+                                    player.volume = if (muted) 0f else 1f
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Choose subtitle track") },
+                                leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
+                                onClick = {
+                                    playerMenuExpanded = false
+                                    showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                        Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                            if (isFullscreen) {
+                                DropdownMenuItem(
+                                    text = { Text("Download") },
+                                    leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                                    onClick = { playerMenuExpanded = false; onDownload() }
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = onToggleFullscreen) {
