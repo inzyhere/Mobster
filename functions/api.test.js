@@ -286,6 +286,35 @@ test("following recommendation endpoint is authenticated and owner-scoped", asyn
 });
 
 
+test("profile picture API requires authentication and validates ownership through the service", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-user" }),
+    setProfilePicture: async (args) => { received = args; return { photoPath: args.objectPath || "" }; }
+  });
+  const denied = await invoke(handler, { method: "PUT", path: "/v1/me/profile-picture", body: { objectPath: "x" } });
+  assert.equal(denied.statusCode, 401);
+  const invalid = await invoke(handler, {
+    method: "PUT", path: "/v1/me/profile-picture",
+    headers: { authorization: "Bearer valid-token" }, body: { objectPath: "x", uid: "attacker" }
+  });
+  assert.equal(invalid.statusCode, 400);
+  assert.equal(received, undefined);
+  const accepted = await invoke(handler, {
+    method: "PUT", path: "/v1/me/profile-picture",
+    headers: { authorization: "Bearer valid-token" },
+    body: { objectPath: "profilePictures/verified-user/1234567890abcdef.jpg" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.deepEqual(received, { uid: "verified-user", objectPath: "profilePictures/verified-user/1234567890abcdef.jpg" });
+  const removed = await invoke(handler, {
+    method: "DELETE", path: "/v1/me/profile-picture",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(removed.statusCode, 200);
+  assert.deepEqual(received, { uid: "verified-user", objectPath: null });
+});
+
 test("private account-profile sync derives all identity fields from verified token claims", async () => {
   let received;
   const handler = createApiHandler({
