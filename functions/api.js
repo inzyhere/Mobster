@@ -121,7 +121,7 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
         let viewerUid;
         const authorization = String(getHeader(req, "Authorization"));
         if (authorization) {
-          const tokenMatch = authorization.match(/^Bearer\\s+([^\\s]+)$/i);
+          const tokenMatch = authorization.match(/^Bearer\s+([^\s]+)$/i);
           if (!tokenMatch) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
           let claims;
           try { claims = await verifyIdToken(tokenMatch[1], true); }
