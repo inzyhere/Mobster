@@ -529,7 +529,8 @@ internal fun YouTubeCustomPlayer(
                               }
                             });
                           }
-                          function mobsterPlay(){if(mobsterPlayer){if($autoplayMuted)mobsterPlayer.mute();mobsterPlayer.playVideo();}}
+                          var mobsterInitialMuted = $autoplayMuted;
+                          function mobsterPlay(){if(mobsterPlayer){if(mobsterInitialMuted){mobsterPlayer.mute();mobsterInitialMuted=false;}mobsterPlayer.playVideo();}}
                           function mobsterPause(){if(mobsterPlayer)mobsterPlayer.pauseVideo();}
                           function mobsterReplay(){if(mobsterPlayer){mobsterPlayer.seekTo(0,true);mobsterPlayer.playVideo();}}
                           function mobsterSeek(seconds){if(mobsterPlayer)mobsterPlayer.seekTo(Math.max(0,seconds),true);}
