@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: vidzap-android-build-${{ github.ref }}
-  cancel-in-progress: false
+  group: mobster-ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 
 jobs:
   build:
