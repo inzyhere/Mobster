@@ -10,3 +10,15 @@ def is_retryable_range_status(status_code):
     except (TypeError, ValueError):
         return False
     return status in RETRYABLE_RANGE_HTTP_STATUSES or 500 <= status <= 599
+
+
+
+def select_range_validator(etag, last_modified):
+    """Choose a validator that HTTP If-Range can legally use."""
+    strong_etag = str(etag or "").strip()
+    if strong_etag and not strong_etag.lower().startswith("w/"):
+        return "ETag", strong_etag
+    modified = str(last_modified or "").strip()
+    if modified:
+        return "Last-Modified", modified
+    return None, None
