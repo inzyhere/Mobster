@@ -357,6 +357,7 @@ def _platform_name(url, extractor="", fallback=""):
         (("x.com", "twitter.com"), "X"),
         (("rumble.com",), "Rumble"),
         (("twitch.tv",), "Twitch"),
+        (("kick.com",), "Kick"),
         (("soundcloud.com",), "SoundCloud"),
         (("bandcamp.com",), "Bandcamp"),
         (("wikimedia.org",), "Wikimedia Commons"),
@@ -514,6 +515,7 @@ def _is_video_page_url(label, domain, candidate):
         "x.com": ("x.com", "twitter.com"),
         "rumble.com": ("rumble.com",),
         "twitch.tv": ("twitch.tv",),
+        "kick.com": ("kick.com",),
     }.get(domain, (domain,))
     if not any(host == item or host.endswith("." + item) for item in allowed_hosts):
         return False
@@ -553,6 +555,11 @@ def _is_video_page_url(label, domain, candidate):
         return (len(segments) >= 2 and segments[0] == "videos" and segments[1].isdigit()) or (
             len(segments) >= 2 and segments[0] == "clip"
         ) or (host == "clips.twitch.tv" and len(segments) == 1)
+    if domain == "kick.com":
+        reserved = {"categories", "browse", "clips", "video", "videos", "search", "login", "signup"}
+        return (len(segments) == 1 and segments[0] not in reserved) or (
+            len(segments) >= 2 and segments[0] in ("video", "videos", "clip", "clips")
+        )
     return False
 
 
