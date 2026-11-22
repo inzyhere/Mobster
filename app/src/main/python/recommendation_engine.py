@@ -543,6 +543,28 @@ def _pairwise_accuracy(examples, weights):
     return (correct / total_weight if total_weight else None), comparisons
 
 
+
+def _pairwise_log_loss(examples, weights):
+    """Weighted held-out logistic loss; unlike accuracy it detects margin gains."""
+    positives = [row for row in examples if row[1] > 0]
+    negatives = [row for row in examples if row[1] < 0]
+    total = 0.0
+    total_weight = 0.0
+    comparisons = 0
+    for positive in positives:
+        for negative in negatives:
+            weight = min(positive[2], negative[2])
+            if weight <= 0:
+                continue
+            margin = _dot(weights, positive[3]) - _dot(weights, negative[3])
+            # Stable softplus(-margin).
+            loss = max(0.0, -margin) + math.log1p(math.exp(-abs(margin)))
+            total += weight * loss
+            total_weight += weight
+            comparisons += 1
+    return (total / total_weight if total_weight else None), comparisons
+
+
 def _temporal_holdout(examples):
     """Stratified deterministic split; keeps both labels in train and holdout."""
     positives = [row for row in examples if row[1] > 0]
@@ -617,6 +639,8 @@ def build_adaptive_model(profile):
         reset = False
         candidate_accuracy = None
         incumbent_accuracy = None
+        candidate_loss = None
+        incumbent_loss = None
         holdout_pairs = 0
         next_watermark = watermark
 
@@ -633,12 +657,22 @@ def build_adaptive_model(profile):
             incumbent_accuracy, holdout_pairs = _pairwise_accuracy(
                 holdout_examples, incumbent
             )
-            holdout_pairs = min(holdout_pairs, candidate_pairs)
-            # Require a real held-out gain, not merely a training-loss reduction.
-            # The small margin prevents noisy ties from replacing a working model.
-            if (pair_count > 0 and candidate_accuracy is not None and
+            candidate_loss, candidate_loss_pairs = _pairwise_log_loss(
+                holdout_examples, candidate
+            )
+            incumbent_loss, incumbent_loss_pairs = _pairwise_log_loss(
+                holdout_examples, incumbent
+            )
+            holdout_pairs = min(holdout_pairs, candidate_pairs,
+                                candidate_loss_pairs, incumbent_loss_pairs)
+            # Require a meaningful held-out loss reduction, not just lower
+            # training loss or a lucky single pair. Accuracy remains a guardrail.
+            if (pair_count > 0 and candidate_loss is not None and
+                    incumbent_loss is not None and
+                    candidate_loss <= incumbent_loss - 0.005 and
+                    candidate_accuracy is not None and
                     incumbent_accuracy is not None and
-                    candidate_accuracy >= incumbent_accuracy + 0.02):
+                    candidate_accuracy >= incumbent_accuracy):
                 learned = {
                     key: max(-5.0, min(5.0, _safe_float(value)))
                     for key, value in candidate.items()
@@ -675,6 +709,8 @@ def build_adaptive_model(profile):
             "rejected": rejected, "rebuilt": promoted or reset,
             "candidate_accuracy": candidate_accuracy,
             "incumbent_accuracy": incumbent_accuracy,
+            "candidate_loss": candidate_loss,
+            "incumbent_loss": incumbent_loss,
             "holdout_pairs": holdout_pairs,
             "last_event_at": next_watermark,
         }
