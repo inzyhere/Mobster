@@ -100,7 +100,7 @@ test("profile picture rejects a spoofed MIME type when file bytes are not a real
   const bucket = {
     file: () => ({
       getMetadata: async () => [{ contentType: "image/png", size: "12" }],
-      download: async () => [Buffer.from("not-a-png-file")]
+      download: async () => [Buffer.from("notapngbytes")]
     })
   };
   await assert.rejects(
