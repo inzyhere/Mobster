@@ -711,6 +711,7 @@ fun ResolvedMediaPlayer(
     }
     var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
     var automaticRefreshAttempted by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
+    var automaticDecoderRecoveryAttempted by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
@@ -927,10 +928,19 @@ fun ResolvedMediaPlayer(
                     }
                 }
                 override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
-                    android.util.Log.e("MobsterPlayer", "Media3 playback failed: $pageUrl", playbackError)
+                    // Do not log source URLs: signed CDN URLs may contain temporary tokens.
+                    android.util.Log.e(
+                        "MobsterPlayer",
+                        "Media3 error=\${playbackError.errorCodeName} code=\${playbackError.errorCode}",
+                        playbackError
+                    )
                     firstFrameRendered = false
                     val causes = generateSequence(playbackError as Throwable?) { it.cause }
                         .take(12).toList()
+                    val causeSummary = causes.joinToString(" | ") { cause ->
+                        cause.javaClass.simpleName + ":" + (cause.message ?: "").take(140)
+                    }
+                    android.util.Log.w("MobsterPlayer", "Playback cause chain: " + causeSummary)
                     val recoverableNetworkFailure = causes.any { cause ->
                         val name = cause.javaClass.simpleName
                         name.contains("HttpDataSource", ignoreCase = true) ||
@@ -938,23 +948,39 @@ fun ResolvedMediaPlayer(
                             name in setOf("UnknownHostException", "SocketTimeoutException",
                                 "ConnectException", "NoRouteToHostException")
                     }
-                    if (recoverableNetworkFailure && !automaticRefreshAttempted) {
-                        // Signed media URLs and CDN tokens can expire while a feed
-                        // card remains open. Re-resolve the original page URL once;
-                        // never loop endlessly on a genuinely unsupported stream.
-                        automaticRefreshAttempted = true
+                    val decoderFailure = causes.any { cause ->
+                        val name = cause.javaClass.simpleName
+                        name.contains("MediaCodec", ignoreCase = true) ||
+                            name.contains("Decoder", ignoreCase = true) ||
+                            name.contains("VideoRenderer", ignoreCase = true)
+                    }
+                    val shouldRefreshNetwork = recoverableNetworkFailure && !automaticRefreshAttempted
+                    val shouldRefreshDecoder = decoderFailure && !automaticDecoderRecoveryAttempted
+                    if (shouldRefreshNetwork || shouldRefreshDecoder) {
+                        // Refresh the original public page once for each failure class.
+                        // Adaptive manifests can then select a compatible rendition.
+                        if (shouldRefreshNetwork) automaticRefreshAttempted = true
+                        if (shouldRefreshDecoder) automaticDecoderRecoveryAttempted = true
                         playerFailure = ""
-                        error = "Refreshing the stream…"
+                        error = if (shouldRefreshDecoder) {
+                            "Trying a compatible video stream…"
+                        } else {
+                            "Refreshing the stream…"
+                        }
                         streamUrl = ""
                         videoTrackUrl = ""
                         audioTrackUrl = ""
                         resolveAttempt += 1
                     } else {
-                        playerFailure = playbackError.message ?: "This video format is not supported."
+                        playerFailure = playbackError.message ?: "This video could not continue playing."
                         streamUrl = ""
                         videoTrackUrl = ""
                         audioTrackUrl = ""
-                        error = playerFailure
+                        error = when {
+                            decoderFailure -> "The device could not decode this video stream. Try another available quality or source."
+                            recoverableNetworkFailure -> "The stream connection failed again. Check the connection and retry."
+                            else -> playerFailure
+                        }
                     }
                 }
             }
