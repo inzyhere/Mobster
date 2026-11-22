@@ -296,7 +296,7 @@ internal object MobsterExtractionEngine {
         private data class ArchiveFile(val name: String, val size: Long, val extension: String)
 
         override fun canHandle(uri: Uri): Boolean {
-            val host = uri.host?.lowercase()?.removePrefix("www").orEmpty()
+            val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
             val identifier = uri.pathSegments.getOrNull(1).orEmpty()
             return uri.scheme.equals("https", true) &&
                 (uri.port == -1 || uri.port == 443) &&
@@ -603,7 +603,7 @@ internal object MobsterExtractionEngine {
         override val id = "public-page-metadata"
         override val priority = 90
         private val knownProviderHosts = setOf(
-            "youtube.com", "youtu.be", "reddit.com", "redd.it", "instagram.com",
+            "youtube.com", "youtu.be", "reddit.com", "redd.it", "instagram.com", "archive.org",
             "facebook.com", "fb.watch", "tiktok.com", "x.com", "twitter.com",
             "twitch.tv", "vimeo.com", "dailymotion.com", "pinterest.com",
             "pinterest.ca", "bilibili.com", "vk.com", "rumble.com",
