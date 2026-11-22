@@ -240,11 +240,26 @@ object FeedEngagement {
         if (enabled && !uid.isNullOrBlank()) {
             editor.putString("cloud_learning_sync_uid", uid)
                 .remove("cloud_learning_sync_blocked_uid")
+                .remove("cloud_revocation_pending_uid")
         } else {
             editor.remove("cloud_learning_sync_uid")
             if (!uid.isNullOrBlank()) editor.putString("cloud_learning_sync_blocked_uid", uid)
         }
         editor.apply()
+    }
+
+    fun setCloudRevocationPending(context: Context, pending: Boolean, uid: String? = null) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        if (pending && !uid.isNullOrBlank()) editor.putString("cloud_revocation_pending_uid", uid)
+        else editor.remove("cloud_revocation_pending_uid")
+        editor.apply()
+    }
+
+    fun hasPendingCloudRevocation(context: Context): Boolean {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("cloud_revocation_pending_uid", null) == uid
     }
 
     fun cloudLearningSyncLocallyBlocked(context: Context): Boolean {
