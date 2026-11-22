@@ -594,7 +594,14 @@ private fun FeedPersonalizationCard() {
         else -> "Highly personal"
     }
     LaunchedEffect(FirebaseAuth.getInstance().currentUser?.uid) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
         cloudSync = FeedEngagement.cloudLearningSyncEnabled(context)
+        if (uid != null && FeedEngagement.shouldRefreshCloudSyncConsent(context)) {
+            scope.launch {
+                runCatching { MobsterApi.refreshCloudLearningConsent(context) }
+                cloudSync = FeedEngagement.cloudLearningSyncEnabled(context)
+            }
+        }
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -659,7 +666,7 @@ private fun FeedPersonalizationCard() {
                         }
                         if (!enabled) {
                             // Stop local uploads immediately, even if the network is unavailable.
-                            FeedEngagement.setCloudLearningSyncEnabled(context, false)
+                            FeedEngagement.setCloudLearningSyncEnabled(context, false, FirebaseAuth.getInstance().currentUser?.uid)
                             cloudSync = false
                         }
                         scope.launch {
@@ -677,7 +684,7 @@ private fun FeedPersonalizationCard() {
                             } catch (error: Exception) {
                                 if (enabled) {
                                     cloudSync = false
-                                    FeedEngagement.setCloudLearningSyncEnabled(context, false)
+                                    FeedEngagement.setCloudLearningSyncEnabled(context, false, FirebaseAuth.getInstance().currentUser?.uid)
                                 }
                                 Toast.makeText(
                                     context,
