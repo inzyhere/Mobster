@@ -176,7 +176,10 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
     const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/blocks" || path === "/v1/me/posts" ||
       /^\/v1\/profiles\/[^/]+\/(follow|report)$/.test(path) ||
       /^\/v1\/me\/blocks\/[^/]+$/.test(path) ||
-      /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||\n      /^\/v1\/profiles\/[^/]+\/posts$/.test(path) ||\n      /^\/v1\/me\/posts\/[^/]+$/.test(path);
+      /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||
+      /^\/v1\/profiles\/[^/]+\/posts$/.test(path) ||
+      /^\/v1\/me\/posts\/[^/]+$/.test(path);
+    if (socialRoute) {
     if (socialRoute) {
       const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
       if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
@@ -205,14 +208,14 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
             postId: body.postId, mediaPath: body.mediaPath
           }) });
         }
-        let postMatch = path.match(/^\\/v1\\/me\\/posts\\/([^/]+)$/);
+        let postMatch = path.match(/^\/v1\/me\/posts\/([^/]+)$/);
         if (postMatch) {
           if (req.method !== "DELETE") { res.set("Allow", "DELETE, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
           if (req.body && typeof req.body === "object" && Object.keys(req.body).length) return json(res, 400, { error: { code: "invalid_request", message: "Deleting a post does not accept a body." } });
           if (!deletePost) return json(res, 503, { error: { code: "unavailable", message: "Post deletion is unavailable." } });
           return json(res, 200, { data: await deletePost({ uid: claims.uid, postId: decodeName(postMatch[1]) }) });
         }
-        postMatch = path.match(/^\\/v1\\/profiles\\/([^/]+)\\/posts$/);
+        postMatch = path.match(/^\/v1\/profiles\/([^/]+)\/posts$/);
         if (postMatch) {
           if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
           if (!listPosts) return json(res, 503, { error: { code: "unavailable", message: "Posts are unavailable." } });
