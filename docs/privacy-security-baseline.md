@@ -69,6 +69,10 @@ Public profile visibility is enforced by Firestore rules and trusted backend ope
 - Keep public profile data physically/logically separate from private account documents.
 - Keep media extraction and playback independent of Firebase availability.
 
+## Recommendation model sync
+
+Recommendation learning is local by default. Cross-device sync requires explicit, account-level opt-in. The API stores only bounded champion weights and aggregate training/evaluation metrics in the server-only `recommendationModels/{uid}` collection. Firestore client reads and writes are denied. Raw watch events, searches, URLs, titles, creator names, and history are not accepted by the sync endpoint. Model keys and values are schema-validated and size-bounded. Disabling sync removes the cloud model and leaves a model-free revocation tombstone so other devices honor the opt-out. Offline revocations are retried on a later connected app session.
+
 ## Data minimization and user control
 
 - Do not upload contacts.
