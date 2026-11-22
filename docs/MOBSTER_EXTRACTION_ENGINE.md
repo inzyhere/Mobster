@@ -25,6 +25,10 @@ The Android core defines:
   Twitter stream, HTML video/source or JSON-LD metadata; it does not execute scripts.
 - YtDlpFallbackAdapter: generic compatibility fallback for providers that do not yet
   have a dedicated native adapter.
+- Typed extraction failures: authentication-required, access-denied, rate-limited,
+  verification-required, DRM-protected, transient-network and unsupported outcomes.
+- Explicit video/music discovery registries and a bounded provider circuit breaker
+  with a single half-open recovery probe after cooldown.
 
 ## Resolution order
 
@@ -55,6 +59,25 @@ behavior. Direct media, public Reddit, PeerTube public API and standard public-p
 metadata have native paths. Matching native adapters race concurrently; yt-dlp
 remains the broad final fallback for most third-party providers. This is a staged
 migration, not a claim that every website is playable.
+
+## Recent reliability work
+
+- Restored explicit `VIDEO_PLATFORM_SEARCHES`, `PLATFORM_SEARCHES` and
+  `MUSIC_PLATFORM_SEARCHES` registries; the prior branch referenced these names
+  without defining them.
+- Initialized the provider-health state that the circuit breaker referenced but
+  did not declare, and added a leased half-open probe so concurrent requests do
+  not all hit a recovering provider.
+- Extended the music-search aggregation window modestly for SoundCloud while
+  retaining early partial-result delivery.
+- Propagated typed yt-dlp failure codes and retryability through the Kotlin bridge.
+- Preferred H.264/AVC when adaptive manifests offer multiple video codecs; enabled
+  decoder fallback remains active, and player logs now record renderer error codes
+  and cause classes without logging signed source URLs.
+- Network and decoder failures each receive one bounded automatic re-resolution
+  attempt per playback session.
+
+These changes are source-level changes and have not yet been built or device-tested.
 
 ## Next implementation steps
 
