@@ -10,9 +10,6 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -24,7 +21,6 @@ import kotlinx.coroutines.tasks.await
  */
 object MobsterBackend {
     private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
-    private val firestore: FirebaseFirestore by lazy { FirebaseFirestore.getInstance() }
 
     val currentUser: FirebaseUser?
         get() = auth.currentUser
@@ -57,23 +53,10 @@ object MobsterBackend {
     }
 
     suspend fun syncProfile(user: FirebaseUser, displayName: String) {
-        val cleanName = displayName.trim().take(40)
-        val profile = hashMapOf<String, Any>(
-            "uid" to user.uid,
-            "displayName" to cleanName,
-            "email" to (user.email ?: ""),
-            "photoUrl" to (user.photoUrl?.toString() ?: ""),
-            "schemaVersion" to 1,
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        val reference = firestore.collection("users").document(user.uid)
-        firestore.runTransaction { transaction ->
-            val existing = transaction.get(reference)
-            if (!existing.exists()) {
-                profile["createdAt"] = FieldValue.serverTimestamp()
-            }
-            transaction.set(reference, profile, SetOptions.merge())
-        }.await()
+        // The server derives UID, email and account photo from the verified Firebase token.
+        // No client-supplied identity or private account fields cross the API boundary.
+        require(auth.currentUser?.uid == user.uid) { "The signed-in Mobster account changed." }
+        MobsterApi.syncPrivateAccountProfile()
     }
 
     suspend fun signOut(context: Context) {
