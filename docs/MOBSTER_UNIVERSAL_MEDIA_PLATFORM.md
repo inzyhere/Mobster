@@ -299,22 +299,38 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 
 ## Honest implementation status
 
-The current Android/Python branch has a mixed discovery fan-out with YouTube,
-Internet Archive, federated PeerTube and Wikimedia Commons search; native public
-playback adapters for Reddit, PeerTube and Internet Archive; Commons discovery
-returns validated direct derivatives with license/creator metadata; YouTube Home
-Home, dedicated-player and YouTube Shorts playback use the official embedded
-player; a first capability router classifies YouTube, direct public formats and
-several known provider families; unsupported sources offer an explicit source-open
-fallback; generic public-page metadata extraction;
-a bounded yt-dlp fallback; and short-lived metadata/playback caches. YouTube Shorts
-still needs the official-player routing is now wired into the Shorts inline surface. Internet Archive resolves public item file metadata to
-a source-hosted video URL. PeerTube resolves its instance API to HLS or a supported
-progressive rendition and rejects every non-public privacy level. Regression tests
-have been added for the Python bridge, but the latest branch changes have not yet
-been executed or compiled. The branch
-does not yet have official API credentials, a server-side connector broker, universal
-provider coverage, a complete capability router for every source, dynamic buffer
-control, or verified device performance. Do not mark those items complete until implemented and measured.
+The current Android/Python branch includes:
 
-The download analyzer now collapses duplicate extractor formats into one best option per video resolution, preserves the selected underlying format ID, and groups audio-only renditions separately. Unit tests were added for resolution deduplication, best-rendition selection and distinct unknown-container files; they have not yet been executed.
+- Mixed discovery fan-out across YouTube, Internet Archive, federated PeerTube and
+  Wikimedia Commons.
+- Native public playback adapters for Reddit, PeerTube and Internet Archive.
+- Wikimedia Commons discovery with validated direct derivatives and creator/license
+  attribution.
+- Official YouTube embedded playback on Home, the dedicated player and the Shorts
+  inline surface.
+- A first capability router that classifies YouTube official playback, direct
+  progressive/HLS/DASH media and several known provider families. It is not yet a
+  complete capability registry for every website.
+- Generic public-page metadata extraction, bounded yt-dlp fallback, and short-lived
+  metadata/playback caches.
+- A live five-signal quality controller attached to the Home MediaSession player
+  and Shorts player. It constrains Media3's adaptive selection using measured
+  throughput, supported track dimensions, available RAM, buffer health and recent
+  network I/O failures. It has not yet been compiled or measured on devices.
+- Download-format deduplication: one selected best rendition per video height,
+  selected format IDs retained, and audio-only options grouped separately.
+
+Internet Archive resolves public item file metadata to a source-hosted video URL.
+PeerTube resolves its instance API to HLS or a supported progressive rendition and
+rejects every non-public privacy level.
+
+Still outstanding: official API credentials, a server-side connector broker,
+broader provider coverage, a complete capability registry and website-player
+fallback contract, dynamic buffer-duration control, dropped-frame/decoder
+utilization telemetry, direct delivery-latency sampling, safe progressive
+re-resolution between alternate renditions, and verified device performance.
+
+Regression tests have been added for the Python bridge and download-format selector,
+but the latest branch changes have not yet been executed or compiled. Do not treat
+the current adaptive controller, Shorts WebView lifecycle or download deduplication
+as verified until those checks run.
