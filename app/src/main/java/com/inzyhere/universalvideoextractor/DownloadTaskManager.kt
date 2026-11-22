@@ -45,8 +45,9 @@ object DownloadTaskManager {
         ).forEach { key -> data.getString(key)?.let { json.put(key, it) } }
         data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
             .takeIf { it > 0L }?.let { json.put(DownloadWorker.KEY_SCHEDULED_AT, it) }
-        context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
-            .edit().putString(workId.toString(), json.toString()).apply()
+        val persisted = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+            .edit().putString(workId.toString(), json.toString()).commit()
+        check(persisted) { "Could not persist download task metadata before enqueueing." }
     }
 
     fun dataFor(work: WorkInfo, context: Context): Data {
