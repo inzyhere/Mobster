@@ -107,3 +107,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: persist the compact task snapshot with synchronous `commit()` and fail the enqueue path explicitly if persistence fails. Callers record before enqueueing, so a queued task is never intentionally created without its recovery metadata.
 - Status: **implemented in source; Android compilation, main-thread latency and process-death verification pending**.
 - Commit: `c2d35a3d49e6b35ece0abc6e50e22d82c5a27613`.
+
+## Notification cancellation consistency (2026-11-23)
+
+- Audit finding: the notification's Cancel action unconditionally called `cancelUniqueWork()`, unlike the Downloads screen, which lets a running worker observe the cancel marker. Direct cancellation could mark a CoroutineWorker cancelled while its Python/native IO operation was still unwinding.
+- Change: the receiver now reconciles the unique work state off the broadcast thread and delegates running/queued cancellation to `DownloadTaskManager.cancel()`. Running tasks stop through the control file; queued tasks are cancelled safely; paused terminal tasks have persisted headers cleaned and are removed from the visible history.
+- Status: **implemented in source; Android compilation, notification-action and process-race verification pending**.
+- Commit: `9ec6626fbc36427a8bde6874b450a11c42948aeb`.
