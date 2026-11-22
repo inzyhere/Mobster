@@ -17,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   return async function mobsterApi(req, res) {
@@ -191,14 +191,19 @@ function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, claimUsern
       }
     }
 
-    if ([API_PREFIX + "/me", API_PREFIX + "/me/account-profile", API_PREFIX + "/me/username", API_PREFIX + "/me/profile"].includes(path)) {
+    if ([API_PREFIX + "/me", API_PREFIX + "/me/account-profile", API_PREFIX + "/me/username", API_PREFIX + "/me/profile", API_PREFIX + "/me/profile-picture"].includes(path)) {
       const isAccountProfileRoute = path.endsWith("/account-profile");
       const isUsernameRoute = path.endsWith("/username");
-      const isProfileRoute = path.endsWith("/profile");
+      const isProfilePictureRoute = path.endsWith("/profile-picture");
+      const isProfileRoute = path.endsWith("/profile") && !isProfilePictureRoute;
       const allowedMethod = (isUsernameRoute || isAccountProfileRoute) ? "POST" : (isProfileRoute ? null : "GET");
-      const methodAllowed = isProfileRoute ? ["GET", "PATCH"].includes(req.method) : req.method === allowedMethod;
+      const methodAllowed = isProfileRoute ? ["GET", "PATCH"].includes(req.method)
+        : isProfilePictureRoute ? ["PUT", "DELETE"].includes(req.method)
+        : req.method === allowedMethod;
       if (!methodAllowed) {
-        res.set("Allow", isProfileRoute ? "GET, PATCH, OPTIONS" : allowedMethod + ", OPTIONS");
+        const allow = isProfileRoute ? "GET, PATCH, OPTIONS"
+          : isProfilePictureRoute ? "PUT, DELETE, OPTIONS" : allowedMethod + ", OPTIONS";
+        res.set("Allow", allow);
         return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
       }
 
@@ -226,6 +231,32 @@ function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, claimUsern
           return json(res, 200, { data: result });
         } catch (_) {
           return json(res, 500, { error: { code: "internal", message: "The private account profile could not be synchronized." } });
+        }
+      }
+
+      if (isProfilePictureRoute) {
+        if (!setProfilePicture) return json(res, 503, { error: { code: "unavailable", message: "Profile-picture storage is unavailable." } });
+        let objectPath = null;
+        if (req.method === "PUT") {
+          if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) ||
+              Object.keys(req.body).length !== 1 || typeof req.body.objectPath !== "string") {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide only the uploaded objectPath." } });
+          }
+          objectPath = req.body.objectPath;
+        } else if (req.body && typeof req.body === "object" && Object.keys(req.body).length) {
+          return json(res, 400, { error: { code: "invalid_request", message: "Removing a profile picture does not accept a body." } });
+        }
+        try {
+          const result = await setProfilePicture({ uid: claims.uid, objectPath });
+          return json(res, 200, { data: result });
+        } catch (error) {
+          if (error instanceof IdentityError) {
+            const status = error.code === "profile_not_found" ? 404
+              : error.code === "unauthenticated" ? 401
+              : error.code === "profile_picture_unavailable" ? 503 : 400;
+            return json(res, status, { error: { code: error.code, message: error.message } });
+          }
+          return json(res, 500, { error: { code: "internal", message: "The profile picture could not be updated." } });
         }
       }
 
