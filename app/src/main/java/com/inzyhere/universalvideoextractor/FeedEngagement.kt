@@ -253,6 +253,14 @@ object FeedEngagement {
                 .put("negative", row.optInt("negative").coerceIn(0, 100_000))
                 .put("pairs", row.optInt("pairs").coerceIn(0, 100_000))
                 .put("updated", row.optBoolean("updated"))
+                .put("promoted", row.optBoolean("promoted"))
+                .put("rejected", row.optBoolean("rejected"))
+                .put("rebuilt", row.optBoolean("rebuilt"))
+                .put("candidate_accuracy", row.optDouble("candidate_accuracy", Double.NaN)
+                    .takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: JSONObject.NULL)
+                .put("incumbent_accuracy", row.optDouble("incumbent_accuracy", Double.NaN)
+                    .takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: JSONObject.NULL)
+                .put("holdout_pairs", row.optInt("holdout_pairs").coerceIn(0, 100_000))
                 .put("last_event_at", row.optLong("last_event_at").coerceAtLeast(0L)))
         }
         val safeModel = JSONObject()
@@ -326,6 +334,34 @@ object FeedEngagement {
 
     fun isSaved(context: Context, url: String): Boolean =
         stateStore(context).optJSONObject(url)?.optBoolean("saved", false) == true
+
+    fun satisfaction(context: Context, url: String): String =
+        stateStore(context).optJSONObject(url)?.optString("satisfaction").orEmpty()
+
+    /** Explicit, reversible satisfaction feedback; never inferred from watch time. */
+    fun setSatisfaction(
+        context: Context, url: String, title: String, creator: String = "",
+        platform: String = "", surface: String = "home", duration: Long = 0L,
+        position: Int = -1, thumbnail: String = "", positive: Boolean
+    ): String {
+        if (url.isBlank()) return ""
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val all = stateStore(context)
+        val old = all.optJSONObject(url) ?: JSONObject()
+        val next = if (positive) "positive" else "negative"
+        val previous = old.optString("satisfaction")
+        val eventType = if (previous == next) "undo_satisfaction"
+            else if (positive) "satisfied" else "not_satisfied"
+        old.put("url", url).put("title", title).put("creator", creator)
+            .put("platform", platform).put("satisfaction", if (previous == next) "" else next)
+            .put("updatedAt", System.currentTimeMillis())
+        all.put(url, old)
+        prefs.edit().putString(STATES, all.toString()).apply()
+        record(context, eventType, url, title, creator, platform,
+            duration = duration, surface = surface, position = position, thumbnail = thumbnail)
+        return if (previous == next) "" else next
+    }
+
 
     fun toggleReaction(context: Context, type: String, url: String, title: String,
                        creator: String = "", platform: String = "", topic: String = "",
