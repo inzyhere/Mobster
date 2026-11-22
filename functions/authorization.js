@@ -92,12 +92,13 @@ async function setStaffMembership({ db, auth, actorUid, targetUid, role, permiss
   const membershipRef = db.collection("staffMemberships").doc(targetUid);
   const auditRef = db.collection("staffMembershipAudit").doc();
   await db.runTransaction(async tx => {
-    const [existing, deletion] = await Promise.all([
+    const [existing, targetDeletion, actorDeletion] = await Promise.all([
       tx.get(membershipRef),
-      tx.get(db.collection("accountDeletionJobs").doc(targetUid))
+      tx.get(db.collection("accountDeletionJobs").doc(targetUid)),
+      tx.get(db.collection("accountDeletionJobs").doc(actorUid))
     ]);
-    if (deletionIsActive(deletion)) {
-      throw new AuthorizationError("account_deletion_in_progress", "Staff access cannot be granted to an account being deleted.");
+    if (deletionIsActive(targetDeletion) || deletionIsActive(actorDeletion)) {
+      throw new AuthorizationError("account_deletion_in_progress", "Staff access cannot be changed while either account is being deleted.");
     }
     tx.set(membershipRef, {
       uid: targetUid,
@@ -135,12 +136,13 @@ async function removeStaffMembership({ db, auth, actorUid, targetUid }) {
   const membershipRef = db.collection("staffMemberships").doc(targetUid);
   const auditRef = db.collection("staffMembershipAudit").doc();
   await db.runTransaction(async tx => {
-    const [existing, deletion] = await Promise.all([
+    const [existing, targetDeletion, actorDeletion] = await Promise.all([
       tx.get(membershipRef),
-      tx.get(db.collection("accountDeletionJobs").doc(targetUid))
+      tx.get(db.collection("accountDeletionJobs").doc(targetUid)),
+      tx.get(db.collection("accountDeletionJobs").doc(actorUid))
     ]);
-    if (deletionIsActive(deletion)) {
-      throw new AuthorizationError("account_deletion_in_progress", "Staff access cannot be changed for an account being deleted.");
+    if (deletionIsActive(targetDeletion) || deletionIsActive(actorDeletion)) {
+      throw new AuthorizationError("account_deletion_in_progress", "Staff access cannot be changed while either account is being deleted.");
     }
     if (existing.exists) tx.delete(membershipRef);
     tx.create(auditRef, {
