@@ -21,6 +21,7 @@ The adapter registry is real and is used by `PlaybackStreamResolver`. Matching n
 - One in-flight resolution per page URL + request-header key.
 - Matching native adapters race concurrently; yt-dlp remains a final-stage fallback.
 - Per-adapter latency/outcome logs omit source URLs and sensitive headers.
+- Playback extraction strips browser cookies and non-allowlisted credentials; cookies are not used to resolve public streams.
 - Short-lived in-memory resolved-URL cache (45-second default, capped at 24 entries).
 - Signed URL expiry parsing and safety margin.
 - Bounded concurrent extraction (three permits).
@@ -47,7 +48,7 @@ Do not scrape private endpoints, reuse another app's session, defeat anti-bot sy
 
 ## Priority order
 
-1. **Instrumentation first:** tag every resolution with adapter ID, cache hit/miss, resolve duration, error class, manifest/progressive mode and expiry. Do not log full signed URLs, cookies or sensitive headers.
+1. **Instrumentation first:** adapter attempts now log adapter ID, elapsed time and outcome without source URLs or sensitive headers. Continue measuring cache hit/miss, resolver duration, first-frame latency, error class, manifest/progressive mode and expiry on real devices.
 2. **Native adapter test harness:** fixture-based tests for adapter selection, URL validation, timeout, retry classification, expiry and header propagation.
 3. **Provider adapters:** implement one provider at a time only after its permitted public interface is documented. Keep yt-dlp as fallback for compatible public URLs.
 4. **Playback quality:** measure time-to-first-frame and rebuffer ratio independently from extraction time. Tune preloading based on network class, data saver, memory pressure and user intent.
