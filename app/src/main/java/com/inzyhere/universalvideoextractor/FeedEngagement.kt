@@ -233,9 +233,44 @@ object FeedEngagement {
     fun setCloudLearningSyncEnabled(context: Context, enabled: Boolean, uid: String? = null) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val editor = prefs.edit().putBoolean("cloud_learning_sync_enabled", enabled)
-        if (enabled && !uid.isNullOrBlank()) editor.putString("cloud_learning_sync_uid", uid)
-        else editor.remove("cloud_learning_sync_uid")
+        if (!uid.isNullOrBlank()) {
+            editor.putString("cloud_consent_checked_uid", uid)
+                .putLong("cloud_consent_check_at", System.currentTimeMillis())
+        }
+        if (enabled && !uid.isNullOrBlank()) {
+            editor.putString("cloud_learning_sync_uid", uid)
+                .remove("cloud_learning_sync_blocked_uid")
+        } else {
+            editor.remove("cloud_learning_sync_uid")
+            if (!uid.isNullOrBlank()) editor.putString("cloud_learning_sync_blocked_uid", uid)
+        }
         editor.apply()
+    }
+
+    fun cloudLearningSyncLocallyBlocked(context: Context): Boolean {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("cloud_learning_sync_blocked_uid", null) == uid
+    }
+
+    fun shouldRefreshCloudSyncConsent(context: Context): Boolean {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
+        if (cloudLearningSyncLocallyBlocked(context)) return false
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val checkedUid = prefs.getString("cloud_consent_checked_uid", null)
+        val lastCheck = prefs.getLong("cloud_consent_check_at", 0L)
+        return checkedUid != uid || System.currentTimeMillis() - lastCheck >= 15L * 60L * 1000L
+    }
+
+    fun markCloudConsentCheckAttempt(context: Context, uid: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("cloud_consent_check_at", System.currentTimeMillis()).apply()
+    }
+
+    fun markCloudConsentChecked(context: Context, uid: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("cloud_consent_checked_uid", uid)
+            .putLong("cloud_consent_check_at", System.currentTimeMillis()).apply()
     }
 
     fun shouldAttemptCloudModelSync(context: Context): Boolean {
