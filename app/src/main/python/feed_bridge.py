@@ -1431,7 +1431,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                             "thumbnail": _entry_thumbnail(entry, video_id, extractor),
                             "_indexed_result": bool(entry.get("_indexed_result")),
                             "uploader": entry.get("uploader") or entry.get("channel") or "",
-                            "duration": int(entry.get("duration") or 0),
+                            "duration": _safe_nonnegative_int(entry.get("duration")),
                             "upload_date": entry.get("upload_date") or "",
                             "category": entry.get("category") or (
                                 (entry.get("categories") or [""])[0]
@@ -1441,8 +1441,12 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                             "view_count": _safe_nonnegative_int(entry.get("view_count")),
                             "download_count": _safe_nonnegative_int(entry.get("download_count")),
                             "license_url": str(entry.get("license_url") or ""),
+                            "license": str(entry.get("license") or ""),
+                            "source_url": str(entry.get("source_url") or url),
                             "like_count": _safe_nonnegative_int(entry.get("like_count")),
-                            "channel_follower_count": int(entry.get("channel_follower_count") or entry.get("follower_count") or 0),
+                            "channel_follower_count": _safe_nonnegative_int(
+                                entry.get("channel_follower_count") or entry.get("follower_count")
+                            ),
                             **_creator_identity(entry),
                             "platform": host_platform,
                         })
