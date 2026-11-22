@@ -144,6 +144,21 @@ object MobsterApi {
         return request("PUT", "/v1/me/recommendation-model", body)
     }
 
+    /** Fetch account-level consent so a new signed-in device honors the owner's existing choice. */
+    suspend fun refreshCloudLearningConsent(context: Context) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        if (!FeedEngagement.shouldRefreshCloudSyncConsent(context)) return
+        FeedEngagement.markCloudConsentCheckAttempt(context, uid)
+        val remote = recommendationModel()
+        if (remote.optBoolean("configured")) {
+            FeedEngagement.setCloudLearningSyncEnabled(
+                context, remote.optBoolean("enabled"), uid
+            )
+        } else {
+            FeedEngagement.markCloudConsentChecked(context, uid)
+        }
+    }
+
     /** Sync only the bounded model snapshot; raw watch/search events never leave the device. */
     suspend fun syncRecommendationModel(context: Context) {
         if (!FeedEngagement.cloudLearningSyncEnabled(context) ||
