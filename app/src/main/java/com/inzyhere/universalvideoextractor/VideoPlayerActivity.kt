@@ -1449,15 +1449,20 @@ fun ResolvedMediaPlayer(
                 ) {
                     IconButton(onClick = {
                         revealFullscreenControls()
-                        val hasTextTracks = player.currentTracks.groups.any { group ->
-                            group.type == C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
-                        }
-                        if (!hasTextTracks) {
-                            Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
-                        } else {
-                            subtitlesEnabled = !subtitlesEnabled
-                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled).build()
+                        runCatching {
+                            val hasTextTracks = player.currentTracks.groups.any { group ->
+                                group.type == C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
+                            }
+                            if (!hasTextTracks) {
+                                Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                subtitlesEnabled = !subtitlesEnabled
+                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled).build()
+                            }
+                        }.onFailure { error ->
+                            android.util.Log.e("MobsterPlayer", "Could not toggle subtitles", error)
+                            Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
                         }
                     }) {
                         Icon(
@@ -1491,6 +1496,15 @@ fun ResolvedMediaPlayer(
                                 onClick = {
                                     playerMenuExpanded = false
                                     showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                        Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Video quality") },
+                                onClick = {
+                                    playerMenuExpanded = false
+                                    showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality") {
                                         Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
                                     }
                                 }
@@ -1648,8 +1662,20 @@ private fun showSafeTrackSelectionDialog(
     title: String,
     onUnavailable: (String) -> Unit
 ) {
-    val available = player.currentTracks.groups.any { group ->
-        group.type == trackType && group.isSupported && group.length > 0
+    val availableTrackCount = runCatching {
+        player.currentTracks.groups
+            .filter { group -> group.type == trackType && group.isSupported }
+            .sumOf { group -> group.length }
+    }.getOrElse { error ->
+        android.util.Log.e("MobsterPlayer", "Could not inspect $title tracks", error)
+        0
+    }
+    // A single video format is not a quality choice. Text tracks remain useful
+    // even when there is only one, because the user may need to enable it.
+    val available = if (trackType == C.TRACK_TYPE_VIDEO) {
+        availableTrackCount > 1
+    } else {
+        availableTrackCount > 0
     }
     if (!available) {
         onUnavailable(
