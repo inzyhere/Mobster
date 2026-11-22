@@ -72,7 +72,10 @@ function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, setProfile
       try {
         await deleteAccount({ uid: claims.uid });
         return json(res, 200, { data: { deleted: true } });
-      } catch (_) {
+      } catch (error) {
+        if (error && error.code === "account_recovery_failed") {
+          return json(res, 500, { error: { code: "account_recovery_failed", message: "Account cleanup failed and sign-in could not be restored. Contact Mobster support before retrying." } });
+        }
         return json(res, 500, { error: { code: "account_deletion_failed", message: "Account data could not be fully deleted. You can safely retry." } });
       }
     }
