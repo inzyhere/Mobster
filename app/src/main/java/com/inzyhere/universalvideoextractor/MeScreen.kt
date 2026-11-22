@@ -665,7 +665,7 @@ private fun FeedPersonalizationCard() {
                                 val localModel = if (enabled) FeedEngagement.localAdaptiveRankerModel(context) else null
                                 MobsterApi.setRecommendationModelSync(enabled, localModel)
                                 if (enabled) {
-                                    FeedEngagement.setCloudLearningSyncEnabled(context, true)
+                                    FeedEngagement.setCloudLearningSyncEnabled(context, true, FirebaseAuth.getInstance().currentUser?.uid)
                                     cloudSync = true
                                     Toast.makeText(context, "Cross-device learning enabled. Only the model snapshot syncs.", Toast.LENGTH_SHORT).show()
                                 } else {
