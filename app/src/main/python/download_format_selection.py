@@ -52,9 +52,9 @@ def dedupe_download_formats(formats):
             height = 0
         if height <= 0:
             resolution_text = str(item.get("resolution") or "")
-            match = re.search(r"(?<!\\d)(\\d{3,4})p(?!\\d)", resolution_text, re.IGNORECASE)
+            match = re.search(r"(?<!\d)(\d{3,4})p(?!\d)", resolution_text, re.IGNORECASE)
             if match is None:
-                match = re.search(r"\\d{2,5}\\s*[x×]\\s*(\\d{2,5})", resolution_text, re.IGNORECASE)
+                match = re.search(r"\d{2,5}\s*[x×]\s*(\d{2,5})", resolution_text, re.IGNORECASE)
             if match is not None:
                 height = int(match.group(1))
             elif resolution_text.strip().isdigit():
