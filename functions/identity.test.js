@@ -77,6 +77,44 @@ test("profile picture can be removed without deleting the public profile", async
   assert.equal(db.documents.get("publicProfiles/user-1").photoPath, "");
 });
 
+test("private account sync stores only verified contact data and strips unknown root fields", async () => {
+  const { syncPrivateAccountProfile } = require("./identity");
+  const db = fakeDb({
+    "users/user-1": {
+      uid: "user-1", displayName: "Old Name", email: "unverified@example.invalid",
+      photoUrl: "https://accounts.example.invalid/old.png", role: "admin",
+      createdAt: "original-created-at", unexpected: "must be removed"
+    }
+  });
+  await syncPrivateAccountProfile({
+    db, uid: "user-1",
+    claims: {
+      uid: "user-1", name: " New Name ", email: "unverified@example.invalid",
+      email_verified: false, picture: "javascript:alert(1)"
+    }
+  });
+  const profile = db.documents.get("users/user-1");
+  assert.equal(profile.displayName, "New Name");
+  assert.equal(profile.email, "");
+  assert.equal(profile.photoUrl, "https://accounts.example.invalid/old.png");
+  assert.equal(profile.createdAt, "original-created-at");
+  assert.equal(profile.role, undefined);
+  assert.equal(profile.unexpected, undefined);
+  assert.deepEqual(Object.keys(profile).sort(), [
+    "uid", "displayName", "email", "photoUrl", "schemaVersion", "createdAt", "updatedAt"
+  ].sort());
+});
+
+test("private account sync accepts email only when the verified token claim is true", async () => {
+  const { syncPrivateAccountProfile } = require("./identity");
+  const db = fakeDb({});
+  await syncPrivateAccountProfile({
+    db, uid: "user-2",
+    claims: { uid: "user-2", email: "verified@example.invalid", email_verified: true }
+  });
+  assert.equal(db.documents.get("users/user-2").email, "verified@example.invalid");
+});
+
 test("username normalization is case-insensitive and accepts an optional @ prefix", () => {
   assert.equal(normalizeUsername("@Inzy_2026"), "inzy_2026");
 });
