@@ -51,5 +51,5 @@ test("private user data access is blocked while account deletion is in progress"
 
 test("private Firestore access remains locked when sign-in recovery fails", () => {
   assert.match(rules, /data\.recoveryFailed == true/);
-  assert.match(rules, /data\.status == 'retryable'/);
+  assert.match(rules, /data\.status != 'retryable'/);
 });
