@@ -48,3 +48,8 @@ test("private user data access is blocked while account deletion is in progress"
   assert.match(rules, /match \/private\/\{documentId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
   assert.match(rules, /allow get, list: if !accountDeletionInProgress\(uid\)/);
 });
+
+test("private Firestore access remains locked when sign-in recovery fails", () => {
+  assert.match(rules, /data\.recoveryFailed == true/);
+  assert.match(rules, /data\.status == 'retryable'/);
+});
