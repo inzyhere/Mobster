@@ -565,10 +565,14 @@ def build_adaptive_model(profile):
         surface_events = delta_profile.get("feedback_events", []) or []
         if not surface_events:
             output_weights[surface] = dict(prior) if prior else dict(BASE_WEIGHTS)
-            stats[surface] = dict(old_stats) if isinstance(old_stats, dict) else {
+            idle_stats = dict(old_stats) if isinstance(old_stats, dict) else {
                 "examples": 0, "positive": 0, "negative": 0, "pairs": 0,
-                "updated": False, "last_event_at": watermark,
+                "last_event_at": watermark,
             }
+            # "updated" describes this invocation, not the historical model.
+            idle_stats["updated"] = False
+            idle_stats["rebuilt"] = False
+            stats[surface] = idle_stats
             continue
 
         # If the last accepted snapshot still lacked either class, keep
