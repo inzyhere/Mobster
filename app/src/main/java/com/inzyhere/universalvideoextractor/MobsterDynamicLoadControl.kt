@@ -1,10 +1,12 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.media3.common.C
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
 
 /**
  * Mutable, bounded buffer policy shared by a playback player and its preload manager.
@@ -79,6 +81,18 @@ internal class MobsterDynamicLoadControl(
             parameters.bufferedDurationUs >= maximumBufferUs || targetBytesReached -> false
             else -> true
         }
+    }
+
+    override fun shouldContinuePreloading(
+        timeline: Timeline,
+        mediaPeriodId: MediaPeriodId,
+        bufferedDurationUs: Long
+    ): Boolean {
+        val current = policy
+        // Preloads and the active player share the allocator. Stop speculative
+        // loading at the shared memory budget instead of starving the visible item.
+        return bufferedDurationUs < current.maxBufferMs * 1_000L &&
+            getAllocator().getTotalBytesAllocated() < current.targetBufferBytes
     }
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
