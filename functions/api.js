@@ -17,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   return async function mobsterApi(req, res) {
@@ -45,6 +45,37 @@ function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, setProfile
       return json(res, 200, { data: { status: "ok", apiVersion: "v1" } });
     }
 
+
+    if (path === API_PREFIX + "/me/account") {
+      if (req.method !== "DELETE") {
+        res.set("Allow", "DELETE, OPTIONS");
+        return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+      }
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\\s+([^\\s]+)$/i);
+      if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      let claims;
+      try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      if (req.body && typeof req.body === "object" && Object.keys(req.body).length > 0) {
+        return json(res, 400, { error: { code: "invalid_request", message: "Account deletion does not accept a request body." } });
+      }
+      const authTime = Number(claims.auth_time);
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      if (!Number.isFinite(authTime) || authTime <= 0 || authTime > nowSeconds + 60 || nowSeconds - authTime > 300) {
+        return json(res, 401, { error: { code: "recent_login_required", message: "Sign in again before deleting your Mobster account." } });
+      }
+      if (!deleteAccount) return json(res, 503, { error: { code: "unavailable", message: "Account deletion is unavailable." } });
+      try {
+        await deleteAccount({ uid: claims.uid });
+        return json(res, 200, { data: { deleted: true } });
+      } catch (_) {
+        return json(res, 500, { error: { code: "account_deletion_failed", message: "Account data could not be fully deleted. You can safely retry." } });
+      }
+    }
 
     const recommendationRoute = path === "/v1/me/recommendation-model";
     if (recommendationRoute) {
