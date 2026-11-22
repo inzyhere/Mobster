@@ -194,6 +194,19 @@ fun VideoDiscoverySection(
     var refreshMode by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
+    val latestActivePlayer = androidx.compose.runtime.rememberUpdatedState(activePlayer)
+    androidx.compose.runtime.DisposableEffect(context) {
+        onDispose {
+            // The service owns the player independently of the card composition.
+            // If Home itself leaves composition, do not leave its autoplay audio running.
+            if (latestActivePlayer.value != null) {
+                context.startService(
+                    Intent(context, MobsterPlaybackService::class.java)
+                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK)
+                )
+            }
+        }
+    }
     // A source opened in Browser must not immediately auto-start again when Home regains focus.
     var suppressedAutoPlayUrl by remember { mutableStateOf("") }
     var fullscreenPlayerUrl by remember { mutableStateOf("") }
