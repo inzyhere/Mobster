@@ -1074,6 +1074,10 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
             value = extmetadata.get(key) or {}
             return value.get("value", "") if isinstance(value, dict) else value
         page_url = "https://commons.wikimedia.org/wiki/" + quote(title.replace(" ", "_"), safe="")
+        license_url = str(meta_value("LicenseUrl") or "").strip()
+        license_parts = urlparse(license_url)
+        if license_parts.scheme != "https" or not license_parts.hostname:
+            license_url = ""
         thumbnail = ""
         thumburls = info.get("thumburls") or []
         if isinstance(thumburls, list):
@@ -1097,7 +1101,7 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
             "upload_date": timestamps.get(title, ""),
             "view_count": 0,
             "license": _commons_plain_text(meta_value("LicenseShortName"), 100),
-            "license_url": str(meta_value("LicenseUrl") or ""),
+            "license_url": license_url,
             "category": "Wikimedia Commons",
             "mime_type": selected_mime,
             "height": height,
