@@ -37,16 +37,13 @@ exports.mobsterApiV1 = onRequest(
       }
       // This server-only marker is written only after the initial request has
       // passed the five-minute recent-authentication check.
-      const [user, job] = await Promise.all([
-        getAuth().getUser(claims.uid),
-        db.collection("accountDeletionJobs").doc(claims.uid).get()
-      ]);
+      const job = await db.collection("accountDeletionJobs").doc(claims.uid).get();
       const jobData = job.exists ? job.data() : null;
       const resumable = jobData && (
         jobData.status === "in_progress" ||
         (jobData.status === "retryable" && jobData.recoveryFailed === true)
       );
-      if (!user || !resumable) {
+      if (!resumable) {
         throw new Error("No interrupted account deletion requires token-based recovery.");
       }
       return claims;
