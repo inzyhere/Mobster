@@ -19,6 +19,9 @@ The Android core defines:
   MKV, HLS, and DASH URLs.
 - RedditPublicMediaAdapter: reads public Reddit post JSON and resolves Reddit-hosted
   progressive/HLS/DASH media without browser cookies or login bypass.
+- PeerTubePublicMediaAdapter: reads the instance's documented public video API.
+- PublicPageMetadataAdapter: resolves direct media URLs exposed by standard Open Graph,
+  Twitter stream, HTML video/source or JSON-LD metadata; it does not execute scripts.
 - YtDlpFallbackAdapter: generic compatibility fallback for providers that do not yet
   have a dedicated native adapter.
 
