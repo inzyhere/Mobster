@@ -230,7 +230,10 @@ object FeedEngagement {
             prefs.getString("cloud_learning_sync_uid", null) == uid
     }
 
-    fun setCloudLearningSyncEnabled(context: Context, enabled: Boolean, uid: String? = null) {
+    fun setCloudLearningSyncEnabled(
+        context: Context, enabled: Boolean, uid: String? = null,
+        blockLocallyOnDisable: Boolean = true
+    ) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val editor = prefs.edit().putBoolean("cloud_learning_sync_enabled", enabled)
         if (!uid.isNullOrBlank()) {
@@ -242,8 +245,11 @@ object FeedEngagement {
                 .remove("cloud_learning_sync_blocked_uid")
                 .remove("cloud_revocation_pending_uid")
         } else {
-            editor.remove("cloud_learning_sync_uid")
-            if (!uid.isNullOrBlank()) editor.putString("cloud_learning_sync_blocked_uid", uid)
+            editor.remove("cloud_learning_sync_uid").remove("cloud_revocation_pending_uid")
+            if (!uid.isNullOrBlank()) {
+                if (blockLocallyOnDisable) editor.putString("cloud_learning_sync_blocked_uid", uid)
+                else editor.remove("cloud_learning_sync_blocked_uid")
+            }
         }
         editor.apply()
     }
