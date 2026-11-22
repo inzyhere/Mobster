@@ -1807,7 +1807,9 @@ def _internet_archive_direct_playback(page_url, request_headers):
     })
     with urlopen(request, timeout=3.0) as response:
         payload = json.loads(response.read(2 * 1024 * 1024).decode("utf-8", "replace"))
-    if not isinstance(payload, dict) or payload.get("is_dark") or payload.get("is_private"):
+    if (not isinstance(payload, dict) or
+            payload.get("is_dark") in (True, "true", "1", 1) or
+            payload.get("is_private") in (True, "true", "1", 1)):
         return None
     files = payload.get("files") or []
     if not isinstance(files, list):
@@ -1843,13 +1845,16 @@ def _internet_archive_direct_playback(page_url, request_headers):
         "https://archive.org/download/" + quote(identifier, safe="") +
         "/" + quote(filename, safe="")
     )
+    metadata = payload.get("metadata") or {}
+    if not isinstance(metadata, dict):
+        metadata = {}
     return {
         "ok": True,
         "url": media_url,
         "video_url": "",
         "audio_url": "",
-        "title": str((payload.get("metadata") or {}).get("title") or filename),
-        "description": str((payload.get("metadata") or {}).get("description") or "")[:1200],
+        "title": str(metadata.get("title") or filename),
+        "description": str(metadata.get("description") or "")[:1200],
         "subtitles": [],
         "http_headers": {"User-Agent": request_headers.get("User-Agent", "Mobster/1.0")},
         "mode": "direct",
