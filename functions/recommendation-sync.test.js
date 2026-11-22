@@ -51,6 +51,12 @@ test("model validation rejects oversized and non-finite weights", () => {
   assert.throws(() => validateRecommendationModel(model), /bounds/);
 });
 
+test("model validation rejects feature keys outside the ranker schema", () => {
+  const model = validModel();
+  model.weights.home["email:user_example_com"] = 0.5;
+  assert.throws(() => validateRecommendationModel(model), /unsupported features/);
+});
+
 test("disabled sync deletes model data but retains a revocation tombstone", async () => {
   let saved;
   const db = { collection: (name) => ({
