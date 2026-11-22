@@ -3,7 +3,7 @@ import unittest
 
 sys.path.insert(0, "app/src/main/python")
 
-from download_range_policy import is_retryable_range_status, select_range_validator
+from download_range_policy import is_retryable_range_status, select_range_validator, parse_content_range
 
 
 class DownloadRangePolicyTests(unittest.TestCase):
@@ -39,6 +39,19 @@ class DownloadRangePolicyTests(unittest.TestCase):
         for status in (None, "", "bad", object()):
             with self.subTest(status=status):
                 self.assertFalse(is_retryable_range_status(status))
+
+    def test_content_range_parses_valid_inclusive_bounds(self):
+        self.assertEqual(parse_content_range("bytes 0-0/123"), (0, 0, 123))
+        self.assertEqual(parse_content_range("Bytes 100-199/1000"), (100, 199, 1000))
+
+    def test_content_range_rejects_malformed_or_impossible_bounds(self):
+        for value in (
+            None, "", "bytes 1-0/10", "bytes 0-10/10",
+            "bytes 0-0/0", "bytes */10", "bytes 0-0/*",
+            "bytes 0-0/10, bytes 1-1/10", "items 0-0/10"
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(parse_content_range(value))
 
 
 if __name__ == "__main__":
