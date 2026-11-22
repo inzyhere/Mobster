@@ -12,6 +12,28 @@ async function blockUser({db,uid,requestedUsername}){if(!uid)throw fail("unauthe
 async function unblockUser({db,uid,requestedUsername}){if(!uid)throw fail("unauthenticated","Sign in is required.");return db.runTransaction(async tx=>{const t=await targetFor(tx,db,requestedUsername);if(t.uid===uid)throw fail("cannot_block_self","Invalid account.");const r=db.collection("blockEdges").doc(uid+"__"+t.uid),s=await tx.get(r);if(s.exists)tx.delete(r);return{status:"unblocked"};});}
 async function reportUser({db,uid,requestedUsername,reason,details=""}){if(!uid)throw fail("unauthenticated","Sign in is required.");if(typeof reason!=="string"||!REPORT_REASONS.has(reason))throw fail("invalid_report_reason","Choose a valid report reason.");if(typeof details!=="string"||details.trim().length>500)throw fail("invalid_report_details","Report details must be 500 characters or fewer.");const t=await db.runTransaction(async tx=>targetFor(tx,db,requestedUsername));if(t.uid===uid)throw fail("cannot_report_self","You cannot report your own account.");await db.collection("userReports").add({reporterUid:uid,reportedUid:t.uid,reason,details:details.trim(),status:"open",createdAt:FieldValue.serverTimestamp()});return{status:"received"};}
 
+async function listFollowingUsers({ db, uid }) {
+  if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  const snapshot = await db.collection("followEdges").where("followerUid", "==", uid).limit(200).get();
+  const followed = [];
+  for (const item of snapshot.docs) {
+    const targetUid = item.data().followedUid;
+    if (typeof targetUid !== "string" || targetUid === uid) continue;
+    const [profile, blockedByMe, blockedMe] = await Promise.all([
+      db.collection("publicProfiles").doc(targetUid).get(),
+      db.collection("blockEdges").doc(uid + "__" + targetUid).get(),
+      db.collection("blockEdges").doc(targetUid + "__" + uid).get()
+    ]);
+    if (!profile.exists || blockedByMe.exists || blockedMe.exists) continue;
+    const data = profile.data();
+    followed.push({
+      username: typeof data.username === "string" ? data.username : "",
+      displayName: typeof data.displayName === "string" ? data.displayName : ""
+    });
+  }
+  return { followed };
+}
+
 async function listBlockedUsers({ db, uid }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
   const snapshot = await db.collection("blockEdges").where("blockerUid", "==", uid).limit(200).get();
@@ -30,4 +52,4 @@ async function listBlockedUsers({ db, uid }) {
   return { blocked };
 }
 
-module.exports={followUser,unfollowUser,respondToFollowRequest,listFollowRequests,blockUser,unblockUser,listBlockedUsers,reportUser,REPORT_REASONS};
+module.exports={followUser,unfollowUser,respondToFollowRequest,listFollowRequests,listFollowingUsers,blockUser,unblockUser,listBlockedUsers,reportUser,REPORT_REASONS};
