@@ -965,15 +965,16 @@ def rank_candidates(videos, profile=None, surface="home"):
         positive += max(-5, min(8, _safe_int(topic_affinity.get(topic, 0))))
         # Explicit follows are stronger than inferred creator similarity.
         channel_id = str(item.get("channel_id") or item.get("creator_id") or "")
-        if creator and _normalise_name(creator) in followed_creator_names:
-            positive += 3.0
-        if channel_id and channel_id in followed_creator_ids:
-            positive += 3.5
         candidate_creator_key = str(item.get("platform") or "Web video") + ":" + (
             str(item.get("channel_id") or item.get("creator_id") or
                 item.get("channel_url") or creator)
         )
-        if candidate_creator_key in followed_creator_keys:
+        if (
+            (creator and _normalise_name(creator) in followed_creator_names) or
+            (channel_id and channel_id in followed_creator_ids) or
+            candidate_creator_key in followed_creator_keys
+        ):
+            # One follow relationship earns one boost even if name and ID both match.
             positive += 3.5
         positive += sum(max(-3, min(4, _safe_int(weight))) for name, weight in topic_affinity.items()
                         if set(_tokens(name)) & title_tokens)
