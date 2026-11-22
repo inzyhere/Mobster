@@ -345,29 +345,6 @@ private fun DiscoverySearchScreen(
                     results = (if (append) results + found else found).distinctBy { it.url }
                     val sourceHasMore = json.optBoolean("has_more", false)
                     hasMore = sourceHasMore
-                    val sourceArray = json.optJSONArray("sources") ?: JSONArray()
-                    val sourceNames = buildList {
-                        for (index in 0 until sourceArray.length()) {
-                            sourceArray.optString(index).takeIf { it.isNotBlank() }?.let(::add)
-                        }
-                    }
-                    val sourceCounts = json.optJSONObject("source_counts")
-                    val sourceSummary = buildList {
-                        if (sourceCounts != null) {
-                            val keys = sourceCounts.keys()
-                            while (keys.hasNext()) {
-                                val platformName = keys.next()
-                                val count = sourceCounts.optInt(platformName)
-                                if (count > 0) add("$platformName $count")
-                            }
-                        }
-                    }.ifEmpty { sourceNames }
-                    val providerErrors = json.optJSONArray("provider_errors") ?: JSONArray()
-                    val unavailable = buildList {
-                        for (index in 0 until minOf(providerErrors.length(), 3)) {
-                            providerErrors.optString(index).takeIf { it.isNotBlank() }?.let(::add)
-                        }
-                    }
                     status = if (results.isEmpty() && playlists.isEmpty()) {
                         if (sourceHasMore) "No matches in this batch · checking more sources…"
                         else "No results found. Try a different phrase."
