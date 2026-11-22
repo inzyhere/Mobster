@@ -1292,7 +1292,9 @@ private fun FeedVideoCard(
                         isFullscreen = isFullscreen,
                         onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
                         onDownload = downloadAction,
-                        onDoubleTapLike = { setLiked(true) }
+                        onDoubleTapLike = { setLiked(true) },
+                        autoplayMuted = true,
+                        shouldPlay = isPlaying
                     )
                 } else {
                     ResolvedMediaPlayer(
