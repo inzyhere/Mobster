@@ -199,3 +199,33 @@ test("staff membership snapshot exposes only the caller's active role and explic
     { role: null, permissions: [], status: "none" }
   );
 });
+
+
+test("staff grants and removals cannot race an account deletion lease", async () => {
+  const db = fakeDb({
+    "accountDeletionJobs/deleting-user": {
+      status: "in_progress",
+      leaseUntil: new Date(Date.now() + 60_000)
+    },
+    "staffMemberships/deleting-user": {
+      uid: "deleting-user", role: "employee", status: "active", permissions: ["reports:read"]
+    }
+  });
+  const auth = {
+    async getUser(uid) {
+      return { uid, customClaims: uid === "admin-1" ? { admin: true } : {} };
+    }
+  };
+  await assert.rejects(
+    setStaffMembership({
+      db, auth, actorUid: "admin-1", targetUid: "deleting-user",
+      role: "manager", permissions: ["reports:review"]
+    }),
+    error => error.code === "account_deletion_in_progress"
+  );
+  await assert.rejects(
+    removeStaffMembership({ db, auth, actorUid: "admin-1", targetUid: "deleting-user" }),
+    error => error.code === "account_deletion_in_progress"
+  );
+  assert.equal(db.docs.get("staffMemberships/deleting-user").role, "employee");
+});
