@@ -23,14 +23,36 @@ class DownloadActionReceiver : BroadcastReceiver() {
             }
             ACTION_CANCEL -> {
                 runCatching { jobFolder.mkdirs(); controlFile.writeText("cancel") }
-                // A notification cancel can interrupt WorkManager before its
-                // worker observes the cancel marker. Delete encrypted cookies
-                // immediately so cancelled jobs never retain browser sessions.
-                intent.getStringExtra(DownloadWorker.KEY_HEADERS_FILE)?.let { headerPath ->
-                    MediaRequestHeaders.deletePersisted(File(headerPath))
-                }
-                WorkManager.getInstance(context).cancelUniqueWork(uniqueName)
-                NotificationManagerCompat.from(context).cancel(pausedNotificationId(jobDir))
+                // Match the Downloads-screen cancellation policy: running workers
+                // must observe the control marker and stop Python/FFmpeg cleanly.
+                // Cancelling a running CoroutineWorker here can strand its native
+                // IO operation while WorkManager already reports it as cancelled.
+                val pending = goAsync()
+                Thread {
+                    try {
+                        val manager = WorkManager.getInstance(context)
+                        manager.getWorkInfosForUniqueWork(uniqueName).get().forEach { work ->
+                            when {
+                                work.state == androidx.work.WorkInfo.State.RUNNING ||
+                                    work.state == androidx.work.WorkInfo.State.ENQUEUED ||
+                                    work.state == androidx.work.WorkInfo.State.BLOCKED ->
+                                    DownloadTaskManager.cancel(context, work)
+                                work.state == androidx.work.WorkInfo.State.SUCCEEDED &&
+                                    work.outputData.getString("status") == "paused" -> {
+                                    DownloadTaskManager.dataFor(work, context)
+                                        .getString(DownloadWorker.KEY_HEADERS_FILE)
+                                        ?.let { MediaRequestHeaders.deletePersisted(File(it)) }
+                                    DownloadTaskManager.hideFromHistory(context, work.id)
+                                }
+                            }
+                        }
+                    } catch (error: Exception) {
+                        android.util.Log.w("MobsterDownload", "Could not reconcile notification cancellation with WorkManager.", error)
+                    } finally {
+                        NotificationManagerCompat.from(context).cancel(pausedNotificationId(jobDir))
+                        pending.finish()
+                    }
+                }.start()
             }
             ACTION_RESUME -> {
                 val url = intent.getStringExtra(DownloadWorker.KEY_URL).orEmpty()
