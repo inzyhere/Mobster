@@ -1291,32 +1291,49 @@ private fun FeedVideoCard(
                     put("referer", video.url)
                     put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
                 }.toString()
-                ResolvedMediaPlayer(
-                    pageUrl = video.url,
-                    mediaTitle = video.title,
-                    requestHeadersJson = headers,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
-                    thumbnailUrl = video.thumbnail,
-                    autoplayMuted = false,
-                    uploader = video.uploader,
-                    platform = video.platform,
-                    recommendationSurface = "home",
-                    isFullscreen = isFullscreen,
-                    onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
-                    onDoubleTapLike = { setLiked(true) },
-                    // Close the fullscreen Dialog before presenting the feed-owned download sheet;
-                    // otherwise the modal sheet is composed underneath the player Dialog.
-                    onDownload = {
-                        onFullscreenChange(false)
-                        onDownload()
-                    },
-                    onPlaybackStarted = {
-                        WatchHistoryStore.record(context, WatchHistoryEntry(
-                            url = video.url, title = video.title, thumbnail = video.thumbnail,
-                            uploader = video.uploader, platform = video.platform
-                        ))
-                    }
-                )
+                val officialYouTubeId = if (video.platform.contains("youtube", true))
+                    youtubeVideoId(video.url) else null
+                val playbackStarted = {
+                    WatchHistoryStore.record(context, WatchHistoryEntry(
+                        url = video.url, title = video.title, thumbnail = video.thumbnail,
+                        uploader = video.uploader, platform = video.platform
+                    ))
+                }
+                val downloadAction = {
+                    // Close the fullscreen Dialog before presenting the feed-owned download sheet.
+                    onFullscreenChange(false)
+                    onDownload()
+                }
+                if (officialYouTubeId != null) {
+                    // YouTube playback stays inside its official embedded player;
+                    // do not extract or proxy audiovisual bytes for the Home feed.
+                    YouTubeCustomPlayer(
+                        videoId = officialYouTubeId,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
+                        onPlaybackStarted = playbackStarted,
+                        isFullscreen = isFullscreen,
+                        onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
+                        onDownload = downloadAction,
+                        onDoubleTapLike = { setLiked(true) }
+                    )
+                } else {
+                    ResolvedMediaPlayer(
+                        pageUrl = video.url,
+                        mediaTitle = video.title,
+                        requestHeadersJson = headers,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
+                        thumbnailUrl = video.thumbnail,
+                        autoplayMuted = false,
+                        uploader = video.uploader,
+                        platform = video.platform,
+                        recommendationSurface = "home",
+                        isFullscreen = isFullscreen,
+                        onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
+                        onDoubleTapLike = { setLiked(true) },
+                        onDownload = downloadAction,
+                        onPlaybackStarted = playbackStarted
+                    )
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
