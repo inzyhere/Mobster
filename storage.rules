@@ -11,15 +11,10 @@ service firebase.storage {
       ) && (
         firestore.get(
           /databases/(default)/documents/accountDeletionJobs/$(uid)
-        ).data.status == 'in_progress'
-        || (
-          firestore.get(
-            /databases/(default)/documents/accountDeletionJobs/$(uid)
-          ).data.status == 'retryable'
-          && firestore.get(
-            /databases/(default)/documents/accountDeletionJobs/$(uid)
-          ).data.recoveryFailed == true
-        )
+        ).data.status != 'retryable'
+        || firestore.get(
+          /databases/(default)/documents/accountDeletionJobs/$(uid)
+        ).data.recoveryFailed == true
       );
     }
 
