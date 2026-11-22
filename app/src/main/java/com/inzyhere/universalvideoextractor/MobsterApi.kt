@@ -122,6 +122,22 @@ object MobsterApi {
         }
     }
 
+    /** Refresh a private, owner-only following snapshot without blocking feed startup. */
+    suspend fun refreshFollowingRecommendations(context: Context) {
+        if (FirebaseAuth.getInstance().currentUser == null ||
+            !FeedEngagement.shouldRefreshFollowedCreators(context)) return
+        val data = request("GET", "/v1/me/following")
+        val array = data.optJSONArray("followed") ?: JSONArray()
+        val names = buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                item.optString("username").takeIf { it.isNotBlank() }?.let(::add)
+                item.optString("displayName").takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }.distinct().take(400)
+        FeedEngagement.saveFollowedCreators(context, names)
+    }
+
     suspend fun report(username: String, reason: String, details: String) {
         request("POST", "/v1/profiles/${usernamePath(username)}/report",
             JSONObject().put("reason", reason).put("details", details))
