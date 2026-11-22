@@ -27,6 +27,30 @@ function normalizePermissions(value) {
   return permissions.sort();
 }
 
+async function getCurrentStaffMembership({ db, uid, claims = {} }) {
+  if (!uid || typeof uid !== "string") {
+    throw new AuthorizationError("unauthenticated", "Sign in is required.");
+  }
+  if (claims?.admin === true) {
+    return { role: "admin", permissions: ["*"], status: "active" };
+  }
+  const snapshot = await db.collection("staffMemberships").doc(uid).get();
+  if (!snapshot.exists) return { role: null, permissions: [], status: "none" };
+  const membership = snapshot.data();
+  if (membership.status !== "active" || !STAFF_ROLES.has(membership.role)) {
+    return { role: null, permissions: [], status: "inactive" };
+  }
+  try {
+    return {
+      role: membership.role,
+      permissions: normalizePermissions(membership.permissions || []),
+      status: "active"
+    };
+  } catch (_) {
+    return { role: null, permissions: [], status: "invalid" };
+  }
+}
+
 async function requirePermission({ db, uid, claims = {}, permission }) {
   if (!uid || typeof uid !== "string") {
     throw new AuthorizationError("unauthenticated", "Sign in is required.");
@@ -34,26 +58,14 @@ async function requirePermission({ db, uid, claims = {}, permission }) {
   if (typeof permission !== "string" || !PERMISSION_PATTERN.test(permission)) {
     throw new AuthorizationError("invalid_permission", "A valid permission is required.");
   }
-  if (claims?.admin === true) return { uid, role: "admin", permissions: ["*"] };
-
-  const snapshot = await db.collection("staffMemberships").doc(uid).get();
-  if (!snapshot.exists) {
-    throw new AuthorizationError("permission_denied", "This account does not have staff access.");
+  const membership = await getCurrentStaffMembership({ db, uid, claims });
+  if (membership.status !== "active") {
+    throw new AuthorizationError("permission_denied", "This account does not have active staff access.");
   }
-  const membership = snapshot.data();
-  if (membership.status !== "active" || !STAFF_ROLES.has(membership.role)) {
-    throw new AuthorizationError("permission_denied", "This staff membership is not active.");
-  }
-  let permissions;
-  try {
-    permissions = normalizePermissions(membership.permissions || []);
-  } catch (_) {
-    throw new AuthorizationError("permission_denied", "This staff membership has invalid permissions.");
-  }
-  if (!permissions.includes(permission)) {
+  if (!membership.permissions.includes("*") && !membership.permissions.includes(permission)) {
     throw new AuthorizationError("permission_denied", "This account does not have the required permission.");
   }
-  return { uid, role: membership.role, permissions };
+  return { uid, role: membership.role, permissions: membership.permissions };
 }
 
 async function setStaffMembership({ db, auth, actorUid, targetUid, role, permissions }) {
@@ -127,6 +139,7 @@ module.exports = {
   AuthorizationError,
   STAFF_ROLES,
   normalizePermissions,
+  getCurrentStaffMembership,
   requirePermission,
   setStaffMembership,
   removeStaffMembership
