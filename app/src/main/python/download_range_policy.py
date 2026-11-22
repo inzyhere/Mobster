@@ -22,3 +22,16 @@ def select_range_validator(etag, last_modified):
     if modified:
         return "Last-Modified", modified
     return None, None
+
+
+def parse_content_range(value):
+    """Parse an inclusive HTTP byte Content-Range, rejecting invalid bounds."""
+    import re
+
+    match = re.fullmatch(r"bytes\\s+(\\d+)-(\\d+)/(\\d+)", str(value or "").strip(), re.I)
+    if not match:
+        return None
+    start, end, total = map(int, match.groups())
+    if start > end or total <= 0 or end >= total:
+        return None
+    return start, end, total
