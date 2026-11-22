@@ -593,6 +593,57 @@ def _temporal_holdout(examples):
     return train, holdout
 
 
+
+def _has_preference_reversal(new_events, all_events, surface):
+    """Detect explicit removal or a positive/negative state switch per item."""
+    removals = {
+        "unlike", "undislike", "unsave",
+        "undo_not_interested", "undo_satisfaction",
+    }
+    for event in sorted(new_events, key=lambda row: _safe_int(row.get("at"))):
+        event_type = str(event.get("type") or "")
+        if event_type in removals:
+            return True
+        url = str(event.get("url") or "")
+        if not url:
+            continue
+        event_at = _safe_int(event.get("at"))
+        earlier = [
+            row for row in all_events
+            if str(row.get("url") or "") == url
+            and str(row.get("surface") or "home") == surface
+            and _safe_int(row.get("at")) < event_at
+        ]
+        earlier.sort(key=lambda row: _safe_int(row.get("at")))
+        if event_type in {"like", "dislike"}:
+            previous_reaction = next((
+                str(row.get("type") or "") for row in reversed(earlier)
+                if str(row.get("type") or "") in {"like", "unlike", "dislike", "undislike"}
+            ), "")
+            if (event_type == "like" and previous_reaction == "dislike") or (
+                    event_type == "dislike" and previous_reaction == "like"):
+                return True
+        elif event_type in {"satisfied", "not_satisfied"}:
+            previous_satisfaction = next((
+                str(row.get("type") or "") for row in reversed(earlier)
+                if str(row.get("type") or "") in {"satisfied", "not_satisfied", "undo_satisfaction"}
+            ), "")
+            if (event_type == "satisfied" and previous_satisfaction == "not_satisfied") or (
+                    event_type == "not_satisfied" and previous_satisfaction == "satisfied"):
+                return True
+        elif event_type == "not_interested":
+            previous_positive = next((
+                str(row.get("type") or "") for row in reversed(earlier)
+                if str(row.get("type") or "") in {
+                    "like", "dislike", "unlike", "undislike", "save", "unsave",
+                    "satisfied", "not_satisfied", "undo_satisfaction",
+                }
+            ), "")
+            if previous_positive in {"like", "save", "satisfied"}:
+                return True
+    return False
+
+
 def build_adaptive_model(profile):
     """Learn bounded local weights and promote only on held-out improvement."""
     profile = profile if isinstance(profile, dict) else {}
@@ -613,11 +664,6 @@ def build_adaptive_model(profile):
         if isinstance(candidate_reference, dict):
             reference_weights = candidate_reference
 
-    state_change_types = {
-        "like", "unlike", "dislike", "undislike", "save", "unsave",
-        "not_interested", "undo_not_interested",
-        "satisfied", "not_satisfied", "undo_satisfaction",
-    }
     all_events = [
         event for event in (profile.get("feedback_events", []) or [])
         if isinstance(event, dict)
@@ -651,9 +697,8 @@ def build_adaptive_model(profile):
         examples = _surface_training_examples(profile, surface)
         positives = sum(1 for row in examples if row[1] > 0)
         negatives = sum(1 for row in examples if row[1] < 0)
-        state_changed = any(
-            str(event.get("type") or "") in state_change_types
-            for event in surface_events
+        preference_reversed = _has_preference_reversal(
+            surface_events, all_events, surface
         )
         learned = dict(incumbent)
         pair_count = 0
@@ -707,11 +752,16 @@ def build_adaptive_model(profile):
                 promoted = True
             else:
                 rejected = True
+                if preference_reversed:
+                    # A rejected challenger cannot justify retaining weights
+                    # learned from a preference the user has explicitly reversed.
+                    learned = dict(reference_prior or BASE_WEIGHTS)
+                    reset = bool(prior) and learned != prior
             next_watermark = max(
                 [_safe_int(event.get("at")) for event in all_events
                  if str(event.get("surface") or "home") == surface] + [watermark]
             )
-        elif state_changed:
+        elif preference_reversed:
             # A preference reversal must not leave stale adaptive weights active
             # when there is too little data for a safe challenger evaluation.
             learned = dict(reference_prior or BASE_WEIGHTS)
@@ -734,7 +784,7 @@ def build_adaptive_model(profile):
             "examples": len(examples), "positive": positives,
             "negative": negatives, "pairs": pair_count,
             "updated": promoted or reset, "promoted": promoted,
-            "rejected": rejected, "rebuilt": promoted or reset or state_changed,
+            "rejected": rejected, "rebuilt": promoted or reset or preference_reversed,
             "candidate_accuracy": candidate_accuracy,
             "incumbent_accuracy": incumbent_accuracy,
             "candidate_loss": candidate_loss,
