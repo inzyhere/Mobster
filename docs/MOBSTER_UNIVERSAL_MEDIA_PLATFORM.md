@@ -225,7 +225,9 @@ each group. Generic discovery also rotates through live-stream, live-sports,
 live-music and live-news topics. Recognizable .m3u8/.mpd and common manifest/playlist
 paths bypass disk caching while media segments remain cacheable. The adaptive buffer
 controller applies a smaller latency-oriented reserve to Media3-confirmed live
-playback while respecting the manifest's target live offset. Still outstanding:
+playback while respecting the manifest's target live offset. Recoverable live
+network failures now use bounded 1s/2s exponential re-resolution backoff. Still
+outstanding:
 complete provider-wide live discovery coverage, full DVR-window controls, low-latency
 tuning, unknown extensionless-manifest detection and dedicated live reconnect/network-
 change tests. A .m3u8 suffix alone does not prove a URL is live.
@@ -412,11 +414,11 @@ Still outstanding: official API credentials, a server-side connector broker,
 broader provider coverage, a complete capability registry and website-player
 fallback contract, proactive progressive quality switching before terminal failure,
 broader provider-wide live discovery, full DVR controls, low-latency tuning,
-unknown extensionless-manifest cache bypass, reconnect/network-change behavior and
-verified device performance. Live metadata propagation, live search ranking and
-labels, recognizable manifest cache bypass, latency-oriented live buffer policy,
-and the initial Media3 LIVE/seek-to-live controls are implemented but remain
-uncompiled and unverified. Upstream resource-open timing is now instrumented, but it has
+unknown extensionless-manifest cache bypass, proactive network-change detection and
+recovery, full DVR controls and verified device performance. Live metadata
+propagation, live search ranking and labels, recognizable manifest cache bypass,
+latency-oriented live buffer policy, bounded retry backoff and the initial Media3
+LIVE/seek-to-live controls are implemented but remain uncompiled and unverified. Upstream resource-open timing is now instrumented, but it has
 not yet been compiled or measured on real networks.
 
 Regression tests have been added for the Python bridge and download-format selector,
