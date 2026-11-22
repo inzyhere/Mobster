@@ -117,14 +117,21 @@ exports.claimMobsterAdmin = onCall(
       ...(user.customClaims || {}),
       admin: true
     });
-    await db.collection("staffMembershipAudit").add({
-      actorUid: user.uid,
-      targetUid: user.uid,
-      action: user.customClaims?.admin === true
-        ? "administrator_bootstrap_verified"
-        : "administrator_bootstrap_granted",
-      role: "admin",
-      createdAt: FieldValue.serverTimestamp()
+    const auditRef = db.collection("staffMembershipAudit").doc();
+    await db.runTransaction(async tx => {
+      const deletion = await tx.get(db.collection("accountDeletionJobs").doc(user.uid));
+      if (deletion.exists && deletionJobIsActive(deletion.data())) {
+        throw new HttpsError("failed-precondition", "This account is being deleted and cannot claim administrator access.");
+      }
+      tx.create(auditRef, {
+        actorUid: user.uid,
+        targetUid: user.uid,
+        action: user.customClaims?.admin === true
+          ? "administrator_bootstrap_verified"
+          : "administrator_bootstrap_granted",
+        role: "admin",
+        createdAt: FieldValue.serverTimestamp()
+      });
     });
 
     return { success: true, message: "Administrator access assigned. Refresh your ID token." };
@@ -277,12 +284,19 @@ exports.revokeMobsterAdmin = onCall(
     delete claims.admin;
     await getAuth().setCustomUserClaims(data.uid, claims);
     await getAuth().revokeRefreshTokens(data.uid);
-    await db.collection("staffMembershipAudit").add({
-      actorUid: request.auth.uid,
-      targetUid: data.uid,
-      action: "administrator_access_revoked",
-      previousStaffRole,
-      createdAt: FieldValue.serverTimestamp()
+    const completedAuditRef = db.collection("staffMembershipAudit").doc();
+    await db.runTransaction(async tx => {
+      const deletion = await tx.get(db.collection("accountDeletionJobs").doc(data.uid));
+      if (deletion.exists && deletionJobIsActive(deletion.data())) {
+        throw new HttpsError("failed-precondition", "The target account is being deleted.");
+      }
+      tx.create(completedAuditRef, {
+        actorUid: request.auth.uid,
+        targetUid: data.uid,
+        action: "administrator_access_revoked",
+        previousStaffRole,
+        createdAt: FieldValue.serverTimestamp()
+      });
     });
     return { uid: data.uid, revoked: true };
   }
