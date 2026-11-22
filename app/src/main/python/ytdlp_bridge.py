@@ -730,6 +730,7 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
                 "height": item.get("height") or 0,
                 "filesize": size,
                 "format_note": item.get("format_note") or "",
+                "tbr": item.get("tbr") or item.get("vbr") or 0,
                 "separate": False,
             })
 
@@ -787,6 +788,7 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
                     "height": height,
                     "filesize": video_size + audio_size,
                     "format_note": "Best compatible audio + video · merged to " + output_ext.upper(),
+                    "tbr": (video.get("tbr") or video.get("vbr") or 0) + (audio.get("abr") or 0),
                     "separate": True,
                 })
         formats.extend(separate_formats)
@@ -806,6 +808,7 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
                 "height": 0,
                 "filesize": size,
                 "format_note": "Audio only",
+                "tbr": bitrate,
                 "separate": False,
             })
 
@@ -817,21 +820,17 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
         # Prefer a native progressive file (audio + video in one download)
         # whenever the source offers one. Only require a separate-stream merge
         # when no combined video format exists.
-        combined_video_formats = [
-            item for item in formats
-            if not item.get("separate") and item["height"] > 0
-        ]
+        video_formats = [item for item in formats if item.get("height", 0) > 0]
         default_candidate = max(
-            combined_video_formats,
-            key=lambda item: (item["height"], item["filesize"]),
-            default=None,
+            video_formats,
+            key=lambda item: (
+                item["height"],
+                item.get("tbr") or 0,
+                item["filesize"],
+                not item.get("separate", False),
+            ),
+            default=(formats[0] if formats else None),
         )
-        if default_candidate is None:
-            default_candidate = max(
-                separate_formats,
-                key=lambda item: (item["height"], item["filesize"]),
-                default=(formats[0] if formats else None),
-            )
         subtitle_languages = sorted(
             set((info.get("subtitles") or {}).keys()) |
             set((info.get("automatic_captions") or {}).keys())
