@@ -217,6 +217,8 @@ internal fun ShortsFeedScreen(
             if (requestId != requestGeneration) return
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
+                runCatching { MobsterApi.syncRecommendationModel(context) }
+                    .onFailure { android.util.Log.w("MobsterShorts", "Optional recommendation sync unavailable; continuing locally", it) }
                 val profile = FeedEngagement.profile(context)
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
                 Python.getInstance().getModule("feed_bridge")
@@ -227,6 +229,8 @@ internal fun ShortsFeedScreen(
             val json = JSONObject(raw)
             json.optJSONObject("adaptive_ranker")?.let { model ->
                 FeedEngagement.saveAdaptiveRankerModel(context, model)
+                runCatching { MobsterApi.publishRecommendationModelIfPromoted(context, model) }
+                    .onFailure { android.util.Log.w("MobsterShorts", "Optional recommendation upload failed", it) }
             }
             if (!json.optBoolean("ok")) {
                 // A populated feed should keep searching past sparse/duplicate
