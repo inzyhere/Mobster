@@ -2830,6 +2830,17 @@ class InternetArchivePlaybackResolutionTests(unittest.TestCase):
         self.assertEqual(result["content_length"], 9000)
         self.assertEqual(result["resolution_path"], "internet_archive_public_file_metadata")
 
+    def test_archive_resolver_supports_unicode_filename_without_path_traversal(self):
+        payload = {"files": [
+            {"name": "Café (restored).mp4", "format": "MPEG4", "size": "1200"},
+            {"name": "../escape.mp4", "format": "MPEG4", "size": "9999"},
+        ]}
+        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(payload)):
+            result = feed_bridge._internet_archive_direct_playback(
+                "https://archive.org/details/public_film", {}
+            )
+        self.assertTrue(result["url"].endswith("/Caf%C3%A9%20%28restored%29.mp4"))
+
     def test_archive_private_files_and_non_video_files_are_not_selected(self):
         payload = {"files": [
             {"name": "private.mp4", "format": "MPEG4", "size": "5000", "private": "true"},
