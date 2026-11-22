@@ -2629,6 +2629,7 @@ class ProviderDiscoveryResilienceTests(unittest.TestCase):
     def test_all_discovery_source_registries_are_defined(self):
         self.assertIn(("ytsearch", "YouTube", None), feed_bridge.VIDEO_PLATFORM_SEARCHES)
         self.assertIn(("ia_search", "Internet Archive", "archive.org"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
+        self.assertIn(("peertube_search", "PeerTube", "sepiasearch.org"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
         self.assertIn(("websearch", "Instagram", "instagram.com"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
         self.assertIn(("websearch", "Facebook", "facebook.com"), feed_bridge.VIDEO_PLATFORM_SEARCHES)
         self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.PLATFORM_SEARCHES)
@@ -2698,6 +2699,70 @@ class ProviderDiscoveryResilienceTests(unittest.TestCase):
         self.assertFalse(feed_bridge._provider_is_cooling_down(
             label, domain, now=now + 16 + feed_bridge._PROVIDER_PROBE_LEASE_SECONDS + 1
         ))
+
+
+class PeerTubeGlobalSearchTests(unittest.TestCase):
+    def test_sepia_search_maps_federated_video_metadata(self):
+        payload = {
+            "data": [{
+                "uuid": "12345678-1234-1234-1234-123456789abc",
+                "url": "https://video.example.org/videos/watch/12345678-1234-1234-1234-123456789abc",
+                "name": "Open Technology Talk",
+                "description": "A federated public video",
+                "duration": 420,
+                "views": 900,
+                "likes": 20,
+                "publishedAt": "2026-11-20T10:00:00Z",
+                "thumbnailPath": "/lazy-static/thumbnails/sample.jpg",
+                "account": {"name": "creator", "host": "video.example.org"},
+                "licence": {"label": "Attribution"},
+                "language": {"id": "en"},
+                "category": {"label": "Science & Technology"},
+            }]
+        }
+
+        class FakeResponse:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit):
+                return json.dumps(payload).encode("utf-8")
+
+        captured = []
+        def fake_urlopen(request, timeout):
+            captured.append((request.full_url, timeout))
+            return FakeResponse()
+
+        with patch.object(feed_bridge, "urlopen", side_effect=fake_urlopen):
+            rows = feed_bridge._fetch_sepia_search_videos("technology", 8, 0)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["extractor_key"], "PeerTube")
+        self.assertEqual(rows[0]["title"], "Open Technology Talk")
+        self.assertEqual(rows[0]["duration"], 420)
+        self.assertEqual(rows[0]["view_count"], 900)
+        self.assertEqual(rows[0]["license"], "Attribution")
+        self.assertEqual(rows[0]["language"], "en")
+        self.assertEqual(rows[0]["thumbnail"],
+                         "https://video.example.org/lazy-static/thumbnails/sample.jpg")
+        self.assertIn("nsfw=false", captured[0][0])
+        self.assertLessEqual(captured[0][1], 3.0)
+
+    def test_sepia_search_rejects_non_https_video_urls(self):
+        payload = {"data": [{"uuid": "bad", "url": "http://video.example.org/videos/watch/bad"}]}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit):
+                return json.dumps(payload).encode("utf-8")
+
+        with patch.object(feed_bridge, "urlopen", return_value=FakeResponse()):
+            self.assertEqual(feed_bridge._fetch_sepia_search_videos("test", 8, 0), [])
 
 
 class SearchResultCacheTests(unittest.TestCase):
