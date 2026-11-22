@@ -412,5 +412,15 @@ test("account deletion rejects stale authentication and client-supplied identity
   });
   assert.equal(body.statusCode, 400);
   assert.equal(body.json.error.code, "invalid_request");
+
+  for (const invalidBody of [[], "unexpected", 7]) {
+    const invalid = await invoke(handler, {
+      method: "DELETE", path: "/v1/me/account",
+      headers: { authorization: "Bearer stale-token" },
+      body: invalidBody
+    });
+    assert.equal(invalid.statusCode, 400);
+    assert.equal(invalid.json.error.code, "invalid_request");
+  }
   assert.equal(deleted, false);
 });
