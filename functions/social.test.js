@@ -96,3 +96,17 @@ test("follow inbox omits requests when either side has blocked the other", async
   });
   assert.deepEqual(await listFollowRequests({ db: requesterBlocked, uid: "bob" }), { requests: [] });
 });
+
+
+test("social actions reject targets with active account deletion jobs", async () => {
+  const db = fakeDb({
+    ...seed(),
+    "accountDeletionJobs/bob": {
+      status: "in_progress", leaseUntil: new Date(Date.now() + 60_000)
+    }
+  });
+  await assert.rejects(
+    followUser({ db, uid: "alice", requestedUsername: "bob_22" }),
+    error => error.code === "profile_not_found"
+  );
+});
