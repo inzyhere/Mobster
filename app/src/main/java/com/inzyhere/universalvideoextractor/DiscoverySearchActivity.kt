@@ -99,7 +99,9 @@ private data class DiscoverySearchResult(
     val creatorFollowers: Long = 0L,
     val channelId: String = "",
     val channelUrl: String = "",
-    val creatorAvatar: String = ""
+    val creatorAvatar: String = "",
+    val isLive: Boolean = false,
+    val liveStatus: String = ""
 )
 
 private data class DiscoveryPlaylistResult(
@@ -167,6 +169,7 @@ private fun DiscoverySearchScreen(
         "Videos" -> "videos"
         "Music" -> "music"
         "Shorts" -> "shorts"
+        "Live" -> "live"
         else -> "search"
     }
 
@@ -214,7 +217,8 @@ private fun DiscoverySearchScreen(
                     .put("platform", item.platform).put("view_count", item.viewCount)
                     .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers)
                     .put("channel_id", item.channelId).put("channel_url", item.channelUrl)
-                    .put("creator_avatar", item.creatorAvatar))
+                    .put("creator_avatar", item.creatorAvatar)
+                    .put("is_live", item.isLive).put("live_status", item.liveStatus))
             }
         }
         onReturnResults(query, payload.toString())
@@ -332,7 +336,9 @@ private fun DiscoverySearchScreen(
                                 item.optLong("channel_follower_count"),
                                 item.optString("channel_id"),
                                 item.optString("channel_url"),
-                                item.optString("creator_avatar")
+                                item.optString("creator_avatar"),
+                                item.optBoolean("is_live"),
+                                item.optString("live_status")
                             ))
                         }
                     }
@@ -365,16 +371,7 @@ private fun DiscoverySearchScreen(
                     status = if (results.isEmpty() && playlists.isEmpty()) {
                         if (sourceHasMore) "No matches in this batch · checking more sources…"
                         else "No results found. Try a different phrase."
-                    } else buildString {
-                            append("${results.size} results · ")
-                            append(sourceSummary.size)
-                            append(if (sourceSummary.size == 1) " source" else " sources")
-                            if (sourceSummary.isNotEmpty()) append(" · ").append(sourceSummary.joinToString(", "))
-                            if (unavailable.isNotEmpty()) {
-                                append(" · Some platforms unavailable: ")
-                                append(unavailable.joinToString(" · "))
-                            }
-                        }
+                    } else "${results.size} results"
                     if (found.isEmpty() && foundPlaylists.isEmpty() && sourceHasMore && consecutiveEmptyPages < 3) {
                         consecutiveEmptyPages += 1
                         val retryNumber = consecutiveEmptyPages
@@ -530,7 +527,7 @@ private fun DiscoverySearchScreen(
                 Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("All", "Videos", "Music", "Shorts").forEach { tab ->
+                listOf("All", "Videos", "Music", "Shorts", "Live").forEach { tab ->
                     FilterChip(
                         selected = selectedTab == tab,
                         onClick = { if (selectedTab != tab) runSearch(query, tab) },
