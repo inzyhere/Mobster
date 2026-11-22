@@ -33,3 +33,8 @@ test("staff memberships and authorization audit records are never client-readabl
   assert.match(rules, /match \/staffMemberships\/\{uid\} \{\s*allow read, write: if false;/);
   assert.match(rules, /match \/staffMembershipAudit\/\{auditId\} \{\s*allow read, write: if false;/);
 });
+
+
+test("account deletion recovery markers are never client-readable or writable", () => {
+  assert.match(rules, /match \/accountDeletionJobs\/\{uid\} \{\s*allow read, write: if false;/);
+});
