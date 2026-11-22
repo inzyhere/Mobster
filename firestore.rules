@@ -71,6 +71,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Staff roles, explicit permission grants, and their audit trail are
+    // server-authoritative. No Android/web client can read or mutate them directly.
+    match /staffMemberships/{uid} { allow read, write: if false; }
+    match /staffMembershipAudit/{auditId} { allow read, write: if false; }
+
     // Social graph and moderation records are server-owned; clients use /v1 APIs.
     match /followEdges/{edgeId} { allow read, write: if false; }
     match /followRequests/{requestId} { allow read, write: if false; }
