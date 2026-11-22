@@ -1,17 +1,37 @@
 # Mobster Firebase Functions
 
-This folder contains the callable administrator-claim bootstrap.
+This directory contains the Mobster Firebase Functions v2 backend.
 
-The server-side allowlist is currently configured to **mr.inzyhere@gmail.com** in `functions/index.js`. The function grants `admin: true` only to a signed-in Firebase user whose Google email is verified and exactly matches that address. The Android client cannot choose or assign an admin role.
+## API
 
-A trusted project maintainer must deploy the function to Firebase:
+`index.js` exports the versioned `mobsterApiV1` HTTP function. The handler in `api.js` verifies Firebase ID tokens for authenticated routes and delegates identity, profile, social, and consent-gated recommendation operations to focused modules.
+
+Implemented route groups are documented in [the OpenAPI v1 contract](../docs/openapi-v1.yaml). The API includes health and principal verification, private account-profile synchronization, username reservation, public-profile reads/updates, social relationship operations, moderation reports, and opt-in recommendation-model synchronization.
+
+## Authentication and identity
+
+Android sign-in uses Google Credential Manager and Firebase Authentication. Mobster API requests send a Firebase ID token as a Bearer token. The server verifies the token and derives the UID from verified claims; clients must never submit a UID or role as authority.
+
+Google sign-in for Mobster is separate from optional YouTube authorization. YouTube access tokens and provider cookies must never be sent to Mobster identity endpoints or stored in the private account profile.
+
+## Administrator bootstrap
+
+The callable `claimMobsterAdmin` grants the administrator custom claim only when the signed-in UID appears in the server-side `MOBSTER_BOOTSTRAP_ADMIN_UIDS` environment allowlist. The Android client cannot choose or assign an admin role.
+
+Configure the allowlist through trusted deployment configuration, never source control. Do not use an email address or client-provided profile field as the authorization source.
+
+## Local verification
+
+From this directory, with Node.js 22 installed:
 
 ```bash
-firebase login
-firebase use mobster-cac5b
-firebase deploy --only functions:claimMobsterAdmin
+npm ci
+npm test
+npm run lint
 ```
 
-The deployment requires the Firebase project to have Cloud Functions enabled and any required billing/plan setup completed. A GitHub commit does not deploy backend code to Firebase.
+## Deployment
 
-Never put service-account keys, admin passwords, or private credentials in this repository or APK. After deployment, sign in to Mobster with the approved account and tap **Verify administrator access** in Me.
+A trusted project maintainer must authenticate with Firebase and select the existing project before deployment. Deployment may require Cloud Functions billing configuration. A GitHub commit does not deploy backend code. Do not enable billing or deploy paid resources without explicit approval.
+
+Never commit service-account keys, admin credentials, OAuth access tokens, or private provider cookies.
