@@ -1395,14 +1395,21 @@ private fun FeedVideoCard(
                             modifier = Modifier.size(54.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (video.isLive) {
+                val streamBadge = when {
+                    video.isLive -> "LIVE"
+                    video.liveStatus == "is_upcoming" -> "UPCOMING"
+                    video.liveStatus == "was_live" -> "ENDED"
+                    else -> ""
+                }
+                if (streamBadge.isNotBlank()) {
                     Surface(
                         modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                         shape = RoundedCornerShape(6.dp),
-                        color = androidx.compose.ui.graphics.Color(0xFFD32F2F)
+                        color = if (video.isLive) androidx.compose.ui.graphics.Color(0xFFD32F2F)
+                            else androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.78f)
                     ) {
                         Text(
-                            "LIVE",
+                            streamBadge,
                             Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             color = androidx.compose.ui.graphics.Color.White,
                             style = MaterialTheme.typography.labelSmall,
