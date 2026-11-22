@@ -217,6 +217,10 @@ internal fun ShortsFeedScreen(
             if (requestId != requestGeneration) return
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
+                scope.launch(Dispatchers.IO) {
+                    runCatching { MobsterApi.refreshFollowingRecommendations(context) }
+                        .onFailure { android.util.Log.w("MobsterShorts", "Following-based recommendations unavailable; using local ranking", it) }
+                }
                 if (FeedEngagement.hasPendingCloudRevocation(context)) {
                     scope.launch(Dispatchers.IO) {
                         runCatching { MobsterApi.retryCloudLearningRevocation(context) }
