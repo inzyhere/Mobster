@@ -44,6 +44,7 @@ internal class MobsterAdaptiveQualityController(
     private var lastAppliedBitrate = Int.MAX_VALUE
     private var lastAppliedMaxWidth = 1920
     private var lastAppliedMaxHeight = 1080
+    private var pendingUpgradeSinceMs = 0L
     private var released = false
 
     init {
@@ -192,9 +193,10 @@ internal class MobsterAdaptiveQualityController(
             recentSlowLoads == 1 -> 0.86
             else -> 1.0
         }
-        val deliveryCap = if (networkCap == Int.MAX_VALUE.toLong()) {
+        val deliveryBase = if (networkCap == Int.MAX_VALUE.toLong()) {
             MAX_VIDEO_BITRATE_BPS
-        } else (networkCap * deliveryPenalty).toLong()
+        } else networkCap
+        val deliveryCap = (deliveryBase * deliveryPenalty).toLong()
         // Sustained decoder pressure is a separate device-capability signal.
         // Recover gradually as the rolling dropped-frame window expires.
         val decoderPenalty = when {
@@ -207,6 +209,24 @@ internal class MobsterAdaptiveQualityController(
         val finalCap = minOf(networkCap, memoryCap, deliveryCap, decoderCap)
             .coerceIn(MIN_VIDEO_BITRATE_BPS, MAX_VIDEO_BITRATE_BPS).toInt()
 
+        val sizeUpgrade = decoderMaxWidth > lastAppliedMaxWidth || decoderMaxHeight > lastAppliedMaxHeight
+        val sizeDowngrade = decoderMaxWidth < lastAppliedMaxWidth || decoderMaxHeight < lastAppliedMaxHeight
+        val bitrateUpgrade = finalCap > lastAppliedBitrate
+        val bitrateDowngrade = finalCap < lastAppliedBitrate
+        val upgradeRequested = (bitrateUpgrade && finalCap >= (lastAppliedBitrate * 1.08).toLong()) || sizeUpgrade
+        val downgradeRequested = bitrateDowngrade || sizeDowngrade
+
+        // Downgrades apply immediately to protect playback. Upgrades need sustained
+        // headroom so noisy segment samples do not cause quality oscillation.
+        if (downgradeRequested) {
+            pendingUpgradeSinceMs = 0L
+        } else if (upgradeRequested) {
+            if (pendingUpgradeSinceMs == 0L) pendingUpgradeSinceMs = now
+            if (now - pendingUpgradeSinceMs < UPGRADE_STABILITY_MS) return
+        } else {
+            pendingUpgradeSinceMs = 0L
+        }
+
         if (finalCap != lastAppliedBitrate || decoderMaxWidth != lastAppliedMaxWidth || decoderMaxHeight != lastAppliedMaxHeight) {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setMaxVideoBitrate(finalCap)
@@ -215,6 +235,7 @@ internal class MobsterAdaptiveQualityController(
             lastAppliedBitrate = finalCap
             lastAppliedMaxWidth = decoderMaxWidth
             lastAppliedMaxHeight = decoderMaxHeight
+            pendingUpgradeSinceMs = 0L
             Log.i(
                 "MobsterPlaybackMetrics",
                 "surface=$surface adaptive_quality_cap_bps=$finalCap max_width=$decoderMaxWidth max_height=$decoderMaxHeight " +
@@ -276,6 +297,7 @@ internal class MobsterAdaptiveQualityController(
         const val FAILURE_WINDOW_MS = 18_000L
         const val FRAME_WINDOW_MS = 15_000L
         const val SLOW_LOAD_THRESHOLD_MS = 1_800L
+        const val UPGRADE_STABILITY_MS = 8_000L
         const val MIN_VIDEO_BITRATE_BPS = 180_000L
         const val MAX_VIDEO_BITRATE_BPS = 16_000_000L
     }
