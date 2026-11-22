@@ -6,7 +6,6 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -54,7 +53,7 @@ object MobsterApi {
             if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val raw = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val envelope = if (raw.isBlank()) JSONObject() else JSONObject(raw)
             if (status !in 200..299) {
                 val error = envelope.optJSONObject("error")
