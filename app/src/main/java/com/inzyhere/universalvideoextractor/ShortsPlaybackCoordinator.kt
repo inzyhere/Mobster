@@ -101,6 +101,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         )
         setHandleAudioBecomingNoisy(true)
     }
+    private val adaptiveQualityController =
+        MobsterAdaptiveQualityController(appContext, player, "shorts")
 
     init {
         tuningScope.launch {
@@ -263,6 +265,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         // managed sources, then release the player built from the same builder.
         player.stop()
         player.clearMediaItems()
+        adaptiveQualityController.release()
         preloadManager.release()
         player.release()
         registered.clear()
