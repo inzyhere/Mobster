@@ -229,3 +229,19 @@ test("staff grants and removals cannot race an account deletion lease", async ()
   );
   assert.equal(db.docs.get("staffMemberships/deleting-user").role, "employee");
 });
+
+
+test("administrator permissions are also suspended during account deletion", async () => {
+  const db = fakeDb({
+    "accountDeletionJobs/admin-1": {
+      status: "in_progress",
+      leaseUntil: new Date(Date.now() + 60_000)
+    }
+  });
+  await assert.rejects(
+    requirePermission({
+      db, uid: "admin-1", claims: { admin: true }, permission: "reports:read"
+    }),
+    error => error.code === "account_deletion_in_progress"
+  );
+});
