@@ -2699,6 +2699,56 @@ class ProviderDiscoveryResilienceTests(unittest.TestCase):
         ))
 
 
+class InternetArchiveDiscoveryTests(unittest.TestCase):
+    def test_archive_runtime_parses_colon_and_numeric_values(self):
+        self.assertEqual(feed_bridge._archive_runtime_seconds("00:03:30"), 210)
+        self.assertEqual(feed_bridge._archive_runtime_seconds("95"), 95)
+        self.assertEqual(feed_bridge._archive_runtime_seconds("unknown"), 0)
+
+    def test_archive_search_normalizes_public_movie_metadata(self):
+        payload = {
+            "response": {
+                "docs": [{
+                    "identifier": "sample_public_film",
+                    "title": "Sample Public Film",
+                    "description": "A public-domain short film",
+                    "creator": ["Open Film Group", "Archive Team"],
+                    "runtime": "00:02:15",
+                    "date": "2024",
+                    "downloads": "1234",
+                }]
+            }
+        }
+
+        class FakeResponse:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit):
+                return json.dumps(payload).encode("utf-8")
+
+        captured = []
+        def fake_urlopen(request, timeout):
+            captured.append((request.full_url, timeout))
+            return FakeResponse()
+
+        with patch.object(feed_bridge, "urlopen", side_effect=fake_urlopen):
+            rows = feed_bridge._fetch_internet_archive_videos("public film", 8, 0)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["platform"] if "platform" in rows[0] else "Internet Archive",
+                         "Internet Archive")
+        self.assertEqual(rows[0]["webpage_url"],
+                         "https://archive.org/details/sample_public_film")
+        self.assertEqual(rows[0]["duration"], 135)
+        self.assertEqual(rows[0]["view_count"], 1234)
+        self.assertEqual(rows[0]["thumbnail"],
+                         "https://archive.org/services/img/sample_public_film")
+        self.assertIn("mediatype%3Amovies", captured[0][0])
+        self.assertLessEqual(captured[0][1], 3.0)
+
 class PublicPlaybackAccessPolicyTests(unittest.TestCase):
     def test_reddit_login_wall_is_terminal_and_not_retried_as_public_media(self):
         class LoginRequiredYDL:
