@@ -2846,7 +2846,6 @@ class WikimediaCommonsVideoDiscoveryTests(unittest.TestCase):
         with patch.object(feed_bridge, "urlopen", side_effect=self._responses(videoinfo)):
             rows = feed_bridge._fetch_wikimedia_commons_videos("sample film", 8, 0)
         self.assertEqual(len(rows), 1)
-        self.assertTrue(rows[0]["url"] if "url" in rows[0] else rows[0]["webpage_url"].endswith(".mov"))
         self.assertTrue(rows[0]["webpage_url"].endswith(".mov"))
         self.assertEqual(rows[0]["source_url"],
                          "https://commons.wikimedia.org/wiki/File%3ASample_Commons_Film.ogv")
