@@ -76,6 +76,9 @@ object MobsterApi {
     suspend fun syncPrivateAccountProfile(): JSONObject =
         request("POST", "/v1/me/account-profile")
 
+    /** Permanently deletes the signed-in Mobster account after server-verified recent reauthentication. */
+    suspend fun deleteAccount(): JSONObject = request("DELETE", "/v1/me/account")
+
     suspend fun claimUsername(username: String): JSONObject =
         request("POST", "/v1/me/username", JSONObject().put("username", username))
 
