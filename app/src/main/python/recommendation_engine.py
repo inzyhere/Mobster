@@ -513,8 +513,6 @@ def _events_since_watermark(profile, surface, model=None):
     training = model.get("training") if isinstance(model, dict) else {}
     row = training.get(surface) if isinstance(training, dict) else {}
     watermark = max(0, _safe_int((row or {}).get("last_event_at")))
-    if watermark <= 0:
-        return profile
     delta = dict(profile)
     delta["feedback_events"] = [
         event for event in (profile.get("feedback_events", []) or [])
