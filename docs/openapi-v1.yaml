@@ -68,6 +68,64 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+  /v1/me/account:
+    delete:
+      operationId: deleteCurrentMobsterAccount
+      summary: Permanently delete the authenticated Mobster account
+      description: >
+        Requires a Firebase ID token verified with revocation checking and a
+        recent authentication time (auth_time within the previous five minutes).
+        The client must reauthenticate with its identity provider immediately
+        before calling this endpoint. The request body must be empty. The server
+        temporarily disables sign-in while it removes the account's private
+        Firestore tree, public profile, username reservations, recommendation
+        snapshot, profile pictures, and both directions of social relationships.
+        Moderation reports are retained with account identifiers removed. The
+        Firebase Auth identity is deleted only after data cleanup succeeds.
+        This endpoint deletes the Mobster account only; separately authorized
+        YouTube access and files stored on the device are not revoked or deleted.
+      security:
+        - firebaseBearer: []
+      responses:
+        "200":
+          description: Mobster account and associated cloud data deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [deleted]
+                    properties:
+                      deleted: { type: boolean, const: true }
+        "400":
+          description: Request body must be empty
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing, invalid, revoked, or stale authentication
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Cleanup did not complete; the account can be safely retried
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Account deletion service is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
   /v1/me/account-profile:
     post:
       operationId: syncPrivateAccountProfile
