@@ -94,6 +94,25 @@ test("profile picture rejects foreign paths, missing objects, unsafe MIME types 
     (error) => error.code === "invalid_profile_picture");
 });
 
+test("profile picture rejects a spoofed MIME type when file bytes are not a real image", async () => {
+  const { setProfilePicture } = require("./identity");
+  const db = fakeDb({ "publicProfiles/user-1": { username: "alice_1", photoPath: "" } });
+  const bucket = {
+    file: () => ({
+      getMetadata: async () => [{ contentType: "image/png", size: "12" }],
+      download: async () => [Buffer.from("not-a-png-file")]
+    })
+  };
+  await assert.rejects(
+    setProfilePicture({
+      db, bucket, uid: "user-1",
+      objectPath: "profilePictures/user-1/1234567890abcdef.png"
+    }),
+    error => error.code === "invalid_profile_picture"
+  );
+  assert.equal(db.documents.get("publicProfiles/user-1").photoPath, "");
+});
+
 test("profile picture can be removed and its owned storage object cleaned up", async () => {
   const { setProfilePicture } = require("./identity");
   const oldPath = "profilePictures/user-1/oldprofileimage123.jpg";
