@@ -242,6 +242,10 @@ def _recent_exposure_state(profile, surface, now_ms=None, window_hours=6):
 def _event_examples(profile, surface, now_ms=None):
     """Collapse noisy playback ticks into one weakly-labelled example per video."""
     now_ms = now_ms or int(time.time() * 1000)
+    if isinstance(now_ms, datetime):
+        now_ms = int(now_ms.timestamp() * 1000)
+    else:
+        now_ms = _safe_int(now_ms, int(time.time() * 1000))
     events = profile.get("feedback_events", []) or []
     grouped = {}
     for event in events[-600:]:
@@ -352,13 +356,22 @@ def _event_examples(profile, surface, now_ms=None):
             # A long-consumed item should not be treated as a negative merely
             # because the user eventually swiped to the next clip.
             row["negative"] *= 0.2
-        label = row["positive"] - row["negative"]
-        if label >= 0.65:
+        # Explicit satisfaction is the user's direct judgement and must
+        # outrank passive watch-completion, replay, and swipe signals.
+        if row["satisfaction"] == "positive":
+            label = max(3.5, row["positive"] - row["negative"])
             target = 1
-        elif label <= -0.65:
+        elif row["satisfaction"] == "negative":
+            label = -max(3.5, row["negative"] - row["positive"])
             target = -1
         else:
-            continue
+            label = row["positive"] - row["negative"]
+            if label >= 0.65:
+                target = 1
+            elif label <= -0.65:
+                target = -1
+            else:
+                continue
         at = row["at"]
         if at and at < 10_000_000_000:
             at *= 1000
