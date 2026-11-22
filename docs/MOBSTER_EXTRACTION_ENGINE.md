@@ -60,3 +60,16 @@ and verified. This is a staged migration, not a claim that yt-dlp has been remov
    timeout/cancellation tests, and provider fallback tests.
 3. Benchmark native-vs-fallback extraction latency, first-frame latency, timeout
    rate, fallback rate, and provider error rate on real devices and networks.
+
+## Third-party extractor dependency policy
+
+NewPipe Extractor is not bundled automatically. Its upstream project is licensed
+under GPL-3.0 and currently lists YouTube, SoundCloud, media.ccc.de, PeerTube and
+Bandcamp as supported sites. It is not a universal-web extractor. Do not add it
+to the distributable app until the product's licensing/distribution model has
+been explicitly reviewed. The existing yt-dlp bridge remains the broad public
+compatibility fallback in the meantime.
+
+Public playback extraction strips browser cookies and non-allowlisted credentials.
+Cookies may be retained only for an explicitly user-started browser download,
+encrypted at rest; they are not supplied to the playback extraction engine.
