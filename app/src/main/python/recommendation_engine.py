@@ -524,12 +524,12 @@ def _events_since_watermark(profile, surface, model=None):
 
 
 def build_adaptive_model(profile):
-    """Incrementally update bounded on-device weights from newly observed feedback.
+    """Incrementally learn bounded on-device ranking weights from local feedback.
 
-    Each surface has an event-time watermark. The same events are never trained
-    repeatedly; when a batch is too small to form positive/negative comparisons,
-    its watermark is not advanced and those events are reconsidered with later
-    feedback. This prevents repeated-request overfitting.
+    Ordinary additive events train only the new event batch. Explicit preference
+    changes rebuild from the bounded event history because an unlike/undo must
+    retract a label learned in an earlier batch. This avoids stale preferences
+    becoming permanent model bias.
     """
     profile = profile if isinstance(profile, dict) else {}
     previous = profile.get("adaptive_ranker") or {}
@@ -539,9 +539,22 @@ def build_adaptive_model(profile):
         previous_weights = {}
     if not isinstance(previous_training, dict):
         previous_training = {}
-    all_events = profile.get("feedback_events", []) or []
+
+    # These events alter the current preference state, not merely add evidence.
+    # Replaying the bounded history is necessary to correctly apply reversals
+    # and switches such as Like -> Dislike, Save -> Unsave, or undo.
+    state_change_types = {
+        "like", "unlike", "dislike", "undislike", "save", "unsave",
+        "not_interested", "undo_not_interested",
+        "satisfied", "not_satisfied", "undo_satisfaction",
+    }
+    all_events = [
+        event for event in (profile.get("feedback_events", []) or [])
+        if isinstance(event, dict)
+    ]
     output_weights = {}
     stats = {}
+
     for surface in ("home", "shorts"):
         prior = previous_weights.get(surface) or {}
         if not isinstance(prior, dict):
@@ -550,10 +563,27 @@ def build_adaptive_model(profile):
         watermark = max(0, _safe_int(old_stats.get("last_event_at")))
         delta_profile = _events_since_watermark(profile, surface, previous)
         surface_events = delta_profile.get("feedback_events", []) or []
-        examples = _surface_training_examples(delta_profile, surface)
+        if not surface_events:
+            output_weights[surface] = dict(prior) if prior else dict(BASE_WEIGHTS)
+            stats[surface] = dict(old_stats) if isinstance(old_stats, dict) else {
+                "examples": 0, "positive": 0, "negative": 0, "pairs": 0,
+                "updated": False, "last_event_at": watermark,
+            }
+            continue
+
+        rebuild = any(
+            str(event.get("type") or "") in state_change_types
+            for event in surface_events
+        )
+        training_profile = profile if rebuild else delta_profile
+        examples = _surface_training_examples(training_profile, surface)
         positives = sum(1 for row in examples if row[1] > 0)
         negatives = sum(1 for row in examples if row[1] < 0)
-        learned = dict(prior) if prior else dict(BASE_WEIGHTS)
+
+        # A rebuild starts from the transparent baseline, preventing withdrawn
+        # preferences from lingering in the prior model. Additive batches start
+        # from the existing model so the learner can adapt without full retrains.
+        learned = dict(BASE_WEIGHTS) if rebuild or not prior else dict(prior)
         pair_count = 0
         updated = False
         next_watermark = watermark
@@ -567,16 +597,31 @@ def build_adaptive_model(profile):
                     for key, value in candidate.items()
                     if isinstance(key, str) and len(key) <= 120
                 }
-                next_watermark = max(
-                    [_safe_int(event.get("at")) for event in surface_events] + [watermark]
-                )
-                updated = next_watermark > watermark
+                updated = True
+
+        if rebuild:
+            # Even when a reversal leaves too few examples to train, persist the
+            # clean baseline and advance the watermark so it is not replayed
+            # forever. More feedback will unlock training later.
+            next_watermark = max(
+                [_safe_int(event.get("at")) for event in all_events
+                 if str(event.get("surface") or "home") == surface] + [watermark]
+            )
+            updated = True
+        elif pair_count > 0:
+            next_watermark = max(
+                [_safe_int(event.get("at")) for event in surface_events] + [watermark]
+            )
+            updated = next_watermark > watermark
+
         output_weights[surface] = learned
         stats[surface] = {
             "examples": len(examples), "positive": positives,
             "negative": negatives, "pairs": pair_count,
-            "updated": updated, "last_event_at": next_watermark,
+            "updated": updated, "rebuilt": rebuild,
+            "last_event_at": next_watermark,
         }
+
     return {
         "version": FEATURE_VERSION,
         "algorithm": "mobster_local_pairwise_v1",
