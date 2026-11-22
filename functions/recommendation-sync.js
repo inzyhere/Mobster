@@ -31,6 +31,12 @@ function validateRecommendationModel(model) {
 
   const weights = {};
   let totalWeights = 0;
+  const fixedFeatures = new Set([
+    "bias", "has_thumbnail", "query_overlap", "history_overlap",
+    "negative_history_overlap", "creator_affinity", "topic_affinity",
+    "freshness", "popularity", "novelty"
+  ]);
+
   for (const surface of ["home", "shorts"]) {
     if (model.weights[surface] === undefined) continue;
     const source = model.weights[surface];
@@ -40,11 +46,6 @@ function validateRecommendationModel(model) {
     const safe = {};
     for (const [key, value] of Object.entries(source)) {
       totalWeights += 1;
-      const fixedFeatures = new Set([
-        "bias", "has_thumbnail", "query_overlap", "history_overlap",
-        "negative_history_overlap", "creator_affinity", "topic_affinity",
-        "freshness", "popularity", "novelty"
-      ]);
       const validDynamicFeature =
         /^(word|creator_word|creator|platform):[a-z0-9_]{1,80}$/.test(key) ||
         /^surface:(home|shorts)$/.test(key) ||
