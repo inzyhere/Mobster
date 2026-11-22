@@ -74,8 +74,8 @@ migration, not a claim that every website is playable.
 - Preferred H.264/AVC when adaptive manifests offer multiple video codecs; enabled
   decoder fallback remains active, and player logs now record renderer error codes
   and cause classes without logging signed source URLs.
-- Network and decoder failures each receive one bounded automatic re-resolution
-  attempt per playback session.
+- Network and decoder failures each receive at most two bounded automatic
+  re-resolution attempts per playback session.
 
 These changes are source-level changes and have not yet been built or device-tested.
 
