@@ -389,22 +389,20 @@ private fun MobsterSocialSection() {
                         }
                         Switch(checked = isPrivate, onCheckedChange = { isPrivate = it })
                     }
-                    if (!isPrivate) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Discoverable", fontWeight = FontWeight.Medium)
-                                Text("Allow your public profile to appear in username lookup.",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(checked = discoverable, onCheckedChange = { discoverable = it })
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Discoverable", fontWeight = FontWeight.Medium)
+                            Text("Allow people who know your username to find your profile. Private accounts still require approval.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Switch(checked = discoverable, onCheckedChange = { discoverable = it })
                     }
                     Button(onClick = {
                         scope.launch {
                             busy = true; status = null
                             try {
                                 MobsterApi.updateProfile(displayName, bio, if (isPrivate) "private" else "public",
-                                    discoverable && !isPrivate)
+                                    discoverable)
                                 status = "Profile and privacy settings saved."
                             } catch (e: Exception) { status = e.localizedMessage ?: "Could not save profile." }
                             finally { busy = false }
@@ -439,7 +437,7 @@ private fun MobsterSocialSection() {
                                         scope.launch {
                                             busy = true
                                             try {
-                                                val next = MobsterApi.follow(profile.username, followState != "following")
+                                                val next = MobsterApi.follow(profile.username, followState != "following" && followState != "requested")
                                                 followState = next
                                                 status = when (next) {
                                                     "requested" -> "Follow request sent."
@@ -474,8 +472,6 @@ private fun MobsterSocialSection() {
                                         }
                                     }
                                 }
-                                OutlinedTextField(value = reportDetails, onValueChange = { reportDetails = it.take(500) },
-                                    modifier = Modifier.fillMaxWidth(), minLines = 2, label = { Text("Optional report details") })
                                 OutlinedButton(onClick = {
                                     scope.launch {
                                         busy = true
