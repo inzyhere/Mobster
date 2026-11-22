@@ -180,3 +180,19 @@ test("public username lookup hides private or undiscoverable profiles and projec
   await assert.rejects(getPublicProfileByUsername({ db, requestedUsername: "alice_1" }),
     (error) => error.code === "profile_not_found");
 });
+
+
+test("authenticated public profile lookup hides either side of a block", async () => {
+  const { getPublicProfileByUsername } = require("./identity");
+  const db = fakeDb({
+    "usernameReservations/alice_1": { uid: "alice" },
+    "publicProfiles/alice": { username: "alice_1", displayName: "Alice", bio: "Creator", visibility: "public", discoverable: true },
+    "blockEdges/bob__alice": { blockerUid: "bob", blockedUid: "alice" }
+  });
+  await assert.rejects(
+    getPublicProfileByUsername({ db, requestedUsername: "alice_1", viewerUid: "bob" }),
+    (error) => error.code === "profile_not_found"
+  );
+  const visible = await getPublicProfileByUsername({ db, requestedUsername: "alice_1" });
+  assert.equal(visible.username, "alice_1");
+});
