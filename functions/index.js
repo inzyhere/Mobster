@@ -4,7 +4,7 @@ const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentP
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
 const { deleteMobsterAccount } = require("./account");
-const { AuthorizationError, setStaffMembership, removeStaffMembership } = require("./authorization");
+const { AuthorizationError, getCurrentStaffMembership, setStaffMembership, removeStaffMembership } = require("./authorization");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -107,6 +107,37 @@ function mapAuthorizationError(error) {
   if (error.code === "unauthenticated") return new HttpsError("unauthenticated", error.message);
   return new HttpsError("invalid-argument", error.message);
 }
+
+/**
+ * Return only the caller's own current staff role and explicit permissions.
+ * Read the current Auth claims server-side so a stale ID token cannot preserve
+ * administrator UI access after a claim has been revoked.
+ */
+exports.getMobsterStaffMembership = onCall(
+  { enforceAppCheck: false },
+  async request => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in is required.");
+    if (request.data && (
+      typeof request.data !== "object" ||
+      Array.isArray(request.data) ||
+      Object.keys(request.data).length > 0
+    )) {
+      throw new HttpsError("invalid-argument", "This endpoint does not accept a request body.");
+    }
+    try {
+      const user = await getAuth().getUser(request.auth.uid);
+      return await getCurrentStaffMembership({
+        db,
+        uid: user.uid,
+        claims: user.customClaims || {}
+      });
+    } catch (error) {
+      if (error instanceof AuthorizationError) throw mapAuthorizationError(error);
+      console.error("Mobster staff membership lookup failed.", error);
+      throw new HttpsError("internal", "Staff access could not be retrieved.");
+    }
+  }
+);
 
 /**
  * Staff grants are stored in server-only documents, never in user-editable
