@@ -190,6 +190,14 @@ fun VideoDiscoverySection(
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     var message by remember { mutableStateOf("Loading your feed…") }
+    // LazyColumn has a variable number of non-video rows (empty-state text,
+    // loading placeholders, and playlists). Compute the true first video index
+    // instead of assuming a fixed offset; the old hard-coded -4 skipped the
+    // first visible videos and prevented Home autoplay on a normal feed.
+    val videoItemsStartIndex = 2 +
+        (if (message.isNotBlank() && videos.isEmpty() && playlists.isEmpty()) 1 else 0) +
+        (if (videos.isEmpty() && playlists.isEmpty() && loading) 4 else 0) +
+        playlists.size
     var refreshing by remember { mutableStateOf(false) }
     var refreshMode by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
@@ -772,13 +780,13 @@ fun VideoDiscoverySection(
 
     // Select the Home card nearest the viewport centre. Only that card owns
     // the shared player, so scrolling replaces the current source.
-    LaunchedEffect(listState, videos, fullscreenPlayerUrl) {
+    LaunchedEffect(listState, videos, fullscreenPlayerUrl, videoItemsStartIndex) {
         if (fullscreenPlayerUrl.isNotBlank()) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
             layout.visibleItemsInfo.mapNotNull { info ->
-                val video = videos.getOrNull(info.index - 4) ?: return@mapNotNull null
+                val video = videos.getOrNull(info.index - videoItemsStartIndex) ?: return@mapNotNull null
                 video to abs((info.offset + info.size / 2) - center)
             }.minByOrNull { it.second }?.first
         }.distinctUntilChanged().debounce(180).collect { candidate ->
@@ -804,10 +812,10 @@ fun VideoDiscoverySection(
         }
     }
 
-    LaunchedEffect(listState, videos, feedQuery) {
+    LaunchedEffect(listState, videos, feedQuery, videoItemsStartIndex) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-            videos.getOrNull(info.index - 4)?.let { video -> (info.index - 4) to video }
+            videos.getOrNull(info.index - videoItemsStartIndex)?.let { video -> (info.index - videoItemsStartIndex) to video }
         } }.collect { visible ->
             val currentUrls = visible.map { it.second.url }.toSet()
             visible.forEach { (position, video) ->
