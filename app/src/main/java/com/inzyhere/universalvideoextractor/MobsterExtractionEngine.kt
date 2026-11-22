@@ -3,6 +3,9 @@ package com.inzyhere.universalvideoextractor
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -414,48 +417,115 @@ internal object MobsterExtractionEngine {
             val candidates = registry.adaptersFor(uri)
             if (candidates.isEmpty()) return Attempt.Unsupported("No adapter registered")
 
-            return permits.withPermit {
-                var lastFailure: Attempt.Failure? = null
-                for (adapter in candidates) {
-                    if (isCoolingDown(adapter.id)) continue
-                    val result = try {
-                        withTimeout(adapterTimeoutMs) { adapter.extract(request) }
-                    } catch (cancelled: CancellationException) {
-                        if (cancelled !is TimeoutCancellationException) throw cancelled
-                        Attempt.Failure("provider_timeout", adapter.id + " timed out", true)
-                    } catch (error: Exception) {
-                        Attempt.Failure(
-                            "provider_error",
-                            error.message?.take(240) ?: "Provider extraction failed",
-                            true
+            val fallback = candidates.filterIsInstance<YtDlpFallbackAdapter>().firstOrNull()
+            val nativeAdapters = candidates.filterNot { it is YtDlpFallbackAdapter }
+            val nativeResult = if (nativeAdapters.isEmpty()) {
+                Attempt.Unsupported("No native provider adapter matched")
+            } else {
+                resolveNativeInParallel(nativeAdapters, request)
+            }
+
+            if (nativeResult is Attempt.Success) return nativeResult
+            if (nativeResult is Attempt.Failure && !nativeResult.retryable) return nativeResult
+
+            // The broad yt-dlp path is deliberately last: it runs only after all
+            // matching native adapters have completed without a playable result.
+            if (fallback != null && !isCoolingDown(fallback.id)) {
+                when (val result = executeAdapter(fallback, request)) {
+                    is Attempt.Success -> {
+                        if (result.descriptor.isPlayable()) {
+                            providerFailures.remove(fallback.id)
+                            return result
+                        }
+                        recordFailure(fallback.id)
+                        return Attempt.Failure(
+                            "invalid_descriptor",
+                            "Fallback returned no valid playable HTTP(S) media URL",
+                            retryable = true
                         )
                     }
-                    when (result) {
-                        is Attempt.Success -> {
-                            if (!result.descriptor.isPlayable()) {
-                                recordFailure(adapter.id)
-                                lastFailure = Attempt.Failure(
-                                    "invalid_descriptor",
-                                    "Provider returned no valid playable HTTP(S) media URL"
-                                )
-                                continue
-                            }
+                    is Attempt.Failure -> {
+                        if (result.retryable) recordFailure(fallback.id)
+                        return result
+                    }
+                    is Attempt.Unsupported -> Unit
+                }
+            }
+
+            return nativeResult
+        }
+
+        /**
+         * Race only the native adapters that match this URL. The first validated
+         * playable result wins; slower siblings are cancelled. yt-dlp is not raced
+         * against native providers, so a generic scrape cannot steal a native win.
+         */
+        private suspend fun resolveNativeInParallel(
+            adapters: List<ProviderAdapter>,
+            request: Request
+        ): Attempt = coroutineScope {
+            val eligible = adapters.filterNot { isCoolingDown(it.id) }
+            if (eligible.isEmpty()) {
+                return@coroutineScope Attempt.Unsupported("Matching native adapters are cooling down")
+            }
+
+            val completed = Channel<Pair<ProviderAdapter, Attempt>>(Channel.UNLIMITED)
+            val jobs = eligible.map { adapter ->
+                launch {
+                    completed.send(adapter to executeAdapter(adapter, request))
+                }
+            }
+
+            var remaining = jobs.size
+            var lastFailure: Attempt.Failure? = null
+            var terminalFailure: Attempt.Failure? = null
+
+            while (remaining > 0) {
+                val (adapter, result) = completed.receive()
+                remaining--
+                when (result) {
+                    is Attempt.Success -> {
+                        if (result.descriptor.isPlayable()) {
                             providerFailures.remove(adapter.id)
-                            return@withPermit result
+                            jobs.forEach { it.cancel() }
+                            return@coroutineScope result
                         }
-                        is Attempt.Unsupported -> Unit
-                        is Attempt.Failure -> {
-                            lastFailure = result
-                            // Terminal provider denials are not transient faults:
-                            // preserve the clear error and do not open a cooldown
-                            // that would let the generic fallback hit the same gate.
-                            if (!result.retryable) return@withPermit result
-                            recordFailure(adapter.id)
-                        }
+                        recordFailure(adapter.id)
+                        lastFailure = Attempt.Failure(
+                            "invalid_descriptor",
+                            adapter.id + " returned no valid playable HTTP(S) media URL",
+                            retryable = true
+                        )
+                    }
+                    is Attempt.Unsupported -> Unit
+                    is Attempt.Failure -> {
+                        lastFailure = result
+                        if (result.retryable) recordFailure(adapter.id)
+                        else terminalFailure = result
                     }
                 }
-                lastFailure ?: Attempt.Unsupported("No adapter could resolve this source")
             }
+
+            terminalFailure ?: lastFailure
+                ?: Attempt.Unsupported("No native adapter could resolve this source")
+        }
+
+        private suspend fun executeAdapter(
+            adapter: ProviderAdapter,
+            request: Request
+        ): Attempt = try {
+            permits.withPermit {
+                withTimeout(adapterTimeoutMs) { adapter.extract(request) }
+            }
+        } catch (cancelled: CancellationException) {
+            if (cancelled !is TimeoutCancellationException) throw cancelled
+            Attempt.Failure("provider_timeout", adapter.id + " timed out", true)
+        } catch (error: Exception) {
+            Attempt.Failure(
+                "provider_error",
+                error.message?.take(240) ?: "Provider extraction failed",
+                true
+            )
         }
 
         private fun isCoolingDown(id: String): Boolean =
