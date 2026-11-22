@@ -41,7 +41,6 @@ PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
 MUSIC_PLATFORM_SEARCHES = [
     ("ytsearch", "YouTube", None),
     ("scsearch", "SoundCloud", "soundcloud.com"),
-    ("bcsearch", "Bandcamp", "bandcamp.com"),
 ]
 
 # Bounded, per-provider circuit-breaker state. A half-open probe lease prevents
