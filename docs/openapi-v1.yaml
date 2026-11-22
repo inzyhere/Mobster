@@ -89,8 +89,9 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [enabled, model, updatedAt]
+                    required: [configured, enabled, model, updatedAt]
                     properties:
+                      configured: { type: boolean }
                       enabled: { type: boolean }
                       model:
                         oneOf:
