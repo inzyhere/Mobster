@@ -169,6 +169,58 @@ Official references:
 - https://www.mediawiki.org/wiki/API:Search
 - https://www.mediawiki.org/wiki/Extension:TimedMediaHandler/API
 
+## Locked universal playback strategy
+
+Mobster uses one player experience with a capability-driven source router. Provider
+adapters are internal resolution components, not user-selectable extractors.
+
+The router evaluates the best permitted path in this order:
+
+1. Direct public media or a supported native provider adapter -> Media3.
+2. Adaptive HLS/DASH manifest -> Media3 adaptive playback.
+3. Provider-mandated official player -> provider's official embed/player.
+4. Public web page with a usable website player -> Mobster Browser/WebView fallback.
+5. Unsupported, private, login-only, DRM-protected or unavailable media -> clear
+   explanation and original-source handoff.
+
+This is not a promise that every site can be converted into a direct URL. The
+provider's own player remains the correct route when its terms, authentication,
+DRM or delivery design require it. No cookie forwarding, DRM circumvention,
+paywall bypass or anti-bot bypass is permitted.
+
+### Five-signal adaptive quality policy
+
+The quality controller is designed around five live signals:
+
+- Network: measured segment throughput, latency and connection changes.
+- Device: supported codecs, decoder performance and dropped-frame pressure.
+- Memory: current memory pressure and bounded buffer/preload budget.
+- Buffer: buffered duration, rebuffer events and recent segment completion times.
+- Delivery: CDN/server response time, segment failures and source stability.
+
+For HLS/DASH, Media3's adaptive track selection uses available representations
+and these observations to select and switch quality. Upgrade decisions should be
+conservative and require sustained headroom; downgrade decisions should be fast
+when buffer health or delivery throughput deteriorates. The controller must also
+respect device decoder support and memory limits.
+
+For a single progressive file, there is no true in-stream bitrate adaptation.
+Mobster can only switch if the source exposes another rendition and the resolver
+can safely re-resolve it. Never claim that a lone 1080p MP4 can become a real 480p
+stream without an alternate rendition or server-side transcoding.
+
+### Download quality presentation
+
+The extractor may expose many format IDs for the same resolution because of
+different codecs, containers and separate audio/video tracks. The download sheet
+shows one best valid option per video height (for example 1080p, 720p, 480p and
+360p), retaining the selected underlying format ID and merging separate tracks
+when needed. Ranking uses bitrate, known size, stream completeness and compatible
+container preference. Audio-only choices are grouped separately. Distinct
+unknown-resolution file types remain distinct rather than being silently lost.
+WebP is an image container, not a video resolution; it should appear only in an
+image-download context when the source actually provides it.
+
 ## Performance and load objectives
 
 These are engineering targets to measure, not guarantees:
@@ -210,22 +262,24 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 
 ## Delivery sequence
 
-1. Stabilize and execute regression tests for provider fan-out, circuit breakers,
-   bounded pools, Internet Archive playback and PeerTube native playback.
-2. Route YouTube Shorts through its official embedded player, matching the existing
-   Home-feed and dedicated-player behavior; retain source-open fallback elsewhere.
-3. Validate Wikimedia Commons discovery, direct derivative delivery and license
-   attribution, then expand the public catalog with additional compatible sources.
-3. Add PeerTube instance discovery and a health-aware instance directory.
-4. Build a server-side connector registry and secret/token broker; add official
+1. Complete the capability-driven universal playback router and provider fallback
+   contract, then route YouTube Shorts through its official embedded player.
+2. Finish the five-signal adaptive quality controller for HLS/DASH and validate
+   dynamic buffering, device-aware track selection and progressive-source limits.
+3. Validate download-quality deduplication, audio grouping and selected format IDs.
+4. Stabilize and execute regression tests for provider fan-out, circuit breakers,
+   bounded pools, Internet Archive playback, PeerTube native playback and format
+   selection.
+5. Validate Wikimedia Commons derivative delivery and license attribution, then
+   expand the public catalog with additional compatible sources.
+6. Add PeerTube instance discovery and a health-aware instance directory.
+7. Build a server-side connector registry and secret/token broker; add official
    YouTube/Vimeo/SoundCloud connectors where credentials and terms permit.
-5. Replace search-engine HTML scraping as the primary source with official APIs,
+8. Replace search-engine HTML scraping as the primary source with official APIs,
    open catalogs, feeds and provider-owned public endpoints. Keep generic web search
    as a best-effort fallback only.
-6. Build query understanding, ranking, deduplication, freshness and source diversity.
-7. Build playback capability routing: native stream vs official player vs external
-   open.
-8. Add synthetic provider tests, load tests, device benchmarks and regression gates.
+9. Build query understanding, ranking, deduplication, freshness and source diversity.
+10. Add synthetic provider tests, load tests, device benchmarks and regression gates.
 
 ## Honest implementation status
 
