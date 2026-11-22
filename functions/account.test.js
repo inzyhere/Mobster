@@ -44,7 +44,9 @@ function fakeDb(seed = {}) {
               if (!current) throw new Error("missing document " + path);
               for (const [key, value] of Object.entries(patch)) {
                 if ((key === "reporterUid" && patch.reporterAccountDeleted === true) ||
-                    (key === "reportedUid" && patch.reportedAccountDeleted === true)) {
+                    (key === "reportedUid" && patch.reportedAccountDeleted === true) ||
+                    (key === "actorUid" && patch.actorAccountDeleted === true) ||
+                    (key === "targetUid" && patch.targetAccountDeleted === true)) {
                   delete current[key];
                 } else current[key] = value;
               }
@@ -70,6 +72,9 @@ test("account deletion removes private data, identity, social edges and profile 
     ["publicProfiles/" + uid]: { username: "gone_user" },
     ["usernameReservations/gone_user"]: { uid },
     ["recommendationModels/" + uid]: { enabled: true },
+    ["staffMemberships/" + uid]: { uid, role: "manager", status: "active", permissions: ["reports:read"] },
+    "staffMembershipAudit/acted": { actorUid: uid, targetUid: "other", action: "staff_membership_assigned" },
+    "staffMembershipAudit/targeted": { actorUid: "other", targetUid: uid, action: "staff_membership_removed" },
     "followEdges/a": { followerUid: uid, followedUid: "other" },
     "followEdges/b": { followerUid: "other", followedUid: uid },
     "followRequests/a": { requesterUid: uid, targetUid: "other" },
@@ -99,7 +104,7 @@ test("account deletion removes private data, identity, social edges and profile 
   for (const path of [
     "users/" + uid, "users/" + uid + "/history/event-1",
     "users/" + uid + "/savedVideos/video-1", "publicProfiles/" + uid,
-    "usernameReservations/gone_user", "recommendationModels/" + uid,
+    "usernameReservations/gone_user", "recommendationModels/" + uid, "staffMemberships/" + uid,
     "followEdges/a", "followEdges/b", "followRequests/a", "followRequests/b",
     "blockEdges/a", "blockEdges/b"
   ]) assert.equal(db.docs.has(path), false, path);
@@ -107,6 +112,10 @@ test("account deletion removes private data, identity, social edges and profile 
   assert.equal("reporterUid" in db.docs.get("userReports/owned"), false);
   assert.equal(db.docs.get("userReports/about").reportedAccountDeleted, true);
   assert.equal("reportedUid" in db.docs.get("userReports/about"), false);
+  assert.equal(db.docs.get("staffMembershipAudit/acted").actorAccountDeleted, true);
+  assert.equal("actorUid" in db.docs.get("staffMembershipAudit/acted"), false);
+  assert.equal(db.docs.get("staffMembershipAudit/targeted").targetAccountDeleted, true);
+  assert.equal("targetUid" in db.docs.get("staffMembershipAudit/targeted"), false);
 });
 
 test("account deletion does not delete the Firebase identity when storage cleanup fails", async () => {
