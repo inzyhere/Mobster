@@ -7,7 +7,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from html.parser import HTMLParser
 import time
-from urllib.parse import urlparse, urlencode, urlunparse, parse_qs
+from urllib.parse import urlparse, urlencode, urlunparse, parse_qs, quote
 from xml.etree import ElementTree
 from urllib.request import Request, urlopen
 import threading
@@ -1788,6 +1788,78 @@ def _direct_media_playback(page_url, request_headers):
     }
 
 
+def _internet_archive_direct_playback(page_url, request_headers):
+    """Resolve a public Internet Archive details page to a supported video file.
+
+    This reads only public item metadata and returns a source-hosted file URL.
+    It does not download the media, infer access rights, or bypass private items.
+    """
+    parsed = urlparse(page_url or "")
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    match = re.fullmatch(r"/details/([A-Za-z0-9._-]{1,120})/?", parsed.path or "")
+    if parsed.scheme != "https" or host != "archive.org" or not match:
+        return None
+    identifier = match.group(1)
+    endpoint = "https://archive.org/metadata/" + quote(identifier, safe="")
+    request = Request(endpoint, headers={
+        "User-Agent": "Mobster/1.0 (public media playback metadata)",
+        "Accept": "application/json",
+    })
+    with urlopen(request, timeout=3.0) as response:
+        payload = json.loads(response.read(2 * 1024 * 1024).decode("utf-8", "replace"))
+    if not isinstance(payload, dict) or payload.get("is_dark") or payload.get("is_private"):
+        return None
+    files = payload.get("files") or []
+    if not isinstance(files, list):
+        return None
+    supported = []
+    extension_rank = {".mp4": 0, ".m4v": 1, ".webm": 2, ".ogv": 3}
+    for item in files:
+        if not isinstance(item, dict) or item.get("private") in (True, "true", "1", 1):
+            continue
+        name = str(item.get("name") or "").strip()
+        if (not name or "/" in name or "\\" in name or
+                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,239}", name)):
+            continue
+        extension = os.path.splitext(name.lower())[1]
+        if extension not in extension_rank:
+            continue
+        # Prefer actual video derivatives, not metadata, thumbnails or source archives.
+        file_format = str(item.get("format") or "").lower()
+        if any(term in file_format for term in ("thumbnail", "metadata", "text", "zip", "torrent")):
+            continue
+        try:
+            size = int(str(item.get("size") or "0").replace(",", ""))
+        except (TypeError, ValueError, OverflowError):
+            size = 0
+        if size <= 0:
+            continue
+        supported.append((extension_rank[extension], -size, name, size))
+    if not supported:
+        return None
+    supported.sort()
+    _, _, filename, size = supported[0]
+    media_url = (
+        "https://archive.org/download/" + quote(identifier, safe="") +
+        "/" + quote(filename, safe="")
+    )
+    return {
+        "ok": True,
+        "url": media_url,
+        "video_url": "",
+        "audio_url": "",
+        "title": str((payload.get("metadata") or {}).get("title") or filename),
+        "description": str((payload.get("metadata") or {}).get("description") or "")[:1200],
+        "subtitles": [],
+        "http_headers": {"User-Agent": request_headers.get("User-Agent", "Mobster/1.0")},
+        "mode": "direct",
+        "mime_type": ("video/mp4" if os.path.splitext(filename.lower())[1] in (".mp4", ".m4v")
+                      else "video/webm" if filename.lower().endswith(".webm") else "video/ogg"),
+        "resolution_path": "internet_archive_public_file_metadata",
+        "content_length": size,
+    }
+
+
 def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_video_codec=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
@@ -1805,6 +1877,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         direct_media = None if force_avc else _direct_media_playback(page_url, request_headers)
         if direct_media:
             return json.dumps(direct_media)
+        if not force_avc:
+            archive_media = _internet_archive_direct_playback(page_url, request_headers)
+            if archive_media:
+                return json.dumps(archive_media)
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
