@@ -706,7 +706,7 @@ def build_adaptive_model(profile):
             "examples": len(examples), "positive": positives,
             "negative": negatives, "pairs": pair_count,
             "updated": promoted or reset, "promoted": promoted,
-            "rejected": rejected, "rebuilt": promoted or reset,
+            "rejected": rejected, "rebuilt": promoted or reset or state_changed,
             "candidate_accuracy": candidate_accuracy,
             "incumbent_accuracy": incumbent_accuracy,
             "candidate_loss": candidate_loss,
