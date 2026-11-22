@@ -389,6 +389,180 @@ internal object MobsterExtractionEngine {
         }
     }
 
+    /**
+     * Generic public-page adapter for sites that expose a direct media URL in
+     * standard Open Graph, Twitter player-stream, HTML video/source or JSON-LD
+     * metadata. It deliberately does not execute page JavaScript or defeat gates.
+     */
+    class PublicPageMetadataAdapter : ProviderAdapter {
+        override val id = "public-page-metadata"
+        override val priority = 90
+        private val knownProviderHosts = setOf(
+            "youtube.com", "youtu.be", "reddit.com", "redd.it", "instagram.com",
+            "facebook.com", "fb.watch", "tiktok.com", "x.com", "twitter.com",
+            "twitch.tv", "vimeo.com", "dailymotion.com", "pinterest.com",
+            "pinterest.ca", "bilibili.com", "vk.com", "rumble.com",
+            "soundcloud.com", "bandcamp.com", "peertube.social"
+        )
+
+        override fun canHandle(uri: Uri): Boolean {
+            val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
+            if (host.isBlank()) return false
+            if (knownProviderHosts.any { host == it || host.endsWith(".$it") }) return false
+            // PeerTube is federated: instances use arbitrary hostnames.
+            if (Regex("/videos/watch/[A-Za-z0-9_-]{16,64}").containsMatchIn(uri.path.orEmpty())) {
+                return false
+            }
+            return true
+        }
+
+        override suspend fun extract(request: Request): Attempt = withContext(Dispatchers.IO) {
+            val page = runCatching { URL(request.sourceUrl) }.getOrNull()
+                ?: return@withContext Attempt.Failure("metadata_invalid_url", "Invalid public page URL")
+            val connection = runCatching { page.openConnection() as HttpURLConnection }.getOrNull()
+                ?: return@withContext Attempt.Unsupported()
+            try {
+                connection.instanceFollowRedirects = true
+                connection.connectTimeout = 2_500
+                connection.readTimeout = 2_500
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("User-Agent", request.headers["User-Agent"]
+                    ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,video/*,application/vnd.apple.mpegurl,application/dash+xml;q=0.9,*/*;q=0.5")
+                request.headers.forEach { (name, value) ->
+                    if (!name.equals("Host", true) && !name.equals("Content-Length", true)) {
+                        connection.setRequestProperty(name, value)
+                    }
+                }
+
+                val status = connection.responseCode
+                if (status == 401 || status == 403) {
+                    return@withContext Attempt.Failure(
+                        "public_page_access_denied",
+                        "The page does not expose public media to Mobster.",
+                        retryable = false
+                    )
+                }
+                if (status == 429) {
+                    return@withContext Attempt.Failure(
+                        "public_page_rate_limited", "The source is rate-limiting public requests.", true
+                    )
+                }
+                if (status !in 200..299) {
+                    return@withContext if (status >= 500) {
+                        Attempt.Failure("public_page_server_error", "Source returned HTTP $status", true)
+                    } else Attempt.Unsupported("No public media metadata on this page")
+                }
+
+                val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
+                val finalPageUrl = connection.url.toString()
+                val headers = buildMap {
+                    putAll(request.headers)
+                    put("Referer", finalPageUrl)
+                    putIfAbsent("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                }
+
+                fun descriptor(mediaUrl: String, mime: String?): Descriptor? {
+                    if (!isHttpUrl(mediaUrl)) return null
+                    val path = Uri.parse(mediaUrl).lastPathSegment.orEmpty().lowercase()
+                    val extension = path.substringAfterLast('.', "")
+                    val delivery = when {
+                        extension == "m3u8" || mime?.contains("mpegurl", true) == true -> DeliveryType.HLS
+                        extension == "mpd" || mime?.contains("dash", true) == true -> DeliveryType.DASH
+                        else -> DeliveryType.PROGRESSIVE
+                    }
+                    val resolvedMime = mime?.takeIf { it.startsWith("video/") || it.contains("mpegurl", true) || it.contains("dash", true) }
+                        ?: when (extension) {
+                            "mp4", "m4v" -> "video/mp4"
+                            "webm" -> "video/webm"
+                            "m3u8" -> "application/x-mpegURL"
+                            "mpd" -> "application/dash+xml"
+                            else -> null
+                        }
+                    if (resolvedMime == null && delivery == DeliveryType.PROGRESSIVE) return null
+                    return Descriptor(
+                        providerId = id,
+                        sourcePageUrl = request.sourceUrl,
+                        mediaUrl = mediaUrl,
+                        mimeType = resolvedMime,
+                        deliveryType = delivery,
+                        headers = headers
+                    )
+                }
+
+                // Some hosts serve the media itself from an extensionless URL.
+                if (contentType.startsWith("video/") ||
+                    contentType.contains("mpegurl") || contentType.contains("dash+xml")) {
+                    descriptor(finalPageUrl, contentType)?.let {
+                        return@withContext Attempt.Success(it)
+                    }
+                }
+
+                if (!(contentType.contains("html") || contentType.isBlank() || contentType.contains("xhtml"))) {
+                    return@withContext Attempt.Unsupported("Page does not expose a supported public video MIME type")
+                }
+
+                val html = connection.inputStream.bufferedReader().use { reader ->
+                    val output = StringBuilder()
+                    val buffer = CharArray(8_192)
+                    var total = 0
+                    while (total < 1_000_000) {
+                        val count = reader.read(buffer, 0, minOf(buffer.size, 1_000_000 - total))
+                        if (count <= 0) break
+                        output.append(buffer, 0, count)
+                        total += count
+                    }
+                    output.toString()
+                }
+
+                fun attributes(tag: String): Map<String, String> {
+                    val pattern = Regex("""([A-Za-z_:][A-Za-z0-9_.:-]*)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))""")
+                    return pattern.findAll(tag).associate { match ->
+                        val value = match.groups[2]?.value ?: match.groups[3]?.value ?: match.groups[4]?.value.orEmpty()
+                        match.groupValues[1].lowercase() to android.text.Html.fromHtml(
+                            value, android.text.Html.FROM_HTML_MODE_LEGACY
+                        ).toString()
+                    }
+                }
+
+                val candidates = mutableListOf<Pair<String, String?>>()
+                Regex("(?is)<meta\\b[^>]*>").findAll(html).forEach { match ->
+                    val attrs = attributes(match.value)
+                    val key = (attrs["property"] ?: attrs["name"] ?: "").lowercase()
+                    if (key in setOf("og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream")) {
+                        candidates += (attrs["content"].orEmpty() to
+                            (attrs["type"] ?: attrs["content_type"] ?: attrs["og:video:type"]))
+                    }
+                }
+                Regex("(?is)<(?:video|source)\\b[^>]*>").findAll(html).forEach { match ->
+                    val attrs = attributes(match.value)
+                    attrs["src"]?.let { candidates += it to attrs["type"] }
+                }
+                Regex("(?is)\\"contentUrl\\"\\s*:\\s*\\"((?:\\\\.|[^\\"])*)\\"").findAll(html).forEach { match ->
+                    candidates += match.groupValues[1].replace("\\/", "/").replace("\\u0026", "&") to null
+                }
+
+                for ((rawCandidate, rawMime) in candidates) {
+                    if (rawCandidate.isBlank() || rawCandidate.startsWith("blob:", true) ||
+                        rawCandidate.startsWith("data:", true) || rawCandidate.startsWith("javascript:", true)) continue
+                    val absolute = runCatching { URL(URL(finalPageUrl), rawCandidate).toString() }.getOrNull()
+                        ?: continue
+                    val mime = rawMime?.substringBefore(';')?.trim()?.lowercase()
+                    descriptor(absolute, mime)?.let { return@withContext Attempt.Success(it) }
+                }
+                Attempt.Unsupported("The public page contains no direct video URL in standard metadata")
+            } catch (error: Exception) {
+                Attempt.Failure(
+                    "public_page_metadata_failed",
+                    error.message?.take(220) ?: "Public page metadata extraction failed",
+                    retryable = true
+                )
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+
     /** Keeps the existing yt-dlp bridge behind the same adapter contract. */
     class YtDlpFallbackAdapter(
         private val resolver: suspend (Request) -> Attempt
@@ -567,6 +741,7 @@ internal object MobsterExtractionEngine {
             DirectMediaAdapter(),
             RedditPublicMediaAdapter(),
             PeerTubePublicMediaAdapter(),
+            PublicPageMetadataAdapter(),
             YtDlpFallbackAdapter(resolver)
         ))
 
