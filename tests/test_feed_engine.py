@@ -300,21 +300,24 @@ class YouTubeLiveDiscoveryTests(unittest.TestCase):
             "live_status": "is_live",
             "title": "Live broadcast",
         }
-        fake_downloader = types.SimpleNamespace(
-            __enter__=lambda self: self,
-            __exit__=lambda self, *args: False,
-            extract_info=lambda self, url, download=False: {"entries": [entry]},
-        )
-        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", return_value=fake_downloader) as factory:
+
+        class FakeDownloader:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def extract_info(self, url, download=False):
+                self.search_url = url
+                return {"entries": [entry]}
+
+        fake = FakeDownloader()
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", return_value=fake):
             rows = feed_bridge._fetch_youtube_live_page("news", 8, 0)
 
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0]["is_live"])
         self.assertEqual(rows[0]["live_status"], "is_live")
-        search_url = factory.call_args.args[0] if factory.call_args.args else None
-        self.assertIsInstance(search_url, dict)
-        # The filter is part of the URL passed to extract_info, not a text-only query.
-        self.assertEqual(rows[0]["webpage_url"], entry["webpage_url"])
+        self.assertIn("sp=EgJAAQ%3D%3D", fake.search_url)
 
     def test_youtube_live_search_rejects_upcoming_and_unconfirmed_entries(self):
         entries = [
