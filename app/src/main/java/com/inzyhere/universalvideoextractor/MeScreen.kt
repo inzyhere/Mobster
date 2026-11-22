@@ -323,12 +323,33 @@ fun MeScreen(
             confirmButton = {
                 TextButton(onClick = {
                     val clean = nameDraft.trim().ifBlank { "Mobster user" }
-                    displayName = clean
-                    preferences.edit().putString("display_name", clean).apply()
-                    MobsterBackend.currentUser?.let { signedInUser ->
-                        scope.launch { runCatching { MobsterBackend.syncProfile(signedInUser, clean) } }
+                    if (FirebaseAuth.getInstance().currentUser != null) {
+                        scope.launch {
+                            try {
+                                val current = MobsterApi.myProfile()
+                                MobsterApi.updateProfile(
+                                    clean,
+                                    current.optString("bio"),
+                                    current.optString("visibility", "private"),
+                                    current.optBoolean("discoverable", false)
+                                )
+                                displayName = clean
+                                preferences.edit().putString("display_name", clean).apply()
+                                showEditName = false
+                                Toast.makeText(context, "Display name updated.", Toast.LENGTH_SHORT).show()
+                            } catch (error: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    error.localizedMessage ?: "Claim a username in Account & settings before syncing your display name.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    } else {
+                        displayName = clean
+                        preferences.edit().putString("display_name", clean).apply()
+                        showEditName = false
                     }
-                    showEditName = false
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showEditName = false }) { Text("Cancel") } }
