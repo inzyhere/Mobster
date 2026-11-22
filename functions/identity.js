@@ -261,6 +261,23 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
 const PROFILE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const PROFILE_IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
+function hasValidImageSignature(bytes, contentType) {
+  if (!Buffer.isBuffer(bytes)) return false;
+  if (contentType === "image/jpeg") {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (contentType === "image/png") {
+    return bytes.length >= 8 &&
+      bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  }
+  if (contentType === "image/webp") {
+    return bytes.length >= 12 &&
+      bytes.toString("ascii", 0, 4) === "RIFF" &&
+      bytes.toString("ascii", 8, 12) === "WEBP";
+  }
+  return false;
+}
+
 async function setProfilePicture({ db, bucket, uid, objectPath }) {
   if (!uid) throw new IdentityError("unauthenticated", "Sign in is required.");
   let photoPath = "";
@@ -275,16 +292,28 @@ async function setProfilePicture({ db, bucket, uid, objectPath }) {
     if (!bucket || typeof bucket.file !== "function") {
       throw new IdentityError("profile_picture_unavailable", "Profile-picture storage is unavailable.");
     }
+    const file = bucket.file(objectPath);
     let metadata;
     try {
-      [metadata] = await bucket.file(objectPath).getMetadata();
+      [metadata] = await file.getMetadata();
     } catch (_) {
       throw new IdentityError("invalid_profile_picture", "The uploaded profile picture could not be found.");
     }
     const size = Number(metadata && metadata.size);
-    if (!PROFILE_IMAGE_CONTENT_TYPES.has(metadata && metadata.contentType) ||
-        !Number.isFinite(size) || size <= 0 || size > PROFILE_IMAGE_MAX_BYTES) {
+    const contentType = metadata && metadata.contentType;
+    if (!PROFILE_IMAGE_CONTENT_TYPES.has(contentType) ||
+        !Number.isFinite(size) || size <= 0 || size > PROFILE_IMAGE_MAX_BYTES ||
+        typeof file.download !== "function") {
       throw new IdentityError("invalid_profile_picture", "Profile pictures must be JPEG, PNG, or WebP images up to 5 MB.");
+    }
+    let bytes;
+    try {
+      [bytes] = await file.download();
+    } catch (_) {
+      throw new IdentityError("invalid_profile_picture", "The uploaded profile picture could not be verified.");
+    }
+    if (!Buffer.isBuffer(bytes) || bytes.length !== size || !hasValidImageSignature(bytes, contentType)) {
+      throw new IdentityError("invalid_profile_picture", "The uploaded file does not match its declared image type.");
     }
     photoPath = objectPath;
   }
