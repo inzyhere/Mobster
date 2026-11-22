@@ -195,13 +195,26 @@ internal class MobsterAdaptiveQualityController(
             (freshThroughput && bufferedAheadMs < 2_000L)
         val fastStableDelivery = freshThroughput && throughputEwmaBps >= 6_000_000L &&
             bufferedAheadMs >= 8_000L && recentDeliveryFailures == 0 && recentSlowLoads == 0
+        val livePlayback = player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
+            player.isCurrentMediaItemLive
+        // Live broadcasts need a smaller latency-oriented reserve than VOD. Media3
+        // still honors the manifest's target live offset; these bounds only prevent
+        // Mobster's generic VOD recovery policy from accumulating excessive delay.
         val dynamicMinBufferMs = when {
+            livePlayback && memoryPressureHigh -> 1_000
+            livePlayback && deliveryUnstable -> 2_500
+            livePlayback && fastStableDelivery -> 1_000
+            livePlayback -> 1_800
             memoryPressureHigh -> 2_000
             deliveryUnstable -> 6_000
             fastStableDelivery -> 2_500
             else -> 3_500
         }
         val dynamicMaxBufferMs = when {
+            livePlayback && memoryPressureHigh -> 4_000
+            livePlayback && deliveryUnstable -> 8_000
+            livePlayback && fastStableDelivery -> 6_000
+            livePlayback -> 6_500
             memoryPressureHigh -> 9_000
             deliveryUnstable -> 24_000
             fastStableDelivery -> 16_000
@@ -215,8 +228,18 @@ internal class MobsterAdaptiveQualityController(
         dynamicLoadControl?.updatePolicy(
             minBufferMs = dynamicMinBufferMs,
             maxBufferMs = dynamicMaxBufferMs,
-            playbackBufferMs = if (fastStableDelivery) 350 else 500,
-            rebufferMs = if (deliveryUnstable) 1_500 else 1_000,
+            playbackBufferMs = when {
+                livePlayback && fastStableDelivery -> 250
+                livePlayback -> 350
+                fastStableDelivery -> 350
+                else -> 500
+            },
+            rebufferMs = when {
+                livePlayback && deliveryUnstable -> 1_200
+                livePlayback -> 700
+                deliveryUnstable -> 1_500
+                else -> 1_000
+            },
             targetBufferBytes = dynamicTargetBytes,
             prioritizeTimeOverSize = !memoryPressureHigh
         )
@@ -228,7 +251,7 @@ internal class MobsterAdaptiveQualityController(
                 "MobsterPlaybackMetrics",
                 "surface=$surface buffer_policy_ms=$dynamicMinBufferMs/$dynamicMaxBufferMs " +
                     "target_bytes=$dynamicTargetBytes memory_mb=${memoryInfo.availMem / (1024 * 1024)} " +
-                    "delivery_unstable=$deliveryUnstable"
+                    "delivery_unstable=$deliveryUnstable live=$livePlayback"
             )
             lastAppliedMinBufferMs = dynamicMinBufferMs
             lastAppliedMaxBufferMs = dynamicMaxBufferMs
@@ -293,7 +316,7 @@ internal class MobsterAdaptiveQualityController(
                     "throughput_bps=${if (freshThroughput) throughputEwmaBps else 0} " +
                     "memory_mb=${memoryInfo.availMem / (1024 * 1024)} delivery_failures=$recentDeliveryFailures " +
                     "slow_loads=$recentSlowLoads dropped_frames=$recentDroppedFrames " +
-                    "buffer_policy_ms=$dynamicMinBufferMs/$dynamicMaxBufferMs reason=$reason"
+                    "buffer_policy_ms=$dynamicMinBufferMs/$dynamicMaxBufferMs live=$livePlayback reason=$reason"
             )
         }
     }
