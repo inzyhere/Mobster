@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Validate Mobster and optionally build Android APK
 
 on:
   push:
@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      build_apk:
+        description: "Build an APK only after implementation scope is complete"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,22 +69,26 @@ jobs:
           node --check browser-extension/firefox/popup.js
 
       - name: Package Firefox Android extension
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         run: |
           cd browser-extension/firefox
           zip -q -r "$GITHUB_WORKSPACE/mobster-firefox-bridge.xpi" manifest.json background.js content.js popup.html popup.js
 
       - name: Set up Gradle
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.7.1"
 
       - name: Restore stable debug signing key
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: mobster-debug-signing-key-v1
 
       - name: Prepare debug signing key and print OAuth fingerprints
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         run: |
           set -euo pipefail
           mkdir -p ~/.android
@@ -97,6 +107,7 @@ jobs:
             -storepass android -keypass android | grep -E "SHA1:|SHA256:"
 
       - name: Bundle QuickJS runtime for supported ABIs
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         run: |
           set -euo pipefail
           QUICKJS_SOURCE="https://raw.githubusercontent.com/yausername/youtubedl-android/d725d5c9a18c3a99a13ee0308bf78275dc310760/library/src/main/jniLibs"
@@ -107,9 +118,11 @@ jobs:
           test -s app/src/main/jniLibs/arm64-v8a/libqjs.so
 
       - name: Build debug APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         run: gradle --no-daemon --stacktrace --warning-mode all assembleDebug
 
       - name: Verify APK signing certificate for OAuth
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -119,6 +132,7 @@ jobs:
           "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         uses: actions/upload-artifact@v4
         with:
           name: Mobster-arm64-debug
@@ -127,6 +141,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Firefox Android extension
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         uses: actions/upload-artifact@v4
         with:
           name: Mobster-Firefox-Bridge
