@@ -209,8 +209,11 @@ Permitted playback routes:
 The shared player must eventually expose a clear LIVE state, live-edge/seek-to-live
 behavior where the manifest supports it, a sensible live DVR window when available,
 latency-aware buffer policy, reconnect with bounded backoff, network-change recovery,
-and correct handling when a broadcast ends. Do not promise low-latency or ultra-low-
-latency playback unless the provider's manifest and delivery path actually support it.
+and correct handling when a broadcast ends. Live playlists must not be served from a
+stale VOD cache entry; separate manifest freshness from bounded segment caching so
+playlist refreshes continue while watched segments can still benefit from safe caching.
+Do not promise low-latency or ultra-low-latency playback unless the provider's manifest
+and delivery path actually support it.
 
 Current status: Media3 already understands HLS/DASH live manifests at the playback
 engine level. The native player now observes Media3's live-window state and shows a
