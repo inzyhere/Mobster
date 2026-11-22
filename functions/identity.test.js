@@ -57,6 +57,29 @@ test("profile picture accepts only an existing bounded image owned by the caller
   assert.equal(db.documents.get("publicProfiles/user-1").photoPath, objectPath);
 });
 
+test("replacing a profile picture removes only the previous object in the owner's folder", async () => {
+  const { setProfilePicture } = require("./identity");
+  const oldPath = "profilePictures/user-1/oldprofileimage123.jpg";
+  const newPath = "profilePictures/user-1/newprofileimage123.webp";
+  const db = fakeDb({
+    "publicProfiles/user-1": { username: "alice_1", photoPath: oldPath }
+  });
+  const deleted = [];
+  const bucket = {
+    file: path => ({
+      getMetadata: async () => [{ contentType: "image/webp", size: "2048" }],
+      delete: async options => {
+        assert.deepEqual(options, { ignoreNotFound: true });
+        deleted.push(path);
+      }
+    })
+  };
+  const result = await setProfilePicture({ db, bucket, uid: "user-1", objectPath: newPath });
+  assert.deepEqual(result, { photoPath: newPath });
+  assert.deepEqual(deleted, [oldPath]);
+  assert.equal(db.documents.get("publicProfiles/user-1").photoPath, newPath);
+});
+
 test("profile picture rejects foreign paths, missing objects, unsafe MIME types and oversized files", async () => {
   const { setProfilePicture } = require("./identity");
   const db = fakeDb({ "publicProfiles/user-1": { username: "alice_1" } });
@@ -69,12 +92,21 @@ test("profile picture rejects foreign paths, missing objects, unsafe MIME types 
     (error) => error.code === "invalid_profile_picture");
 });
 
-test("profile picture can be removed without deleting the public profile", async () => {
+test("profile picture can be removed and its owned storage object cleaned up", async () => {
   const { setProfilePicture } = require("./identity");
-  const db = fakeDb({ "publicProfiles/user-1": { username: "alice_1", photoPath: "old" } });
-  const result = await setProfilePicture({ db, bucket: null, uid: "user-1", objectPath: null });
+  const oldPath = "profilePictures/user-1/oldprofileimage123.jpg";
+  const db = fakeDb({ "publicProfiles/user-1": { username: "alice_1", photoPath: oldPath } });
+  const deleted = [];
+  const bucket = { file: path => ({
+    delete: async options => {
+      assert.deepEqual(options, { ignoreNotFound: true });
+      deleted.push(path);
+    }
+  }) };
+  const result = await setProfilePicture({ db, bucket, uid: "user-1", objectPath: null });
   assert.deepEqual(result, { photoPath: "" });
   assert.equal(db.documents.get("publicProfiles/user-1").photoPath, "");
+  assert.deepEqual(deleted, [oldPath]);
 });
 
 test("private account sync stores only verified contact data and strips unknown root fields", async () => {
