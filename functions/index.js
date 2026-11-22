@@ -176,6 +176,7 @@ exports.revokeMobsterAdmin = onCall(
     const claims = { ...(target.customClaims || {}) };
     delete claims.admin;
     await getAuth().setCustomUserClaims(data.uid, claims);
+    await getAuth().revokeRefreshTokens(data.uid);
     await db.collection("staffMembershipAudit").add({
       actorUid: request.auth.uid,
       targetUid: data.uid,
