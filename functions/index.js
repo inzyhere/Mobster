@@ -173,6 +173,23 @@ exports.revokeMobsterAdmin = onCall(
       throw new HttpsError("failed-precondition", "Remove this UID from the bootstrap allowlist before revoking its administrator claim.");
     }
     const target = await getAuth().getUser(data.uid);
+    const membershipRef = db.collection("staffMemberships").doc(data.uid);
+    const auditRef = db.collection("staffMembershipAudit").doc();
+    let previousStaffRole = null;
+    await db.runTransaction(async tx => {
+      const membership = await tx.get(membershipRef);
+      if (membership.exists) {
+        previousStaffRole = membership.data().role || null;
+        tx.delete(membershipRef);
+      }
+      tx.create(auditRef, {
+        actorUid: request.auth.uid,
+        targetUid: data.uid,
+        action: "administrator_revocation_started",
+        previousStaffRole,
+        createdAt: FieldValue.serverTimestamp()
+      });
+    });
     const claims = { ...(target.customClaims || {}) };
     delete claims.admin;
     await getAuth().setCustomUserClaims(data.uid, claims);
@@ -181,6 +198,7 @@ exports.revokeMobsterAdmin = onCall(
       actorUid: request.auth.uid,
       targetUid: data.uid,
       action: "administrator_access_revoked",
+      previousStaffRole,
       createdAt: FieldValue.serverTimestamp()
     });
     return { uid: data.uid, revoked: true };
