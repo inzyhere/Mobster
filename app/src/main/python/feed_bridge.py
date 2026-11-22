@@ -1485,7 +1485,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     page = max(0, int(page or 0))
     if surface == "music":
         search_sources = MUSIC_PLATFORM_SEARCHES
-    elif surface in ("videos", "home"):
+    elif surface in ("videos", "home", "live"):
         search_sources = VIDEO_PLATFORM_SEARCHES
     else:
         search_sources = PLATFORM_SEARCHES
@@ -1574,6 +1574,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             continue
         effective_query = query
         effective_offset = offset
+        if surface == "live":
+            effective_query = (query + " live stream").strip()
         if generic_home:
             # Three pages rotate through all 12 topic lanes before advancing
             # the per-lane offset, so a sparse provider cannot strand Home at
@@ -1714,6 +1716,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         errors.extend("%s: temporarily cooling down after repeated failures" % label
                       for label in cooling_providers)
 
+    if surface == "live":
+        # Only provider-confirmed live broadcasts belong in this tab. Upcoming
+        # and ended streams are deliberately excluded rather than mislabeled.
+        videos = [item for item in videos if _live_search_priority(item) == 0]
+        videos.sort(key=_live_search_priority)
     if surface == "shorts":
         videos = [item for item in videos if _is_short_candidate(item)]
         # A generic search phrase can return long-form videos. Retry with
