@@ -1,6 +1,6 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { createApiHandler } = require("./api");
-const { claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
+const { claimUsername, syncPrivateAccountProfile, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
 const { initializeApp } = require("firebase-admin/app");
@@ -19,6 +19,7 @@ exports.mobsterApiV1 = onRequest(
   { cors: false, timeoutSeconds: 15, memory: "256MiB" },
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
+    syncPrivateAccountProfile: (args) => syncPrivateAccountProfile({ db, ...args }),
     claimUsername: ({ uid, requestedUsername }) => claimUsername({
       db,
       uid,
