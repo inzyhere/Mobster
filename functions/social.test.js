@@ -68,3 +68,13 @@ test("follow requests require discoverability while private discoverable profile
     error => error.code === "profile_not_found"
   );
 });
+
+
+test("social actions reject stale username reservations that no longer match the profile", async () => {
+  const db = fakeDb(seed());
+  db.docs.get("publicProfiles/bob").username = "different_handle";
+  await assert.rejects(
+    followUser({ db, uid: "alice", requestedUsername: "bob_22" }),
+    error => error.code === "profile_not_found"
+  );
+});
