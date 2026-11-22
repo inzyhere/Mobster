@@ -63,6 +63,10 @@ internal object MobsterPlaybackRouter {
             host == "vimeo.com" || host.endsWith(".vimeo.com") -> "vimeo"
             host == "tiktok.com" || host.endsWith(".tiktok.com") -> "tiktok"
             host == "soundcloud.com" || host.endsWith(".soundcloud.com") -> "soundcloud"
+            host == "twitch.tv" || host.endsWith(".twitch.tv") -> "twitch"
+            host == "kick.com" || host.endsWith(".kick.com") -> "kick"
+            host == "rumble.com" || host.endsWith(".rumble.com") -> "rumble"
+            host == "dailymotion.com" || host.endsWith(".dailymotion.com") -> "dailymotion"
             else -> "generic"
         }
         return Route.ResolveProvider(provider)
