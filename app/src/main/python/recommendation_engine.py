@@ -730,10 +730,17 @@ def build_adaptive_model(profile):
             "last_event_at": next_watermark,
         }
 
+    model_changed = any(
+        bool(row.get("updated")) for row in stats.values() if isinstance(row, dict)
+    )
+    trained_at = (
+        datetime.now(timezone.utc).isoformat() if model_changed
+        else str(previous.get("trained_at") or datetime.now(timezone.utc).isoformat())
+    )
     return {
         "version": FEATURE_VERSION,
         "algorithm": "mobster_local_pairwise_v1",
-        "trained_at": datetime.now(timezone.utc).isoformat(),
+        "trained_at": trained_at,
         "weights": output_weights,
         "training": stats,
     }
