@@ -337,6 +337,11 @@ playback and network-condition verification.
 Do not ask the user to manually inspect every small change. Keep a running
 engineering checklist and report only meaningful blockers or verification gaps.
 
+CI policy: pushes and pull requests run backend/Python/extension validation only.
+Android APK packaging, signing and artifact upload are gated behind an explicit
+manual workflow dispatch with build_apk=true. Do not trigger that option until the
+implementation scope is declared complete and the user is ready for an APK.
+
 ## Security, rights and privacy
 
 - Never ship provider client secrets in the Android APK. Use a shared backend token
