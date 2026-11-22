@@ -188,6 +188,8 @@ test("account deletion reports when failed cleanup also prevents sign-in recover
     error => error.code === "account_recovery_failed"
   );
   assert.equal(authDeleted, false);
+  assert.equal(db.docs.get("accountDeletionJobs/deleted-user").status, "retryable");
+  assert.equal(db.docs.get("accountDeletionJobs/deleted-user").recoveryFailed, true);
 });
 
 
