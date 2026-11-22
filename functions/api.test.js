@@ -130,7 +130,7 @@ test("username conflicts return a stable conflict response", async () => {
 test("recommendation model sync requires verified authentication", async () => {
   const handler = createApiHandler({
     verifyIdToken: async () => ({ uid: "verified-user" }),
-    getRecommendationModel: async () => ({ enabled: false, model: null })
+    getRecommendationModel: async () => ({ configured: false, enabled: false, model: null, updatedAt: null })
   });
   const denied = await invoke(handler, { path: "/v1/me/recommendation-model" });
   assert.equal(denied.statusCode, 401);
@@ -139,7 +139,7 @@ test("recommendation model sync requires verified authentication", async () => {
     headers: { authorization: "Bearer valid-token" }
   });
   assert.equal(allowed.statusCode, 200);
-  assert.deepEqual(allowed.json.data, { enabled: false, model: null });
+  assert.deepEqual(allowed.json.data, { configured: false, enabled: false, model: null, updatedAt: null });
 });
 
 test("recommendation model sync accepts only explicit consent and model fields", async () => {
