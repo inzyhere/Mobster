@@ -82,7 +82,7 @@ created or a provider has approved Mobster.
 | SoundCloud | SoundCloud API; track search and playback endpoints | Requires registered app credentials and API authorization; only return playable tracks according to API access fields and provider rules. | Useful music connector, but app registration currently requires an Artist Pro subscription. Not a free-to-register API. |
 | TikTok | Display API for an authorized creator's profile and recent videos | Display API is for creator-authorized video display, not a universal public video search or arbitrary direct-stream API. | Integrate only as creator-authorized display. Research API is separately approval-gated and limited to qualifying research use; not a commercial discovery shortcut. |
 | Reddit | Reddit Data API with OAuth and registered app | Login-only posts remain unavailable; do not forward browser cookies or bypass account restrictions. | Auth required. Register/maintain the app under Reddit's current developer program; public unauthenticated access is changing during 2027. |
-| PeerTube | Per-instance documented REST API, including /api/v1/search/videos | Instance exposes public video metadata and streaming URLs according to its configuration. | High-priority open/federated connector. Discover healthy instances, honor instance rate limits and remote-search capabilities. |
+| PeerTube | SepiaSearch federated index plus per-instance REST API, including /api/v1/search/videos | Instance exposes public video metadata and streaming URLs according to its configuration. | High-priority open/federated connector. SepiaSearch global video search connector is now in the branch; native playback remains resolved through the origin instance. |
 | Internet Archive | Public Advanced Search API (advancedsearch.php) and item metadata API | Public item files can be inspected through item metadata; only select files that are actually video and respect item rights/availability. | Search adapter added to the current branch; playback/file-selection remains a separate follow-up. |
 | Mastodon | Instance API /api/v2/search and public timelines | Search depends on instance configuration; unauthenticated full-text status search is not guaranteed. | Optional social discovery connector, not a universal video index. |
 | Wikimedia Commons | MediaWiki Action/REST APIs and Commons search | Media files may be downloadable/streamable according to file type and license; attribution/license must travel with the item. | Strong open-media candidate; add as a rights-aware catalog connector. |
@@ -150,13 +150,15 @@ Official reference:
 
 ### PeerTube, Mastodon and Wikimedia
 
-PeerTube exposes a documented per-instance video search endpoint. Mastodon's v2
+PeerTube exposes a documented per-instance video search endpoint and supports global search through an external index when enabled. Framasoft identifies SepiaSearch as its promoted global PeerTube search index. Mastodon's v2
 search behavior depends on the queried instance's search backend and authentication
 state. Wikimedia provides public APIs for searching and reusing media; attribution
 and license information must be preserved.
 
 Official references:
 - https://docs.joinpeertube.org/api-rest-reference/api/operations/getvideos.html
+- https://docs.joinpeertube.org/use/search
+- https://sepiasearch.org/api/v1/search/videos
 - https://docs.joinmastodon.org/methods/search/
 - https://www.mediawiki.org/wiki/Wikimedia_APIs
 
