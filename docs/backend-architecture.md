@@ -18,7 +18,7 @@ The Android app uses Firebase Authentication for Mobster identity and Cloud Fire
 - Private profile document: users/{uid}.
 - Current profile fields: uid, displayName, email, photoUrl, schemaVersion, createdAt, updatedAt.
 - Profile writes use merge semantics and preserve the original creation timestamp.
-- Firestore rules allow a user to read and update only their own private profile. Clients cannot assign roles or admin claims.
+- Firestore rules allow a user to read only their own private account document. Root account-profile writes are server-only through the authenticated Mobster API; clients cannot assign roles or admin claims.
 - `POST /v1/me/username` reserves a normalized 3–20 character handle through a trusted transaction. Handles are case-insensitive, reserved names are blocked, and changes are limited to once per 30 days. The server creates a separate `publicProfiles/{uid}` document; it starts private and undiscoverable, with no email, phone, private avatar URL, or copied private display name.
 - Clients cannot write public profile documents or read/write username reservation records. Public-profile reads by other users require explicit discoverability. Profile-picture uploads use owner-scoped Firebase Storage paths, strict image MIME/size rules, and a server-validated object-path attachment API; arbitrary image URLs are rejected.
 - Local app data remains on-device unless a feature explicitly syncs it. Signing in does not silently upload watch history or raw engagement events.
@@ -54,6 +54,6 @@ Start as a modular monolith. Do not create a microservices fleet until independe
 
 - google-services.json is already present for the Android package.
 - Enable Google as a sign-in provider in Firebase Authentication before testing sign-in.
-- Deploy firestore.rules to the existing Firebase project before production use.
+- Deploy firestore.rules and storage.rules to the existing Firebase project before production use. Profile-picture uploads also require an initialized Firebase Storage bucket.
 - Cloud Functions deployment may require the Firebase project to use the Blaze billing plan. Do not enable billing or deploy paid resources without an explicit owner decision.
 - Never commit service-account keys, admin credentials, OAuth access tokens, or private provider cookies.
