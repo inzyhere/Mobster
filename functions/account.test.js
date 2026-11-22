@@ -123,7 +123,7 @@ test("account deletion removes private data, identity, social edges and profile 
   assert.equal(deletedAuthUid, uid);
   assert.equal(deletedStoragePrefix, "profilePictures/deleted-user/");
   assert.equal(db.docs.has("accountDeletionJobs/" + uid), false);
-  assert.deepEqual(authStates, [[uid, true]]);
+  assert.deepEqual(authStates, []);
   for (const path of [
     "users/" + uid, "users/" + uid + "/history/event-1",
     "users/" + uid + "/savedVideos/video-1", "publicProfiles/" + uid,
@@ -158,7 +158,7 @@ test("account deletion does not delete the Firebase identity when storage cleanu
     /storage unavailable/
   );
   assert.equal(authDeleted, false);
-  assert.deepEqual(authStates, [["deleted-user", true], ["deleted-user", false]]);
+  assert.deepEqual(authStates, []);
   assert.equal(db.docs.has("users/deleted-user"), true);
   assert.equal(db.docs.get("accountDeletionJobs/deleted-user").status, "retryable");
 });
@@ -171,27 +171,24 @@ test("account deletion rejects missing identity", async () => {
 });
 
 
-test("account deletion reports when failed cleanup also prevents sign-in recovery", async () => {
+test("account deletion keeps Firebase sign-in available when cleanup fails", async () => {
   let authDeleted = false;
+  const db = fakeDb();
   await assert.rejects(
     deleteMobsterAccount({
-      db: fakeDb(),
+      db,
       bucket: { async deleteFiles() { throw new Error("storage unavailable"); } },
       auth: {
-        async updateUser(_uid, patch) {
-          if (patch.disabled === false) throw new Error("auth recovery unavailable");
-        },
         async deleteUser() { authDeleted = true; }
       },
       uid: "deleted-user"
     }),
-    error => error.code === "account_recovery_failed"
+    /storage unavailable/
   );
   assert.equal(authDeleted, false);
   assert.equal(db.docs.get("accountDeletionJobs/deleted-user").status, "retryable");
-  assert.equal(db.docs.get("accountDeletionJobs/deleted-user").recoveryFailed, true);
+  assert.equal(db.docs.get("accountDeletionJobs/deleted-user").recoveryFailed, false);
 });
-
 
 test("account deletion refuses concurrent work while a valid lease is active", async () => {
   let authTouched = false;
