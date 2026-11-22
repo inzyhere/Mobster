@@ -1642,7 +1642,17 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
                 "Mobster does not have a valid token provider for this session. "
                 "Try the official YouTube app/browser or another public source."
             )
-        access_denied = any(term in lowered for term in (
+        # Classify failures before selecting any fallback. Authentication and
+        # provider access denials are terminal: another extractor must not be
+        # used as a way to get around the same restriction.
+        auth_required = any(term in lowered for term in (
+            "account authentication is required", "only works when logged-in",
+            "only works when logged in", "login required", "log in to",
+            "sign in to", "requires authentication", "authentication required",
+            "password-protected", "private video", "private or deleted",
+            "members-only", "members only"
+        ))
+        access_denied = auth_required or any(term in lowered for term in (
             "http error 401", "http error 403", "http error 429", "unauthorized",
             "forbidden", "too many requests", "confirm you're not a bot",
             "verify you're human", "captcha", "proof of origin", "po token",
@@ -1652,21 +1662,47 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             piped_result = _piped_public_fallback(page_url)
             if piped_result:
                 return json.dumps(piped_result)
-        if "vimeo.com" in host and ("http error 401" in lowered or "unauthorized" in lowered):
+
+        if auth_required and "vimeo.com" in host:
             detail = (
-                "Vimeo denied access to this video (401 Unauthorized). "
-                "It may be private, password-protected, restricted to a team/domain, "
-                "or require a signed-in Vimeo session. Open the original Vimeo link "
-                "in Mobster Browser and sign in if you have permission, then retry "
-                "from the browser's detected-media controls. Unlisted links must "
-                "include their full URL and privacy hash. Mobster cannot unlock "
-                "videos your Vimeo account cannot access."
+                "Vimeo requires an authorized signed-in session for this video. "
+                "It may be private, password-protected, or restricted by its owner. "
+                "Mobster only plays media publicly exposed to third-party clients; "
+                "open the original Vimeo page if you already have permission."
             )
-        elif "http error 401" in lowered or "unauthorized" in lowered:
+            error_code = "authentication_required"
+        elif auth_required and ("reddit.com" in host or "redd.it" in host):
             detail = (
-                "The source rejected Mobster's request (401 Unauthorized). "
-                "Open the original link in Mobster Browser, sign in if you have "
-                "permission, and retry using detected-media controls."
+                "Reddit did not expose this post as public media. Open the original "
+                "post in Reddit if it requires an account. Mobster will not bypass "
+                "an account or access restriction."
             )
+            error_code = "authentication_required"
+        elif auth_required:
+            detail = "This provider requires an authorized account for this media. Mobster cannot bypass that restriction."
+            error_code = "authentication_required"
+        elif any(term in lowered for term in ("http error 401", "http error 403", "unauthorized", "forbidden")):
+            detail = "The provider denied public access to this media."
+            error_code = "access_denied"
+        elif any(term in lowered for term in ("http error 429", "too many requests")):
+            detail = "The provider is rate-limiting requests. Try again after its cooldown."
+            error_code = "rate_limited"
+        elif any(term in lowered for term in ("confirm you're not a bot", "verify you're human",
+                                               "captcha", "proof of origin", "po token")):
+            detail = "The provider requires an access verification step that Mobster cannot bypass."
+            error_code = "provider_verification_required"
+        elif any(term in lowered for term in ("widevine", "playready", "fairplay", "drm")):
+            detail = "This media is DRM-protected and is not supported by Mobster's public-media player."
+            error_code = "drm_protected"
+        elif any(term in lowered for term in ("timed out", "timeout", "connection reset",
+                                               "connection aborted", "temporary failure",
+                                               "network is unreachable", "http error 500",
+                                               "http error 502", "http error 503", "http error 504")):
+            detail = "The provider or network timed out. Mobster can retry this public source."
+            error_code = "provider_temporary_failure"
+        else:
+            error_code = "extraction_failed"
+        retryable = error_code == "provider_temporary_failure"
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
-                           "error": detail[:600]})
+                           "error": detail[:600], "error_code": error_code,
+                           "retryable": retryable})
