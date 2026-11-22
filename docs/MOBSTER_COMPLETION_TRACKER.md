@@ -79,3 +79,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Added a dedicated YouTube Live-filtered search URL (`sp=EgJAAQ==`) and retained only entries whose extractor metadata explicitly reports `is_live` / `live_status=is_live`. Upcoming, ended, and title-only "LIVE" results remain excluded. PeerTube continues to use its explicit API live-state fields.
 - Added mocked regression tests for the YouTube Live filter and rejection of upcoming/unconfirmed entries.
 - Status: **implemented in source; tests added but not executed; no physical-device verification**. Commits: `a0defbe0d02643474973ddd1b85fd93fc99d6f04`, `d834c1175597a4eede139ee3efff453246484a7d`, `c5b1d71cb9d91d56417912d05bb3e381403a6d08`, `a491c166a0cfb2e0265b6fbe2aa0cee2e64b1a2a`.
+
+## Shorts playback handoff guard (2026-11-23)
+
+- Audit finding: `ShortsPlaybackCoordinator.activate()` previously continued into the normal play path when a requested media ID had not yet been registered. In a page-swipe/source-resolution race, this could leave the previous Short playing beneath the newly selected page.
+- Change: when playback is requested for an unregistered media ID, pause the current player and return without handing off the stale source. Once the requested source is registered, a subsequent activation can perform the normal preload/player handoff.
+- Status: **implemented in source; automated Android test not added/run; physical-device verification pending**.
+- Commit: `d4a4d3d48f9fc95a51451efff3e4d43ed9192928`.
