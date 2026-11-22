@@ -110,3 +110,24 @@ test("social actions reject targets with active account deletion jobs", async ()
     error => error.code === "profile_not_found"
   );
 });
+
+
+test("social mutations cannot create new edges or reports after the actor starts deletion", async () => {
+  const db = fakeDb({
+    ...seed(),
+    "accountDeletionJobs/alice": {
+      status: "in_progress",
+      leaseUntil: new Date(Date.now() + 60_000)
+    }
+  });
+  await assert.rejects(
+    followUser({ db, uid: "alice", requestedUsername: "bob_22" }),
+    error => error.code === "account_deletion_in_progress"
+  );
+  await assert.rejects(
+    reportUser({ db, uid: "alice", requestedUsername: "bob_22", reason: "spam" }),
+    error => error.code === "account_deletion_in_progress"
+  );
+  assert.equal(db.docs.has("followEdges/alice__bob"), false);
+  assert.equal([...db.docs.keys()].some(key => key.startsWith("userReports/")), false);
+});
