@@ -149,3 +149,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: Resume now uses `goAsync()` and a background thread for control-file cleanup, durable metadata persistence and WorkManager enqueue; the paused notification is dismissed only after enqueue succeeds.
 - Status: **implemented in source; Android compilation, notification ANR and resume/process-race verification pending**.
 - Commit: `155ac5a2c213b596fb4b764b8ad7315ec816ae30`.
+
+## HTTP byte-range parser testability (2026-11-23)
+
+- Change: extracted Content-Range parsing into the dependency-free download policy module and added tests for valid inclusive ranges plus malformed, reversed, zero-length and out-of-bounds responses. The downloader keeps its existing call-site helper but delegates to the tested parser.
+- Review caught and corrected an escaped-regex issue before recording the change.
+- Status: **source and tests committed; Python test execution still pending**.
+- Commits: `11293f4dbe42d0083ff8cded26b94fe802cccff1`, `bca610537b3f3565f1e57baa9737ead643a6f4f9`, `5e18e70ee84001b189569da7aa496ff43a800343`, `578fab21db546b07419553756e1f59b8101d11c6`.
