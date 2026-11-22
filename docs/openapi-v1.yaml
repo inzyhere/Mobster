@@ -109,8 +109,12 @@ paths:
       summary: Explicitly enable or disable cross-device recommendation model sync
       description: >
         Consent is off by default. When enabled, only the bounded champion
-        model is stored in a server-only collection. Setting enabled to false
-        deletes the cloud snapshot. The server accepts no raw feedback events.
+        model is stored in a server-only collection. Only non-identifying
+        aggregate feature weights are accepted; lexical keys derived from
+        titles, creators, platforms or individual interests are rejected.
+        Setting enabled to false clears the model and retains a model-free
+        revocation marker so other devices honor the opt-out. The server
+        accepts no raw feedback events.
       security:
         - firebaseBearer: []
       requestBody:
@@ -493,10 +497,134 @@ components:
             home:
               type: object
               maxProperties: 400
+              propertyNames:
+                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|surface:(home|shorts)|duration:(unknown|short|medium|long))
+        training:
+          type: object
+          additionalProperties: false
+          properties:
+            home: { $ref: "#/components/schemas/RecommendationTrainingStats" }
+            shorts: { $ref: "#/components/schemas/RecommendationTrainingStats" }
+    RecommendationTrainingStats:
+      type: object
+      additionalProperties: false
+      required: [examples, positive, negative, pairs, updated, promoted, rejected, rebuilt, holdout_pairs, last_event_at]
+      properties:
+        examples: { type: integer, minimum: 0, maximum: 100000 }
+        positive: { type: integer, minimum: 0, maximum: 100000 }
+        negative: { type: integer, minimum: 0, maximum: 100000 }
+        pairs: { type: integer, minimum: 0, maximum: 100000 }
+        updated: { type: boolean }
+        promoted: { type: boolean }
+        rejected: { type: boolean }
+        rebuilt: { type: boolean }
+        candidate_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
+        incumbent_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
+        candidate_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
+        incumbent_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
+        holdout_pairs: { type: integer, minimum: 0, maximum: 100000 }
+        last_event_at: { type: integer, minimum: 0 }
+  securitySchemes:
+    firebaseBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: Firebase ID Token
+  responses:
+    Unauthenticated:
+      description: Missing, invalid, or revoked Firebase ID token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    MethodNotAllowed:
+      description: HTTP method is not supported for this route
+      headers:
+        Allow:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+
               additionalProperties: { type: number, minimum: -5, maximum: 5 }
             shorts:
               type: object
-              maxProperties: 800
+              maxProperties: 400
+              propertyNames:
+                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|surface:(home|shorts)|duration:(unknown|short|medium|long))
+        training:
+          type: object
+          additionalProperties: false
+          properties:
+            home: { $ref: "#/components/schemas/RecommendationTrainingStats" }
+            shorts: { $ref: "#/components/schemas/RecommendationTrainingStats" }
+    RecommendationTrainingStats:
+      type: object
+      additionalProperties: false
+      required: [examples, positive, negative, pairs, updated, promoted, rejected, rebuilt, holdout_pairs, last_event_at]
+      properties:
+        examples: { type: integer, minimum: 0, maximum: 100000 }
+        positive: { type: integer, minimum: 0, maximum: 100000 }
+        negative: { type: integer, minimum: 0, maximum: 100000 }
+        pairs: { type: integer, minimum: 0, maximum: 100000 }
+        updated: { type: boolean }
+        promoted: { type: boolean }
+        rejected: { type: boolean }
+        rebuilt: { type: boolean }
+        candidate_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
+        incumbent_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
+        candidate_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
+        incumbent_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
+        holdout_pairs: { type: integer, minimum: 0, maximum: 100000 }
+        last_event_at: { type: integer, minimum: 0 }
+  securitySchemes:
+    firebaseBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: Firebase ID Token
+  responses:
+    Unauthenticated:
+      description: Missing, invalid, or revoked Firebase ID token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    MethodNotAllowed:
+      description: HTTP method is not supported for this route
+      headers:
+        Allow:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+
               additionalProperties: { type: number, minimum: -5, maximum: 5 }
         training:
           type: object
