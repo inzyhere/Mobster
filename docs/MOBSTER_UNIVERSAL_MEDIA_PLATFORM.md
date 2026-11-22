@@ -209,9 +209,10 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 
 ## Delivery sequence
 
-1. Stabilize and test the current provider fan-out, circuit breakers and bounded pools.
-2. Complete Internet Archive playback metadata/file selection and add Wikimedia
-   Commons discovery with license attribution.
+1. Stabilize and execute regression tests for provider fan-out, circuit breakers,
+   bounded pools, Internet Archive playback and PeerTube native playback.
+2. Add Wikimedia Commons discovery with license attribution and public media
+   delivery where the source permits it.
 3. Add PeerTube instance discovery and a health-aware instance directory.
 4. Build a server-side connector registry and secret/token broker; add official
    YouTube/Vimeo/SoundCloud connectors where credentials and terms permit.
@@ -225,9 +226,14 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 
 ## Honest implementation status
 
-The current Android/Python branch has a mixed discovery fan-out, Reddit and PeerTube
-public playback adapters, generic public-page metadata extraction, yt-dlp fallback,
-a short-lived playback descriptor cache, and a new Internet Archive metadata search
-connector. It does not yet have official API credentials, a server-side connector
-broker, universal provider coverage, or verified device performance. Do not mark
-those items complete until implemented and measured.
+The current Android/Python branch has a mixed discovery fan-out with YouTube,
+Internet Archive and federated PeerTube search; native public playback adapters for
+Reddit, PeerTube and Internet Archive; generic public-page metadata extraction;
+a bounded yt-dlp fallback; and short-lived metadata/playback caches. Internet Archive
+resolves public item file metadata to a source-hosted video URL. PeerTube resolves
+its instance API to HLS or a supported progressive rendition and rejects every
+non-public privacy level. Regression tests have been added for the Python bridge,
+but the latest branch changes have not yet been executed or compiled. The branch
+does not yet have official API credentials, a server-side connector broker, universal
+provider coverage, a complete capability router for every source, or verified device
+performance. Do not mark those items complete until implemented and measured.
