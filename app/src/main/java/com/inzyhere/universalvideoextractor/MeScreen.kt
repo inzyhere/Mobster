@@ -54,7 +54,6 @@ fun MeScreen(
     var showLibrary by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
-    var profilePhotoPath by remember { mutableStateOf("") }
     var profilePhoto by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var profilePhotoBusy by remember { mutableStateOf(false) }
     val signedInUid = FirebaseAuth.getInstance().currentUser?.uid
@@ -63,7 +62,6 @@ fun MeScreen(
             profilePhotoBusy = true
             try {
                 val path = MobsterProfilePictureStorage.upload(context, uri)
-                profilePhotoPath = path
                 val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
                 profilePhoto = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                 Toast.makeText(context, "Profile picture updated.", Toast.LENGTH_SHORT).show()
@@ -76,7 +74,6 @@ fun MeScreen(
     }
 
     LaunchedEffect(signedInUid) {
-        profilePhotoPath = ""
         profilePhoto = null
         if (signedInUid != null) {
             runCatching {
