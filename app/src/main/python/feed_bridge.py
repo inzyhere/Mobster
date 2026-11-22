@@ -1529,11 +1529,11 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             request_headers.setdefault("User-Agent",
                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
-        direct_media = _direct_media_playback(page_url, request_headers)
-        if direct_media:
-            return json.dumps(direct_media)
         preferred_codec = str(preferred_video_codec or "").strip().lower()
         force_avc = preferred_codec in ("avc1", "avc", "h264")
+        direct_media = None if force_avc else _direct_media_playback(page_url, request_headers)
+        if direct_media:
+            return json.dumps(direct_media)
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
