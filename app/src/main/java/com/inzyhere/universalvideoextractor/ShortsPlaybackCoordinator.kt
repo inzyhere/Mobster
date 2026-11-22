@@ -7,7 +7,6 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
 import androidx.media3.exoplayer.source.preload.PreloadManagerListener
 import androidx.media3.exoplayer.ExoPlayer
@@ -72,23 +71,20 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     private val registered = LinkedHashMap<String, RegisteredSource>()
     private var activeMediaId: String? = null
 
-    private val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(
-            tuning.minBufferMs,
-            tuning.maxBufferMs,
-            tuning.playbackBufferMs,
-            tuning.rebufferMs
-        )
-        .setTargetBufferBytes(if (tuning.preloadDepth >= 2) 12 * 1024 * 1024 else 8 * 1024 * 1024)
-        .setPrioritizeTimeOverSizeThresholds(true)
-        .build()
+    private val dynamicLoadControl = MobsterDynamicLoadControl(
+        tuning.minBufferMs,
+        tuning.maxBufferMs,
+        tuning.playbackBufferMs,
+        tuning.rebufferMs,
+        if (tuning.preloadDepth >= 2) 12 * 1024 * 1024 else 8 * 1024 * 1024
+    )
 
     private val renderersFactory = DefaultRenderersFactory(appContext)
         .setEnableDecoderFallback(true)
         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
 
     private val builder = DefaultPreloadManager.Builder(appContext, preloadPolicy)
-        .setLoadControl(loadControl)
+        .setLoadControl(dynamicLoadControl)
         .setRenderersFactory(renderersFactory)
 
     val preloadManager: DefaultPreloadManager = builder.build()
@@ -108,7 +104,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             .build()
     }
     private val adaptiveQualityController =
-        MobsterAdaptiveQualityController(appContext, player, "shorts")
+        MobsterAdaptiveQualityController(appContext, player, "shorts", dynamicLoadControl)
 
     init {
         tuningScope.launch {
@@ -116,6 +112,14 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 if (updated != tuning) {
                     tuning = updated
                     preloadPolicy.tuning = updated
+                    dynamicLoadControl.updatePolicy(
+                        updated.minBufferMs,
+                        updated.maxBufferMs,
+                        updated.playbackBufferMs,
+                        updated.rebufferMs,
+                        if (updated.preloadDepth >= 2) 12 * 1024 * 1024 else 8 * 1024 * 1024,
+                        prioritizeTimeOverSize = true
+                    )
                     preloadManager.invalidate()
                     if (preloadPolicy.currentIndex != C.INDEX_UNSET) {
                         trimToWindow(preloadPolicy.currentIndex)
