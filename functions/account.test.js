@@ -6,7 +6,14 @@ function fakeDb(seed = {}) {
   const docs = new Map(Object.entries(seed));
   const makeRef = path => ({
     path,
-    async delete() { docs.delete(path); }
+    async delete() { docs.delete(path); },
+    async get() {
+      const value = docs.get(path);
+      return { exists: value !== undefined, data: () => value };
+    },
+    async set(value, options = {}) {
+      docs.set(path, options.merge ? { ...(docs.get(path) || {}), ...value } : value);
+    }
   });
   return {
     docs,
@@ -30,6 +37,21 @@ function fakeDb(seed = {}) {
           };
         }
       };
+    },
+    async runTransaction(callback) {
+      const writes = [];
+      const transaction = {
+        async get(ref) {
+          const value = docs.get(ref.path);
+          return { exists: value !== undefined, data: () => value };
+        },
+        set(ref, value, options) { writes.push([ref.path, value, options]); }
+      };
+      const result = await callback(transaction);
+      for (const [path, value, options] of writes) {
+        docs.set(path, options?.merge ? { ...(docs.get(path) || {}), ...value } : value);
+      }
+      return result;
     },
     batch() {
       const operations = [];
@@ -100,6 +122,7 @@ test("account deletion removes private data, identity, social edges and profile 
   assert.deepEqual(result, { deleted: true });
   assert.equal(deletedAuthUid, uid);
   assert.equal(deletedStoragePrefix, "profilePictures/deleted-user/");
+  assert.equal(db.docs.has("accountDeletionJobs/" + uid), false);
   assert.deepEqual(authStates, [[uid, true]]);
   for (const path of [
     "users/" + uid, "users/" + uid + "/history/event-1",
@@ -137,6 +160,7 @@ test("account deletion does not delete the Firebase identity when storage cleanu
   assert.equal(authDeleted, false);
   assert.deepEqual(authStates, [["deleted-user", true], ["deleted-user", false]]);
   assert.equal(db.docs.has("users/deleted-user"), true);
+  assert.equal(db.docs.get("accountDeletionJobs/deleted-user").status, "retryable");
 });
 
 test("account deletion rejects missing identity", async () => {
@@ -164,4 +188,52 @@ test("account deletion reports when failed cleanup also prevents sign-in recover
     error => error.code === "account_recovery_failed"
   );
   assert.equal(authDeleted, false);
+});
+
+
+test("account deletion refuses concurrent work while a valid lease is active", async () => {
+  let authTouched = false;
+  const db = fakeDb({
+    "accountDeletionJobs/deleted-user": {
+      status: "in_progress",
+      attempt: 1,
+      leaseUntil: new Date(Date.now() + 60_000)
+    }
+  });
+  await assert.rejects(
+    deleteMobsterAccount({
+      db,
+      bucket: { async deleteFiles() {} },
+      auth: {
+        async updateUser() { authTouched = true; },
+        async deleteUser() { authTouched = true; }
+      },
+      uid: "deleted-user"
+    }),
+    error => error.code === "account_deletion_in_progress"
+  );
+  assert.equal(authTouched, false);
+});
+
+test("account deletion can reclaim an expired job lease after a process interruption", async () => {
+  let authDeleted = false;
+  const uid = "interrupted-user";
+  const db = fakeDb({
+    ["accountDeletionJobs/" + uid]: {
+      status: "in_progress",
+      attempt: 1,
+      leaseUntil: new Date(Date.now() - 1_000)
+    }
+  });
+  await deleteMobsterAccount({
+    db,
+    bucket: { async deleteFiles() {} },
+    auth: {
+      async updateUser() {},
+      async deleteUser() { authDeleted = true; }
+    },
+    uid
+  });
+  assert.equal(authDeleted, true);
+  assert.equal(db.docs.has("accountDeletionJobs/" + uid), false);
 });
