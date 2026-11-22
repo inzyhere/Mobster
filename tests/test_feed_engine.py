@@ -2473,3 +2473,35 @@ class VidMateRankerTrainingPipelineTests(unittest.TestCase):
         self.assertEqual(recommendation_engine._event_examples(profile, "home"), [])
         state = recommendation_engine._recent_exposure_state(profile, "home", now)
         self.assertNotIn("orbital_lab", state["creator_rejections"])
+
+class SocialAndContentContextRankingTests(unittest.TestCase):
+    def test_followed_creator_gets_explicit_bounded_relevance_boost(self):
+        items = [
+            {"url": "https://example.test/other", "title": "Daily science", "uploader": "Other Lab", "platform": "Web", "duration": 30},
+            {"url": "https://example.test/followed", "title": "Daily science", "uploader": "Science Lab", "platform": "Web", "duration": 30},
+        ]
+        ranked = recommendation_engine.rank_candidates(
+            items, {"followed_creators": ["science_lab"], "personalization_strength": 1.0}, "shorts"
+        )
+        self.assertEqual(ranked[0]["uploader"], "Science Lab")
+
+    def test_social_and_content_metadata_are_bounded_and_neutral_when_missing(self):
+        plain = recommendation_engine._feature_vector(
+            {"title": "A clip", "url": "https://example.test/a"}, {}, "shorts"
+        )
+        self.assertEqual(plain["friend_share_signal"], 0.0)
+        self.assertEqual(plain["friend_like_signal"], 0.0)
+        self.assertEqual(plain["content_quality"], 0.0)
+        self.assertEqual(plain["playability"], 0.0)
+        rich = recommendation_engine._feature_vector({
+            "title": "A clip", "url": "https://example.test/b",
+            "friend_share_count": 1000000, "friend_like_count": 1000000,
+            "content_quality_score": 3.0, "playability_score": -2.0,
+            "language": "en"
+        }, {"preferred_languages": ["en-US"]}, "shorts")
+        self.assertEqual(rich["friend_share_signal"], 1.0)
+        self.assertEqual(rich["friend_like_signal"], 1.0)
+        self.assertEqual(rich["content_quality"], 1.0)
+        self.assertEqual(rich["playability"], 0.0)
+        self.assertEqual(rich["language_match"], 1.0)
+
