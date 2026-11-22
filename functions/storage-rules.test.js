@@ -8,8 +8,8 @@ const rules = fs.readFileSync(path.join(__dirname, "..", "storage.rules"), "utf8
 test("profile picture storage is scoped to the authenticated owner's UID path", () => {
   assert.match(rules, /match \/profilePictures\/\{uid\}\/\{fileName\}/);
   assert.match(rules, /request\.auth\.uid == uid/);
-  assert.match(rules, /allow create, update: if signedInAs\(uid\)/);
-  assert.match(rules, /allow delete: if signedInAs\(uid\)/);
+  assert.match(rules, /allow create, update: if !accountDeletionInProgress\(uid\) && signedInAs\(uid\)/);
+  assert.match(rules, /allow delete: if !accountDeletionInProgress\(uid\) && signedInAs\(uid\)/);
 });
 
 test("profile picture storage enforces size and raster MIME restrictions", () => {
