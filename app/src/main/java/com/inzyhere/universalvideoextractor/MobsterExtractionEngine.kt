@@ -516,7 +516,7 @@ internal object MobsterExtractionEngine {
                 }
 
                 fun attributes(tag: String): Map<String, String> {
-                    val pattern = Regex("""([A-Za-z_:][A-Za-z0-9_.:-]*)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))""")
+                    val pattern = Regex("""([A-Za-z_:][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
                     return pattern.findAll(tag).associate { match ->
                         val value = match.groups[2]?.value ?: match.groups[3]?.value ?: match.groups[4]?.value.orEmpty()
                         match.groupValues[1].lowercase() to android.text.Html.fromHtml(
@@ -526,12 +526,14 @@ internal object MobsterExtractionEngine {
                 }
 
                 val candidates = mutableListOf<Pair<String, String?>>()
+                var pageVideoMime: String? = null
                 Regex("(?is)<meta\\b[^>]*>").findAll(html).forEach { match ->
                     val attrs = attributes(match.value)
                     val key = (attrs["property"] ?: attrs["name"] ?: "").lowercase()
+                    if (key == "og:video:type") pageVideoMime = attrs["content"]
                     if (key in setOf("og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream")) {
                         candidates += (attrs["content"].orEmpty() to
-                            (attrs["type"] ?: attrs["content_type"] ?: attrs["og:video:type"]))
+                            (attrs["type"] ?: attrs["content_type"] ?: pageVideoMime))
                     }
                 }
                 Regex("(?is)<(?:video|source)\\b[^>]*>").findAll(html).forEach { match ->
