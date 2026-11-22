@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import com.google.firebase.auth.FirebaseAuth
 
 /** Bounded, on-device engagement store used for feed ranking and download suggestions. */
 object FeedEngagement {
@@ -216,13 +217,19 @@ object FeedEngagement {
             .getString(ADAPTIVE_MODEL, null)?.let(::JSONObject)
     }.getOrNull()
 
-    fun cloudLearningSyncEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean("cloud_learning_sync_enabled", false)
+    fun cloudLearningSyncEnabled(context: Context): Boolean {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getBoolean("cloud_learning_sync_enabled", false) &&
+            prefs.getString("cloud_learning_sync_uid", null) == uid
+    }
 
-    fun setCloudLearningSyncEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean("cloud_learning_sync_enabled", enabled).apply()
+    fun setCloudLearningSyncEnabled(context: Context, enabled: Boolean, uid: String? = null) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val editor = prefs.edit().putBoolean("cloud_learning_sync_enabled", enabled)
+        if (enabled && !uid.isNullOrBlank()) editor.putString("cloud_learning_sync_uid", uid)
+        else editor.remove("cloud_learning_sync_uid")
+        editor.apply()
     }
 
     fun shouldAttemptCloudModelSync(context: Context): Boolean {
