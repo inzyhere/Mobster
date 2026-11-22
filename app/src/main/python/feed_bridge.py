@@ -1314,17 +1314,55 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             # final bestvideo+bestaudio fallback could silently select 4K VP9/HEVC
             # after the 720p selectors failed, which MediaCodec often cannot decode.
             "format": "best[height<=1080][vcodec^=avc1]/bestvideo[height<=1080][vcodec^=avc1]+bestaudio/best[height<=1080]/bestvideo[height<=1080]+bestaudio/best",
-            "socket_timeout": 8,
-            "retries": 0,
-            "extractor_retries": 0,
-            "fragment_retries": 0,
+            "socket_timeout": 12,
+            "retries": 1,
+            "extractor_retries": 1,
+            "fragment_retries": 1,
+            "file_access_retries": 1,
         }
         if qjs_path and os.path.isfile(qjs_path):
             options["js_runtimes"] = {"quickjs": {"path": qjs_path}}
         if request_headers:
             options["http_headers"] = request_headers
-        with yt_dlp.YoutubeDL(options) as ydl:
-            info = ydl.extract_info(page_url, download=False)
+
+        # Some public extractors intermittently fail while resolving a format
+        # or while a CDN request is being established. Retry only those
+        # recoverable cases, and use a conservative second format selector.
+        # Explicit access denials, login walls, DRM and anti-bot challenges are
+        # returned immediately; a fallback must never become an access bypass.
+        fallback_options = dict(options)
+        fallback_options["format"] = (
+            "best[height<=1080]/bestvideo[height<=1080]+bestaudio/best"
+        )
+        info = None
+        last_error = None
+        for attempt_index, attempt_options in enumerate((options, fallback_options)):
+            try:
+                with yt_dlp.YoutubeDL(attempt_options) as ydl:
+                    info = ydl.extract_info(page_url, download=False)
+                break
+            except Exception as attempt_error:
+                last_error = attempt_error
+                error_text = str(attempt_error).lower()
+                denied = any(term in error_text for term in (
+                    "http error 401", "http error 403", "http error 429",
+                    "unauthorized", "forbidden", "too many requests",
+                    "confirm you're not a bot", "verify you're human",
+                    "captcha", "proof of origin", "po token", "widevine",
+                    "playready", "fairplay", "drm"
+                ))
+                recoverable = any(term in error_text for term in (
+                    "timed out", "timeout", "connection reset", "connection aborted",
+                    "temporary failure", "network is unreachable", "http error 500",
+                    "http error 502", "http error 503", "http error 504",
+                    "requested format is not available", "requested format not available",
+                    "no video formats found", "requested formats are incompatible"
+                ))
+                if attempt_index == 0 and recoverable and not denied:
+                    continue
+                raise
+        if info is None:
+            raise last_error or RuntimeError("The source did not return media metadata.")
         if info.get("_type") == "playlist" or info.get("entries") is not None:
             return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                                "error": "This link points to a channel or playlist, not a single video."})
