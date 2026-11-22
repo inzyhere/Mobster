@@ -535,13 +535,12 @@ components:
               type: object
               maxProperties: 400
               propertyNames:
-                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|followed_creator|friend_share_signal|friend_like_signal|content_quality|playability|language_match|surface:(home|shorts)|duration:(unknown|short|medium|long))
-        training:
-          type: object
-          additionalProperties: false
-          properties:
-            home: { $ref: "#/components/schemas/RecommendationTrainingStats" }
-            shorts: { $ref: "#/components/schemas/RecommendationTrainingStats" }
+                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|followed_creator|friend_share_signal|friend_like_signal|content_quality|playability|language_match|surface:(home|shorts)|duration:(unknown|short|medium|long))$'
+            shorts:
+              type: object
+              maxProperties: 400
+              propertyNames:
+                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|followed_creator|friend_share_signal|friend_like_signal|content_quality|playability|language_match|surface:(home|shorts)|duration:(unknown|short|medium|long))$'
     RecommendationTrainingStats:
       type: object
       additionalProperties: false
