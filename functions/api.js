@@ -17,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, syncPrivateAccountProfile, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   return async function mobsterApi(req, res) {
@@ -191,10 +191,11 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
       }
     }
 
-    if ([API_PREFIX + "/me", API_PREFIX + "/me/username", API_PREFIX + "/me/profile"].includes(path)) {
+    if ([API_PREFIX + "/me", API_PREFIX + "/me/account-profile", API_PREFIX + "/me/username", API_PREFIX + "/me/profile"].includes(path)) {
+      const isAccountProfileRoute = path.endsWith("/account-profile");
       const isUsernameRoute = path.endsWith("/username");
       const isProfileRoute = path.endsWith("/profile");
-      const allowedMethod = isUsernameRoute ? "POST" : (isProfileRoute ? null : "GET");
+      const allowedMethod = (isUsernameRoute || isAccountProfileRoute) ? "POST" : (isProfileRoute ? null : "GET");
       const methodAllowed = isProfileRoute ? ["GET", "PATCH"].includes(req.method) : req.method === allowedMethod;
       if (!methodAllowed) {
         res.set("Allow", isProfileRoute ? "GET, PATCH, OPTIONS" : allowedMethod + ", OPTIONS");
@@ -215,6 +216,17 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
       }
       if (!claims || typeof claims.uid !== "string" || !claims.uid) {
         return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+
+      if (isAccountProfileRoute) {
+        if (!syncPrivateAccountProfile) return json(res, 503, { error: { code: "unavailable", message: "Account profile sync is unavailable." } });
+        if (req.body && typeof req.body === "object" && Object.keys(req.body).length) return json(res, 400, { error: { code: "invalid_request", message: "This endpoint does not accept a body; account fields are taken from the verified identity token." } });
+        try {
+          const result = await syncPrivateAccountProfile({ uid: claims.uid, claims });
+          return json(res, 200, { data: result });
+        } catch (_) {
+          return json(res, 500, { error: { code: "internal", message: "The private account profile could not be synchronized." } });
+        }
       }
 
       if (!isUsernameRoute && !isProfileRoute) {
