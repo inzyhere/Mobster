@@ -27,3 +27,9 @@ test("direct public-profile document reads require both public visibility and di
   assert.match(profileBlock[1], /resource\.data\.discoverable == true/);
   assert.match(profileBlock[1], /allow create, update, delete: if false/);
 });
+
+
+test("staff memberships and authorization audit records are never client-readable or writable", () => {
+  assert.match(rules, /match \/staffMemberships\/\{uid\} \{\s*allow read, write: if false;/);
+  assert.match(rules, /match \/staffMembershipAudit\/\{auditId\} \{\s*allow read, write: if false;/);
+});
