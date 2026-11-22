@@ -234,7 +234,9 @@ network failures now use bounded 1s/2s exponential re-resolution backoff. Still
 outstanding:
 complete provider-wide live discovery coverage, full DVR-window controls, low-latency
 tuning, unknown extensionless-manifest detection and dedicated live reconnect/network-
-change tests. A .m3u8 suffix alone does not prove a URL is live.
+change tests. A .m3u8 suffix alone does not prove a URL is live. Direct HLS/DASH manifest URLs
+can also be identified from explicit format/type/mime query parameters when the path
+has no media extension.
 
 ### Five-signal adaptive quality policy
 
