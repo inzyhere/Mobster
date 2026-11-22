@@ -1636,7 +1636,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                             "_indexed_result": bool(entry.get("_indexed_result")),
                             "uploader": entry.get("uploader") or entry.get("channel") or "",
                             "duration": _safe_nonnegative_int(entry.get("duration")),
-                            "is_live": bool(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live",
+                            "is_live": _explicit_true(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live",
                             "live_status": str(entry.get("live_status") or ""),
                             "upload_date": entry.get("upload_date") or "",
                             "category": entry.get("category") or (
@@ -1849,12 +1849,21 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         _DISCOVERY_ADMISSION.release()
 
 
+def _explicit_true(value):
+    """Interpret provider boolean fields without treating the string 'false' as true."""
+    if value is True:
+        return True
+    if isinstance(value, (int, float)):
+        return value == 1
+    return str(value or "").strip().lower() in ("1", "true", "yes", "live")
+
+
 def _live_playback_metadata(info):
     """Normalize yt-dlp live state without guessing from URL extensions or duration."""
     if not isinstance(info, dict):
         return {"is_live": False, "live_status": ""}
     status = str(info.get("live_status") or "").strip().lower()
-    is_live = bool(info.get("is_live")) or status == "is_live"
+    is_live = _explicit_true(info.get("is_live")) or status == "is_live"
     return {"is_live": is_live, "live_status": status}
 
 
