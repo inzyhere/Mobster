@@ -1,4 +1,7 @@
+import sys
 import unittest
+
+sys.path.insert(0, "app/src/main/python")
 
 from download_format_selection import dedupe_download_formats
 
