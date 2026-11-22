@@ -738,6 +738,8 @@ fun ResolvedMediaPlayer(
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
+    var resolvedIsLive by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
+    var retryDelayMs by remember(pageUrl, requestHeadersJson) { mutableStateOf(0L) }
     var httpHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
     var videoHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
     var audioHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
@@ -748,11 +750,17 @@ fun ResolvedMediaPlayer(
     var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
     var gestureMessage by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl, requestHeadersJson, resolveAttempt) {
+        if (retryDelayMs > 0L) {
+            error = "Reconnecting to live stream…"
+            delay(retryDelayMs)
+            retryDelayMs = 0L
+        }
         streamUrl = ""
         videoTrackUrl = ""
         audioTrackUrl = ""
         resolvedMimeType = ""
         resolvedHeight = 0
+        resolvedIsLive = false
         httpHeaders = emptyMap()
         videoHeaders = emptyMap()
         audioHeaders = emptyMap()
@@ -785,6 +793,8 @@ fun ResolvedMediaPlayer(
                 audioTrackUrl = json.optString("audio_url")
                 resolvedMimeType = json.optString("mime_type")
                 resolvedHeight = json.optInt("height", 0).coerceIn(0, 4320)
+                resolvedIsLive = json.optBoolean("is_live") ||
+                    json.optString("live_status").equals("is_live", true)
                 fun readHeaders(key: String): Map<String, String> {
                     val source = json.optJSONObject(key) ?: return emptyMap()
                     val result = linkedMapOf<String, String>()
@@ -1008,6 +1018,14 @@ fun ResolvedMediaPlayer(
                     }
                     val shouldRefreshNetwork = recoverableNetworkFailure && automaticNetworkRecoveryAttempts < 2
                     val shouldRefreshDecoder = decoderFailure && automaticDecoderRecoveryAttempts < 1
+                    val mediaItemIsLive = resolvedIsLive ||
+                        (player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
+                            player.isCurrentMediaItemLive)
+                    if (shouldRefreshNetwork && mediaItemIsLive) {
+                        val nextAttempt = automaticNetworkRecoveryAttempts + 1
+                        retryDelayMs = (1_000L shl (nextAttempt - 1).coerceIn(0, 3))
+                            .coerceAtMost(8_000L)
+                    }
                     if (shouldRefreshNetwork || shouldRefreshDecoder) {
                         // HLS/DASH already adapt through Media3. For a known fixed
                         // progressive rendition, retry with the next lower real
