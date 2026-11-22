@@ -283,8 +283,7 @@ object FeedEngagement {
         val now = System.currentTimeMillis()
         val attemptUid = prefs.getString("cloud_consent_attempt_uid", null)
         val lastAttempt = prefs.getLong("cloud_consent_attempt_at", 0L)
-        if (checkedUid != uid && attemptUid == uid &&
-            now - lastAttempt < 15L * 60L * 1000L) return false
+        if (attemptUid == uid && now - lastAttempt < 15L * 60L * 1000L) return false
         return checkedUid != uid || now - lastCheck >= 15L * 60L * 1000L
     }
 
