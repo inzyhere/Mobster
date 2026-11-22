@@ -101,6 +101,7 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
       bio: typeof previousProfile.bio === "string" ? previousProfile.bio.slice(0, 160) : "",
       visibility: previousProfile.visibility === "public" ? "public" : "private",
       discoverable: previousProfile.visibility === "public" && previousProfile.discoverable === true,
+      photoPath: typeof previousProfile.photoPath === "string" ? previousProfile.photoPath : "",
       createdAt: previousProfile.createdAt || serverNow,
       updatedAt: serverNow
     };
@@ -164,7 +165,8 @@ async function getCurrentPublicProfile({ db, uid }) {
     displayName: typeof profile.displayName === "string" ? profile.displayName : "",
     bio: typeof profile.bio === "string" ? profile.bio : "",
     visibility: profile.visibility === "public" ? "public" : "private",
-    discoverable: profile.visibility === "public" && profile.discoverable === true
+    discoverable: profile.visibility === "public" && profile.discoverable === true,
+    photoPath: typeof profile.photoPath === "string" ? profile.photoPath : ""
   };
 }
 
@@ -195,6 +197,7 @@ async function updatePublicProfile({ db, uid, patch }) {
       bio,
       visibility: nextVisibility,
       discoverable: nextDiscoverable,
+      photoPath: typeof current.photoPath === "string" ? current.photoPath : "",
       createdAt: current.createdAt || FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
       lastUsernameChangeAt: current.lastUsernameChangeAt || FieldValue.serverTimestamp()
@@ -204,7 +207,8 @@ async function updatePublicProfile({ db, uid, patch }) {
       displayName,
       bio,
       visibility: nextVisibility,
-      discoverable: nextDiscoverable
+      discoverable: nextDiscoverable,
+      photoPath: typeof current.photoPath === "string" ? current.photoPath : ""
     };
   });
 }
@@ -243,11 +247,57 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
       username: profile.username,
       displayName: typeof profile.displayName === "string" ? profile.displayName : "",
       bio: typeof profile.bio === "string" ? profile.bio : "",
+      photoPath: typeof profile.photoPath === "string" ? profile.photoPath : "",
       relationship
     };
   });
 }
 
+
+const PROFILE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const PROFILE_IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+async function setProfilePicture({ db, bucket, uid, objectPath }) {
+  if (!uid) throw new IdentityError("unauthenticated", "Sign in is required.");
+  let photoPath = "";
+  if (objectPath !== null) {
+    const prefix = `profilePictures/${uid}/`;
+    const filename = typeof objectPath === "string" && objectPath.startsWith(prefix)
+      ? objectPath.slice(prefix.length) : "";
+    if (!filename || filename.includes("/") ||
+        !/^[A-Za-z0-9_-]{16,80}\\.(?:jpg|jpeg|png|webp)$/i.test(filename)) {
+      throw new IdentityError("invalid_profile_picture", "Upload a supported image to your own profile-picture folder first.");
+    }
+    if (!bucket || typeof bucket.file !== "function") {
+      throw new IdentityError("profile_picture_unavailable", "Profile-picture storage is unavailable.");
+    }
+    let metadata;
+    try {
+      [metadata] = await bucket.file(objectPath).getMetadata();
+    } catch (_) {
+      throw new IdentityError("invalid_profile_picture", "The uploaded profile picture could not be found.");
+    }
+    const size = Number(metadata && metadata.size);
+    if (!PROFILE_IMAGE_CONTENT_TYPES.has(metadata && metadata.contentType) ||
+        !Number.isFinite(size) || size <= 0 || size > PROFILE_IMAGE_MAX_BYTES) {
+      throw new IdentityError("invalid_profile_picture", "Profile pictures must be JPEG, PNG, or WebP images up to 5 MB.");
+    }
+    photoPath = objectPath;
+  }
+
+  const profileRef = db.collection("publicProfiles").doc(uid);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(profileRef);
+    if (!snapshot.exists) {
+      throw new IdentityError("profile_not_found", "Claim a username before adding a profile picture.");
+    }
+    transaction.update(profileRef, {
+      photoPath,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    return { photoPath };
+  });
+}
 
 async function syncPrivateAccountProfile({ db, uid, claims }) {
   if (!uid || !claims || claims.uid !== uid) {
@@ -279,6 +329,7 @@ module.exports = {
   getCurrentPublicProfile,
   updatePublicProfile,
   getPublicProfileByUsername,
+  setProfilePicture,
   syncPrivateAccountProfile,
   USERNAME_CHANGE_COOLDOWN_MS
 };
