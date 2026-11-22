@@ -100,6 +100,33 @@ class AdaptiveRankerTests(unittest.TestCase):
         self.assertFalse(second["training"]["shorts"]["updated"])
         self.assertEqual(first["weights"], second["weights"])
 
+    def test_reaction_switch_rebuilds_model_and_retracts_old_label(self):
+        profile = self._profile()
+        previous = recommendation_engine.build_adaptive_model(profile)
+        profile["adaptive_ranker"] = previous
+        now = int(__import__("time").time() * 1000) + 10_000
+        profile["feedback_events"].append({
+            "type": "dislike",
+            "url": "https://media.example.test/home/0",
+            "title": "Space science discovery 0",
+            "creator": "Creator 0",
+            "platform": "Web",
+            "surface": "home",
+            "duration": 100,
+            "value": 90,
+            "at": now,
+            "position": 0,
+        })
+
+        updated = recommendation_engine.build_adaptive_model(profile)
+        home = updated["training"]["home"]
+        self.assertTrue(home["rebuilt"])
+        self.assertTrue(home["updated"])
+        self.assertEqual(home["positive"], 1)
+        self.assertEqual(home["negative"], 3)
+        self.assertEqual(home["last_event_at"], now)
+        self.assertFalse(updated["training"]["shorts"]["updated"])
+
     def test_small_feedback_batch_does_not_promote_a_new_model(self):
         profile = self._profile()
         profile["feedback_events"] = profile["feedback_events"][:1]
