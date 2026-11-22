@@ -27,7 +27,8 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 internal class MobsterAdaptiveQualityController(
     context: Context,
     private val player: ExoPlayer,
-    private val surface: String
+    private val surface: String,
+    private val dynamicLoadControl: MobsterDynamicLoadControl? = null
 ) : Player.Listener, AnalyticsListener {
 
     private val appContext = context.applicationContext
@@ -184,6 +185,38 @@ internal class MobsterAdaptiveQualityController(
             else -> MAX_VIDEO_BITRATE_BPS
         }
         val (decoderMaxWidth, decoderMaxHeight) = supportedVideoMaxSize()
+        val bufferedAheadMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+        val memoryPressureHigh = memoryInfo.lowMemory || memoryInfo.availMem < 160L * 1024L * 1024L
+        val memoryPressureMedium = memoryInfo.availMem < 280L * 1024L * 1024L
+        val deliveryUnstable = recentDeliveryFailures > 0 || recentSlowLoads >= 2 ||
+            (freshThroughput && bufferedAheadMs < 2_000L)
+        val fastStableDelivery = freshThroughput && throughputEwmaBps >= 6_000_000L &&
+            bufferedAheadMs >= 8_000L && recentDeliveryFailures == 0 && recentSlowLoads == 0
+        val dynamicMinBufferMs = when {
+            memoryPressureHigh -> 2_000
+            deliveryUnstable -> 6_000
+            fastStableDelivery -> 2_500
+            else -> 3_500
+        }
+        val dynamicMaxBufferMs = when {
+            memoryPressureHigh -> 9_000
+            deliveryUnstable -> 24_000
+            fastStableDelivery -> 16_000
+            else -> 20_000
+        }
+        val dynamicTargetBytes = when {
+            memoryPressureHigh -> 4 * 1024 * 1024
+            memoryPressureMedium -> 7 * 1024 * 1024
+            else -> 12 * 1024 * 1024
+        }
+        dynamicLoadControl?.updatePolicy(
+            minBufferMs = dynamicMinBufferMs,
+            maxBufferMs = dynamicMaxBufferMs,
+            playbackBufferMs = if (fastStableDelivery) 350 else 500,
+            rebufferMs = if (deliveryUnstable) 1_500 else 1_000,
+            targetBufferBytes = dynamicTargetBytes,
+            prioritizeTimeOverSize = !memoryPressureHigh
+        )
         val deliveryPenalty = when {
             recentDeliveryFailures >= 3 -> 0.38
             recentDeliveryFailures == 2 -> 0.52
@@ -242,7 +275,8 @@ internal class MobsterAdaptiveQualityController(
                     "buffer_ms=${(player.bufferedPosition - player.currentPosition).coerceAtLeast(0)} " +
                     "throughput_bps=${if (freshThroughput) throughputEwmaBps else 0} " +
                     "memory_mb=${memoryInfo.availMem / (1024 * 1024)} delivery_failures=$recentDeliveryFailures " +
-                    "slow_loads=$recentSlowLoads dropped_frames=$recentDroppedFrames reason=$reason"
+                    "slow_loads=$recentSlowLoads dropped_frames=$recentDroppedFrames " +
+                    "buffer_policy_ms=$dynamicMinBufferMs/$dynamicMaxBufferMs reason=$reason"
             )
         }
     }
