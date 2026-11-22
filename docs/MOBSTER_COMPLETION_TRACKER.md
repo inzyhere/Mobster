@@ -24,7 +24,7 @@ This tracker separates code implementation from verified behaviour. A pushed cha
 - Follow requests now require the target profile to be discoverable, and social actions verify that a username reservation still matches the profile document. Private-but-discoverable accounts remain followable through approval requests.
 - Download recovery now treats temporary failures during the range-capability probe as retryable transport failures instead of silently falling back to a separate downloader. Existing range fragments remain available for the same job's retry.
 - Account deletion is implemented as a recent-authentication-protected API and Android confirmation flow. It disables sign-in during cleanup, removes the user's profile/private Firestore tree, username reservations, recommendation snapshot, profile media and social edges, anonymizes identifiers in moderation reports, and deletes the Firebase Auth identity last. Cleanup failures attempt to restore sign-in so deletion can be retried. The API timeout is extended for this cleanup path.
-- Added account deletion service/API tests and wired the module into backend lint. These tests remain unverified because current GitHub Actions jobs never expose executed steps.
+- Added account deletion service/API tests and wired the module into backend lint. The account-deletion and social-discoverability test cases were also run in an isolated local Node harness with Firebase Admin primitives stubbed; those focused logic tests passed. The complete backend suite, actual Firebase emulator behaviour, Android compilation and device verification remain unverified because current GitHub Actions jobs never expose executed steps.
 
 ## Extraction engine status
 
