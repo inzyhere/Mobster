@@ -8,9 +8,19 @@ service firebase.storage {
     function accountDeletionInProgress(uid) {
       return firestore.exists(
         /databases/(default)/documents/accountDeletionJobs/$(uid)
-      ) && firestore.get(
-        /databases/(default)/documents/accountDeletionJobs/$(uid)
-      ).data.status == 'in_progress';
+      ) && (
+        firestore.get(
+          /databases/(default)/documents/accountDeletionJobs/$(uid)
+        ).data.status == 'in_progress'
+        || (
+          firestore.get(
+            /databases/(default)/documents/accountDeletionJobs/$(uid)
+          ).data.status == 'retryable'
+          && firestore.get(
+            /databases/(default)/documents/accountDeletionJobs/$(uid)
+          ).data.recoveryFailed == true
+        )
+      );
     }
 
     function profileIsDiscoverable(uid) {
