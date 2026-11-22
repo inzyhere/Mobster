@@ -14,7 +14,8 @@ import java.net.URLEncoder
 data class MobsterPublicProfile(
     val username: String,
     val displayName: String,
-    val bio: String
+    val bio: String,
+    val relationship: String
 )
 
 data class MobsterFollowRequest(
@@ -94,7 +95,8 @@ object MobsterApi {
         return MobsterPublicProfile(
             username = data.optString("username"),
             displayName = data.optString("displayName"),
-            bio = data.optString("bio")
+            bio = data.optString("bio"),
+            relationship = data.optString("relationship", "none")
         )
     }
 
