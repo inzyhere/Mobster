@@ -123,7 +123,9 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
         if (authorization) {
           const tokenMatch = authorization.match(/^Bearer\\s+([^\\s]+)$/i);
           if (!tokenMatch) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
-          const claims = await verifyIdToken(tokenMatch[1], true);
+          let claims;
+          try { claims = await verifyIdToken(tokenMatch[1], true); }
+          catch (_) { return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } }); }
           if (!claims || typeof claims.uid !== "string" || !claims.uid) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
           viewerUid = claims.uid;
         }
