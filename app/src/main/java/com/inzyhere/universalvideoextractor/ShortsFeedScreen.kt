@@ -135,7 +135,6 @@ internal fun ShortsFeedScreen(
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val usesOfficialYouTubePlayer = youtubeVideoId(video.url) != null
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val playbackCoordinator = remember(context) { ShortsPlaybackCoordinator(context) }
@@ -569,6 +568,7 @@ private fun ShortVideoPage(
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
+    val usesOfficialYouTubePlayer = youtubeVideoId(video.url) != null
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
