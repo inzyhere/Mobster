@@ -2049,9 +2049,6 @@ class RecommendationTests(unittest.TestCase):
                          {"https://example.com/short", "https://example.com/food"})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class VideoRouteValidationTests(unittest.TestCase):
     def test_rejects_channel_and_profile_pages_for_all_indexed_platforms(self):
@@ -2573,3 +2570,5 @@ class AdaptiveRankerTemporalOrderingTests(unittest.TestCase):
         self.assertEqual(examples[0][0]["url"], "https://example.test/earlier")
         self.assertEqual(examples[-1][0]["url"], "https://example.test/later")
 
+if __name__ == "__main__":
+    unittest.main()
