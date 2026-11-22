@@ -3156,7 +3156,7 @@ class MobsterLiveDiscoverySurfaceTests(unittest.TestCase):
              patch.object(feed_bridge, "VIDEO_PLATFORM_SEARCHES",
                           [("websearch", "Twitch", "twitch.tv")]), \
              patch.object(feed_bridge, "_fetch_platform_page", side_effect=fetch_page):
-            feed_bridge._search_videos_impl("concert", 10, 0, "{}", "live")
+            feed_bridge._search_videos_impl("trending videos in India", 10, 0, "{}", "live")
 
         self.assertEqual(observed, [("YouTube", None, "live")])
 
