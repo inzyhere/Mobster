@@ -256,6 +256,7 @@ def _piped_public_fallback(page_url):
                 "http_headers": {}, "mode": "direct",
                 "mime_type": stream.get("mimeType") or "video/mp4",
                 "resolution_path": "piped_public_fallback",
+                **live_fields
             }
 
         video_only = [row for row in video_streams if row.get("videoOnly")]
