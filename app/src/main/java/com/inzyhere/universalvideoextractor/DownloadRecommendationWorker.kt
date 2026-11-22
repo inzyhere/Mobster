@@ -169,7 +169,11 @@ class DownloadRecommendationWorker(
             .filter { it.score >= MIN_SCORE && it.url !in blockedAt }
             .maxWithOrNull(compareBy<Candidate> { it.score }.thenBy { it.lastEngagedAt })
             ?: return Result.success()
-        val discoveryQuery = latestWatchedTopic.ifBlank { latestWatchedTitle.ifBlank { seed.title } }
+        val usefulTopic = latestWatchedTopic.takeUnless {
+            it.equals("popular videos", true) || it.equals("trending videos", true) ||
+                it.equals("for you", true)
+        }.orEmpty()
+        val discoveryQuery = usefulTopic.ifBlank { latestWatchedTitle.ifBlank { seed.title } }
         if (discoveryQuery.isBlank()) return Result.success()
         val profile = FeedEngagement.profile(applicationContext).apply {
             put("seen_urls", JSONArray(watchedUrls + recentlyRecommended + seed.url))
@@ -184,7 +188,11 @@ class DownloadRecommendationWorker(
                 .mapNotNull { items.optJSONObject(it) }
                 .mapNotNull { item ->
                     val candidateUrl = item.optString("url").trim()
+                    val candidateTitle = item.optString("title").ifBlank { "A video related to your interests" }
+                    val normalizedSeedTitle = seed.title.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+                    val normalizedCandidateTitle = candidateTitle.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
                     if ((!candidateUrl.startsWith("https://") && !candidateUrl.startsWith("http://")) ||
+                        normalizedCandidateTitle == normalizedSeedTitle ||
                         candidateUrl in watchedUrls || candidateUrl == seed.url || candidateUrl in recentlyRecommended ||
                         candidateUrl in activeOrCompletedUrls || candidateUrl in blockedAt ||
                         item.optBoolean("is_live") ||
@@ -192,7 +200,7 @@ class DownloadRecommendationWorker(
                     ) return@mapNotNull null
                     Candidate(
                         candidateUrl,
-                        item.optString("title").ifBlank { "A video related to your interests" },
+                        candidateTitle,
                         item.optString("platform"),
                         item.optString("thumbnail"),
                         score = MIN_SCORE,
