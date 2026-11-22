@@ -1897,11 +1897,21 @@ def _peertube_direct_playback(page_url, request_headers):
         return None
     if not isinstance(payload, dict):
         return None
-    privacy = payload.get("privacy") or {}
-    if isinstance(privacy, dict) and privacy.get("id") not in (None, 1, 2):
+    privacy = payload.get("privacy")
+    if isinstance(privacy, dict):
+        privacy_label = str(privacy.get("label") or "").strip().lower()
+        if privacy_label:
+            if privacy_label != "public":
+                return None
+        elif privacy.get("id") != 1:
+            return None
+    elif privacy != 1:
+        # Fail closed: only explicitly public videos are eligible for native
+        # playback. Internal, unlisted, private and password-protected items
+        # are not assumed to be public if an instance omits the label.
         return None
     state = payload.get("state") or {}
-    if payload.get("isLive") and isinstance(state, dict) and state.get("id") not in (None, 1):
+    if isinstance(state, dict) and state.get("id") not in (None, 1):
         return None
 
     def safe_media_url(value):
