@@ -948,7 +948,7 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
         "list": "search",
         "srsearch": query,
         "srnamespace": 6,
-        "srlimit": min(50, max(count * 3, count)),
+        "srlimit": min(20, max(count * 2, count)),
         "sroffset": max(0, int(offset or 0)),
         "srprop": "timestamp",
         "format": "json",
@@ -979,7 +979,7 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
     info_params = urlencode({
         "action": "query",
         "prop": "videoinfo",
-        "titles": "|".join(titles[:min(50, count * 3)]),
+        "titles": "|".join(titles[:min(20, count * 2)]),
         "viprop": "url|size|mime|mediatype|extmetadata|derivatives|thumburls",
         "viextmetadatalanguage": "en",
         "viextmetadatafilter": "LicenseShortName|LicenseUrl|Artist|Credit|ImageDescription|UsageTerms|ObjectName",
