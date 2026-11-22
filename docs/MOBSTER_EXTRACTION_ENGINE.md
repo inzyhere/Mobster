@@ -71,8 +71,10 @@ migration, not a claim that every website is playable.
 - Extended the music-search aggregation window modestly for SoundCloud while
   retaining early partial-result delivery.
 - Propagated typed yt-dlp failure codes and retryability through the Kotlin bridge.
-- Preferred H.264/AVC when adaptive manifests offer multiple video codecs; enabled
-  decoder fallback remains active, and player logs now record renderer error codes
+- Preferred H.264/AVC when adaptive manifests offer multiple video codecs; after a
+  decoder failure, Mobster performs one strict AVC-only re-extraction (and refuses
+  VP9 if the extractor ignores the requested selector). Enabled decoder fallback
+  remains active, and player logs now record renderer error codes
   and cause classes without logging signed source URLs.
 - Network and decoder failures each receive at most two bounded automatic
   re-resolution attempts per playback session.
