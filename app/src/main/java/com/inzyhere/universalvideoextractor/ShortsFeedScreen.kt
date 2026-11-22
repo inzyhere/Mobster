@@ -6,7 +6,10 @@ import android.os.Environment
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
@@ -590,7 +594,10 @@ private fun ShortVideoPage(
     var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url, "shorts")) }
     var showSatisfactionDialog by remember(video.url) { mutableStateOf(false) }
     var muted by remember(video.url) { mutableStateOf(false) }
+    var subtitlesEnabled by remember(video.url) { mutableStateOf(false) }
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
+    var playbackControlVisible by remember(video.url) { mutableStateOf(false) }
+    var moreExpanded by remember(video.url) { mutableStateOf(false) }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
     val tapScope = rememberCoroutineScope()
     var pendingSingleTap by remember(video.url) { mutableStateOf<Job?>(null) }
@@ -627,6 +634,12 @@ private fun ShortVideoPage(
         if (showLikeBurst) {
             delay(720)
             showLikeBurst = false
+        }
+    }
+    LaunchedEffect(manuallyPaused, playbackControlVisible) {
+        if (!manuallyPaused && playbackControlVisible) {
+            delay(1_000)
+            playbackControlVisible = false
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -681,6 +694,7 @@ private fun ShortVideoPage(
                                 pendingSingleTap = tapScope.launch {
                                     delay(300)
                                     manuallyPaused = !manuallyPaused
+                                    playbackControlVisible = true
                                     lastTapTime = 0L
                                     pendingSingleTap = null
                                 }
@@ -704,20 +718,29 @@ private fun ShortVideoPage(
                 }
             )
         }
-        IconButton(
-            onClick = { manuallyPaused = !manuallyPaused },
-            modifier = Modifier.align(Alignment.Center).size(64.dp)
-                .background(Color.Black.copy(alpha = .38f), RoundedCornerShape(50))
+        AnimatedVisibility(
+            visible = manuallyPaused || playbackControlVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
         ) {
-            Icon(
-                imageVector = if (manuallyPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                contentDescription = if (manuallyPaused) "Play" else "Pause",
-                tint = Color.White,
-                modifier = Modifier.size(38.dp)
-            )
+            IconButton(
+                onClick = {
+                    manuallyPaused = !manuallyPaused
+                    playbackControlVisible = true
+                },
+                modifier = Modifier.size(64.dp)
+                    .background(Color.Black.copy(alpha = .38f), RoundedCornerShape(50))
+            ) {
+                Icon(
+                    imageVector = if (manuallyPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                    contentDescription = if (manuallyPaused) "Play" else "Pause",
+                    tint = Color.White,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl)) {
-            Text(video.platform, color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically,
@@ -741,9 +764,6 @@ private fun ShortVideoPage(
                         },
                         style = MaterialTheme.typography.bodySmall, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
-                    if (video.creatorFollowers > 0L) Text(
-                        "${formatShortCount(video.creatorFollowers)} ${if (video.platform.contains("youtube", true)) "subscribers" else "followers"}",
-                        color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall)
                 }
                 Surface(onClick = {
                     if (video.platform.contains("youtube", true)) {
@@ -785,16 +805,31 @@ private fun ShortVideoPage(
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            ShortActionButton(Icons.Outlined.ClosedCaption, "Subtitles", onClick = {
-                showShortsSubtitleSelectionDialog(context, playbackCoordinator.player)
-            })
             ShortActionButton(
-                if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                if (muted) "Unmute" else "Mute",
-                selected = muted,
-                selectedColor = Color(0xFFFFB454)
-            ) { muted = !muted }
-            ShortActionButton(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, "Like", liked, Color(0xFFFF315D)) {
+                Icons.Outlined.ClosedCaption,
+                if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
+                selected = subtitlesEnabled,
+                selectedColor = Color(0xFFFFD166)
+            ) {
+                val player = playbackCoordinator.player
+                val hasTextTracks = player.currentTracks.groups.any { group ->
+                    group.type == androidx.media3.common.C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
+                }
+                if (!hasTextTracks) {
+                    Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
+                } else {
+                    subtitlesEnabled = !subtitlesEnabled
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(
+                            androidx.media3.common.C.TRACK_TYPE_TEXT,
+                            !subtitlesEnabled
+                        ).build()
+                }
+            }
+            ShortActionButton(
+                if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                "Like", liked, Color(0xFFFF315D)
+            ) {
                 liked = !liked
                 if (liked) disliked = false
                 onLike()
@@ -804,35 +839,83 @@ private fun ShortVideoPage(
                 Text(formatShortCount(video.likeCount), color = Color.White,
                     style = MaterialTheme.typography.labelSmall)
             }
-            ShortActionButton(Icons.Outlined.ThumbDown, "Dislike", disliked, Color(0xFFFFB454)) {
-                disliked = !disliked
-                if (disliked) liked = false
-                onDislike()
-                syncYouTubeRating(if (disliked) "dislike" else "none")
-            }
-            ShortActionButton(
-                Icons.Outlined.ThumbUp,
-                if (satisfaction.isBlank()) "Feedback" else "Feedback saved",
-                satisfaction.isNotBlank(), Color(0xFF70D6A0)
-            ) { showSatisfactionDialog = true }
-            ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, Color(0xFFFFB454)) {
-                saved = !saved
-                onSave()
-            }
-            ShortActionButton(Icons.Outlined.Block, "Not interested", onClick = onNotInterested)
-            ShortActionButton(Icons.Outlined.Share, "Share", onClick = {
-                FeedEngagement.record(context, "share_intent", video.url, video.title,
-                    video.uploader, video.platform, surface = "shorts",
-                    duration = video.duration.toLong(), position = index,
-                    thumbnail = video.thumbnail)
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, video.url)
+            Box {
+                ShortActionButton(Icons.Outlined.MoreVert, "More actions") {
+                    moreExpanded = true
                 }
-                context.startActivity(Intent.createChooser(send, "Share short"))
-            })
-            ShortActionButton(Icons.Outlined.Download, "Download this short", onClick = onDownload)
-            ShortActionButton(Icons.Outlined.PlayArrow, "Open player", onClick = onOpen)
+                DropdownMenu(
+                    expanded = moreExpanded,
+                    onDismissRequest = { moreExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(if (muted) "Unmute" else "Mute") },
+                        leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
+                        onClick = { moreExpanded = false; muted = !muted }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Choose subtitle language") },
+                        leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
+                        onClick = {
+                            moreExpanded = false
+                            showShortsSubtitleSelectionDialog(context, playbackCoordinator.player)
+                            subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
+                                playbackCoordinator.player.trackSelectionParameters.disabledTrackTypes
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (disliked) "Remove dislike" else "Dislike") },
+                        leadingIcon = { Icon(Icons.Outlined.ThumbDown, null) },
+                        onClick = {
+                            moreExpanded = false
+                            disliked = !disliked
+                            if (disliked) liked = false
+                            onDislike()
+                            syncYouTubeRating(if (disliked) "dislike" else "none")
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (saved) "Remove from saved" else "Save") },
+                        leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, null) },
+                        onClick = { moreExpanded = false; saved = !saved; onSave() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (satisfaction.isBlank()) "Feedback" else "Feedback saved") },
+                        leadingIcon = { Icon(Icons.Outlined.ThumbUp, null) },
+                        onClick = { moreExpanded = false; showSatisfactionDialog = true }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Not interested") },
+                        leadingIcon = { Icon(Icons.Outlined.Block, null) },
+                        onClick = { moreExpanded = false; onNotInterested() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share") },
+                        leadingIcon = { Icon(Icons.Outlined.Share, null) },
+                        onClick = {
+                            moreExpanded = false
+                            FeedEngagement.record(context, "share_intent", video.url, video.title,
+                                video.uploader, video.platform, surface = "shorts",
+                                duration = video.duration.toLong(), position = index,
+                                thumbnail = video.thumbnail)
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, video.url)
+                            }
+                            context.startActivity(Intent.createChooser(send, "Share short"))
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Download") },
+                        leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                        onClick = { moreExpanded = false; onDownload() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Open full player") },
+                        leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
+                        onClick = { moreExpanded = false; onOpen() }
+                    )
+                }
+            }
         }
         if (showSatisfactionDialog) {
             AlertDialog(
