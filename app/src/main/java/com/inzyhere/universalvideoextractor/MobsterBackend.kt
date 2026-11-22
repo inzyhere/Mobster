@@ -52,6 +52,35 @@ object MobsterBackend {
             ?: throw IllegalStateException("Firebase did not return a Mobster account.")
     }
 
+    /**
+     * Obtain a fresh Google credential and reauthenticate the current Firebase
+     * identity. Destructive account operations must not rely on an old session.
+     */
+    suspend fun reauthenticate(context: Context): FirebaseUser {
+        val current = auth.currentUser
+            ?: throw IllegalStateException("Sign in to your Mobster account first.")
+        val webClientId = context.getString(R.string.default_web_client_id)
+        require(webClientId.isNotBlank()) { "Firebase Google sign-in client ID is missing." }
+        val googleOption = GetGoogleIdOption.Builder()
+            .setServerClientId(webClientId)
+            .setFilterByAuthorizedAccounts(false)
+            .setAutoSelectEnabled(false)
+            .build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(googleOption)
+            .build()
+        val credential = CredentialManager.create(context).getCredential(context, request).credential
+        if (credential !is CustomCredential ||
+            credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+        ) {
+            throw IllegalStateException("Google did not return a supported sign-in credential.")
+        }
+        val googleToken = GoogleIdTokenCredential.createFrom(credential.data)
+        val firebaseCredential = GoogleAuthProvider.getCredential(googleToken.idToken, null)
+        current.reauthenticate(firebaseCredential).await()
+        return current
+    }
+
     suspend fun syncProfile(user: FirebaseUser, displayName: String) {
         // The server derives UID, email and account photo from the verified Firebase token.
         // No client-supplied identity or private account fields cross the API boundary.
