@@ -38,6 +38,7 @@ VIDEO_PLATFORM_SEARCHES = [
     ("websearch", "X", "x.com"),
     ("websearch", "Rumble", "rumble.com"),
     ("websearch", "Twitch", "twitch.tv"),
+    ("websearch", "Kick", "kick.com"),
 ]
 
 PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
