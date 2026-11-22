@@ -2184,9 +2184,16 @@ def _peertube_direct_playback(page_url, request_headers):
     }
 
 
-def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_video_codec=None):
-    """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
+def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_video_codec=None,
+                        max_video_height=None):
+    """Resolve permitted media, optionally limiting fallback to a lower progressive rendition."""
     try:
+        try:
+            height_limit = int(max_video_height or 0)
+        except (TypeError, ValueError):
+            height_limit = 0
+        if height_limit:
+            height_limit = max(144, min(1080, height_limit))
         request_headers = _safe_context_headers(headers_json)
         # Preserve browser-supplied context and apply the same conservative
         # defaults to direct-file fast paths and extractor-backed pages.
@@ -2198,26 +2205,30 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
         preferred_codec = str(preferred_video_codec or "").strip().lower()
         force_avc = preferred_codec in ("avc1", "avc", "h264")
-        direct_media = None if force_avc else _direct_media_playback(page_url, request_headers)
+        # Lower-rendition recovery must inspect alternate formats rather than
+        # returning the same direct file or provider-native first-choice stream.
+        direct_media = None if force_avc or height_limit else _direct_media_playback(page_url, request_headers)
         if direct_media:
             return json.dumps(direct_media)
-        if not force_avc:
+        if not force_avc and not height_limit:
             archive_media = _internet_archive_direct_playback(page_url, request_headers)
             if archive_media:
                 return json.dumps(archive_media)
             peertube_media = _peertube_direct_playback(page_url, request_headers)
             if peertube_media:
                 return json.dumps(peertube_media)
+        height_selector = "[height<=%d]" % (height_limit or 1080)
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
             "cachedir": False,
-            # A short-form feed should start quickly on mobile networks; 720p
-            # is sufficient for portrait playback and avoids slow huge variants.
-            # Prefer broadly hardware-decodable AVC at up to 1080p. The old
-            # final bestvideo+bestaudio fallback could silently select 4K VP9/HEVC
-            # after the 720p selectors failed, which MediaCodec often cannot decode.
-            "format": "best[height<=1080][vcodec^=avc1]/bestvideo[height<=1080][vcodec^=avc1]+bestaudio/best[height<=1080]/bestvideo[height<=1080]+bestaudio/best",
+            # Prefer broadly hardware-decodable AVC. A recovery request may lower
+            # the ceiling to another real rendition exposed by the provider.
+            "format": (
+                "best" + height_selector + "[vcodec^=avc1]/bestvideo" + height_selector +
+                "[vcodec^=avc1]+bestaudio/best" + height_selector +
+                "/bestvideo" + height_selector + "+bestaudio/best" + height_selector
+            ),
             "socket_timeout": 12,
             "retries": 1,
             "extractor_retries": 1,
@@ -2229,8 +2240,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             # If the source has no compatible rendition, fail clearly instead
             # of selecting the same VP9 stream that just failed in Media3.
             options["format"] = (
-                "best[height<=1080][vcodec^=avc1]/"
-                "bestvideo[height<=1080][vcodec^=avc1]+bestaudio"
+                "best" + height_selector + "[vcodec^=avc1]/"
+                "bestvideo" + height_selector + "[vcodec^=avc1]+bestaudio"
             )
             options["socket_timeout"] = 8
             options["retries"] = 0
@@ -2249,7 +2260,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         fallback_options = dict(options)
         if not force_avc:
             fallback_options["format"] = (
-                "best[height<=1080]/bestvideo[height<=1080]+bestaudio/best"
+                "best" + height_selector + "/bestvideo" + height_selector +
+                "+bestaudio/best" + height_selector
             )
         info = None
         last_error = None
@@ -2290,7 +2302,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             if f.get("url") and f.get("url") != page_url and
             ("m3u8" in str(f.get("protocol", "")).lower() or
              "dash" in str(f.get("protocol", "")).lower()) and
-            (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))
+            (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1")) and
+            (not height_limit or not f.get("height") or int(f.get("height") or 0) <= height_limit)
         ]
         try:
             duration = float(info.get("duration") or 0)
@@ -2324,7 +2337,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                           and (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))), None)
             audio = next((f for f in requested if f.get("acodec") not in (None, "none")), None)
             if (video and audio and video.get("url") and audio.get("url")
-                    and video.get("url") != page_url and audio.get("url") != page_url):
+                    and video.get("url") != page_url and audio.get("url") != page_url
+                    and (not height_limit or not video.get("height") or int(video.get("height") or 0) <= height_limit)):
                 return json.dumps({
                     "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
                     "title": info.get("title") or "", "description": info.get("description") or "",
@@ -2342,6 +2356,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             and f.get("vcodec") not in (None, "none")
             and f.get("acodec") in (None, "none")
             and (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))
+            and (not height_limit or not f.get("height") or int(f.get("height") or 0) <= height_limit)
         ]
         audio_only = [
             f for f in formats if f.get("url")
@@ -2370,6 +2385,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             and f.get("vcodec") not in (None, "none")
             and f.get("acodec") not in (None, "none")
             and (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))
+            and (not height_limit or not f.get("height") or int(f.get("height") or 0) <= height_limit)
             # A manifest may advertise a higher resolution than a progressive
             # file, but short clips should prefer the direct file for fast start.
             and "m3u8" not in str(f.get("protocol") or "").lower()
@@ -2411,7 +2427,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
                                "http_headers": _media_headers(info, info, request_headers), "mode": "direct"})
-        if not force_avc:
+        if not force_avc and not height_limit:
             piped_result = _piped_public_fallback(page_url)
             if piped_result:
                 return json.dumps(piped_result)
