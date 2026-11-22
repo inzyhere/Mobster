@@ -19,7 +19,7 @@ const allowedWebOrigins = String(process.env.MOBSTER_ALLOWED_WEB_ORIGINS || "")
   .filter(Boolean);
 
 exports.mobsterApiV1 = onRequest(
-  { cors: false, timeoutSeconds: 15, memory: "256MiB" },
+  { cors: false, timeoutSeconds: 120, memory: "512MiB" },
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
     syncPrivateAccountProfile: (args) => syncPrivateAccountProfile({ db, ...args }),
