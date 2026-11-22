@@ -142,6 +142,39 @@ paths:
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
   /v1/me/profile:
+    get:
+      operationId: getCurrentPublicProfile
+      summary: Read the authenticated user's own public-profile settings
+      security:
+        - firebaseBearer: []
+      responses:
+        "200":
+          description: Current profile fields and privacy settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [username, displayName, bio, visibility, discoverable]
+                    properties:
+                      username: { type: string }
+                      displayName: { type: string }
+                      bio: { type: string }
+                      visibility: { type: string, enum: [private, public] }
+                      discoverable: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: Public profile has not been initialized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
     patch:
       operationId: updateCurrentPublicProfile
       summary: Update explicitly selected public profile fields

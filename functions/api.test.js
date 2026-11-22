@@ -183,3 +183,19 @@ test("public profile lookup returns only discoverable profile data", async () =>
   assert.equal(result.statusCode, 200);
   assert.deepEqual(result.json.data, { username: "alice_1", displayName: "Alice", bio: "Creator" });
 });
+
+
+test("authenticated profile GET returns the caller's own profile through the service", async () => {
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-uid" }),
+    getCurrentPublicProfile: async ({ uid }) => ({
+      username: "alice_1", displayName: "Alice", bio: "", visibility: "private", discoverable: false
+    })
+  });
+  const result = await invoke(handler, {
+    method: "GET", path: "/v1/me/profile", headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json.data.visibility, "private");
+  assert.equal(JSON.stringify(result.json).includes("email"), false);
+});

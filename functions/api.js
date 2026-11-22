@@ -16,7 +16,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, claimUsername, updatePublicProfile, getPublicProfileByUsername, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   return async function mobsterApi(req, res) {
@@ -69,9 +69,10 @@ function createApiHandler({ verifyIdToken, claimUsername, updatePublicProfile, g
     if ([API_PREFIX + "/me", API_PREFIX + "/me/username", API_PREFIX + "/me/profile"].includes(path)) {
       const isUsernameRoute = path.endsWith("/username");
       const isProfileRoute = path.endsWith("/profile");
-      const allowedMethod = isUsernameRoute ? "POST" : (isProfileRoute ? "PATCH" : "GET");
-      if (req.method !== allowedMethod) {
-        res.set("Allow", allowedMethod + ", OPTIONS");
+      const allowedMethod = isUsernameRoute ? "POST" : (isProfileRoute ? null : "GET");
+      const methodAllowed = isProfileRoute ? ["GET", "PATCH"].includes(req.method) : req.method === allowedMethod;
+      if (!methodAllowed) {
+        res.set("Allow", isProfileRoute ? "GET, PATCH, OPTIONS" : allowedMethod + ", OPTIONS");
         return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
       }
 
@@ -95,7 +96,23 @@ function createApiHandler({ verifyIdToken, claimUsername, updatePublicProfile, g
         return json(res, 200, { data: { principalId: claims.uid, authenticated: true } });
       }
 
-      if (isProfileRoute) {
+      if (isProfileRoute && req.method === "GET") {
+        if (!getCurrentPublicProfile) {
+          return json(res, 503, { error: { code: "unavailable", message: "Profile retrieval is unavailable." } });
+        }
+        try {
+          const result = await getCurrentPublicProfile({ uid: claims.uid });
+          return json(res, 200, { data: result });
+        } catch (error) {
+          if (error instanceof IdentityError) {
+            return json(res, error.code === "profile_not_found" ? 404 : 400,
+              { error: { code: error.code, message: error.message } });
+          }
+          return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
+        }
+      }
+
+      if (isProfileRoute && req.method === "PATCH") {
         if (!updatePublicProfile || !req.body || typeof req.body !== "object" ||
             Array.isArray(req.body) || Object.keys(req.body).length === 0) {
           return json(res, 400, { error: { code: "invalid_request", message: "Provide profile fields to update." } });

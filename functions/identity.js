@@ -154,6 +154,20 @@ function validateProfilePatch(patch) {
   return normalized;
 }
 
+async function getCurrentPublicProfile({ db, uid }) {
+  if (!uid) throw new IdentityError("unauthenticated", "Sign in is required.");
+  const snapshot = await db.collection("publicProfiles").doc(uid).get();
+  if (!snapshot.exists) throw new IdentityError("profile_not_found", "Claim a username before editing your public profile.");
+  const profile = snapshot.data();
+  return {
+    username: profile.username,
+    displayName: typeof profile.displayName === "string" ? profile.displayName : "",
+    bio: typeof profile.bio === "string" ? profile.bio : "",
+    visibility: profile.visibility === "public" ? "public" : "private",
+    discoverable: profile.visibility === "public" && profile.discoverable === true
+  };
+}
+
 async function updatePublicProfile({ db, uid, patch }) {
   if (!uid) throw new IdentityError("unauthenticated", "Sign in is required.");
   const normalized = validateProfilePatch(patch);
@@ -225,6 +239,7 @@ module.exports = {
   normalizeUsername,
   claimUsername,
   validateProfilePatch,
+  getCurrentPublicProfile,
   updatePublicProfile,
   getPublicProfileByUsername,
   USERNAME_CHANGE_COOLDOWN_MS

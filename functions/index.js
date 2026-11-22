@@ -1,6 +1,6 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { createApiHandler } = require("./api");
-const { claimUsername, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
+const { claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -22,6 +22,7 @@ exports.mobsterApiV1 = onRequest(
       uid,
       requestedUsername
     }),
+    getCurrentPublicProfile: ({ uid }) => getCurrentPublicProfile({ db, uid }),
     updatePublicProfile: ({ uid, patch }) => updatePublicProfile({ db, uid, patch }),
     getPublicProfileByUsername: ({ requestedUsername }) => getPublicProfileByUsername({ db, requestedUsername }),
     allowedOrigins: allowedWebOrigins
