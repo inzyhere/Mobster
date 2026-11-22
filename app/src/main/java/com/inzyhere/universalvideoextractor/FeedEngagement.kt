@@ -242,36 +242,49 @@ object FeedEngagement {
         }
         if (enabled && !uid.isNullOrBlank()) {
             editor.putString("cloud_learning_sync_uid", uid)
-                .remove("cloud_learning_sync_blocked_uid")
-                .remove("cloud_revocation_pending_uid")
+                .remove("cloud_learning_sync_blocked_$uid")
+                .remove("cloud_revocation_pending_$uid")
+            if (prefs.getString("cloud_learning_sync_blocked_uid", null) == uid) {
+                editor.remove("cloud_learning_sync_blocked_uid")
+            }
+            if (prefs.getString("cloud_revocation_pending_uid", null) == uid) {
+                editor.remove("cloud_revocation_pending_uid")
+            }
         } else {
-            editor.remove("cloud_learning_sync_uid").remove("cloud_revocation_pending_uid")
+            editor.remove("cloud_learning_sync_uid")
             if (!uid.isNullOrBlank()) {
-                if (blockLocallyOnDisable) editor.putString("cloud_learning_sync_blocked_uid", uid)
-                else editor.remove("cloud_learning_sync_blocked_uid")
+                if (blockLocallyOnDisable) editor.putBoolean("cloud_learning_sync_blocked_$uid", true)
+                else editor.remove("cloud_learning_sync_blocked_$uid")
+                if (prefs.getString("cloud_learning_sync_blocked_uid", null) == uid) {
+                    editor.remove("cloud_learning_sync_blocked_uid")
+                }
             }
         }
         editor.apply()
     }
 
     fun setCloudRevocationPending(context: Context, pending: Boolean, uid: String? = null) {
+        if (uid.isNullOrBlank()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val editor = prefs.edit()
-        if (pending && !uid.isNullOrBlank()) editor.putString("cloud_revocation_pending_uid", uid)
-        else editor.remove("cloud_revocation_pending_uid")
+        val editor = prefs.edit().putBoolean("cloud_revocation_pending_$uid", pending)
+        if (prefs.getString("cloud_revocation_pending_uid", null) == uid) {
+            editor.remove("cloud_revocation_pending_uid")
+        }
         editor.apply()
     }
 
     fun hasPendingCloudRevocation(context: Context): Boolean {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("cloud_revocation_pending_uid", null) == uid
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getBoolean("cloud_revocation_pending_$uid", false) ||
+            prefs.getString("cloud_revocation_pending_uid", null) == uid
     }
 
     fun cloudLearningSyncLocallyBlocked(context: Context): Boolean {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("cloud_learning_sync_blocked_uid", null) == uid
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getBoolean("cloud_learning_sync_blocked_$uid", false) ||
+            prefs.getString("cloud_learning_sync_blocked_uid", null) == uid
     }
 
     fun shouldRefreshCloudSyncConsent(context: Context): Boolean {
