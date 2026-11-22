@@ -2534,3 +2534,22 @@ class ShareAndFollowedCreatorKeyTests(unittest.TestCase):
         self.assertEqual(examples[0][1], 1)
         self.assertLess(examples[0][2], 1.0)
 
+
+class AdaptiveRankerInsufficientHoldoutTests(unittest.TestCase):
+    def test_insufficient_examples_do_not_unpack_empty_holdout(self):
+        now = int(__import__("time").time() * 1000)
+        events = [
+            {"type": "like", "url": "https://example.test/positive",
+             "title": "Positive astronomy", "creator": "Sky Lab",
+             "platform": "Web", "surface": "home", "duration": 30,
+             "at": now - 3000, "position": 0},
+            {"type": "dislike", "url": "https://example.test/negative",
+             "title": "Negative cooking", "creator": "Food Lab",
+             "platform": "Web", "surface": "home", "duration": 30,
+             "at": now - 2000, "position": 1},
+        ]
+        model = recommendation_engine.build_adaptive_model({"feedback_events": events})
+        self.assertEqual(model["algorithm"], "mobster_local_pairwise_v1")
+        self.assertFalse(model["training"]["home"]["promoted"])
+        self.assertEqual(model["training"]["home"]["pairs"], 0)
+
