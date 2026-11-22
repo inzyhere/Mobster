@@ -424,3 +424,60 @@ test("account deletion rejects stale authentication and client-supplied identity
   }
   assert.equal(deleted, false);
 });
+
+
+test("account deletion retry accepts only a server-verified deletion job when the original token is stale", async () => {
+  let deletedUid = null;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({
+      uid: "retry-user",
+      auth_time: 1
+    }),
+    verifyDeletionRetry: async token => {
+      assert.equal(token, "prior-token");
+      return { uid: "retry-user", auth_time: 1 };
+    },
+    deleteAccount: async ({ uid }) => { deletedUid = uid; return { deleted: true }; }
+  });
+  const result = await invoke(handler, {
+    method: "DELETE",
+    path: "/v1/me/account",
+    headers: { authorization: "Bearer prior-token" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(deletedUid, "retry-user");
+});
+
+test("account deletion retry rejects when the server-side recovery marker is absent", async () => {
+  let deleted = false;
+  const handler = createApiHandler({
+    verifyIdToken: async () => { throw new Error("revoked"); },
+    verifyDeletionRetry: async () => { throw new Error("no deletion job"); },
+    deleteAccount: async () => { deleted = true; }
+  });
+  const result = await invoke(handler, {
+    method: "DELETE",
+    path: "/v1/me/account",
+    headers: { authorization: "Bearer revoked-token" }
+  });
+  assert.equal(result.statusCode, 401);
+  assert.equal(deleted, false);
+});
+
+test("account deletion returns conflict while another deletion lease is active", async () => {
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "busy-user", auth_time: Math.floor(Date.now() / 1000) }),
+    deleteAccount: async () => {
+      const error = new Error("already running");
+      error.code = "account_deletion_in_progress";
+      throw error;
+    }
+  });
+  const result = await invoke(handler, {
+    method: "DELETE",
+    path: "/v1/me/account",
+    headers: { authorization: "Bearer fresh-token" }
+  });
+  assert.equal(result.statusCode, 409);
+  assert.equal(result.json.error.code, "account_deletion_in_progress");
+});
