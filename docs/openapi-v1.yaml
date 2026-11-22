@@ -302,6 +302,44 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+  /v1/me/profile-picture:
+    put:
+      operationId: setCurrentProfilePicture
+      summary: Attach a validated uploaded image to the authenticated public profile
+      description: >
+        The client uploads the image to its own profilePictures/{uid}/ storage
+        path using Firebase Storage rules, then submits only the object path.
+        The server verifies object ownership, MIME metadata, and the 5 MB limit.
+        Arbitrary URLs and client-supplied UIDs are never accepted.
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [objectPath]
+              properties:
+                objectPath:
+                  type: string
+                  maxLength: 256
+      responses:
+        "200": { description: Profile picture attached }
+        "400": { description: Invalid, missing, or unsupported image }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Public profile has not been initialized }
+        "503": { description: Profile-picture storage unavailable }
+    delete:
+      operationId: removeCurrentProfilePicture
+      summary: Remove the authenticated user's profile picture
+      security:
+        - firebaseBearer: []
+      responses:
+        "200": { description: Profile picture removed }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Public profile has not been initialized }
   /v1/me/profile:
     get:
       operationId: getCurrentPublicProfile
