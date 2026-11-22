@@ -1727,11 +1727,13 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
                                "http_headers": _media_headers(info, info, request_headers), "mode": "direct"})
-        piped_result = _piped_public_fallback(page_url)
-        if piped_result:
-            return json.dumps(piped_result)
+        if not force_avc:
+            piped_result = _piped_public_fallback(page_url)
+            if piped_result:
+                return json.dumps(piped_result)
         return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
-                           "error": "This source did not expose a compatible stream."})
+                           "error": "This source did not expose a compatible stream.",
+                           "error_code": "compatible_stream_unavailable", "retryable": False})
     except Exception as exc:
         detail = str(exc)
         lowered = detail.lower()
