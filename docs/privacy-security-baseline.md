@@ -101,7 +101,7 @@ A feature is not privacy-complete merely because the UI hides a field. Verify Fi
 
 ## Social graph and safety milestone
 
-The versioned API supports trusted follow/unfollow, private-account follow requests, block/unblock, and profile reports. Public profiles are followed directly; private profiles create pending requests that only the target account can accept or decline. Blocking removes follow edges and pending requests in both directions, and a block in either direction prevents new follow interactions.
+The versioned API supports trusted follow/unfollow, private-account follow requests, block/unblock, and profile reports. Public profiles are followed directly; discoverable private profiles expose only a minimal profile projection and create pending requests that only the target account can accept or decline. Discoverability is an independent opt-in setting and defaults off, including for private accounts. Blocking removes follow edges and pending requests in both directions, and a block in either direction prevents new follow interactions.
 
 The follow-request inbox returns only username and display name. Authenticated public-profile reads also return the same not-found response when either account has blocked the other; anonymous reads cannot be associated with a block relationship. Reports are stored in a server-only moderation collection with reporter and target principal IDs, a fixed reason category, bounded optional details, status, and server timestamp. Firestore rules explicitly deny client access to follow edges, follow requests, block edges, and reports. All mutations require a verified bearer token and derive the actor UID from that token.
 
