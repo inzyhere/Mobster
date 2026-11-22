@@ -147,6 +147,12 @@ internal class MobsterAdaptiveQualityController(
         if (!released) applyPolicy("playback_state")
     }
 
+    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+        // HLS/DASH live state can become known only after the first manifest
+        // refresh; recalculate the latency-oriented buffer policy on timeline updates.
+        if (!released) applyPolicy("timeline")
+    }
+
     override fun onTracksChanged(tracks: Tracks) {
         if (!released) applyPolicy("tracks")
     }
