@@ -85,6 +85,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Social graph and moderation records are server-owned; clients use /v1 APIs.
+    match /followEdges/{edgeId} { allow read, write: if false; }
+    match /followRequests/{requestId} { allow read, write: if false; }
+    match /blockEdges/{blockId} { allow read, write: if false; }
+    match /userReports/{reportId} { allow read, write: if false; }
+
     // Default deny for every collection not explicitly covered above.
   }
 }
