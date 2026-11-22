@@ -82,7 +82,6 @@ fun MeScreen(
                 if (path.isNotBlank()) {
                     val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
                     profilePhoto = withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
-                    profilePhotoPath = path
                 }
             }
         }
