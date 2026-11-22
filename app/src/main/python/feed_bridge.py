@@ -821,6 +821,13 @@ def _discovery_entry_url(entry, prefix):
     return url if url.startswith(("https://", "http://")) else ""
 
 
+def _safe_nonnegative_int(value):
+    try:
+        return max(0, int(float(str(value or "0").replace(",", "").strip())))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _archive_runtime_seconds(value):
     """Normalize Internet Archive runtime metadata to seconds."""
     value = str(value or "").strip()
@@ -859,6 +866,8 @@ def _fetch_internet_archive_videos(query, per_source, offset=0):
         ("fl[]", "year"),
         ("fl[]", "runtime"),
         ("fl[]", "downloads"),
+        ("fl[]", "licenseurl"),
+        ("fl[]", "collection"),
         ("rows", str(max(1, min(50, int(per_source or 8))))),
         ("page", str(max(1, int(offset or 0) // max(1, int(per_source or 8)) + 1))),
         ("output", "json"),
@@ -893,7 +902,10 @@ def _fetch_internet_archive_videos(query, per_source, offset=0):
             "uploader": str(creator),
             "duration": _archive_runtime_seconds(item.get("runtime")),
             "upload_date": str(item.get("date") or item.get("year") or ""),
-            "view_count": int(item.get("downloads") or 0),
+            # Archive downloads are not video views; keep the metric separate.
+            "download_count": _safe_nonnegative_int(item.get("downloads")),
+            "license_url": str(item.get("licenseurl") or ""),
+            "collection": item.get("collection") or [],
             "category": "Public archive",
             "_indexed_result": True,
         })
@@ -1337,8 +1349,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                                 if isinstance(entry.get("categories"), list) else ""
                             ),
                             "language": entry.get("language") or entry.get("audio_language") or entry.get("original_language") or "",
-                            "view_count": int(entry.get("view_count") or 0),
-                            "like_count": int(entry.get("like_count") or 0),
+                            "view_count": _safe_nonnegative_int(entry.get("view_count")),
+                            "download_count": _safe_nonnegative_int(entry.get("download_count")),
+                            "license_url": str(entry.get("license_url") or ""),
+                            "like_count": _safe_nonnegative_int(entry.get("like_count")),
                             "channel_follower_count": int(entry.get("channel_follower_count") or entry.get("follower_count") or 0),
                             **_creator_identity(entry),
                             "platform": host_platform,
