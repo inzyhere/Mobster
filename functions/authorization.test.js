@@ -1,7 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  AuthorizationError,
   normalizePermissions,
   requirePermission,
   setStaffMembership,
@@ -54,6 +53,8 @@ test("permission normalization deduplicates and rejects wildcard or malformed gr
   );
   assert.throws(() => normalizePermissions(["admin:*"]), error => error.code === "invalid_permissions");
   assert.throws(() => normalizePermissions(["reports"]), error => error.code === "invalid_permissions");
+  assert.throws(() => normalizePermissions(["reports:" + "a".repeat(70)]),
+    error => error.code === "invalid_permissions");
   assert.throws(() => normalizePermissions(Array(81).fill("reports:read")),
     error => error.code === "invalid_permissions");
 });
@@ -110,6 +111,7 @@ test("only an administrator can assign explicit manager or employee permissions"
   });
   assert.equal(db.docs.get("staffMemberships/staff-1").updatedBy, "admin-1");
   assert.equal(db.docs.get("staffMembershipAudit/generated-1").action, "staff_membership_assigned");
+  assert.deepEqual(db.docs.get("staffMembershipAudit/generated-1").previousPermissions, []);
   await assert.rejects(
     setStaffMembership({
       db, auth, actorUid: "staff-1", targetUid: "another-user",
@@ -147,4 +149,24 @@ test("staff access removal is administrator-only and audited", async () => {
     removeStaffMembership({ db, auth, actorUid: "staff-1", targetUid: "other" }),
     error => error.code === "permission_denied"
   );
+});
+
+
+test("administrator can remove an orphaned staff membership after the Auth user is gone", async () => {
+  const db = fakeDb({
+    "staffMemberships/deleted-user": {
+      uid: "deleted-user", role: "employee", status: "active", permissions: ["reports:read"]
+    }
+  });
+  const auth = {
+    async getUser(uid) {
+      if (uid === "admin-1") return { uid, customClaims: { admin: true } };
+      throw new Error("user not found");
+    }
+  };
+  assert.deepEqual(
+    await removeStaffMembership({ db, auth, actorUid: "admin-1", targetUid: "deleted-user" }),
+    { uid: "deleted-user", removed: true }
+  );
+  assert.equal(db.docs.has("staffMemberships/deleted-user"), false);
 });
