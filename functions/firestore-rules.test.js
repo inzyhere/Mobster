@@ -1,0 +1,20 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const rules = fs.readFileSync(path.join(__dirname, "..", "firestore.rules"), "utf8");
+
+test("private account root documents are readable only by their owner and never client-writable", () => {
+  const match = rules.match(/match \/users\/\{uid\} \{([\s\S]*?)\n    \}/);
+  assert.ok(match, "users/{uid} rule block must exist");
+  assert.match(match[1], /allow read: if signedInAs\(uid\)/);
+  assert.match(match[1], /allow create, update, delete: if false/);
+  assert.doesNotMatch(match[1], /allow (?:create|update|write): if signedInAs/);
+});
+
+test("public profiles and privileged identity collections remain server-owned", () => {
+  assert.match(rules, /allow create, update, delete: if false/);
+  assert.match(rules, /match \/usernameReservations\/\{username\} \{\s*allow read, write: if false;/);
+  assert.match(rules, /match \/recommendationModels\/\{uid\} \{\s*allow read, write: if false;/);
+});
