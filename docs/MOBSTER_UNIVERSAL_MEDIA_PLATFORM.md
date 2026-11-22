@@ -284,6 +284,7 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 ## Honest implementation status
 
 The current Android/Python branch has a mixed discovery fan-out with YouTube,
+The download analyzer now collapses duplicate extractor formats into one best option per video resolution, preserves the selected underlying format ID, and groups audio-only renditions separately. Unit tests were added for resolution deduplication, best-rendition selection and distinct unknown-container files; they have not yet been executed.
 Internet Archive, federated PeerTube and Wikimedia Commons search; native public
 playback adapters for Reddit, PeerTube and Internet Archive; Commons discovery
 returns validated direct derivatives with license/creator metadata; YouTube Home
