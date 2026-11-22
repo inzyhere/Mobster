@@ -368,6 +368,9 @@ fun VideoDiscoverySection(
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
+            json.optJSONObject("adaptive_ranker")?.let { model ->
+                FeedEngagement.saveAdaptiveRankerModel(context, model)
+            }
             page = requestedPage
             if (!json.optBoolean("ok")) {
                 val canRotateDiscovery = isGenericHomeDiscoveryQuery(search)
