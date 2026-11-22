@@ -15,6 +15,16 @@ class IdentityError extends Error {
   }
 }
 
+async function assertAccountNotDeleting(transaction, db, uid) {
+  const snapshot = await transaction.get(db.collection("accountDeletionJobs").doc(uid));
+  if (!snapshot.exists) return;
+  const state = snapshot.data() || {};
+  if (state.status === "in_progress" ||
+      (state.status === "retryable" && state.recoveryFailed === true)) {
+    throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
+  }
+}
+
 function normalizeUsername(value) {
   if (typeof value !== "string") {
     throw new IdentityError("invalid_username", "Choose a username containing 3 to 20 letters, numbers, or underscores.");
@@ -45,11 +55,19 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
   const reservationRef = db.collection("usernameReservations").doc(username);
 
   return db.runTransaction(async (transaction) => {
-    const [userSnapshot, profileSnapshot, reservationSnapshot] = await Promise.all([
+    const [userSnapshot, profileSnapshot, reservationSnapshot, deletionSnapshot] = await Promise.all([
       transaction.get(userRef),
       transaction.get(publicProfileRef),
-      transaction.get(reservationRef)
+      transaction.get(reservationRef),
+      transaction.get(db.collection("accountDeletionJobs").doc(uid))
     ]);
+    const deletionState = deletionSnapshot.exists ? deletionSnapshot.data() : null;
+    if (deletionState && (
+      deletionState.status === "in_progress" ||
+      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+    )) {
+      throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
+    }
 
     if (!userSnapshot.exists) {
       throw new IdentityError("profile_not_found", "Complete account setup before choosing a username.");
@@ -175,7 +193,17 @@ async function updatePublicProfile({ db, uid, patch }) {
   const normalized = validateProfilePatch(patch);
   const profileRef = db.collection("publicProfiles").doc(uid);
   return db.runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(profileRef);
+    const [snapshot, deletionSnapshot] = await Promise.all([
+      transaction.get(profileRef),
+      transaction.get(db.collection("accountDeletionJobs").doc(uid))
+    ]);
+    const deletionState = deletionSnapshot.exists ? deletionSnapshot.data() : null;
+    if (deletionState && (
+      deletionState.status === "in_progress" ||
+      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+    )) {
+      throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
+    }
     if (!snapshot.exists) {
       throw new IdentityError("profile_not_found", "Claim a username before editing your public profile.");
     }
@@ -336,7 +364,17 @@ async function setProfilePicture({ db, bucket, uid, objectPath }) {
 
   const profileRef = db.collection("publicProfiles").doc(uid);
   const previousPhotoPath = await db.runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(profileRef);
+    const [snapshot, deletionSnapshot] = await Promise.all([
+      transaction.get(profileRef),
+      transaction.get(db.collection("accountDeletionJobs").doc(uid))
+    ]);
+    const deletionState = deletionSnapshot.exists ? deletionSnapshot.data() : null;
+    if (deletionState && (
+      deletionState.status === "in_progress" ||
+      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+    )) {
+      throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
+    }
     if (!snapshot.exists) {
       throw new IdentityError("profile_not_found", "Claim a username before adding a profile picture.");
     }
@@ -374,7 +412,17 @@ async function syncPrivateAccountProfile({ db, uid, claims }) {
   }
   const reference = db.collection("users").doc(uid);
   return db.runTransaction(async (transaction) => {
-    const existing = await transaction.get(reference);
+    const [existing, deletionSnapshot] = await Promise.all([
+      transaction.get(reference),
+      transaction.get(db.collection("accountDeletionJobs").doc(uid))
+    ]);
+    const deletionState = deletionSnapshot.exists ? deletionSnapshot.data() : null;
+    if (deletionState && (
+      deletionState.status === "in_progress" ||
+      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+    )) {
+      throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
+    }
     const current = existing.exists ? existing.data() : {};
     const providerPhoto = typeof claims.picture === "string" && claims.picture.startsWith("https://")
       ? claims.picture.slice(0, 2048)
