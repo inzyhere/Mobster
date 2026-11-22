@@ -541,7 +541,8 @@ fun VideoDiscoverySection(
                                 .put("channel_id", item.channelId).put("channel_url", item.channelUrl)
                                 .put("creator_avatar", item.creatorAvatar)
                             .put("source_url", item.sourceUrl).put("license", item.license)
-                            .put("license_url", item.licenseUrl))
+                            .put("license_url", item.licenseUrl)
+                            .put("is_live", item.isLive).put("live_status", item.liveStatus))
                         }
                     }
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
