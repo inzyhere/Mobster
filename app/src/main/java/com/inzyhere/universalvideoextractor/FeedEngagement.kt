@@ -83,6 +83,22 @@ object FeedEngagement {
     }
 
 
+    fun shouldRefreshFollowedCreators(context: Context): Boolean {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val key = "followed_creators_checked_" + uid
+        return System.currentTimeMillis() - prefs.getLong(key, 0L) >= 15L * 60L * 1000L
+    }
+
+    fun saveFollowedCreators(context: Context, names: List<String>) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("followed_creators_" + uid, JSONArray(names.distinct().take(400)).toString())
+            .putLong("followed_creators_checked_" + uid, System.currentTimeMillis())
+            .apply()
+    }
+
     /**
      * Adds the currently loaded candidates without discarding impressions from
      * earlier pages or app sessions. The list is bounded and ordered oldest to
@@ -193,7 +209,14 @@ object FeedEngagement {
         }
         val personalizationStrength = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getInt("personalization_strength", 65).coerceIn(0, 100) / 100.0
+        val followedCreators = FirebaseAuth.getInstance().currentUser?.uid?.let { uid ->
+            runCatching {
+                JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString("followed_creators_" + uid, "[]"))
+            }.getOrElse { JSONArray() }
+        } ?: JSONArray()
         val profile = JSONObject()
+            .put("followed_creators", followedCreators)
             .put("personalization_strength", personalizationStrength)
             .put("watched_titles", watched).put("searched_queries", searched)
             .put("liked_titles", currentLiked).put("disliked_titles", currentDisliked)
