@@ -53,8 +53,7 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
     ]);
     const deletionState = deletionSnapshot.exists ? deletionSnapshot.data() : null;
     if (deletionState && (
-      deletionState.status === "in_progress" ||
-      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+      deletionState.status !== "retryable" || deletionState.recoveryFailed === true
     )) {
       throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
     }
@@ -189,8 +188,7 @@ async function updatePublicProfile({ db, uid, patch }) {
     ]);
     const deletionState = deletionSnapshot.exists ? deletionSnapshot.data() : null;
     if (deletionState && (
-      deletionState.status === "in_progress" ||
-      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+      deletionState.status !== "retryable" || deletionState.recoveryFailed === true
     )) {
       throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
     }
@@ -249,8 +247,7 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
     );
     const deletionState = deletionJob.exists ? deletionJob.data() : null;
     if (deletionState && (
-      deletionState.status === "in_progress" ||
-      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+      deletionState.status !== "retryable" || deletionState.recoveryFailed === true
     )) {
       throw new IdentityError("profile_not_found", "Profile not found.");
     }
@@ -360,8 +357,7 @@ async function setProfilePicture({ db, bucket, uid, objectPath }) {
     ]);
     const deletionState = deletionSnapshot.exists ? deletionSnapshot.data() : null;
     if (deletionState && (
-      deletionState.status === "in_progress" ||
-      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+      deletionState.status !== "retryable" || deletionState.recoveryFailed === true
     )) {
       throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
     }
@@ -408,8 +404,7 @@ async function syncPrivateAccountProfile({ db, uid, claims }) {
     ]);
     const deletionState = deletionSnapshot.exists ? deletionSnapshot.data() : null;
     if (deletionState && (
-      deletionState.status === "in_progress" ||
-      (deletionState.status === "retryable" && deletionState.recoveryFailed === true)
+      deletionState.status !== "retryable" || deletionState.recoveryFailed === true
     )) {
       throw new IdentityError("account_deletion_in_progress", "This account is being deleted.");
     }
