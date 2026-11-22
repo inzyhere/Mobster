@@ -1132,6 +1132,9 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
         # This lets the app explain a YouTube-only response instead of silently
         # presenting it as a complete cross-platform result set.
         "provider_errors": errors[:6],
+        # The client persists this bounded, per-user model locally. No history
+        # or learned weights are uploaded to Mobster's backend.
+        "adaptive_ranker": recommendation_engine.build_adaptive_model(profile),
         "has_more": _discovery_has_more(
             source_has_more, generic_home or generic_shorts
         ),
