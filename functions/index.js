@@ -1,7 +1,7 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { createApiHandler } = require("./api");
 const { claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
-const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, blockUser, unblockUser, reportUser } = require("./social");
+const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -32,6 +32,7 @@ exports.mobsterApiV1 = onRequest(
     listFollowRequests: (args) => listFollowRequests({ db, ...args }),
     blockUser: (args) => blockUser({ db, ...args }),
     unblockUser: (args) => unblockUser({ db, ...args }),
+    listBlockedUsers: (args) => listBlockedUsers({ db, ...args }),
     reportUser: (args) => reportUser({ db, ...args }),
     allowedOrigins: allowedWebOrigins
   })
