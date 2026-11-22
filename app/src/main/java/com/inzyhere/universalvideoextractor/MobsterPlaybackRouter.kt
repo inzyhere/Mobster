@@ -35,8 +35,12 @@ internal object MobsterPlaybackRouter {
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return Route.Invalid
         val scheme = uri.scheme?.lowercase()
         val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
+        val port = uri.port
+        val standardPort = port == -1 ||
+            (scheme == "http" && port == 80) ||
+            (scheme == "https" && port == 443)
         if ((scheme != "https" && scheme != "http") || host.isBlank() ||
-            uri.userInfo != null || uri.port !in listOf(-1, 80, 443)
+            uri.userInfo != null || !standardPort
         ) return Route.Invalid
 
         youtubeVideoId(rawUrl)?.let { return Route.OfficialPlayer("youtube", it) }
