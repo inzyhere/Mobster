@@ -102,9 +102,14 @@ internal object PlaybackStreamResolver {
     // calling Activity so the singleton never retains an Activity context.
     @Volatile private var appContextForExtraction: Context? = null
 
-    private fun keyFor(pageUrl: String, headersJson: String): String {
+    private fun keyFor(
+        pageUrl: String,
+        headersJson: String,
+        preferredVideoCodec: String? = null
+    ): String {
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest((pageUrl + "\u0000" + headersJson).toByteArray(Charsets.UTF_8))
+            .digest((pageUrl + "\u0000" + headersJson + "\u0000" +
+                preferredVideoCodec.orEmpty()).toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 
@@ -169,7 +174,7 @@ internal object PlaybackStreamResolver {
         // Playback extraction is intentionally public-media-only. Strip browser
         // cookies and non-allowlisted headers before cache-keying or provider calls.
         val safeHeadersJson = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
-        val key = keyFor(pageUrl, safeHeadersJson)
+        val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec)
         val keyMutex = mutexFor(key)
         val wasInFlight = keyMutex.isLocked
         keyMutex.withLock {
