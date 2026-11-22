@@ -217,7 +217,7 @@ and delivery path actually support it.
 
 Current status: Media3 already understands HLS/DASH live manifests at the playback
 engine level. The native player now observes Media3's live-window state and shows a
-LIVE action that seeks to the default live position. yt-dlp live state is now carried
+LIVE action that seeks to the default live position. yt-dlp and PeerTube public-API live state are now carried
 through discovery and playback metadata into Home feed cards, which label confirmed
 LIVE, UPCOMING and ENDED results. Explicit live-stream searches prioritize confirmed
 live results and then upcoming streams without disturbing adaptive rank order within
