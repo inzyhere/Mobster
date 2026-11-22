@@ -2317,7 +2317,11 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         if manifests and prefer_adaptive:
             manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
             manifest = manifests[0]
-            manifest_url = info.get("manifest_url") or manifest.get("manifest_url") or manifest["url"]
+            # When a lower ceiling is requested, use the selected variant URL
+            # rather than a top-level master URL that could re-expose higher tracks.
+            manifest_url = (
+                manifest.get("url") if height_limit else None
+            ) or info.get("manifest_url") or manifest.get("manifest_url") or manifest["url"]
             manifest_protocol = str(manifest.get("protocol") or "").lower()
             manifest_mime = (
                 "application/dash+xml" if "dash" in manifest_protocol or
