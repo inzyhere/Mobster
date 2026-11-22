@@ -89,6 +89,9 @@ created or a provider has approved Mobster.
 
 ## Important API constraints discovered
 
+**Internet Archive playback path:** Search results are metadata-only until the user opens one. Mobster then reads the public Item Metadata API, rejects private/dark items and unsafe or non-video filenames, selects a supported MP4/M4V/WebM/OGV file, and streams the source-hosted `archive.org/download/{identifier}/{filename}` URL through Media3. It does not mirror the file or imply that every item is licensed for redistribution; license and rights metadata remain attached to the resolved descriptor. If no supported public file is present, normal extractor resolution or an honest unsupported/unavailable fallback applies.
+
+
 ### YouTube
 
 The Data API search.list is useful for discovery metadata, but it is quota
