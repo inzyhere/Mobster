@@ -365,3 +365,52 @@ test("private account-profile sync derives all identity fields from verified tok
   });
   assert.deepEqual(accepted.json.data, { synced: true });
 });
+
+
+test("account deletion requires a recent verified sign-in and invokes only the authenticated UID", async () => {
+  let received = null;
+  let revokedCheck = false;
+  const handler = createApiHandler({
+    verifyIdToken: async (_token, checkRevoked) => {
+      revokedCheck = checkRevoked;
+      return { uid: "trusted-delete-user", auth_time: Math.floor(Date.now() / 1000) };
+    },
+    deleteAccount: async args => { received = args; return { deleted: true }; }
+  });
+  const missing = await invoke(handler, { method: "DELETE", path: "/v1/me/account" });
+  assert.equal(missing.statusCode, 401);
+  assert.equal(received, null);
+
+  const success = await invoke(handler, {
+    method: "DELETE",
+    path: "/v1/me/account",
+    headers: { authorization: "Bearer fresh-token" }
+  });
+  assert.equal(success.statusCode, 200);
+  assert.equal(revokedCheck, true);
+  assert.deepEqual(received, { uid: "trusted-delete-user" });
+  assert.deepEqual(success.json, { data: { deleted: true } });
+});
+
+test("account deletion rejects stale authentication and client-supplied identity", async () => {
+  let deleted = false;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "trusted-delete-user", auth_time: 1 }),
+    deleteAccount: async () => { deleted = true; }
+  });
+  const stale = await invoke(handler, {
+    method: "DELETE", path: "/v1/me/account",
+    headers: { authorization: "Bearer stale-token" }
+  });
+  assert.equal(stale.statusCode, 401);
+  assert.equal(stale.json.error.code, "recent_login_required");
+
+  const body = await invoke(handler, {
+    method: "DELETE", path: "/v1/me/account",
+    headers: { authorization: "Bearer stale-token" },
+    body: { uid: "attacker" }
+  });
+  assert.equal(body.statusCode, 400);
+  assert.equal(body.json.error.code, "invalid_request");
+  assert.equal(deleted, false);
+});
