@@ -113,7 +113,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "500":
-          description: Cleanup did not complete; the account can be safely retried
+          description: >
+            Cleanup did not complete. Retry after a normal cleanup failure;
+            if the error code is account_recovery_failed, contact Mobster support
+            before retrying because sign-in recovery also failed.
           content:
             application/json:
               schema:
