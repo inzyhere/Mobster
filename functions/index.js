@@ -275,12 +275,14 @@ exports.revokeMobsterAdmin = onCall(
     const auditRef = db.collection("staffMembershipAudit").doc();
     let previousStaffRole = null;
     await db.runTransaction(async tx => {
-      const [membership, deletion] = await Promise.all([
+      const [membership, targetDeletion, actorDeletion] = await Promise.all([
         tx.get(membershipRef),
-        tx.get(db.collection("accountDeletionJobs").doc(data.uid))
+        tx.get(db.collection("accountDeletionJobs").doc(data.uid)),
+        tx.get(db.collection("accountDeletionJobs").doc(request.auth.uid))
       ]);
-      if (deletion.exists && deletionJobIsActive(deletion.data())) {
-        throw new HttpsError("failed-precondition", "This account is being deleted and cannot have administrator access changed.");
+      if ((targetDeletion.exists && deletionJobIsActive(targetDeletion.data())) ||
+          (actorDeletion.exists && deletionJobIsActive(actorDeletion.data()))) {
+        throw new HttpsError("failed-precondition", "Administrator access cannot be changed while either account is being deleted.");
       }
       if (membership.exists) {
         previousStaffRole = membership.data().role || null;
@@ -300,9 +302,13 @@ exports.revokeMobsterAdmin = onCall(
     await getAuth().revokeRefreshTokens(data.uid);
     const completedAuditRef = db.collection("staffMembershipAudit").doc();
     await db.runTransaction(async tx => {
-      const deletion = await tx.get(db.collection("accountDeletionJobs").doc(data.uid));
-      if (deletion.exists && deletionJobIsActive(deletion.data())) {
-        throw new HttpsError("failed-precondition", "The target account is being deleted.");
+      const [targetDeletion, actorDeletion] = await Promise.all([
+        tx.get(db.collection("accountDeletionJobs").doc(data.uid)),
+        tx.get(db.collection("accountDeletionJobs").doc(request.auth.uid))
+      ]);
+      if ((targetDeletion.exists && deletionJobIsActive(targetDeletion.data())) ||
+          (actorDeletion.exists && deletionJobIsActive(actorDeletion.data()))) {
+        throw new HttpsError("failed-precondition", "Administrator access cannot be changed while either account is being deleted.");
       }
       tx.create(completedAuditRef, {
         actorUid: request.auth.uid,
