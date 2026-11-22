@@ -1515,10 +1515,10 @@ class DiscoveryFanoutTests(unittest.TestCase):
             calls.append((len(items), {item["platform"] for item in items}))
             return sorted(items, key=lambda item: item["title"], reverse=True)
 
-        with patch.object(feed_bridge, "_provider_is_cooling_down", return_value=False), \\
-             patch.object(feed_bridge, "_record_provider_result"), \\
-             patch.object(feed_bridge, "_candidate_was_seen", return_value=False), \\
-             patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch), \\
+        with patch.object(feed_bridge, "_provider_is_cooling_down", return_value=False), \
+             patch.object(feed_bridge, "_record_provider_result"), \
+             patch.object(feed_bridge, "_candidate_was_seen", return_value=False), \
+             patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch), \
              patch.object(feed_bridge.recommendation_engine, "rank_candidates",
                           side_effect=global_rank):
             result = json.loads(feed_bridge.search_videos("popular videos", 24, 0, "{}", "home"))
