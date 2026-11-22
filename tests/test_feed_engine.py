@@ -2799,6 +2799,77 @@ class SearchResultCacheTests(unittest.TestCase):
         self.assertIsNone(feed_bridge._get_search_cache(key, now=121.0))
 
 
+class PeerTubeOfficialPlaybackTests(unittest.TestCase):
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = json.dumps(payload).encode("utf-8")
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self, _limit):
+            return self.payload
+
+    def test_peertube_prefers_official_hls_manifest(self):
+        payload = {
+            "name": "Federated Film",
+            "privacy": {"id": 1},
+            "streamingPlaylists": [{"playlistUrl": "https://video.example/hls/master.m3u8"}],
+            "files": [{"fileUrl": "https://video.example/videos/720.mp4", "height": 720}],
+        }
+        captured = []
+        def fake_urlopen(request, timeout):
+            captured.append((request.full_url, timeout))
+            return self.FakeResponse(payload)
+        with patch.object(feed_bridge, "urlopen", side_effect=fake_urlopen):
+            result = feed_bridge._peertube_direct_playback(
+                "https://video.example/videos/watch/12345678-1234-1234-1234-123456789abc", {}
+            )
+        self.assertEqual(result["mode"], "manifest")
+        self.assertEqual(result["resolution_path"], "peertube_official_api_hls")
+        self.assertEqual(result["url"], "https://video.example/hls/master.m3u8")
+        self.assertIn("/api/v1/videos/12345678-1234-1234-1234-123456789abc", captured[0][0])
+        self.assertLessEqual(captured[0][1], 3.0)
+
+    def test_peertube_falls_back_to_best_public_progressive_file(self):
+        payload = {
+            "name": "Progressive Film",
+            "privacy": {"id": 1},
+            "files": [
+                {"fileUrl": "https://video.example/videos/2160.mp4", "height": 2160, "size": 9000},
+                {"fileUrl": "https://video.example/videos/720.mp4", "height": 720, "size": 5000},
+                {"fileUrl": "https://video.example/videos/360.mp4", "height": 360, "size": 2000},
+            ],
+        }
+        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(payload)):
+            result = feed_bridge._peertube_direct_playback(
+                "https://video.example/videos/watch/12345678-1234-1234-1234-123456789abc", {}
+            )
+        self.assertEqual(result["url"], "https://video.example/videos/720.mp4")
+        self.assertEqual(result["height"], 720)
+        self.assertEqual(result["resolution_path"], "peertube_official_api_file")
+
+    def test_peertube_rejects_password_protected_or_non_https_media(self):
+        protected = {"privacy": {"id": 5},
+                     "files": [{"fileUrl": "https://video.example/video.mp4", "height": 720}]}
+        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(protected)):
+            self.assertIsNone(feed_bridge._peertube_direct_playback(
+                "https://video.example/videos/watch/12345678-1234-1234-1234-123456789abc", {}
+            ))
+        insecure = {"privacy": {"id": 1},
+                    "files": [{"fileUrl": "http://video.example/video.mp4", "height": 720}]}
+        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(insecure)):
+            self.assertIsNone(feed_bridge._peertube_direct_playback(
+                "https://video.example/videos/watch/12345678-1234-1234-1234-123456789abc", {}
+            ))
+
+    def test_peertube_api_failure_falls_back_without_auth_bypass(self):
+        with patch.object(feed_bridge, "urlopen", side_effect=RuntimeError("API unavailable")):
+            self.assertIsNone(feed_bridge._peertube_direct_playback(
+                "https://video.example/videos/watch/12345678-1234-1234-1234-123456789abc", {}
+            ))
+
+
 class InternetArchivePlaybackResolutionTests(unittest.TestCase):
     class FakeResponse:
         def __init__(self, payload):
