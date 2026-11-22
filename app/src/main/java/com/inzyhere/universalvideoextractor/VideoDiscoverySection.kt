@@ -993,12 +993,6 @@ fun VideoDiscoverySection(
                         thumbnail = video.thumbnail)
                     Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
                 },
-                onNotInterested = {
-                    FeedEngagement.record(context, "not_interested", video.url, video.title,
-                        video.uploader, video.platform, feedQuery, duration = video.duration.toLong(),
-                        surface = "home", position = videos.indexOf(video), thumbnail = video.thumbnail)
-                    Toast.makeText(context, "Got it · we'll show you less like this", Toast.LENGTH_SHORT).show()
-                },
                 onPlay = {
                     FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video), thumbnail = video.thumbnail)
                     rememberWatched(context, video.title)
@@ -1196,7 +1190,6 @@ private fun FeedVideoCard(
     onLike: () -> Unit,
     onDislike: () -> Unit,
     onSave: () -> Unit,
-    onNotInterested: () -> Unit,
     onDownload: () -> Unit,
     onOpen: () -> Unit,
     onCopy: () -> Unit
@@ -1212,7 +1205,6 @@ private fun FeedVideoCard(
     }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
-    var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url, "home")) }
     var creatorFollowed by remember(creatorKey) {
         mutableStateOf(
             if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
@@ -1502,6 +1494,12 @@ private fun FeedVideoCard(
                     if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     "Like", liked, Color(0xFFFF315D), modifier = Modifier.width(56.dp)
                 ) { setLiked(!liked) }
+                FeedActionButton(
+                    Icons.Outlined.Download, "Download", modifier = Modifier.width(56.dp)
+                ) { onDownload() }
+                FeedActionButton(
+                    Icons.Outlined.Share, "Share", modifier = Modifier.width(56.dp)
+                ) { shareFeedVideo(context, video) }
                 Spacer(Modifier.weight(1f))
                 Box {
                     IconButton(onClick = { moreExpanded = true }, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
@@ -1523,55 +1521,6 @@ private fun FeedVideoCard(
                             text = { Text(if (saved) "Remove from saved" else "Save") },
                             leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
                             onClick = { moreExpanded = false; saved = !saved; onSave() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (satisfaction == "positive") "Undo: Helpful" else "Helpful") },
-                            leadingIcon = { Icon(Icons.Outlined.ThumbUp, contentDescription = null) },
-                            onClick = {
-                                moreExpanded = false
-                                satisfaction = FeedEngagement.setSatisfaction(
-                                    context, video.url, video.title, video.uploader, video.platform,
-                                    surface = "home", duration = video.duration.toLong(),
-                                    position = -1, thumbnail = video.thumbnail, positive = true
-                                )
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (satisfaction == "negative") "Undo: Not helpful" else "Not helpful") },
-                            leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
-                            onClick = {
-                                moreExpanded = false
-                                satisfaction = FeedEngagement.setSatisfaction(
-                                    context, video.url, video.title, video.uploader, video.platform,
-                                    surface = "home", duration = video.duration.toLong(),
-                                    position = -1, thumbnail = video.thumbnail, positive = false
-                                )
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Not interested") },
-                            leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
-                            onClick = { moreExpanded = false; onNotInterested() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Download") },
-                            leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
-                            onClick = { moreExpanded = false; onDownload() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Share") },
-                            leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
-                            onClick = {
-                                moreExpanded = false
-                                FeedEngagement.record(context, "share_intent", video.url, video.title,
-                                    video.uploader, video.platform, surface = "home",
-                                    duration = video.duration.toLong())
-                                val send = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, video.url)
-                                }
-                                context.startActivity(Intent.createChooser(send, "Share video"))
-                            }
                         )
                         DropdownMenuItem(
                             text = { Text("Open original") },
@@ -1647,6 +1596,17 @@ private fun rememberWatched(context: Context, title: String) {
     history.remove(title)
     history.add(0, title)
     prefs.edit().putString("watched_titles", history.take(50).joinToString("\n")).apply()
+}
+
+private fun shareFeedVideo(context: Context, video: FeedVideo) {
+    FeedEngagement.record(context, "share_intent", video.url, video.title,
+        video.uploader, video.platform, surface = "home", duration = video.duration.toLong())
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, video.url)
+    }
+    runCatching { context.startActivity(Intent.createChooser(send, "Share video")) }
+        .onFailure { Toast.makeText(context, "Unable to share this video.", Toast.LENGTH_SHORT).show() }
 }
 
 private fun copyFeedLink(context: Context, url: String) {
