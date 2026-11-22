@@ -150,8 +150,10 @@ private class ManifestAwareDataSource(
     @Throws(IOException::class)
     override fun open(dataSpec: DataSpec): Long {
         val path = dataSpec.uri.path.orEmpty().substringAfterLast('/').lowercase()
+        val normalizedPath = dataSpec.uri.path.orEmpty().lowercase()
         val isManifest = path.endsWith(".m3u8") || path.endsWith(".mpd") ||
-            path.endsWith(".m3u")
+            path.endsWith(".m3u") || normalizedPath.contains("/manifest/") ||
+            normalizedPath.endsWith("/manifest") || normalizedPath.contains("/playlist/")
         val selected = (if (isManifest) manifestFactory else cachedFactory).createDataSource()
         transferListeners.forEach(selected::addTransferListener)
         active = selected
