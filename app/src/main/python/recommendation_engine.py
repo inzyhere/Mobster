@@ -149,10 +149,19 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
         str(value).strip() for value in (profile.get("followed_creator_ids") or [])
         if str(value or "").strip()
     }
+    followed_keys = {
+        str(value).strip() for value in (profile.get("followed_creator_keys") or [])
+        if str(value or "").strip()
+    }
     channel_id = str(item.get("channel_id") or item.get("creator_id") or "").strip()
+    channel_url = str(item.get("channel_url") or "").strip()
+    creator_key = str(item.get("platform") or "Web video") + ":" + (
+        channel_id or channel_url or str(item.get("uploader") or "")
+    )
     features["followed_creator"] = 1.0 if (
         (creator and creator in followed_names) or
-        (channel_id and channel_id in followed_ids)
+        (channel_id and channel_id in followed_ids) or
+        creator_key in followed_keys
     ) else 0.0
     features["friend_share_signal"] = min(1.0, max(0.0,
         math.log1p(_safe_int(item.get("friend_share_count"))) / math.log(11.0)))
@@ -290,6 +299,9 @@ def _event_examples(profile, surface, now_ms=None):
             row["max_watch"] = max(row["max_watch"], _safe_int(event.get("value")))
         elif kind == "watch_start":
             row["positive"] += 0.12
+        elif kind == "share":
+            # Sharing is a high-intent action, but weaker than an explicit like/save.
+            row["positive"] += 0.8
         elif kind == "swipe_away":
             # An early swipe is a meaningful negative preference signal. The
             # duration ratio below softens it for clips the user mostly watched.
@@ -946,6 +958,16 @@ def rank_candidates(videos, profile=None, surface="home"):
         if creator and any(_normalise_name(name) == _normalise_name(creator) for name in followed_names):
             positive += 3.0
         if channel_id and channel_id in {str(value) for value in followed_ids}:
+            positive += 3.5
+        followed_keys = {
+            str(value).strip() for value in (profile.get("followed_creator_keys") or [])
+            if str(value or "").strip()
+        }
+        candidate_creator_key = str(item.get("platform") or "Web video") + ":" + (
+            str(item.get("channel_id") or item.get("creator_id") or
+                item.get("channel_url") or creator)
+        )
+        if candidate_creator_key in followed_keys:
             positive += 3.5
         positive += sum(max(-3, min(4, _safe_int(weight))) for name, weight in topic_affinity.items()
                         if set(_tokens(name)) & title_tokens)
