@@ -1366,8 +1366,12 @@ private fun FeedVideoCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Playing in Home · ${video.platform}", style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        (if (video.isLive) "LIVE · " else "") + "Playing in Home · ${video.platform}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (video.isLive) androidx.compose.ui.graphics.Color(0xFFD32F2F)
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text("Close", Modifier.clickable(onClick = onClosePlayer).padding(8.dp),
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
