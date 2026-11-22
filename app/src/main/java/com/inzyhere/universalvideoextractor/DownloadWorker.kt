@@ -415,6 +415,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private fun publish(source: File): android.net.Uri? {
+        if (!source.isFile || source.length() <= 0L) {
+            throw IllegalStateException("The downloaded media file is empty or missing.")
+        }
         if (Build.VERSION.SDK_INT < 29) return null
         val prefs = applicationContext.getSharedPreferences("vidzap_settings", 0)
         val customTree = prefs.getString("download_tree_uri", null)
@@ -434,10 +437,18 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val target = tree.createFile(mime, source.name)
                 ?: throw IllegalStateException("Could not create the download file in the selected folder.")
             try {
-                applicationContext.contentResolver.openOutputStream(target.uri)?.use { out ->
-                    source.inputStream().use { it.copyTo(out) }
+                val expectedBytes = source.length()
+                val copiedBytes = applicationContext.contentResolver.openOutputStream(target.uri, "w")?.use { out ->
+                    source.inputStream().use { input -> input.copyTo(out) }
                 } ?: throw IllegalStateException("Could not open the selected folder for writing.")
-                source.delete()
+                if (copiedBytes != expectedBytes) {
+                    throw IllegalStateException(
+                        "The selected folder received an incomplete download ($copiedBytes of $expectedBytes bytes)."
+                    )
+                }
+                if (!source.delete()) {
+                    android.util.Log.w("MobsterDownload", "Published download but could not remove its temporary source file.")
+                }
                 return target.uri
             } catch (e: Exception) {
                 target.delete()
@@ -451,9 +462,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val collection = if (movies) MediaStore.Files.getContentUri("external") else MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        if (!source.isFile || source.length() <= 0L) {
-            throw IllegalStateException("The downloaded media file is empty or missing.")
-        }
         val uri = applicationContext.contentResolver.insert(collection, values) ?: return null
         try {
             val expectedBytes = source.length()
