@@ -100,3 +100,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: construct one immutable request-data snapshot, persist it before enqueueing, and align the direct path's job directory with the current `mobster_jobs` layout.
 - Status: **implemented in source; Android compilation and queue/process-restart verification pending**.
 - Commit: `01eaa97d5bbc7135d55d9935627adfc0f76a50ca`.
+
+## Synchronous download-task snapshot persistence (2026-11-23)
+
+- Follow-up audit: `DownloadTaskManager.record()` used asynchronous SharedPreferences `apply()`. A process death immediately after enqueue could occur before the queued task's recovery metadata was durably flushed.
+- Change: persist the compact task snapshot with synchronous `commit()` and fail the enqueue path explicitly if persistence fails. Callers record before enqueueing, so a queued task is never intentionally created without its recovery metadata.
+- Status: **implemented in source; Android compilation, main-thread latency and process-death verification pending**.
+- Commit: `c2d35a3d49e6b35ece0abc6e50e22d82c5a27613`.
