@@ -565,3 +565,68 @@ test("account deletion endpoint remains reachable while the account access lock 
   assert.equal(result.statusCode, 200);
   assert.equal(deleteCalls, 1);
 });
+
+
+test("post publishing requires verified auth and rejects image/video fields", async () => {
+  let args;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-user" }),
+    createPost: async value => { args = value; return { postId: value.postId, type: value.type }; }
+  });
+  const denied = await invoke(handler, {
+    method: "POST", path: "/v1/me/posts",
+    body: { type: "text", text: "hello", postId: "post_identifier_001" }
+  });
+  assert.equal(denied.statusCode, 401);
+
+  const rejected = await invoke(handler, {
+    method: "POST", path: "/v1/me/posts",
+    headers: { authorization: "Bearer token" },
+    body: { type: "text", text: "hello", postId: "post_identifier_001", imageUrl: "https://example.invalid/x.png" }
+  });
+  assert.equal(rejected.statusCode, 400);
+  assert.equal(args, undefined);
+
+  const accepted = await invoke(handler, {
+    method: "POST", path: "/v1/me/posts",
+    headers: { authorization: "Bearer token" },
+    body: { type: "text", text: "hello", postId: "post_identifier_001" }
+  });
+  assert.equal(accepted.statusCode, 201);
+  assert.deepEqual(args, {
+    uid: "verified-user", type: "text", text: "hello",
+    postId: "post_identifier_001", mediaPath: undefined
+  });
+});
+
+test("post listing is authenticated, paginated and uses the path username", async () => {
+  let args;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "viewer" }),
+    listPosts: async value => { args = value; return { posts: [], nextCursor: null }; }
+  });
+  const denied = await invoke(handler, { path: "/v1/profiles/creator_1/posts" });
+  assert.equal(denied.statusCode, 401);
+  const accepted = await invoke(handler, {
+    path: "/v1/profiles/creator_1/posts",
+    headers: { authorization: "Bearer token" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.deepEqual(args, {
+    uid: "viewer", requestedUsername: "creator_1", cursor: null, limit: 20
+  });
+});
+
+test("post deletion is owner-scoped by the verified UID", async () => {
+  let args;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-owner" }),
+    deletePost: async value => { args = value; return { deleted: true }; }
+  });
+  const result = await invoke(handler, {
+    method: "DELETE", path: "/v1/me/posts/post_identifier_001",
+    headers: { authorization: "Bearer token" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(args, { uid: "verified-owner", postId: "post_identifier_001" });
+});
