@@ -138,6 +138,38 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
     features["popularity"] = min(1.0, math.log1p(views) / 32.0)
     seen = set(profile.get("seen_urls", []) or [])
     features["novelty"] = 0.0 if str(item.get("url") or "") in seen else 1.0
+
+    # Social and content-understanding signals are optional and evidence-based.
+    # Missing provider or Mobster social metadata contributes exactly zero.
+    followed_names = {
+        _normalise_name(value) for value in (profile.get("followed_creators") or [])
+        if str(value or "").strip()
+    }
+    followed_ids = {
+        str(value).strip() for value in (profile.get("followed_creator_ids") or [])
+        if str(value or "").strip()
+    }
+    channel_id = str(item.get("channel_id") or item.get("creator_id") or "").strip()
+    features["followed_creator"] = 1.0 if (
+        (creator and creator in followed_names) or
+        (channel_id and channel_id in followed_ids)
+    ) else 0.0
+    features["friend_share_signal"] = min(1.0, max(0.0,
+        math.log1p(_safe_int(item.get("friend_share_count"))) / math.log(11.0)))
+    features["friend_like_signal"] = min(1.0, max(0.0,
+        math.log1p(_safe_int(item.get("friend_like_count"))) / math.log(11.0)))
+    features["content_quality"] = max(0.0, min(1.0,
+        _safe_float(item.get("content_quality_score"), 0.0)))
+    features["playability"] = max(0.0, min(1.0,
+        _safe_float(item.get("playability_score"), 0.0)))
+    preferred_languages = {
+        str(value).strip().lower().split("-", 1)[0]
+        for value in (profile.get("preferred_languages") or []) if str(value or "").strip()
+    }
+    item_language = str(item.get("language") or item.get("audio_language") or "").strip().lower().split("-", 1)[0]
+    features["language_match"] = 1.0 if (
+        item_language and preferred_languages and item_language in preferred_languages
+    ) else 0.0
     return features
 
 
@@ -907,6 +939,14 @@ def rank_candidates(videos, profile=None, surface="home"):
                 positive += 2.0
         positive += max(-5, min(8, _safe_int(creator_affinity.get(creator, 0))))
         positive += max(-5, min(8, _safe_int(topic_affinity.get(topic, 0))))
+        # Explicit follows are stronger than inferred creator similarity.
+        followed_names = profile.get("followed_creators", []) or []
+        followed_ids = profile.get("followed_creator_ids", []) or []
+        channel_id = str(item.get("channel_id") or item.get("creator_id") or "")
+        if creator and any(_normalise_name(name) == _normalise_name(creator) for name in followed_names):
+            positive += 3.0
+        if channel_id and channel_id in {str(value) for value in followed_ids}:
+            positive += 3.5
         positive += sum(max(-3, min(4, _safe_int(weight))) for name, weight in topic_affinity.items()
                         if set(_tokens(name)) & title_tokens)
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
@@ -942,9 +982,20 @@ def rank_candidates(videos, profile=None, surface="home"):
         # Keep the transparent baseline useful on cold start; accepted model weights
         # receive a little more influence only after a champion/reference exists.
         learned_scale = 0.55 if has_adaptive_model or reference_weights else 0.35
+        # Metadata quality, language fit and social proof are small bounded
+        # tie-breakers, never substitutes for personal relevance or eligibility.
+        content_quality = features.get("content_quality", 0.0)
+        playability = features.get("playability", 0.0)
+        social_context = (
+            0.22 * features.get("friend_share_signal", 0.0)
+            + 0.12 * features.get("friend_like_signal", 0.0)
+        )
+        language_fit = 0.18 * features.get("language_match", 0.0)
         score = ((positive - negative) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
+                 + 0.18 * content_quality + 0.22 * playability
+                 + social_context + language_fit
                  - repeat_penalty - creator_fatigue - topic_fatigue)
         scored.append((score, index, item))
 
