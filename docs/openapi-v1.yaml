@@ -381,7 +381,10 @@ paths:
         Requires the authenticated account. Only displayName, bio, visibility,
         and discoverable are accepted. Email, phone, account photo URLs, roles,
         and internal identifiers are rejected. Private visibility always forces
-        discoverable to false. Profile-picture upload is a separate future flow.
+        discoverable to false. Visibility and discoverability are independent:
+        an owner may allow a minimal profile to be found while keeping other
+        profile details private. Profile pictures use the separate validated
+        profile-picture endpoint.
       security:
         - firebaseBearer: []
       requestBody:
