@@ -24,6 +24,47 @@ service firebase.storage {
       ).data.discoverable == true;
     }
 
+    function postIsReadable(uid, postId) {
+      let post = firestore.get(/databases/(default)/documents/posts/$(postId)).data;
+      let profile = firestore.get(/databases/(default)/documents/publicProfiles/$(uid)).data;
+      return request.auth != null
+        && post.authorUid == uid
+        && post.status == 'published'
+        && (
+          request.auth.uid == uid
+          || (
+            profile.discoverable == true
+            && (
+              profile.visibility == 'public'
+              || firestore.exists(/databases/(default)/documents/followEdges/$(request.auth.uid + '__' + uid))
+            )
+            && !firestore.exists(/databases/(default)/documents/blockEdges/$(request.auth.uid + '__' + uid))
+            && !firestore.exists(/databases/(default)/documents/blockEdges/$(uid + '__' + request.auth.uid))
+          )
+        );
+    }
+
+    match /userPosts/{uid}/{postId}/media {
+      // Audio objects are readable only when the corresponding post is visible
+      // to the authenticated viewer under the same privacy/block rules as the API.
+      allow read: if !accountDeletionInProgress(uid) && postIsReadable(uid, postId);
+
+      // The owner may upload one bounded audio object for a post. Images and
+      // video MIME types are deliberately excluded at the storage boundary.
+      allow create: if !accountDeletionInProgress(uid) && signedInAs(uid)
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && request.resource.contentType in [
+          'audio/aac', 'audio/flac', 'audio/mp4', 'audio/mpeg',
+          'audio/ogg', 'audio/opus', 'audio/wav', 'audio/webm', 'audio/x-wav'
+        ]
+        && request.resource.metadata.ownerUid == uid
+        && request.resource.metadata.postId == postId;
+
+      allow update: if false;
+      allow delete: if !accountDeletionInProgress(uid) && signedInAs(uid);
+    }
+
     match /profilePictures/{uid}/{fileName} {
       // Owners can always read their own picture. Other readers require the
       // owner to explicitly enable profile discoverability.
