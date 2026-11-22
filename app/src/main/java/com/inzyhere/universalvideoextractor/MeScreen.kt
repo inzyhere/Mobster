@@ -585,6 +585,9 @@ private fun FeedPersonalizationCard() {
     var strength by remember {
         mutableStateOf(prefs.getInt("personalization_strength", 65).coerceIn(0, 100).toFloat())
     }
+    var cloudSync by remember { mutableStateOf(FeedEngagement.cloudLearningSyncEnabled(context)) }
+    var cloudSyncBusy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val mode = when {
         strength < 25f -> "Explore"
         strength < 70f -> "Balanced"
@@ -627,6 +630,64 @@ private fun FeedPersonalizationCard() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Match my taste", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("Sync learning across devices", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Optional and off by default. Only ranking weights and aggregate training metrics sync—not your watch or search history. Turning this off deletes the cloud model.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = cloudSync,
+                    enabled = !cloudSyncBusy,
+                    onCheckedChange = { enabled ->
+                        if (cloudSyncBusy) return@Switch
+                        if (enabled && FirebaseAuth.getInstance().currentUser == null) {
+                            Toast.makeText(context, "Sign in to your Mobster account before enabling cross-device learning.", Toast.LENGTH_LONG).show()
+                            return@Switch
+                        }
+                        if (!enabled) {
+                            // Stop local uploads immediately, even if the network is unavailable.
+                            FeedEngagement.setCloudLearningSyncEnabled(context, false)
+                            cloudSync = false
+                        }
+                        scope.launch {
+                            cloudSyncBusy = true
+                            try {
+                                val localModel = if (enabled) FeedEngagement.localAdaptiveRankerModel(context) else null
+                                MobsterApi.setRecommendationModelSync(enabled, localModel)
+                                if (enabled) {
+                                    FeedEngagement.setCloudLearningSyncEnabled(context, true)
+                                    cloudSync = true
+                                    Toast.makeText(context, "Cross-device learning enabled. Only the model snapshot syncs.", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Cloud learning model deleted. Local learning remains on this device.", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (error: Exception) {
+                                if (enabled) {
+                                    cloudSync = false
+                                    FeedEngagement.setCloudLearningSyncEnabled(context, false)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) error.localizedMessage ?: "Could not enable cross-device learning."
+                                    else "Local sync is off. Connect to the internet to delete the cloud copy.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } finally {
+                                cloudSyncBusy = false
+                            }
+                        }
+                    }
+                )
             }
         }
     }
