@@ -713,6 +713,7 @@ fun ResolvedMediaPlayer(
     var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
     var automaticNetworkRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var automaticDecoderRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
+    var preferAvcOnNextResolve by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
@@ -747,7 +748,11 @@ fun ResolvedMediaPlayer(
                 headers.toString()
             }.getOrDefault(requestHeadersJson)
             val raw = PlaybackStreamResolver.resolve(
-                context, pageUrl, resolverHeaders, forceRefresh = resolveAttempt > 0
+                context,
+                pageUrl,
+                resolverHeaders,
+                forceRefresh = resolveAttempt > 0,
+                preferredVideoCodec = if (preferAvcOnNextResolve) "avc1" else null
             )
             val json = JSONObject(raw)
             if (json.optBoolean("ok")) {
@@ -964,13 +969,16 @@ fun ResolvedMediaPlayer(
                                 name.contains("VideoRenderer", ignoreCase = true)
                         }
                     val shouldRefreshNetwork = recoverableNetworkFailure && automaticNetworkRecoveryAttempts < 2
-                    val shouldRefreshDecoder = decoderFailure && automaticDecoderRecoveryAttempts < 2
+                    val shouldRefreshDecoder = decoderFailure && automaticDecoderRecoveryAttempts < 1
                     if (shouldRefreshNetwork || shouldRefreshDecoder) {
                         // Permit at most two retries per failure class. This covers
                         // expiring CDN URLs and transient segment failures without
                         // creating an unbounded resolve/reprepare loop.
                         if (shouldRefreshNetwork) automaticNetworkRecoveryAttempts++
-                        if (shouldRefreshDecoder) automaticDecoderRecoveryAttempts++
+                        if (shouldRefreshDecoder) {
+                            automaticDecoderRecoveryAttempts++
+                            preferAvcOnNextResolve = true
+                        }
                         playerFailure = ""
                         error = if (shouldRefreshDecoder) {
                             "Trying a compatible video stream…"
