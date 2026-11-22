@@ -51,15 +51,18 @@ test("model validation rejects oversized and non-finite weights", () => {
   assert.throws(() => validateRecommendationModel(model), /bounds/);
 });
 
-test("disabled sync deletes the cloud model", async () => {
-  let deleted = false;
+test("disabled sync deletes model data but retains a revocation tombstone", async () => {
+  let saved;
   const db = { collection: (name) => ({
     doc: (uid) => ({
-      delete: async () => { deleted = name === "recommendationModels" && uid === "verified-user"; }
+      set: async (value) => { saved = { name, uid, value }; }
     })
   }) };
   const result = await setRecommendationModel({ db, uid: "verified-user", enabled: false });
-  assert.equal(deleted, true);
+  assert.equal(saved.name, "recommendationModels");
+  assert.equal(saved.uid, "verified-user");
+  assert.equal(saved.value.enabled, false);
+  assert.equal(saved.value.model, null);
   assert.deepEqual(result, { enabled: false, model: null });
 });
 
@@ -83,5 +86,5 @@ test("enabled sync stores only the validated model under the verified UID", asyn
 test("missing cloud model defaults to sync disabled", async () => {
   const db = { collection: () => ({ doc: () => ({ get: async () => ({ exists: false }) }) }) };
   assert.deepEqual(await getRecommendationModel({ db, uid: "verified-user" }),
-    { enabled: false, model: null, updatedAt: null });
+    { configured: false, enabled: false, model: null, updatedAt: null });
 });
