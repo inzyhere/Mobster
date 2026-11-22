@@ -85,6 +85,14 @@ Do not merge these into watch-time alone. Use pairwise ranking only for candidat
 - Never infer sensitive traits (health, religion, politics, sexuality, ethnicity) for ranking. Do not build sensitive-interest profiles.
 - Do not use contact books, precise location, microphone, camera, or notification content to infer interests.
 
+## 5B. Cross-device model sync (explicit opt-in)
+
+Cross-device sync is disabled by default and is available only to a signed-in Mobster account after the user enables it in Me → Personalization. Consent is bound to the current Mobster UID. Signing out or switching accounts makes the local consent flag inapplicable to the other account.
+
+Only the bounded champion model snapshot is uploaded: surface-specific feature weights and aggregate training/evaluation counters. Raw watch events, searches, URLs, titles, creator names, and history are not sent by this sync path. The backend validates the model schema and numeric bounds, stores it in a server-only Firestore collection, and returns it only to the authenticated owner. Disabling sync immediately stops local uploads and requests deletion of the cloud snapshot; if offline, the UI explains that cloud deletion must be retried while connected.
+
+A device imports a newer cloud champion as its local incumbent and resets device-specific event watermarks. It then evaluates any local challenger against that imported incumbent before replacing it. The optional network sync runs outside the feed's critical loading path and is throttled; feed discovery and playback continue locally if the API is unavailable. Sync is model-snapshot sharing, not federated learning or raw-event aggregation.
+
 ## 5A. Continual on-device learning lifecycle
 
 The current implementation uses a bounded, per-surface pairwise learner:
