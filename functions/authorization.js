@@ -79,7 +79,9 @@ async function setStaffMembership({ db, auth, actorUid, targetUid, role, permiss
       role,
       permissions: grants,
       status: "active",
-      createdAt: existing.exists ? existing.data().createdAt : FieldValue.serverTimestamp(),
+      createdAt: existing.exists && existing.data().createdAt
+        ? existing.data().createdAt
+        : FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
       updatedBy: actorUid
     });
@@ -87,7 +89,7 @@ async function setStaffMembership({ db, auth, actorUid, targetUid, role, permiss
       actorUid,
       targetUid,
       action: "staff_membership_assigned",
-      previousRole: existing.exists ? existing.data().role : null,
+      previousRole: existing.exists ? existing.data().role || null : null,
       previousPermissions: existing.exists ? existing.data().permissions || [] : [],
       role,
       permissions: grants,
