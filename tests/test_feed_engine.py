@@ -2524,7 +2524,7 @@ class ShareAndFollowedCreatorKeyTests(unittest.TestCase):
     def test_share_is_a_reversible_low_weight_positive_training_signal(self):
         now = int(__import__("time").time() * 1000)
         events = [{
-            "type": "share", "url": "https://example.test/shared",
+            "type": "share_intent", "url": "https://example.test/shared",
             "title": "A useful science clip", "creator": "Science Lab",
             "platform": "Web", "surface": "shorts", "duration": 30,
             "at": now, "position": 0,
