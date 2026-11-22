@@ -1096,9 +1096,6 @@ private fun ShortInlinePlayer(
         JSONObject().apply {
             put("referer", pageUrl)
             put("user-agent", runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
-            CookieManager.getInstance().getCookie(pageUrl)?.takeIf { it.isNotBlank() }?.let {
-                put("cookie", it)
-            }
         }.toString()
     }
 
