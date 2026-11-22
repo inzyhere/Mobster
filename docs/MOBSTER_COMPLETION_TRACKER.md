@@ -42,11 +42,10 @@ This tracker separates code implementation from verified behaviour. A pushed cha
 - A search result is not proof that the source exposes a playable stream. DRM, private/login-gated media, anti-bot challenges and provider changes remain source-controlled.
 - NewPipe Extractor has not been added. Its GPL-3.0 obligations need an explicit licensing decision before it can be linked into the distributed app.
 
-## CI runner allocation status
+## CI and build verification
 
-- The Android workflow now runs on pushes to `feature/mobster-discovery-feed` as well as `main`, and prints the certificate from the APK actually produced after the build.
-- Latest inspected pull-request validation run for commit `caf004a`: https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/45069058699 (job 137351684480). It fails within roughly three seconds with `steps=[]`; the job-log endpoint returns no log blob. No checkout, npm test, Python test, or Gradle task is visible as having run. The exact GitHub-side cause remains unconfirmed; do not attribute this to source code without an executed step or log. Do not label source tests as failed or passed until a runner actually executes them.
-- Check the account's Actions included compute balance, billing status, repository Actions policy and GitHub Status. If those are clear and runner allocation still fails, send GitHub Support the run and job IDs. Do not add a payment method or increase a spending limit unless the user explicitly chooses to enable paid usage.
+- Workflow/build investigation is deliberately deferred until the user asks for it. No current Android build, backend suite, emulator run, deployment, or physical-device test is being claimed as successful.
+- Continue source-level implementation and review in this branch without spending the current work cycle on GitHub Actions runner allocation.
 
 ## Still requiring external verification
 
