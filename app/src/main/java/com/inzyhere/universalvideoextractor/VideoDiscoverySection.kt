@@ -715,9 +715,6 @@ fun VideoDiscoverySection(
                             put("user-agent", runCatching {
                                 android.webkit.WebSettings.getDefaultUserAgent(context)
                             }.getOrDefault(""))
-                            CookieManager.getInstance().getCookie(candidate.url)?.takeIf { it.isNotBlank() }?.let {
-                                put("cookie", it)
-                            }
                         }.toString()
                         val payload = PlaybackStreamResolver.resolve(context, candidate.url, headers)
                         context.startService(
@@ -1279,11 +1276,9 @@ private fun FeedVideoCard(
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
-                val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
                 val headers = JSONObject().apply {
                     put("referer", video.url)
                     put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
-                    if (cookie.isNotBlank()) put("cookie", cookie)
                 }.toString()
                 ResolvedMediaPlayer(
                     pageUrl = video.url,
