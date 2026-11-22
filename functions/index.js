@@ -86,6 +86,20 @@ const bootstrapAdminUids = new Set(
     .filter(Boolean)
 );
 
+function deletionJobIsActive(data) {
+  return data && (
+    data.status === "in_progress" ||
+    (data.status === "retryable" && data.recoveryFailed === true)
+  );
+}
+
+async function assertAccountNotDeleting(uid) {
+  const job = await db.collection("accountDeletionJobs").doc(uid).get();
+  if (job.exists && deletionJobIsActive(job.data())) {
+    throw new HttpsError("failed-precondition", "This account is being deleted and cannot perform staff operations.");
+  }
+}
+
 exports.claimMobsterAdmin = onCall(
   { enforceAppCheck: false },
   async (request) => {
@@ -97,6 +111,7 @@ exports.claimMobsterAdmin = onCall(
       throw new HttpsError("permission-denied", "This account is not authorized for Mobster administration.");
     }
 
+    await assertAccountNotDeleting(request.auth.uid);
     const user = await getAuth().getUser(request.auth.uid);
     await getAuth().setCustomUserClaims(user.uid, {
       ...(user.customClaims || {}),
@@ -123,6 +138,7 @@ async function requireMobsterAdmin(request) {
   if (actor.customClaims?.admin !== true) {
     throw new HttpsError("permission-denied", "Only a Mobster administrator can manage staff access.");
   }
+  await assertAccountNotDeleting(actor.uid);
   return actor.uid;
 }
 
@@ -133,6 +149,7 @@ function mapAuthorizationError(error) {
   }
   if (error.code === "permission_denied") return new HttpsError("permission-denied", error.message);
   if (error.code === "unauthenticated") return new HttpsError("unauthenticated", error.message);
+  if (error.code === "account_deletion_in_progress") return new HttpsError("failed-precondition", error.message);
   return new HttpsError("invalid-argument", error.message);
 }
 
@@ -153,6 +170,7 @@ exports.getMobsterStaffMembership = onCall(
       throw new HttpsError("invalid-argument", "This endpoint does not accept a request body.");
     }
     try {
+      await assertAccountNotDeleting(request.auth.uid);
       const user = await getAuth().getUser(request.auth.uid);
       return await getCurrentStaffMembership({
         db,
@@ -236,7 +254,13 @@ exports.revokeMobsterAdmin = onCall(
     const auditRef = db.collection("staffMembershipAudit").doc();
     let previousStaffRole = null;
     await db.runTransaction(async tx => {
-      const membership = await tx.get(membershipRef);
+      const [membership, deletion] = await Promise.all([
+        tx.get(membershipRef),
+        tx.get(db.collection("accountDeletionJobs").doc(data.uid))
+      ]);
+      if (deletion.exists && deletionJobIsActive(deletion.data())) {
+        throw new HttpsError("failed-precondition", "This account is being deleted and cannot have administrator access changed.");
+      }
       if (membership.exists) {
         previousStaffRole = membership.data().role || null;
         tx.delete(membershipRef);
