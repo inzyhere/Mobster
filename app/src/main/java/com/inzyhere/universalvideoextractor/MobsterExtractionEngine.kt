@@ -459,7 +459,7 @@ internal object MobsterExtractionEngine {
                 val headers = buildMap {
                     putAll(request.headers)
                     put("Referer", finalPageUrl)
-                    putIfAbsent("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    if (!containsKey("User-Agent")) put("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
                 }
 
                 fun descriptor(mediaUrl: String, mime: String?): Descriptor? {
