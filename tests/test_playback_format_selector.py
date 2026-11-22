@@ -97,6 +97,20 @@ class PlaybackFormatSelectorTests(unittest.TestCase):
             "YouTube", "youtube.com", "https://www.youtube.com/live/abcdefghijk"
         ))
 
+    def test_direct_query_addressed_hls_manifest_is_detected(self):
+        result = feed_bridge._direct_media_playback(
+            "https://media.example/live?format=m3u8", {}
+        )
+        self.assertEqual(result["mode"], "manifest")
+        self.assertEqual(result["mime_type"], "application/x-mpegURL")
+
+    def test_direct_query_addressed_dash_manifest_is_detected(self):
+        result = feed_bridge._direct_media_playback(
+            "https://media.example/live?type=application%2Fdash%2Bxml", {}
+        )
+        self.assertEqual(result["mode"], "manifest")
+        self.assertEqual(result["mime_type"], "application/dash+xml")
+
 
 if __name__ == "__main__":
     unittest.main()
