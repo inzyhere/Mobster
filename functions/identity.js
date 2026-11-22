@@ -211,7 +211,7 @@ async function updatePublicProfile({ db, uid, patch }) {
   });
 }
 
-async function getPublicProfileByUsername({ db, requestedUsername }) {
+async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) {
   const username = normalizeUsername(requestedUsername);
   const reservationRef = db.collection("usernameReservations").doc(username);
   return db.runTransaction(async (transaction) => {
@@ -219,12 +219,22 @@ async function getPublicProfileByUsername({ db, requestedUsername }) {
     if (!reservation.exists || typeof reservation.data().uid !== "string") {
       throw new IdentityError("profile_not_found", "Profile not found.");
     }
-    const profileRef = db.collection("publicProfiles").doc(reservation.data().uid);
+    const targetUid = reservation.data().uid;
+    const profileRef = db.collection("publicProfiles").doc(targetUid);
     const snapshot = await transaction.get(profileRef);
     if (!snapshot.exists) throw new IdentityError("profile_not_found", "Profile not found.");
     const profile = snapshot.data();
     if (profile.visibility !== "public" || profile.discoverable !== true) {
       throw new IdentityError("profile_not_found", "Profile not found.");
+    }
+    if (viewerUid && viewerUid !== targetUid) {
+      const [blocked, blockedBy] = await Promise.all([
+        transaction.get(db.collection("blockEdges").doc(viewerUid + "__" + targetUid)),
+        transaction.get(db.collection("blockEdges").doc(targetUid + "__" + viewerUid))
+      ]);
+      if (blocked.exists || blockedBy.exists) {
+        throw new IdentityError("profile_not_found", "Profile not found.");
+      }
     }
     return {
       username: profile.username,
