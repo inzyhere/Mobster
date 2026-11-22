@@ -553,6 +553,7 @@ private fun setShortsCreatorFollowed(context: Context, key: String, followed: Bo
     prefs.edit().putStringSet("followed", values).apply()
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun ShortVideoPage(
     video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
