@@ -1128,26 +1128,32 @@ fun ResolvedMediaPlayer(
             var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
             var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
             var isLiveStream by remember(player) { mutableStateOf(player.isCurrentMediaItemLive) }
+            var canSeekToLive by remember(player) {
+                mutableStateOf(player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION))
+            }
             LaunchedEffect(player) {
                 while (true) {
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
                     isLiveStream = player.isCurrentMediaItemLive
+                    canSeekToLive = player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)
                     delay(250)
                 }
             }
             Box(surfaceModifier) {
                 if (isLiveStream) {
                     Surface(
-                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
-                            .clickable { player.seekToDefaultPosition() },
+                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp).then(
+                            if (canSeekToLive) Modifier.clickable { player.seekToDefaultPosition() }
+                            else Modifier
+                        ),
                         color = androidx.compose.ui.graphics.Color(0xFFD32F2F),
                         contentColor = androidx.compose.ui.graphics.Color.White,
                         shape = RoundedCornerShape(50),
                         shadowElevation = 3.dp
                     ) {
                         Text(
-                            "LIVE · TAP TO GO LIVE",
+                            if (canSeekToLive) "LIVE · TAP TO GO LIVE" else "LIVE",
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold
