@@ -3,7 +3,7 @@ import unittest
 
 sys.path.insert(0, "app/src/main/python")
 
-from download_range_policy import is_retryable_range_status
+from download_range_policy import is_retryable_range_status, select_range_validator
 
 
 class DownloadRangePolicyTests(unittest.TestCase):
@@ -16,6 +16,24 @@ class DownloadRangePolicyTests(unittest.TestCase):
         for status in (200, 206, 301, 400, 401, 403, 404, 416):
             with self.subTest(status=status):
                 self.assertFalse(is_retryable_range_status(status))
+
+    def test_strong_etag_is_preferred_for_if_range(self):
+        self.assertEqual(
+            select_range_validator('"stable-v1"', 'Wed, 21 Oct 2015 07:28:00 GMT'),
+            ("ETag", '"stable-v1"')
+        )
+
+    def test_weak_etag_falls_back_to_last_modified(self):
+        self.assertEqual(
+            select_range_validator('W/"weak-v1"', 'Wed, 21 Oct 2015 07:28:00 GMT'),
+            ("Last-Modified", 'Wed, 21 Oct 2015 07:28:00 GMT')
+        )
+
+    def test_weak_etag_without_last_modified_is_not_resumable(self):
+        self.assertEqual(select_range_validator('W/"weak-v1"', ''), (None, None))
+
+    def test_missing_validators_are_not_resumable(self):
+        self.assertEqual(select_range_validator(None, None), (None, None))
 
     def test_invalid_status_values_fail_closed(self):
         for status in (None, "", "bad", object()):
