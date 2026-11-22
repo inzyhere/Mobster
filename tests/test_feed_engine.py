@@ -2850,7 +2850,7 @@ class PeerTubeOfficialPlaybackTests(unittest.TestCase):
         self.assertEqual(result["resolution_path"], "peertube_official_api_file")
 
     def test_peertube_rejects_password_protected_or_non_https_media(self):
-        protected = {"privacy": {"id": 5},
+        protected = {"privacy": {"id": 3},
                      "files": [{"fileUrl": "https://video.example/video.mp4", "height": 720}]}
         with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(protected)):
             self.assertIsNone(feed_bridge._peertube_direct_playback(
