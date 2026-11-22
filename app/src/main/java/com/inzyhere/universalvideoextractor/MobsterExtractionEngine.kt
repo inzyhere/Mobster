@@ -381,7 +381,7 @@ internal object MobsterExtractionEngine {
                 }
                 val metadata = json.optJSONObject("metadata") ?: JSONObject()
                 val files = json.optJSONArray("files") ?: JSONArray()
-                val extensionOrder = mapOf("mp4" to 0, "m4v" to 1, "webm" to 2, "ogv" to 3)
+                val extensionOrder = mapOf("mp4" to 0, "m4v" to 1, "webm" to 2)
                 val candidates = (0 until files.length()).mapNotNull { index ->
                     val file = files.optJSONObject(index) ?: return@mapNotNull null
                     if (file.optBoolean("private")) return@mapNotNull null
