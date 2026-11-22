@@ -46,12 +46,11 @@ function validateRecommendationModel(model) {
     const safe = {};
     for (const [key, value] of Object.entries(source)) {
       totalWeights += 1;
-      const validDynamicFeature =
-        /^(word|creator_word|creator|platform):[a-z0-9_]{1,80}$/.test(key) ||
+      const validAggregateFeature =
         /^surface:(home|shorts)$/.test(key) ||
         /^duration:(unknown|short|medium|long)$/.test(key);
       if (key.length < 1 || key.length > 120 ||
-          (!fixedFeatures.has(key) && !validDynamicFeature) ||
+          (!fixedFeatures.has(key) && !validAggregateFeature) ||
           !Number.isFinite(value) || Math.abs(value) > 5) {
         throw new RecommendationSyncError("invalid_model", "Model weights contain unsupported features or exceed numeric bounds.");
       }
