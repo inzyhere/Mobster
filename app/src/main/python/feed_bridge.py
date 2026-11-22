@@ -2353,7 +2353,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 "subtitles": _subtitle_tracks(info),
                 "http_headers": _media_headers(manifest, info, request_headers),
                 "mode": "manifest", "mime_type": manifest_mime,
-                "height": manifest.get("height") or info.get("height") or 0,,
+                "height": manifest.get("height") or info.get("height") or 0,
                 **_live_playback_metadata(info)
             })
         requested = info.get("requested_formats") or []
@@ -2371,8 +2371,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                     "video_headers": _media_headers(video, info, request_headers),
                     "audio_headers": _media_headers(audio, info, request_headers),
                     "mode": "merged_tracks",
-                    "height": video.get("height") or info.get("height") or 0,,
-                **_live_playback_metadata(info)
+                    "height": video.get("height") or info.get("height") or 0,
+                    **_live_playback_metadata(info)
                 })
 
         # Some extractors expose separate audio/video formats but omit yt-dlp's
@@ -2404,7 +2404,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 "video_headers": _media_headers(video, info, request_headers),
                 "audio_headers": _media_headers(audio, info, request_headers),
                 "mode": "merged_tracks",
-                "height": video.get("height") or info.get("height") or 0,,
+                "height": video.get("height") or info.get("height") or 0,
                 **_live_playback_metadata(info)
             })
 
@@ -2451,6 +2451,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 "http_headers": _media_headers(manifest, info, request_headers),
                 "mode": "manifest", "mime_type": manifest_mime,
                 "height": manifest.get("height") or info.get("height") or 0,
+                **_live_playback_metadata(info)
             })
         if (info.get("url") and info.get("url") != page_url
                 and info.get("vcodec") != "none" and info.get("acodec") != "none"
