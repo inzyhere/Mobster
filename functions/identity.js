@@ -248,6 +248,29 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
   });
 }
 
+
+async function syncPrivateAccountProfile({ db, uid, claims }) {
+  if (!uid || !claims || claims.uid !== uid) {
+    throw new IdentityError("unauthenticated", "Sign in is required.");
+  }
+  const reference = db.collection("users").doc(uid);
+  return db.runTransaction(async (transaction) => {
+    const existing = await transaction.get(reference);
+    const current = existing.exists ? existing.data() : {};
+    const profile = {
+      uid,
+      displayName: typeof claims.name === "string" ? claims.name.trim().slice(0, 40) : "",
+      email: typeof claims.email === "string" ? claims.email.slice(0, 320) : "",
+      photoUrl: typeof claims.picture === "string" ? claims.picture.slice(0, 2048) : "",
+      schemaVersion: 1,
+      updatedAt: FieldValue.serverTimestamp()
+    };
+    if (!existing.exists) profile.createdAt = FieldValue.serverTimestamp();
+    transaction.set(reference, profile, { merge: true });
+    return { principalId: uid, profileInitialized: true };
+  });
+}
+
 module.exports = {
   IdentityError,
   normalizeUsername,
@@ -256,6 +279,7 @@ module.exports = {
   getCurrentPublicProfile,
   updatePublicProfile,
   getPublicProfileByUsername,
+  syncPrivateAccountProfile,
   USERNAME_CHANGE_COOLDOWN_MS
 };
 
