@@ -451,12 +451,29 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val collection = if (movies) MediaStore.Files.getContentUri("external") else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        if (!source.isFile || source.length() <= 0L) {
+            throw IllegalStateException("The downloaded media file is empty or missing.")
+        }
         val uri = applicationContext.contentResolver.insert(collection, values) ?: return null
         try {
-            applicationContext.contentResolver.openOutputStream(uri)?.use { out -> source.inputStream().use { it.copyTo(out) } }
+            val expectedBytes = source.length()
+            val copiedBytes = applicationContext.contentResolver.openOutputStream(uri, "w")?.use { out ->
+                source.inputStream().use { input -> input.copyTo(out) }
+            } ?: throw IllegalStateException("Android could not open the saved download for writing.")
+            if (copiedBytes != expectedBytes) {
+                throw IllegalStateException(
+                    "The saved download is incomplete ($copiedBytes of $expectedBytes bytes)."
+                )
+            }
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            applicationContext.contentResolver.update(uri, done, null, null)
-            source.delete()
+            val publishedRows = applicationContext.contentResolver.update(uri, done, null, null)
+            if (publishedRows <= 0) {
+                throw IllegalStateException("Android could not publish the completed download.")
+            }
+            // Keep the verified source until MediaStore confirms the item is visible.
+            if (!source.delete()) {
+                android.util.Log.w("MobsterDownload", "Published download but could not remove its temporary source file.")
+            }
             return uri
         } catch (e: Exception) {
             applicationContext.contentResolver.delete(uri, null, null)
