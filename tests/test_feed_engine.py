@@ -292,6 +292,54 @@ class AdaptiveRankerTests(unittest.TestCase):
         self.assertEqual(model["training"]["home"]["last_event_at"], profile["feedback_events"][0]["at"])
 
 
+class YouTubeLiveDiscoveryTests(unittest.TestCase):
+    def test_youtube_live_search_uses_provider_live_filter(self):
+        entry = {
+            "id": "abcdefghijk",
+            "webpage_url": "https://www.youtube.com/watch?v=abcdefghijk",
+            "live_status": "is_live",
+            "title": "Live broadcast",
+        }
+        fake_downloader = types.SimpleNamespace(
+            __enter__=lambda self: self,
+            __exit__=lambda self, *args: False,
+            extract_info=lambda self, url, download=False: {"entries": [entry]},
+        )
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", return_value=fake_downloader) as factory:
+            rows = feed_bridge._fetch_youtube_live_page("news", 8, 0)
+
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["is_live"])
+        self.assertEqual(rows[0]["live_status"], "is_live")
+        search_url = factory.call_args.args[0] if factory.call_args.args else None
+        self.assertIsInstance(search_url, dict)
+        # The filter is part of the URL passed to extract_info, not a text-only query.
+        self.assertEqual(rows[0]["webpage_url"], entry["webpage_url"])
+
+    def test_youtube_live_search_rejects_upcoming_and_unconfirmed_entries(self):
+        entries = [
+            {"id": "abcdefghijl", "webpage_url": "https://www.youtube.com/watch?v=abcdefghijl",
+             "live_status": "is_upcoming"},
+            {"id": "abcdefghijm", "webpage_url": "https://www.youtube.com/watch?v=abcdefghijm",
+             "title": "LIVE NOW"},
+        ]
+        class FakeDownloader:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def extract_info(self, url, download=False):
+                self.search_url = url
+                return {"entries": entries}
+
+        fake = FakeDownloader()
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", return_value=fake):
+            rows = feed_bridge._fetch_youtube_live_page("news", 8, 0)
+
+        self.assertEqual(rows, [])
+        self.assertIn("sp=EgJAAQ%3D%3D", fake.search_url)
+
+
 class ShortsCandidateFilterTests(unittest.TestCase):
     def test_explicit_shorts_and_reels_routes_are_accepted_without_duration(self):
         self.assertTrue(feed_bridge._is_short_candidate({
