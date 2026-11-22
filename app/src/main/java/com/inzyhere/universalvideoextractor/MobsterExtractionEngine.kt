@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -513,19 +514,34 @@ internal object MobsterExtractionEngine {
         private suspend fun executeAdapter(
             adapter: ProviderAdapter,
             request: Request
-        ): Attempt = try {
-            permits.withPermit {
-                withTimeout(adapterTimeoutMs) { adapter.extract(request) }
+        ): Attempt {
+            val startedAt = System.nanoTime()
+            val result = try {
+                permits.withPermit {
+                    withTimeout(adapterTimeoutMs) { adapter.extract(request) }
+                }
+            } catch (cancelled: CancellationException) {
+                if (cancelled !is TimeoutCancellationException) throw cancelled
+                Attempt.Failure("provider_timeout", adapter.id + " timed out", true)
+            } catch (error: Exception) {
+                Attempt.Failure(
+                    "provider_error",
+                    error.message?.take(240) ?: "Provider extraction failed",
+                    true
+                )
             }
-        } catch (cancelled: CancellationException) {
-            if (cancelled !is TimeoutCancellationException) throw cancelled
-            Attempt.Failure("provider_timeout", adapter.id + " timed out", true)
-        } catch (error: Exception) {
-            Attempt.Failure(
-                "provider_error",
-                error.message?.take(240) ?: "Provider extraction failed",
-                true
+            val outcome = when (result) {
+                is Attempt.Success -> if (result.descriptor.isPlayable()) "playable" else "invalid_result"
+                is Attempt.Unsupported -> "unsupported"
+                is Attempt.Failure -> "failure:${result.code}"
+            }
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+            // Never log source URLs, signed media URLs, cookies or request headers.
+            Log.i(
+                "MobsterExtractionMetrics",
+                "adapter_id=${adapter.id} elapsed_ms=$elapsedMs outcome=$outcome"
             )
+            return result
         }
 
         private fun isCoolingDown(id: String): Boolean =
