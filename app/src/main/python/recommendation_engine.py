@@ -299,7 +299,7 @@ def _event_examples(profile, surface, now_ms=None):
             row["max_watch"] = max(row["max_watch"], _safe_int(event.get("value")))
         elif kind == "watch_start":
             row["positive"] += 0.12
-        elif kind == "share":
+        elif kind == "share_intent":
             # Sharing is a high-intent action, but weaker than an explicit like/save.
             row["positive"] += 0.8
         elif kind == "swipe_away":
