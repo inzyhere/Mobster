@@ -77,6 +77,7 @@ internal object MobsterPlaybackRouter {
             host == "youtu.be" -> uri.lastPathSegment
             youtubeHost && uri.path == "/watch" -> uri.getQueryParameter("v")
             youtubeHost && uri.path?.startsWith("/shorts/") == true -> uri.pathSegments.getOrNull(1)
+            youtubeHost && uri.path?.startsWith("/live/") == true -> uri.pathSegments.getOrNull(1)
             youtubeHost && uri.path?.startsWith("/embed/") == true -> uri.pathSegments.getOrNull(1)
             else -> null
         }?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,20}")) }
