@@ -6,7 +6,9 @@ This directory contains the Mobster Firebase Functions v2 backend.
 
 `index.js` exports the versioned `mobsterApiV1` HTTP function. The handler in `api.js` verifies Firebase ID tokens for authenticated routes and delegates identity, profile, social, and consent-gated recommendation operations to focused modules.
 
-Implemented route groups are documented in [the OpenAPI v1 contract](../docs/openapi-v1.yaml). The API includes health and principal verification, private account-profile synchronization, username reservation, public-profile reads/updates, social relationship operations, moderation reports, and opt-in recommendation-model synchronization.
+Implemented route groups are documented in [the OpenAPI v1 contract](../docs/openapi-v1.yaml). The API includes health and principal verification, private account-profile synchronization, username reservation, public-profile reads/updates, validated profile-picture attachment/removal, social relationship operations, moderation reports, and opt-in recommendation-model synchronization.
+
+Profile pictures are uploaded to the owner's `profilePictures/{uid}/` Storage path. Storage rules restrict writes to the owner, allow only JPEG/PNG/WebP up to 5 MB, and allow reads to the owner or discoverable profiles. The API verifies the uploaded object's path and metadata before attaching it to the public profile. The Firebase Storage bucket must be initialized in the project before this flow can be used.
 
 ## Authentication and identity
 
