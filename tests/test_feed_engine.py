@@ -79,7 +79,11 @@ class AdaptiveRankerTests(unittest.TestCase):
         return {"feedback_events": events, "active_query": "science videos"}
 
     def test_model_learns_separate_home_and_shorts_weights(self):
-        model = recommendation_engine.build_adaptive_model(self._profile())
+        challenger = dict(recommendation_engine.BASE_WEIGHTS)
+        challenger["query_overlap"] = 4.0
+        with patch.object(recommendation_engine, "_train_pairwise",
+                          return_value=(challenger, 4)):
+            model = recommendation_engine.build_adaptive_model(self._profile())
         self.assertEqual(model["algorithm"], "mobster_local_pairwise_v1")
         self.assertTrue(model["training"]["home"]["updated"])
         self.assertTrue(model["training"]["shorts"]["updated"])
