@@ -592,7 +592,7 @@ internal fun YouTubeCustomPlayer(
 
         if (!externalPlaybackControl) {
             Box(
-                Modifier.fillMaxSize().pointerInput(videoId, playing) {
+                Modifier.fillMaxSize().pointerInput(videoId, playing, isFullscreen) {
                     detectTapGestures(
                         onTap = {
                             if (isFullscreen) {
@@ -1257,7 +1257,7 @@ fun ResolvedMediaPlayer(
                 }
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
-                        .pointerInput(player, onDoubleTapLike) {
+                        .pointerInput(player, onDoubleTapLike, isFullscreen) {
                             var startX = 0f
                             var totalX = 0f
                             var totalY = 0f
