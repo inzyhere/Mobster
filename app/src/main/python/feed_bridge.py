@@ -1793,6 +1793,12 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # from another. The ranker now scores globally and applies platform,
     # creator and topic diversity as a final constrained re-rank.
     mixed = recommendation_engine.rank_candidates(videos, profile, surface)
+    # A query explicitly asking for live streams should not bury confirmed live
+    # broadcasts under popular VOD results. Keep the adaptive ranker order within
+    # each state bucket; upcoming streams remain visible but never labelled LIVE.
+    live_intent = bool(re.search(r"\\b(live|streaming|streams?)\\b", normalized_query))
+    if live_intent:
+        mixed.sort(key=_live_search_priority)
     # Resolve public poster metadata concurrently when search indexes omit images.
     mixed = _enrich_missing_thumbnails(mixed, maximum=min(16, limit))
 
@@ -1866,6 +1872,17 @@ def _live_playback_metadata(info):
     status = str(info.get("live_status") or "").strip().lower()
     is_live = _explicit_true(info.get("is_live")) or status == "is_live"
     return {"is_live": is_live, "live_status": status}
+
+
+def _live_search_priority(item):
+    """Order confirmed live streams, upcoming streams, then ordinary VOD."""
+    if not isinstance(item, dict):
+        return 2
+    if _explicit_true(item.get("is_live")) or str(item.get("live_status") or "").lower() == "is_live":
+        return 0
+    if str(item.get("live_status") or "").lower() == "is_upcoming":
+        return 1
+    return 2
 
 
 def _subtitle_language_code(value):
