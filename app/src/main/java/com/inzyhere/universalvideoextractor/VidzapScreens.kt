@@ -163,163 +163,110 @@ fun DownloadsScreen() {
         it.state == WorkInfo.State.ENQUEUED ||
             (it.state == WorkInfo.State.RUNNING && it.progress.getString("status") == "Waiting for a download slot")
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)) {
-        MobsterPageHeading(
-            kicker = "OFFLINE LIBRARY",
-            title = "Downloads",
-            description = "$activeCount active · $queuedCount queued · up to 3 simultaneous transfers"
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
-                Text("BITTORRENT", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                Text("Peer-to-peer transfers", style = MaterialTheme.typography.titleMedium)
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Downloads", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    if (activeCount + queuedCount == 0) "Your offline library"
+                    else "${activeCount} active · ${queuedCount} queued",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            Button(onClick = { showAddTorrent = true }) { Text("Add torrent") }
+            TextButton(onClick = { showAddTorrent = true }) { Text("Add torrent") }
         }
-        if (wifiOnlyEnabled && !isWifi) {
+
+        if (wifiOnlyEnabled && !isWifi && (queuedCount > 0 || torrentDownloads.isNotEmpty())) {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.control),
                 color = MaterialTheme.colorScheme.secondaryContainer
             ) {
                 Text(
-                    "BitTorrent is waiting for unmetered Wi-Fi. Your mobile data will not be used.",
-                    Modifier.padding(MobsterSpacing.sm),
+                    "Waiting for Wi-Fi",
+                    Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             }
         }
-        if (torrentDownloads.isEmpty()) {
-            if (hasSavedTorrentTasks) {
-                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                    Text("Saved torrent transfers are ready to resume.")
-                    Button(onClick = { MobsterTorrentEngine.resumeAll(context) }) {
-                        Text("Resume torrent transfers")
-                    }
-                }
-            } else {
-                Text("No torrent transfers. Add a magnet link to start a peer-to-peer download.")
-            }
-        } else {
-            torrentDownloads.forEach { torrent ->
-                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.card), color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                        Text(torrent.name, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            if (torrent.seeding) "Seeding · ↑ ${formatTorrentRate(torrent.uploadBytesPerSecond)}"
-                            else if (torrent.paused) "Paused"
-                            else "Downloading · ↓ ${formatTorrentRate(torrent.downloadBytesPerSecond)} · ↑ ${formatTorrentRate(torrent.uploadBytesPerSecond)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LinearProgressIndicator(progress = { torrent.progress }, modifier = Modifier.fillMaxWidth())
-                        Text(
-                            "${(torrent.progress * 100).toInt()}% · ${formatTorrentBytes(torrent.downloadedBytes)} / ${formatTorrentBytes(torrent.totalBytes)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "${torrent.connectedPeers} peers · ${torrent.connectedSeeds} seeders connected",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                            if (torrent.paused) Button(onClick = { MobsterTorrentEngine.resume(context, torrent.id) }) { Text("Resume") }
-                            else OutlinedButton(onClick = { MobsterTorrentEngine.pause(torrent.id) }) { Text("Pause") }
-                            TextButton(onClick = { MobsterTorrentEngine.remove(torrent.id) }) { Text("Remove task") }
-                        }
-                    }
-                }
+
+        if (torrentDownloads.isEmpty() && hasSavedTorrentTasks) {
+            TextButton(onClick = { MobsterTorrentEngine.resumeAll(context) }) {
+                Text("Resume saved torrent transfers")
             }
         }
-        if (showAddTorrent) {
-            AlertDialog(
-                onDismissRequest = { showAddTorrent = false },
-                title = { Text("Add BitTorrent magnet") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                        OutlinedTextField(
-                            value = magnetDraft,
-                            onValueChange = { magnetDraft = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Magnet link") },
-                            placeholder = { Text("magnet:?xt=urn:btih:...") },
-                            minLines = 2
-                        )
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Checkbox(checked = sequentialTorrent, onCheckedChange = { sequentialTorrent = it })
-                            Text("Sequential download (useful for previewing media)")
-                        }
-                        TextButton(
-                            onClick = { torrentFilePicker.launch(arrayOf("*/*")) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Choose .torrent file")
-                        }
-                        Text("Files are stored in Mobster's app-private torrent folder. Removing a task does not delete downloaded files.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        enabled = magnetDraft.trim().startsWith("magnet:?"),
-                        onClick = {
-                            runCatching {
-                                MobsterTorrentEngine.addMagnet(context, magnetDraft.trim(), sequentialTorrent)
-                            }.onSuccess {
-                                magnetDraft = ""
-                                sequentialTorrent = false
-                                showAddTorrent = false
-                            }.onFailure {
-                                Toast.makeText(context, it.message ?: "Invalid magnet link", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    ) { Text("Start torrent") }
-                },
-                dismissButton = { TextButton(onClick = { showAddTorrent = false }) { Text("Cancel") } }
-            )
+
+        if (torrentDownloads.isNotEmpty() || visibleJobs.isNotEmpty()) {
+            Text("IN PROGRESS", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
         }
-        MobsterSectionHeading("BACKGROUND TRANSFERS",
-            description = "$activeCount active · $queuedCount queued · up to 3 simultaneous downloads")
-        if (queuedCount > 0) {
+
+        torrentDownloads.forEach { torrent ->
+            var menuExpanded by remember(torrent.id) { mutableStateOf(false) }
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.secondaryContainer
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
-                Text(queuedReason, Modifier.padding(MobsterSpacing.md), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Column(
+                    Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                ) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(torrent.name, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                            Text(
+                                when {
+                                    torrent.seeding -> "Seeding"
+                                    torrent.paused -> "Paused"
+                                    else -> "Downloading · ↓ ${formatTorrentRate(torrent.downloadBytesPerSecond)}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { menuExpanded = true }) { Text("⋮") }
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (torrent.paused) "Resume" else "Pause") },
+                                onClick = {
+                                    menuExpanded = false
+                                    if (torrent.paused) MobsterTorrentEngine.resume(context, torrent.id)
+                                    else MobsterTorrentEngine.pause(torrent.id)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Remove transfer") },
+                                onClick = { menuExpanded = false; MobsterTorrentEngine.remove(torrent.id) }
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(progress = { torrent.progress }, modifier = Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${(torrent.progress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${formatTorrentBytes(torrent.downloadedBytes)} / ${formatTorrentBytes(torrent.totalBytes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-            OutlinedButton(
-                modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
-                onClick = { DownloadTaskManager.pauseAll(context, visibleJobs); Toast.makeText(context, "All active downloads paused", Toast.LENGTH_SHORT).show() },
-                enabled = visibleJobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
-            ) { Text("Pause all") }
-            OutlinedButton(
-                modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
-                onClick = { DownloadTaskManager.resumeAll(context, visibleJobs); Toast.makeText(context, "Resuming paused downloads", Toast.LENGTH_SHORT).show() },
-                enabled = visibleJobs.any {
-                    (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
-                        (it.state == WorkInfo.State.ENQUEUED &&
-                            runCatching { File(DownloadTaskManager.dataFor(it, context).getString(DownloadWorker.KEY_JOB_DIR) ?: "", "control").readText().trim() }.getOrNull() == "pause")
-                }
-            ) { Text("Resume all") }
-            TextButton(
-                modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
-                onClick = { DownloadTaskManager.cancelAll(context, visibleJobs); Toast.makeText(context, "Cancelling active downloads…", Toast.LENGTH_SHORT).show() },
-                enabled = jobs.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
-            ) { Text("Cancel all") }
-        }
-        Text("Transfers survive app restarts. Removing a task here only hides its history entry; saved files and partial data are left untouched.")
-        if (visibleJobs.isEmpty()) Text("No background downloads yet.")
+
         visibleJobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
             val jobData = DownloadTaskManager.dataFor(work, context)
-            val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Vidzap download"
+            val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Mobster download"
             val scheduledAt = jobData.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
             val scheduledLabel = if (scheduledAt > System.currentTimeMillis()) {
                 java.text.DateFormat.getDateTimeInstance().format(java.util.Date(scheduledAt))
@@ -332,124 +279,177 @@ fun DownloadsScreen() {
             }.coerceIn(0, 100)
             val failed = work.state == WorkInfo.State.FAILED
             val running = work.state == WorkInfo.State.RUNNING || work.state == WorkInfo.State.ENQUEUED
+            val terminal = work.state == WorkInfo.State.SUCCEEDED ||
+                work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.CANCELLED
             val status = when {
                 paused -> "Paused"
-                work.outputData.getString("status") == "cancelled" -> "Cancelled"
-                failed -> work.outputData.getString("error") ?: "Failed"
+                failed -> "Couldn't finish"
                 work.state == WorkInfo.State.SUCCEEDED -> "Completed"
                 work.state == WorkInfo.State.CANCELLED -> "Cancelled"
-                work.state == WorkInfo.State.ENQUEUED -> when {
-                    scheduledLabel != null -> "Scheduled for $scheduledLabel"
-                    !hasValidatedInternet -> "Waiting for internet connection"
-                    wifiOnlyEnabled && !isWifi -> "Waiting for Wi-Fi · Wi-Fi-only is enabled"
-                    else -> "Queued · waiting for a free download worker"
-                }
-                else -> work.progress.getString("status") ?: work.state.toString().lowercase()
+                scheduledLabel != null -> "Scheduled · ${scheduledLabel}"
+                work.state == WorkInfo.State.ENQUEUED && wifiOnlyEnabled && !isWifi -> "Waiting for Wi-Fi"
+                work.state == WorkInfo.State.ENQUEUED && !hasValidatedInternet -> "Waiting for connection"
+                work.state == WorkInfo.State.ENQUEUED -> "Queued"
+                else -> work.progress.getString("status") ?: "Downloading"
             }
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.panel), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Column(Modifier.fillMaxWidth().padding(MobsterSpacing.lg), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                    Text(name, style = MaterialTheme.typography.titleMedium)
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val subtitleUris = work.outputData.getString("subtitle_uris")
-                        ?.lineSequence()?.map(String::trim)?.filter(String::isNotBlank)?.toList().orEmpty()
-                    if (subtitleUris.isNotEmpty()) {
-                        Text("Available subtitles", style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
-                            subtitleUris.forEachIndexed { index, rawUri ->
-                                TextButton(onClick = {
-                                    val subtitleUri = Uri.parse(rawUri)
-                                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                                        setDataAndType(subtitleUri,
-                                            context.contentResolver.getType(subtitleUri) ?: "text/plain")
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    runCatching { context.startActivity(intent) }
-                                }) { Text("Subtitle ${index + 1}") }
+            var menuExpanded by remember(work.id) { mutableStateOf(false) }
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(MobsterCorners.card),
+                color = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                ) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                            Text(status, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                        IconButton(onClick = { menuExpanded = true }) { Text("⋮") }
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            if (running) {
+                                DropdownMenuItem(text = { Text("Cancel") }, onClick = {
+                                    menuExpanded = false
+                                    DownloadTaskManager.cancel(context, work)
+                                })
+                            }
+                            if (paused || failed || work.state == WorkInfo.State.CANCELLED) {
+                                DropdownMenuItem(text = { Text(if (paused) "Resume" else "Retry") }, onClick = {
+                                    menuExpanded = false
+                                    DownloadTaskManager.resume(context, work)
+                                })
+                            }
+                            if (work.state == WorkInfo.State.ENQUEUED) {
+                                DropdownMenuItem(text = { Text("Restart") }, onClick = {
+                                    menuExpanded = false
+                                    DownloadTaskManager.restartQueued(context, work)
+                                })
+                            }
+                            if (terminal) {
+                                DropdownMenuItem(text = { Text("Remove from list") }, onClick = {
+                                    menuExpanded = false
+                                    DownloadTaskManager.hideFromHistory(context, work.id)
+                                    hiddenIds = hiddenIds + work.id.toString()
+                                })
                             }
                         }
                     }
-                    when {
-                        work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED ||
-                            (work.state == WorkInfo.State.RUNNING && percent == 0) ->
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        else -> LinearProgressIndicator(
-                            progress = { percent / 100f },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED ||
+                        (work.state == WorkInfo.State.RUNNING && percent == 0)) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
                     }
-                    Text(
-                        when {
-                            work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "completed" -> "100% complete"
-                            paused -> "$percent% downloaded · paused"
-                            failed -> "$percent% downloaded before failure"
-                            work.state == WorkInfo.State.CANCELLED || work.outputData.getString("status") == "cancelled" -> "$percent% · cancelled"
-                            work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED -> "Waiting to start"
-                            else -> "$percent% downloaded"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                        if (running) TextButton(onClick = {
-                            DownloadTaskManager.pause(context, work)
-                            Toast.makeText(context, "Download paused", Toast.LENGTH_SHORT).show()
-                        }) { Text("Pause") }
-                        if (running) TextButton(onClick = {
-                            DownloadTaskManager.cancel(context, work)
-                            Toast.makeText(context, "Download cancelled", Toast.LENGTH_SHORT).show()
-                        }) { Text("Cancel") }
-                        if (paused || failed || work.state == WorkInfo.State.CANCELLED ||
-                            work.outputData.getString("status") == "cancelled") Button(onClick = {
-                            DownloadTaskManager.resume(context, work)
-                            Toast.makeText(context, if (paused) "Download resumed" else "Retrying download", Toast.LENGTH_SHORT).show()
-                        }) { Text(if (paused) "Resume" else "Retry") }
-                        if (work.state == WorkInfo.State.ENQUEUED) OutlinedButton(onClick = {
-                            DownloadTaskManager.restartQueued(context, work)
-                            Toast.makeText(context, "Download returned to queue", Toast.LENGTH_SHORT).show()
-                        }) { Text("Restart queued") }
-                        val terminal = work.state == WorkInfo.State.SUCCEEDED ||
-                            work.state == WorkInfo.State.FAILED || work.state == WorkInfo.State.CANCELLED
-                        if (terminal) TextButton(onClick = {
-                            DownloadTaskManager.hideFromHistory(context, work.id)
-                            hiddenIds = hiddenIds + work.id.toString()
-                            Toast.makeText(context, "Removed from download history", Toast.LENGTH_SHORT).show()
-                        }) { Text("Remove from history") }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            when {
+                                work.state == WorkInfo.State.SUCCEEDED && work.outputData.getString("status") == "completed" -> "Complete"
+                                paused -> "${percent}% · Paused"
+                                failed -> "${percent}% · Failed"
+                                else -> "${percent}%"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (running) {
+                            TextButton(onClick = { DownloadTaskManager.pause(context, work) }) { Text("Pause") }
+                        } else if (paused) {
+                            TextButton(onClick = { DownloadTaskManager.resume(context, work) }) { Text("Resume") }
+                        }
                     }
                 }
             }
         }
+
+        if (torrentDownloads.isEmpty() && visibleJobs.isEmpty()) {
+            Text("No downloads in progress.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth(),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            MobsterSectionHeading("SAVED FILES", modifier = Modifier.weight(1f),
-                description = "Files stored on this device")
-            TextButton(onClick = { refresh++ }) {
-                Text("Refresh", color = MaterialTheme.colorScheme.primary)
-            }
+            Text("SAVED FILES", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
+            TextButton(onClick = { refresh++ }) { Text("Refresh") }
         }
-        if (items.isEmpty()) Text("No Mobster downloads found yet.")
-        items.forEach { (uri, name) ->
-            Surface(
-                onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (items.isEmpty()) {
+            Text("Your downloaded files will appear here.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            items.forEach { (uri, name) ->
+                Surface(
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { context.startActivity(intent) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(MobsterCorners.control),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                        Text("Open", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary)
                     }
-                    try { context.startActivity(intent) } catch (_: Exception) { }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Row(Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Text("Open", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
+    }
+
+    if (showAddTorrent) {
+        AlertDialog(
+            onDismissRequest = { showAddTorrent = false },
+            title = { Text("Add torrent") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                    OutlinedTextField(
+                        value = magnetDraft,
+                        onValueChange = { magnetDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Magnet link") },
+                        placeholder = { Text("magnet:?xt=urn:btih:...") },
+                        minLines = 2
+                    )
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(checked = sequentialTorrent, onCheckedChange = { sequentialTorrent = it })
+                        Text("Download in order for preview")
+                    }
+                    TextButton(
+                        onClick = { torrentFilePicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Choose torrent file") }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = magnetDraft.trim().startsWith("magnet:?"),
+                    onClick = {
+                        runCatching {
+                            MobsterTorrentEngine.addMagnet(context, magnetDraft.trim(), sequentialTorrent)
+                        }.onSuccess {
+                            magnetDraft = ""
+                            sequentialTorrent = false
+                            showAddTorrent = false
+                        }.onFailure {
+                            Toast.makeText(context, it.message ?: "Invalid magnet link", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                ) { Text("Start") }
+            },
+            dismissButton = { TextButton(onClick = { showAddTorrent = false }) { Text("Cancel") } }
+        )
     }
 }
 
