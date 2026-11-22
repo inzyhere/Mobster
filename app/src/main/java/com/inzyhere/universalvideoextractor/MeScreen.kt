@@ -593,6 +593,9 @@ private fun FeedPersonalizationCard() {
         strength < 70f -> "Balanced"
         else -> "Highly personal"
     }
+    LaunchedEffect(FirebaseAuth.getInstance().currentUser?.uid) {
+        cloudSync = FeedEngagement.cloudLearningSyncEnabled(context)
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -613,7 +616,7 @@ private fun FeedPersonalizationCard() {
                     color = MaterialTheme.colorScheme.primary)
             }
             Text(
-                "Mobster learns from what you watch, finish, replay, search, like, save and skip. Choose how strongly those signals shape Home and Shorts.",
+                "Mobster learns from what you watch, finish, replay, search, like, save, skip and explicitly rate as helpful or not helpful. Choose how strongly those signals shape Home and Shorts.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
