@@ -51,12 +51,16 @@ private object MobsterDeliveryLatencyMetrics {
         // may contain private identifiers or expiring signatures.
         if (!succeeded || sampleCount % 8L == 0L) {
             val sorted = samplesMs.sorted()
-            val p50 = sorted.getOrNull(((sorted.size - 1) * 0.50).toInt()) ?: -1L
-            val p95 = sorted.getOrNull(((sorted.size - 1) * 0.95).toInt()) ?: -1L
+            val p50Index = (kotlin.math.ceil(sorted.size * 0.50).toInt() - 1)
+                .coerceIn(0, (sorted.size - 1).coerceAtLeast(0))
+            val p95Index = (kotlin.math.ceil(sorted.size * 0.95).toInt() - 1)
+                .coerceIn(0, (sorted.size - 1).coerceAtLeast(0))
+            val p50 = sorted.getOrNull(p50Index) ?: -1L
+            val p95 = sorted.getOrNull(p95Index) ?: -1L
             Log.i(
                 "MobsterPlaybackMetrics",
                 "upstream_open_ms=$durationMs success=$succeeded host=${uri.host.orEmpty()} " +
-                    "samples=${sorted.size} p50_ms=$p50 p95_ms=$p95 failures=$failureCount"
+                    "samples=${sorted.size} global_p50_ms=$p50 global_p95_ms=$p95 failures=$failureCount"
             )
         }
     }
