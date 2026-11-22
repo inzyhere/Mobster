@@ -224,6 +224,9 @@ internal fun ShortsFeedScreen(
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
+            json.optJSONObject("adaptive_ranker")?.let { model ->
+                FeedEngagement.saveAdaptiveRankerModel(context, model)
+            }
             if (!json.optBoolean("ok")) {
                 // A populated feed should keep searching past sparse/duplicate
                 // provider pages. Only stop initial discovery after repeated
