@@ -260,3 +260,28 @@ test("blocked-account inbox is authenticated and scoped to verified UID",async()
  const r=await invoke(handler,{method:"GET",path:"/v1/me/blocks",headers:{authorization:"Bearer token"}});
  assert.equal(r.statusCode,200);assert.equal(requestedUid,"verified");
 });
+test("following recommendation endpoint is authenticated and owner-scoped", async () => {
+  let args;
+  const handler = createApiHandler({
+    verifyIdToken: async (_token, checkRevoked) => {
+      assert.equal(checkRevoked, true);
+      return { uid: "verified-user" };
+    },
+    listFollowingUsers: async (value) => {
+      args = value;
+      return { followed: [{ username: "creator_1", displayName: "Creator" }] };
+    }
+  });
+  const denied = await invoke(handler, { path: "/v1/me/following" });
+  assert.equal(denied.statusCode, 401);
+  const allowed = await invoke(handler, {
+    path: "/v1/me/following",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(allowed.statusCode, 200);
+  assert.deepEqual(args, { uid: "verified-user" });
+  assert.deepEqual(allowed.json.data, {
+    followed: [{ username: "creator_1", displayName: "Creator" }]
+  });
+});
+
