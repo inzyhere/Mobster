@@ -61,6 +61,49 @@ class ExplicitSatisfactionSignalTests(unittest.TestCase):
         self.assertEqual(examples, [])
 
 
+class AdaptiveRankerTests(unittest.TestCase):
+    def _profile(self):
+        now = int(__import__("time").time() * 1000)
+        events = []
+        for surface in ("home", "shorts"):
+            for index, kind in enumerate(("like", "like", "dislike", "dislike")):
+                events.append({
+                    "type": kind,
+                    "url": "https://media.example.test/%s/%s" % (surface, index),
+                    "title": ("Space science discovery %s" if kind == "like"
+                              else "Celebrity gossip drama %s") % index,
+                    "creator": "Creator %s" % index,
+                    "platform": "Web", "surface": surface, "duration": 100,
+                    "value": 90, "at": now + index, "position": index,
+                })
+        return {"feedback_events": events, "active_query": "science videos"}
+
+    def test_model_learns_separate_home_and_shorts_weights(self):
+        model = recommendation_engine.build_adaptive_model(self._profile())
+        self.assertEqual(model["algorithm"], "mobster_local_pairwise_v1")
+        self.assertTrue(model["training"]["home"]["updated"])
+        self.assertTrue(model["training"]["shorts"]["updated"])
+        self.assertGreater(model["training"]["home"]["pairs"], 0)
+        self.assertIn("home", model["weights"])
+        self.assertIn("shorts", model["weights"])
+
+    def test_same_events_are_not_retrained_on_every_feed_request(self):
+        profile = self._profile()
+        first = recommendation_engine.build_adaptive_model(profile)
+        profile["adaptive_ranker"] = first
+        second = recommendation_engine.build_adaptive_model(profile)
+        self.assertFalse(second["training"]["home"]["updated"])
+        self.assertFalse(second["training"]["shorts"]["updated"])
+        self.assertEqual(first["weights"], second["weights"])
+
+    def test_small_feedback_batch_does_not_promote_a_new_model(self):
+        profile = self._profile()
+        profile["feedback_events"] = profile["feedback_events"][:1]
+        model = recommendation_engine.build_adaptive_model(profile)
+        self.assertFalse(model["training"]["home"]["updated"])
+        self.assertEqual(model["training"]["home"]["last_event_at"], 0)
+
+
 class ShortsCandidateFilterTests(unittest.TestCase):
     def test_explicit_shorts_and_reels_routes_are_accepted_without_duration(self):
         self.assertTrue(feed_bridge._is_short_candidate({
