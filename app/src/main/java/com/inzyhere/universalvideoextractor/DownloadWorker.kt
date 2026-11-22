@@ -213,10 +213,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 "anti-bot verification", "proof-of-origin token",
                 "requires an account", "requires subscription",
                 "drm-protected", "unavailable for this request",
-                "rate-limiting requests", "denied this request"
+                "denied this request"
             ).any { marker -> reason.contains(marker, ignoreCase = true) }
-            if (runAttemptCount < 3 && !nonRetryableAccessFailure) {
-                updateNotification(title, 0, "Retrying · $reason")
+            // Network outages and temporary server failures must not become
+            // terminal after three attempts. WorkManager retains the same input
+            // and job directory, waits for the network constraint, and retries
+            // with backoff; the Python range manifest/partial files remain intact.
+            val retryableTransportFailure = isRetryableTransportFailure(e)
+            if (!nonRetryableAccessFailure && (retryableTransportFailure || runAttemptCount < 3)) {
+                updateNotification(title, readProgress(progressFile).optInt("percent", 0),
+                    if (retryableTransportFailure) "Waiting for connection · $reason" else "Retrying · $reason")
                 return Result.retry()
             }
             // WorkManager removes its foreground notification when a worker
@@ -231,6 +237,33 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         } finally {
             if (removeHeadersAfterFinish) MediaRequestHeaders.deletePersisted(headersFile)
         }
+    }
+
+    private fun isRetryableTransportFailure(error: Throwable): Boolean {
+        val chain = generateSequence(error) { it.cause }
+        val classNames = chain.map { it.javaClass.name.lowercase() }.toList()
+        val messages = generateSequence(error) { it.cause }
+            .mapNotNull { it.message }
+            .joinToString(" ")
+            .lowercase()
+        val transportTypes = listOf(
+            "unknownhostexception", "sockettimeoutexception", "connectexception",
+            "socketexception", "eofexception", "connecttimeoutexception",
+            "chunkedencodingerror", "chunkedencodingexception"
+        )
+        if (classNames.any { name -> transportTypes.any(name::contains) }) return true
+        val transportMessages = listOf(
+            "network interrupted", "temporary http 408", "temporary http 425",
+            "temporary http 429", "temporary http 5", "rate-limiting requests",
+            "http error 408", "http error 425", "http error 429",
+            "http error 5", "timed out", "timeout", "connection reset",
+            "connection aborted", "connection refused", "failed to establish a new connection",
+            "temporary failure in name resolution", "unknown host",
+            "network is unreachable", "no route to host", "remote end closed connection",
+            "incomplete read", "unexpected end of stream", "unexpected eof",
+            "broken pipe", "connection lost"
+        )
+        return transportMessages.any(messages::contains)
     }
 
     private fun isAppVisible(): Boolean {
