@@ -73,6 +73,9 @@ service cloud.firestore {
 
     // Staff roles, explicit permission grants, and their audit trail are
     // server-authoritative. No Android/web client can read or mutate them directly.
+    // Account deletion leases and recovery markers are backend-only.
+    match /accountDeletionJobs/{uid} { allow read, write: if false; }
+
     match /staffMemberships/{uid} { allow read, write: if false; }
     match /staffMembershipAudit/{auditId} { allow read, write: if false; }
 
