@@ -1198,6 +1198,8 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
             language = {}
         if not isinstance(category, dict):
             category = {}
+        live_status = str(item.get("liveStatus") or item.get("live_status") or "").strip().lower()
+        is_live = _explicit_true(item.get("isLive")) or _explicit_true(item.get("is_live")) or live_status == "is_live"
         rows.append({
             "id": uuid or video_url,
             "webpage_url": video_url,
@@ -1208,6 +1210,8 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
             "uploader": str(account.get("displayName") or account.get("name") or
                             channel.get("displayName") or channel.get("name") or ""),
             "duration": _safe_nonnegative_int(item.get("duration")),
+            "is_live": is_live,
+            "live_status": live_status or ("is_live" if is_live else "not_live"),
             "upload_date": str(item.get("publishedAt") or item.get("createdAt") or ""),
             "view_count": _safe_nonnegative_int(item.get("views")),
             "like_count": _safe_nonnegative_int(item.get("likes")),
@@ -2204,6 +2208,12 @@ def _peertube_direct_playback(page_url, request_headers):
 
     title = str(payload.get("name") or payload.get("title") or "")
     description = str(payload.get("description") or "")[:1200]
+    live_status = str(payload.get("liveStatus") or payload.get("live_status") or "").strip().lower()
+    is_live = _explicit_true(payload.get("isLive")) or _explicit_true(payload.get("is_live")) or live_status == "is_live"
+    live_fields = {
+        "is_live": is_live,
+        "live_status": live_status or ("is_live" if is_live else "not_live"),
+    }
     playlists = payload.get("streamingPlaylists") or []
     if isinstance(playlists, list):
         for playlist in playlists:
@@ -2217,6 +2227,7 @@ def _peertube_direct_playback(page_url, request_headers):
                     "http_headers": {"User-Agent": request_headers.get("User-Agent", "Mobster/1.0")},
                     "mode": "manifest", "mime_type": "application/x-mpegURL",
                     "resolution_path": "peertube_official_api_hls",
+                    **live_fields
                 }
 
     files = payload.get("files") or []
@@ -2256,6 +2267,7 @@ def _peertube_direct_playback(page_url, request_headers):
         "resolution_path": "peertube_official_api_file",
         "height": height,
         "content_length": selected.get("size") or 0,
+        **live_fields
     }
 
 
