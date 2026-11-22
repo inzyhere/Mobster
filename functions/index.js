@@ -74,15 +74,15 @@ exports.claimMobsterAdmin = onCall(
       ...(user.customClaims || {}),
       admin: true
     });
-    if (user.customClaims?.admin !== true) {
-      await db.collection("staffMembershipAudit").add({
-        actorUid: user.uid,
-        targetUid: user.uid,
-        action: "administrator_bootstrap_granted",
-        role: "admin",
-        createdAt: FieldValue.serverTimestamp()
-      });
-    }
+    await db.collection("staffMembershipAudit").add({
+      actorUid: user.uid,
+      targetUid: user.uid,
+      action: user.customClaims?.admin === true
+        ? "administrator_bootstrap_verified"
+        : "administrator_bootstrap_granted",
+      role: "admin",
+      createdAt: FieldValue.serverTimestamp()
+    });
 
     return { success: true, message: "Administrator access assigned. Refresh your ID token." };
   }
