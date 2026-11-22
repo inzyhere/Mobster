@@ -1127,7 +1127,12 @@ fun ResolvedMediaPlayer(
         } else {
             var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
             var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
-            var isLiveStream by remember(player) { mutableStateOf(player.isCurrentMediaItemLive) }
+            var isLiveStream by remember(player) {
+                mutableStateOf(
+                    player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
+                        player.isCurrentMediaItemLive
+                )
+            }
             var canSeekToLive by remember(player) {
                 mutableStateOf(player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION))
             }
@@ -1135,7 +1140,8 @@ fun ResolvedMediaPlayer(
                 while (true) {
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
-                    isLiveStream = player.isCurrentMediaItemLive
+                    isLiveStream = player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
+                        player.isCurrentMediaItemLive
                     canSeekToLive = player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)
                     delay(250)
                 }
