@@ -2700,6 +2700,40 @@ class ProviderDiscoveryResilienceTests(unittest.TestCase):
         ))
 
 
+class SearchResultCacheTests(unittest.TestCase):
+    def setUp(self):
+        with feed_bridge._SEARCH_CACHE_LOCK:
+            feed_bridge._SEARCH_RESULT_CACHE.clear()
+
+    def test_warm_search_returns_cached_results_without_refanout(self):
+        payload = json.dumps({
+            "ok": True, "videos": [{"id": "cached-1", "url": "https://example.test/v"}],
+            "has_more": True,
+        })
+        with patch.object(feed_bridge, "_search_videos_impl", return_value=payload) as search:
+            first = json.loads(feed_bridge.search_videos("  Popular   Videos ", 8, 0, "{}", "home"))
+            second = json.loads(feed_bridge.search_videos("popular videos", 8, 0, "{}", "home"))
+        self.assertEqual(search.call_count, 1)
+        self.assertNotIn("cache_hit", first)
+        self.assertTrue(second["cache_hit"])
+        self.assertGreaterEqual(second["cache_age_ms"], 0)
+
+    def test_search_cache_isolated_by_profile_and_surface(self):
+        payload = json.dumps({"ok": True, "videos": [{"id": "one"}]})
+        with patch.object(feed_bridge, "_search_videos_impl", return_value=payload) as search:
+            feed_bridge.search_videos("science", 8, 0, '{"language":"en"}', "home")
+            feed_bridge.search_videos("science", 8, 0, '{"language":"hi"}', "home")
+            feed_bridge.search_videos("science", 8, 0, '{"language":"en"}', "shorts")
+        self.assertEqual(search.call_count, 3)
+
+    def test_expired_search_cache_entry_is_not_returned(self):
+        key = "expired-test"
+        feed_bridge._put_search_cache(
+            key, json.dumps({"ok": True, "videos": [{"id": "one"}]}), "home", now=100.0
+        )
+        self.assertIsNone(feed_bridge._get_search_cache(key, now=121.0))
+
+
 class InternetArchiveDiscoveryTests(unittest.TestCase):
     def test_archive_runtime_parses_colon_and_numeric_values(self):
         self.assertEqual(feed_bridge._archive_runtime_seconds("00:03:30"), 210)
