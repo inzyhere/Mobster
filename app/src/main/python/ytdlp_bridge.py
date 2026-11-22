@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 import yt_dlp
 from yt_dlp import YoutubeDL
 from download_format_selection import dedupe_download_formats
-from download_range_policy import is_retryable_range_status, select_range_validator
+from download_range_policy import is_retryable_range_status, select_range_validator, parse_content_range
 
 
 _EXTRACTOR_CLASSES = None
@@ -1120,14 +1120,8 @@ class _RangeUnsupported(RuntimeError):
 
 
 def _parse_content_range(value):
-    match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", str(value or "").strip(), re.I)
-    if not match:
-        return None
-    start, end, total = map(int, match.groups())
-    # HTTP byte ranges are inclusive and must stay within the representation.
-    if start > end or total <= 0 or end >= total:
-        return None
-    return start, end, total
+    # Keep the existing private call site while sharing a pure, unit-tested parser.
+    return parse_content_range(value)
 
 
 def _clear_segmented_http_state(output_dir):
