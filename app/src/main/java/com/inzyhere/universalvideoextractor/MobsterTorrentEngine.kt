@@ -602,12 +602,19 @@ object MobsterTorrentEngine {
 
     private fun persistTasks(context: Context) {
         val values = magnets.entries.map { (id, magnet) -> "$id\t$magnet" }.toSet()
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // Torrent task identities are the recovery index for magnet and
+        // descriptor sources. Flush them before the command executor proceeds
+        // to add/remove native transfers so a process death cannot silently
+        // forget a newly accepted task.
+        val persisted = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putStringSet(KEY_TASKS, values)
             .putStringSet(KEY_PAUSED, pausedIds.toSet())
             .putStringSet(KEY_SEQUENTIAL, sequentialIds.toSet())
-            .apply()
+            .commit()
+        if (!persisted) {
+            android.util.Log.e("MobsterTorrent", "Could not durably persist the torrent task registry.")
+        }
         mutableHasSavedTasks.value = values.isNotEmpty()
     }
 
