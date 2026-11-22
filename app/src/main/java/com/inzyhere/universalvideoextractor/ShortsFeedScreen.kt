@@ -217,7 +217,12 @@ internal fun ShortsFeedScreen(
             if (requestId != requestGeneration) return
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
-                if (FeedEngagement.shouldRefreshCloudSyncConsent(context)) {
+                if (FeedEngagement.hasPendingCloudRevocation(context)) {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { MobsterApi.retryCloudLearningRevocation(context) }
+                            .onFailure { android.util.Log.w("MobsterShorts", "Pending cloud revocation retry failed", it) }
+                    }
+                } else if (FeedEngagement.shouldRefreshCloudSyncConsent(context)) {
                     scope.launch(Dispatchers.IO) {
                         runCatching { MobsterApi.refreshCloudLearningConsent(context) }
                             .onFailure { android.util.Log.w("MobsterShorts", "Optional consent refresh unavailable; continuing locally", it) }
