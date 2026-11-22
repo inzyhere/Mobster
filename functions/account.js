@@ -159,9 +159,14 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       recoveryFailed: false,
       leaseUntil: new Date(0),
       updatedAt: FieldValue.serverTimestamp()
-    }, { merge: true }).catch(markerError => {
-      console.error("Mobster account cleanup is retryable but its job marker could not be updated.", {
-        markerCode: markerError && markerError.code
+    }, { merge: true }).catch(async markerError => {
+      // If Firestore is unavailable after sign-in was restored, try removing
+      // the lock so the owner is not left unable to use their account.
+      await deletionJobRef.delete().catch(deleteError => {
+        console.error("Mobster account cleanup recovery could not update or clear its job marker.", {
+          markerCode: markerError && markerError.code,
+          deleteCode: deleteError && deleteError.code
+        });
       });
     });
     throw error;
