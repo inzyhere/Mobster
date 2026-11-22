@@ -111,6 +111,12 @@ class PlaybackFormatSelectorTests(unittest.TestCase):
         self.assertEqual(result["mode"], "manifest")
         self.assertEqual(result["mime_type"], "application/dash+xml")
 
+    def test_manifest_hint_survives_additional_query_parameters(self):
+        result = feed_bridge._direct_media_playback(
+            "https://media.example/live?format=hls&quality=720", {}
+        )
+        self.assertEqual(result["mime_type"], "application/x-mpegURL")
+
 
 if __name__ == "__main__":
     unittest.main()
