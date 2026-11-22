@@ -226,7 +226,9 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
     const snapshot = await transaction.get(profileRef);
     if (!snapshot.exists) throw new IdentityError("profile_not_found", "Profile not found.");
     const profile = snapshot.data();
-    if (profile.discoverable !== true) {
+    // Discoverability is not a substitute for public visibility. Both
+    // switches must be explicitly enabled before any profile fields are returned.
+    if (profile.visibility !== "public" || profile.discoverable !== true) {
       throw new IdentityError("profile_not_found", "Profile not found.");
     }
     let relationship = "none";
