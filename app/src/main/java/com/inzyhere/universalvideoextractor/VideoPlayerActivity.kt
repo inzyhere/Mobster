@@ -1127,14 +1127,33 @@ fun ResolvedMediaPlayer(
         } else {
             var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
             var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
+            var isLiveStream by remember(player) { mutableStateOf(player.isCurrentMediaItemLive) }
             LaunchedEffect(player) {
                 while (true) {
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
+                    isLiveStream = player.isCurrentMediaItemLive
                     delay(250)
                 }
             }
             Box(surfaceModifier) {
+                if (isLiveStream) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+                            .clickable { player.seekToDefaultPosition() },
+                        color = androidx.compose.ui.graphics.Color(0xFFD32F2F),
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                        shape = RoundedCornerShape(50),
+                        shadowElevation = 3.dp
+                    ) {
+                        Text(
+                            "LIVE · TAP TO GO LIVE",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
                 if (gestureMessage.isNotBlank()) {
                     Text(gestureMessage, Modifier.align(Alignment.Center).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), RoundedCornerShape(MobsterCorners.control)).padding(horizontal = 14.dp, vertical = 8.dp), color = androidx.compose.ui.graphics.Color.White)
                 }
