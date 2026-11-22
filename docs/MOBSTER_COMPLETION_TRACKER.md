@@ -72,3 +72,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Home and Shorts must not display a false successful subscription/like when the platform API rejects the action.
 - The feed must never claim a fixed first-frame guarantee for arbitrary providers.
 - No media/cache/engagement change is considered verified until a successful build and physical-device test are recorded.
+
+## Latest live-discovery correction (2026-11-23)
+
+- YouTube Live discovery previously reused ordinary `ytsearch` results with a text suffix ("live stream"). Those search results frequently lack an explicit live-state field, so the final strict live-state filter discarded them. The Live tab could therefore return no YouTube streams even when ordinary YouTube search worked.
+- Added a dedicated YouTube Live-filtered search URL (`sp=EgJAAQ==`) and retained only entries whose extractor metadata explicitly reports `is_live` / `live_status=is_live`. Upcoming, ended, and title-only "LIVE" results remain excluded. PeerTube continues to use its explicit API live-state fields.
+- Added mocked regression tests for the YouTube Live filter and rejection of upcoming/unconfirmed entries.
+- Status: **implemented in source; tests added but not executed; no physical-device verification**. Commits: `a0defbe0d02643474973ddd1b85fd93fc99d6f04`, `d834c1175597a4eede139ee3efff453246484a7d`, `c5b1d71cb9d91d56417912d05bb3e381403a6d08`, `a491c166a0cfb2e0265b6fbe2aa0cee2e64b1a2a`.
