@@ -21,11 +21,11 @@ service cloud.firestore {
       }
 
       match /history/{eventId} {
-        allow read, write: if signedInAs(uid);
+        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
       match /private/{documentId} {
-        allow read, write: if signedInAs(uid);
+        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
     }
 
