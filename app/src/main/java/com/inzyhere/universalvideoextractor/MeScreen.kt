@@ -315,6 +315,9 @@ private fun MobsterSocialSection() {
     var lookup by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<MobsterPublicProfile?>(null) }
     var inbox by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
+    var blockedUsers by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
+    var followState by remember { mutableStateOf("not_following") }
+    var reportMenuExpanded by remember { mutableStateOf(false) }
     var reportReason by remember { mutableStateOf("spam") }
     var reportDetails by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -332,6 +335,7 @@ private fun MobsterSocialSection() {
             profileLoaded = true
         }.onFailure { status = it.localizedMessage ?: "Could not load your Mobster profile." }
         runCatching { MobsterApi.followInbox() }.onSuccess { inbox = it.requests }
+        runCatching { MobsterApi.blockedUsers() }.onSuccess { blockedUsers = it }
     }
 
     Card(
@@ -434,13 +438,20 @@ private fun MobsterSocialSection() {
                                     Button(onClick = {
                                         scope.launch {
                                             busy = true
-                                            try { status = when (MobsterApi.follow(profile.username, true)) {
-                                                "requested" -> "Follow request sent."
-                                                else -> "Now following @${profile.username}."
-                                            } } catch (e: Exception) { status = e.localizedMessage }
+                                            try {
+                                                val next = MobsterApi.follow(profile.username, followState != "following")
+                                                followState = next
+                                                status = when (next) {
+                                                    "requested" -> "Follow request sent."
+                                                    "following" -> "Now following @${profile.username}."
+                                                    else -> "Follow updated."
+                                                }
+                                            } catch (e: Exception) { status = e.localizedMessage }
                                             finally { busy = false }
                                         }
-                                    }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Follow") }
+                                    }, enabled = !busy, modifier = Modifier.weight(1f)) {
+                                        Text(if (followState == "following") "Unfollow" else if (followState == "requested") "Cancel request" else "Follow")
+                                    }
                                     OutlinedButton(onClick = {
                                         scope.launch {
                                             busy = true
@@ -450,6 +461,21 @@ private fun MobsterSocialSection() {
                                         }
                                     }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Block") }
                                 }
+                                Box(Modifier.fillMaxWidth()) {
+                                    OutlinedButton(onClick = { reportMenuExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Report reason: $reportReason")
+                                    }
+                                    DropdownMenu(expanded = reportMenuExpanded, onDismissRequest = { reportMenuExpanded = false }) {
+                                        listOf("spam", "harassment", "impersonation", "harmful_content", "other").forEach { reason ->
+                                            DropdownMenuItem(text = { Text(reason.replace('_', ' ')) }, onClick = {
+                                                reportReason = reason
+                                                reportMenuExpanded = false
+                                            })
+                                        }
+                                    }
+                                }
+                                OutlinedTextField(value = reportDetails, onValueChange = { reportDetails = it.take(500) },
+                                    modifier = Modifier.fillMaxWidth(), minLines = 2, label = { Text("Optional report details") })
                                 OutlinedButton(onClick = {
                                     scope.launch {
                                         busy = true
@@ -457,10 +483,7 @@ private fun MobsterSocialSection() {
                                         catch (e: Exception) { status = e.localizedMessage }
                                         finally { busy = false }
                                     }
-                                }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Report profile") }
-                                OutlinedTextField(value = reportReason, onValueChange = { reportReason = it },
-                                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                                    label = { Text("Report reason: spam, harassment, impersonation, harmful_content, other") })
+                                }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Submit report") }
                                 OutlinedTextField(value = reportDetails, onValueChange = { reportDetails = it.take(500) },
                                     modifier = Modifier.fillMaxWidth(), minLines = 2, label = { Text("Optional report details") })
                             }
@@ -500,6 +523,40 @@ private fun MobsterSocialSection() {
                                         catch (e: Exception) { status = e.localizedMessage }
                                     }
                                 }) { Text("Accept") }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Blocked accounts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            scope.launch {
+                                runCatching { MobsterApi.blockedUsers() }
+                                    .onSuccess { blockedUsers = it }
+                                    .onFailure { status = it.localizedMessage }
+                            }
+                        }) { Text("Refresh") }
+                    }
+                    if (blockedUsers.isEmpty()) {
+                        Text("No blocked accounts.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        blockedUsers.forEach { blocked ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(blocked.displayName.ifBlank { blocked.username }, fontWeight = FontWeight.Medium)
+                                    Text("@${blocked.username}", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        try {
+                                            MobsterApi.block(blocked.username, false)
+                                            blockedUsers = blockedUsers.filterNot { it.username == blocked.username }
+                                            status = "Account unblocked."
+                                        } catch (e: Exception) { status = e.localizedMessage }
+                                    }
+                                }) { Text("Unblock") }
                             }
                         }
                     }
