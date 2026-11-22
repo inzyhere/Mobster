@@ -171,17 +171,27 @@ async function updatePublicProfile({ db, uid, patch }) {
           ? normalized.discoverable
           : current.discoverable === true)
       : false;
-    const updated = {
-      ...normalized,
+    const displayName = Object.prototype.hasOwnProperty.call(normalized, "displayName")
+      ? normalized.displayName : (typeof current.displayName === "string" ? current.displayName : "");
+    const bio = Object.prototype.hasOwnProperty.call(normalized, "bio")
+      ? normalized.bio : (typeof current.bio === "string" ? current.bio : "");
+    // Rebuild from an explicit public-field allowlist instead of spreading an
+    // existing document. This also strips accidental legacy/private fields.
+    transaction.set(profileRef, {
+      username: current.username,
+      usernameNormalized: current.usernameNormalized || current.username,
+      displayName,
+      bio,
       visibility: nextVisibility,
       discoverable: nextDiscoverable,
-      updatedAt: FieldValue.serverTimestamp()
-    };
-    transaction.set(profileRef, { ...current, ...updated });
+      createdAt: current.createdAt || FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      lastUsernameChangeAt: current.lastUsernameChangeAt || FieldValue.serverTimestamp()
+    });
     return {
       username: current.username,
-      displayName: Object.prototype.hasOwnProperty.call(updated, "displayName") ? updated.displayName : (current.displayName || ""),
-      bio: Object.prototype.hasOwnProperty.call(updated, "bio") ? updated.bio : (current.bio || ""),
+      displayName,
+      bio,
       visibility: nextVisibility,
       discoverable: nextDiscoverable
     };

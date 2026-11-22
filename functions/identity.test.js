@@ -146,7 +146,11 @@ test("profile edits accept only explicit public fields and force private profile
   assert.deepEqual(result, {
     username: "alice_1", displayName: "Alice", bio: "Hello", visibility: "private", discoverable: false
   });
-  assert.equal(db.documents.get("publicProfiles/user-1").email, "must-not-leak@example.invalid");
+  assert.equal(db.documents.get("publicProfiles/user-1").email, undefined);
+  assert.deepEqual(Object.keys(db.documents.get("publicProfiles/user-1")).sort(), [
+    "bio", "createdAt", "discoverable", "displayName", "lastUsernameChangeAt",
+    "updatedAt", "username", "usernameNormalized", "visibility"
+  ].sort());
 });
 
 test("profile edits reject contact data, unknown fields, and oversized values", async () => {

@@ -48,9 +48,30 @@ service cloud.firestore {
     // Public profile documents are created and changed only by trusted backend
     // operations. A profile is readable by others only after explicit public
     // visibility AND discoverability are enabled.
+    function safePublicProfile(data) {
+      return data.keys().hasOnly([
+          'username', 'usernameNormalized', 'displayName', 'bio',
+          'visibility', 'discoverable', 'createdAt', 'updatedAt',
+          'lastUsernameChangeAt'
+        ])
+        && data.username is string
+        && data.username.size() >= 3
+        && data.username.size() <= 20
+        && data.displayName is string
+        && data.displayName.size() <= 40
+        && data.bio is string
+        && data.bio.size() <= 160
+        && data.visibility in ['private', 'public']
+        && data.discoverable is bool;
+    }
+
     match /publicProfiles/{uid} {
+      // Public reads are denied if the document contains fields outside the
+      // explicit public schema. Firestore rules cannot redact individual fields.
       allow get, list: if signedInAs(uid)
-        || (resource.data.visibility == 'public' && resource.data.discoverable == true);
+        || (safePublicProfile(resource.data)
+          && resource.data.visibility == 'public'
+          && resource.data.discoverable == true);
       allow create, update, delete: if false;
     }
 
