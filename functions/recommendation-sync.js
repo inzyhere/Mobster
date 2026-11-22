@@ -40,8 +40,19 @@ function validateRecommendationModel(model) {
     const safe = {};
     for (const [key, value] of Object.entries(source)) {
       totalWeights += 1;
-      if (key.length < 1 || key.length > 120 || ["__proto__", "constructor", "prototype"].includes(key) || !Number.isFinite(value) || Math.abs(value) > 5) {
-        throw new RecommendationSyncError("invalid_model", "Model weights exceed the supported bounds.");
+      const fixedFeatures = new Set([
+        "bias", "has_thumbnail", "query_overlap", "history_overlap",
+        "negative_history_overlap", "creator_affinity", "topic_affinity",
+        "freshness", "popularity", "novelty"
+      ]);
+      const validDynamicFeature =
+        /^(word|creator_word|creator|platform):[a-z0-9_]{1,80}$/.test(key) ||
+        /^surface:(home|shorts)$/.test(key) ||
+        /^duration:(unknown|short|medium|long)$/.test(key);
+      if (key.length < 1 || key.length > 120 ||
+          (!fixedFeatures.has(key) && !validDynamicFeature) ||
+          !Number.isFinite(value) || Math.abs(value) > 5) {
+        throw new RecommendationSyncError("invalid_model", "Model weights contain unsupported features or exceed numeric bounds.");
       }
       safe[key] = value;
     }
