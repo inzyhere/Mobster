@@ -75,116 +75,102 @@ def _piped_instance_urls():
 
 
 def _piped_public_fallback(page_url):
-    """Resolve only public YouTube streams through Piped; never send cookies or tokens."""
+    """Resolve public YouTube streams via a bounded race across public Piped instances."""
     video_id = _youtube_video_id(page_url)
     if not video_id:
         return None
-    for instance in _piped_instance_urls():
-        try:
-            request = Request(
-                instance + "/streams/" + video_id,
-                headers={"User-Agent": "Mobster/1.0", "Accept": "application/json"},
-            )
-            with urlopen(request, timeout=3.0) as response:
-                if getattr(response, "status", 200) != 200:
-                    continue
-                payload = json.loads(response.read(2 * 1024 * 1024).decode("utf-8", "replace"))
-            if not isinstance(payload, dict) or payload.get("error"):
-                continue
 
-            hls = payload.get("hls")
-            dash = payload.get("dash")
-            manifest = hls or dash
-            if isinstance(manifest, str) and manifest.startswith("https://"):
-                return {
-                    "ok": True, "url": manifest, "video_url": "", "audio_url": "",
-                    "title": payload.get("title") or "", "description": payload.get("description") or "",
-                    "subtitles": payload.get("subtitles") or [], "http_headers": {},
-                    "mode": "manifest",
-                    "mime_type": "application/x-mpegURL" if hls else "application/dash+xml",
-                    "resolution_path": "piped_public_fallback",
-                }
+    def fetch_instance(instance):
+        request = Request(
+            instance + "/streams/" + video_id,
+            headers={"User-Agent": "Mobster/1.0", "Accept": "application/json"},
+        )
+        with urlopen(request, timeout=2.5) as response:
+            if getattr(response, "status", 200) != 200:
+                return None
+            payload = json.loads(response.read(2 * 1024 * 1024).decode("utf-8", "replace"))
+        if not isinstance(payload, dict) or payload.get("error"):
+            return None
 
-            def safe_streams(key):
-                rows = payload.get(key) or []
-                return [row for row in rows if isinstance(row, dict) and
-                        str(row.get("url") or "").startswith("https://")]
+        hls, dash = payload.get("hls"), payload.get("dash")
+        manifest = hls or dash
+        if isinstance(manifest, str) and manifest.startswith("https://"):
+            return {
+                "ok": True, "url": manifest, "video_url": "", "audio_url": "",
+                "title": payload.get("title") or "", "description": payload.get("description") or "",
+                "subtitles": payload.get("subtitles") or [], "http_headers": {},
+                "mode": "manifest",
+                "mime_type": "application/x-mpegURL" if hls else "application/dash+xml",
+                "resolution_path": "piped_public_fallback",
+            }
 
-            video_streams = safe_streams("videoStreams")
-            audio_streams = safe_streams("audioStreams")
-            progressive = [
-                row for row in video_streams
-                if not row.get("videoOnly") and
-                str(row.get("mimeType") or "").lower().startswith("video/")
-            ]
-            progressive.sort(key=lambda row: (
+        def safe_streams(key):
+            rows = payload.get(key) or []
+            return [row for row in rows if isinstance(row, dict) and
+                    str(row.get("url") or "").startswith("https://")]
+
+        video_streams = safe_streams("videoStreams")
+        audio_streams = safe_streams("audioStreams")
+        progressive = [
+            row for row in video_streams
+            if not row.get("videoOnly") and
+            str(row.get("mimeType") or "").lower().startswith("video/")
+        ]
+        progressive.sort(key=lambda row: (
+            "avc1" in str(row.get("codec") or "").lower(),
+            int(row.get("height") or 0),
+            int(row.get("bitrate") or 0)
+        ), reverse=True)
+        if progressive:
+            stream = progressive[0]
+            return {
+                "ok": True, "url": stream["url"], "video_url": "", "audio_url": "",
+                "title": payload.get("title") or "", "description": payload.get("description") or "",
+                "subtitles": payload.get("subtitles") or [],
+                "http_headers": {}, "mode": "direct",
+                "mime_type": stream.get("mimeType") or "video/mp4",
+                "resolution_path": "piped_public_fallback",
+            }
+
+        video_only = [row for row in video_streams if row.get("videoOnly")]
+        if video_only and audio_streams:
+            video_only.sort(key=lambda row: (
                 "avc1" in str(row.get("codec") or "").lower(),
                 int(row.get("height") or 0),
                 int(row.get("bitrate") or 0)
             ), reverse=True)
-            if progressive:
-                stream = progressive[0]
-                return {
-                    "ok": True, "url": stream["url"], "video_url": "", "audio_url": "",
-                    "title": payload.get("title") or "", "description": payload.get("description") or "",
-                    "subtitles": payload.get("subtitles") or [],
-                    "http_headers": {}, "mode": "direct",
-                    "mime_type": stream.get("mimeType") or "video/mp4",
-                    "resolution_path": "piped_public_fallback",
-                }
+            audio_streams.sort(key=lambda row: int(row.get("bitrate") or 0), reverse=True)
+            return {
+                "ok": True, "url": "", "video_url": video_only[0]["url"],
+                "audio_url": audio_streams[0]["url"],
+                "title": payload.get("title") or "", "description": payload.get("description") or "",
+                "subtitles": payload.get("subtitles") or [],
+                "video_headers": {}, "audio_headers": {},
+                "mode": "merged_tracks", "resolution_path": "piped_public_fallback",
+            }
+        return None
 
-            video_only = [row for row in video_streams if row.get("videoOnly")]
-            if video_only and audio_streams:
-                video_only.sort(key=lambda row: (
-                    "avc1" in str(row.get("codec") or "").lower(),
-                    int(row.get("height") or 0),
-                    int(row.get("bitrate") or 0)
-                ), reverse=True)
-                audio_streams.sort(key=lambda row: int(row.get("bitrate") or 0), reverse=True)
-                return {
-                    "ok": True, "url": "", "video_url": video_only[0]["url"],
-                    "audio_url": audio_streams[0]["url"],
-                    "title": payload.get("title") or "", "description": payload.get("description") or "",
-                    "subtitles": payload.get("subtitles") or [],
-                    "video_headers": {}, "audio_headers": {},
-                    "mode": "merged_tracks", "resolution_path": "piped_public_fallback",
-                }
-        except Exception:
-            continue
+    pool = ThreadPoolExecutor(max_workers=4)
+    futures = {pool.submit(fetch_instance, instance): instance
+               for instance in _piped_instance_urls()[:4]}
+    pending = set(futures)
+    deadline = time.monotonic() + 3.2
+    try:
+        while pending and time.monotonic() < deadline:
+            done, pending = wait(
+                pending, timeout=max(0.0, deadline - time.monotonic()),
+                return_when=FIRST_COMPLETED
+            )
+            for future in done:
+                try:
+                    result = future.result()
+                except Exception:
+                    result = None
+                if result:
+                    return result
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return None
-
-
-VIDEO_PLATFORM_SEARCHES = [
-    ("ytsearch", "YouTube", None),
-    ("websearch", "Facebook", "facebook.com"),
-    ("websearch", "Instagram", "instagram.com"),
-    ("websearch", "TikTok", "tiktok.com"),
-    ("websearch", "Vimeo", "vimeo.com"),
-    ("websearch", "Dailymotion", "dailymotion.com"),
-    ("websearch", "Reddit", "reddit.com"),
-    ("websearch", "X", "x.com"),
-    ("websearch", "Rumble", "rumble.com"),
-    ("websearch", "Twitch", "twitch.tv"),
-]
-
-MUSIC_PLATFORM_SEARCHES = [
-    ("ytsearch", "YouTube", None),
-    ("scsearch", "SoundCloud", None),
-    ("websearch", "SoundCloud", "soundcloud.com"),
-    ("websearch", "Bandcamp", "bandcamp.com"),
-]
-
-PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [("scsearch", "SoundCloud", None)]
-
-# Per-process circuit breaker: a broken search index should not be hit on every
-# page/scroll. Cooldowns are short and self-healing; no platform is permanently
-# disabled and every surface continues to fan out across independent platforms.
-_PROVIDER_LOCK = threading.Lock()
-_PROVIDER_HEALTH = {}
-_PROVIDER_FAILURE_THRESHOLD = 2
-_PROVIDER_BASE_COOLDOWN_SECONDS = 30.0
-_PROVIDER_MAX_COOLDOWN_SECONDS = 300.0
-
 
 def _provider_key(label, domain):
     return (str(label or "").lower(), str(domain or "native").lower())
