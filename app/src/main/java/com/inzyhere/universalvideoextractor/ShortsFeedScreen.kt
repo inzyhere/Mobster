@@ -560,6 +560,7 @@ private fun ShortVideoPage(
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url)) }
+    var showSatisfactionDialog by remember(video.url) { mutableStateOf(false) }
     var muted by remember(video.url) { mutableStateOf(false) }
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
@@ -782,23 +783,10 @@ private fun ShortVideoPage(
                 syncYouTubeRating(if (disliked) "dislike" else "none")
             }
             ShortActionButton(
-                Icons.Outlined.ThumbUp, "Helpful", satisfaction == "positive", Color(0xFF70D6A0)
-            ) {
-                satisfaction = FeedEngagement.setSatisfaction(
-                    context, video.url, video.title, video.uploader, video.platform,
-                    surface = "shorts", duration = video.duration.toLong(),
-                    position = index, thumbnail = video.thumbnail, positive = true
-                )
-            }
-            ShortActionButton(
-                Icons.Outlined.ThumbDown, "Not helpful", satisfaction == "negative", Color(0xFFFFB454)
-            ) {
-                satisfaction = FeedEngagement.setSatisfaction(
-                    context, video.url, video.title, video.uploader, video.platform,
-                    surface = "shorts", duration = video.duration.toLong(),
-                    position = index, thumbnail = video.thumbnail, positive = false
-                )
-            }
+                Icons.Outlined.ThumbUp,
+                if (satisfaction.isBlank()) "Feedback" else "Feedback saved",
+                satisfaction.isNotBlank(), Color(0xFF70D6A0)
+            ) { showSatisfactionDialog = true }
             ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, Color(0xFFFFB454)) {
                 saved = !saved
                 onSave()
@@ -806,6 +794,46 @@ private fun ShortVideoPage(
             ShortActionButton(Icons.Outlined.Block, "Not interested", onClick = onNotInterested)
             ShortActionButton(Icons.Outlined.Download, "Download this short", onClick = onDownload)
             ShortActionButton(Icons.Outlined.PlayArrow, "Open player", onClick = onOpen)
+        }
+        if (showSatisfactionDialog) {
+            AlertDialog(
+                onDismissRequest = { showSatisfactionDialog = false },
+                title = { Text("Was this video useful?") },
+                text = { Text("Your answer helps improve your recommendations. You can change it later.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        satisfaction = FeedEngagement.setSatisfaction(
+                            context, video.url, video.title, video.uploader, video.platform,
+                            surface = "shorts", duration = video.duration.toLong(),
+                            position = index, thumbnail = video.thumbnail, positive = true
+                        )
+                        showSatisfactionDialog = false
+                    }) { Text("Helpful") }
+                },
+                dismissButton = {
+                    Row {
+                        if (satisfaction.isNotBlank()) {
+                            TextButton(onClick = {
+                                satisfaction = FeedEngagement.setSatisfaction(
+                                    context, video.url, video.title, video.uploader, video.platform,
+                                    surface = "shorts", duration = video.duration.toLong(),
+                                    position = index, thumbnail = video.thumbnail,
+                                    positive = satisfaction == "positive"
+                                )
+                                showSatisfactionDialog = false
+                            }) { Text("Undo") }
+                        }
+                        TextButton(onClick = {
+                            satisfaction = FeedEngagement.setSatisfaction(
+                                context, video.url, video.title, video.uploader, video.platform,
+                                surface = "shorts", duration = video.duration.toLong(),
+                                position = index, thumbnail = video.thumbnail, positive = false
+                            )
+                            showSatisfactionDialog = false
+                        }) { Text("Not helpful") }
+                    }
+                }
+            )
         }
     }
 }
