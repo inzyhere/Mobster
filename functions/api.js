@@ -313,6 +313,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       if (!claims || typeof claims.uid !== "string" || !claims.uid) {
         return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
       }
+      const accessBlocked = await accountAccessGate(claims.uid, res);
+      if (accessBlocked) return accessBlocked;
 
       if (isAccountProfileRoute) {
         if (!syncPrivateAccountProfile) return json(res, 503, { error: { code: "unavailable", message: "Account profile sync is unavailable." } });
