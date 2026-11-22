@@ -401,8 +401,8 @@ object FeedEngagement {
     fun isSaved(context: Context, url: String): Boolean =
         stateStore(context).optJSONObject(url)?.optBoolean("saved", false) == true
 
-    fun satisfaction(context: Context, url: String): String =
-        stateStore(context).optJSONObject(url)?.optString("satisfaction").orEmpty()
+    fun satisfaction(context: Context, url: String, surface: String = "home"): String =
+        stateStore(context).optJSONObject(url)?.optString("satisfaction_$surface").orEmpty()
 
     /** Explicit, reversible satisfaction feedback; never inferred from watch time. */
     fun setSatisfaction(
@@ -415,11 +415,12 @@ object FeedEngagement {
         val all = stateStore(context)
         val old = all.optJSONObject(url) ?: JSONObject()
         val next = if (positive) "positive" else "negative"
-        val previous = old.optString("satisfaction")
+        val stateKey = "satisfaction_$surface"
+        val previous = old.optString(stateKey)
         val eventType = if (previous == next) "undo_satisfaction"
             else if (positive) "satisfied" else "not_satisfied"
         old.put("url", url).put("title", title).put("creator", creator)
-            .put("platform", platform).put("satisfaction", if (previous == next) "" else next)
+            .put("platform", platform).put(stateKey, if (previous == next) "" else next)
             .put("updatedAt", System.currentTimeMillis())
         all.put(url, old)
         prefs.edit().putString(STATES, all.toString()).apply()
