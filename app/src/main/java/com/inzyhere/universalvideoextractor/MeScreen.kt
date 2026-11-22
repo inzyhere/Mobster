@@ -81,7 +81,7 @@ fun MeScreen(
                 val path = profile.optString("photoPath")
                 if (path.isNotBlank()) {
                     val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
-                    profilePhoto = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    profilePhoto = decodeMobsterProfilePicture(bytes)
                     profilePhotoPath = path
                 }
             }
@@ -230,7 +230,15 @@ fun MeScreen(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(54.dp),
-                        onClick = { if (!profilePhotoBusy) if (signedInUid == null) Toast.makeText(context, "Sign in to add a profile picture.", Toast.LENGTH_SHORT).show() else profilePhotoPicker.launch("image/*") }
+                        onClick = {
+                            if (!profilePhotoBusy) {
+                                if (signedInUid == null) {
+                                    Toast.makeText(context, "Sign in to add a profile picture.", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    profilePhotoPicker.launch("image/*")
+                                }
+                            }
+                        }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (profilePhoto != null) {
