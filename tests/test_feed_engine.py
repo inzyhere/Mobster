@@ -2750,7 +2750,8 @@ class InternetArchiveDiscoveryTests(unittest.TestCase):
                     "creator": ["Open Film Group", "Archive Team"],
                     "runtime": "00:02:15",
                     "date": "2024",
-                    "downloads": "1234",
+                    "downloads": "1,234",
+                    "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/",
                 }]
             }
         }
@@ -2777,7 +2778,10 @@ class InternetArchiveDiscoveryTests(unittest.TestCase):
         self.assertEqual(rows[0]["webpage_url"],
                          "https://archive.org/details/sample_public_film")
         self.assertEqual(rows[0]["duration"], 135)
-        self.assertEqual(rows[0]["view_count"], 1234)
+        self.assertEqual(rows[0]["download_count"], 1234)
+        self.assertEqual(rows[0]["view_count"] if "view_count" in rows[0] else 0, 0)
+        self.assertEqual(rows[0]["license_url"],
+                         "https://creativecommons.org/publicdomain/zero/1.0/")
         self.assertEqual(rows[0]["thumbnail"],
                          "https://archive.org/services/img/sample_public_film")
         self.assertIn("mediatype%3Amovies", captured[0][0])
