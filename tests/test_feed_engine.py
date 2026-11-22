@@ -2583,6 +2583,16 @@ class ProviderDiscoveryResilienceTests(unittest.TestCase):
         self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.PLATFORM_SEARCHES)
         self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.MUSIC_PLATFORM_SEARCHES)
 
+    def test_search_fanout_starts_with_defined_sources_and_returns_partial_failure(self):
+        with patch.object(feed_bridge, "_fetch_platform_page", return_value=[]), \
+             patch.object(feed_bridge, "_fetch_youtube_playlists", return_value=[]):
+            payload = json.loads(feed_bridge.search_videos(
+                "popular videos", 8, 0, "{}", "home"
+            ))
+        self.assertFalse(payload["ok"])
+        self.assertIn("videos", payload)
+        self.assertEqual(payload["videos"], [])
+
     def test_provider_circuit_breaker_allows_only_one_half_open_probe(self):
         now = 1000.0
         label, domain = "Instagram", "instagram.com"
