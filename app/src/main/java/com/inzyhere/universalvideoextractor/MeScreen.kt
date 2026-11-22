@@ -651,11 +651,11 @@ private fun FeedPersonalizationCard() {
                 Switch(
                     checked = cloudSync,
                     enabled = !cloudSyncBusy,
-                    onCheckedChange = { enabled ->
-                        if (cloudSyncBusy) return@Switch
+                    onCheckedChange = syncChange@ { enabled ->
+                        if (cloudSyncBusy) return@syncChange
                         if (enabled && FirebaseAuth.getInstance().currentUser == null) {
                             Toast.makeText(context, "Sign in to your Mobster account before enabling cross-device learning.", Toast.LENGTH_LONG).show()
-                            return@Switch
+                            return@syncChange
                         }
                         if (!enabled) {
                             // Stop local uploads immediately, even if the network is unavailable.
