@@ -1,7 +1,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {followUser,respondToFollowRequest,blockUser,unblockUser,listFollowRequests,listFollowingUsers,reportUser}=require("./social");
 function fakeDb(seed={}){const docs=new Map(Object.entries(seed));let id=0;const db={docs,collection(c){return{doc(n){const path=c+"/"+n;return{path,async get(){const d=docs.get(path);return{exists:d!==undefined,data:()=>d};}};},where(field,op,value){const filters=[[field,value]];const query={where(nextField,nextOp,nextValue){filters.push([nextField,nextValue]);return query;},limit(max){return{async get(){const out=[];for(const[p,d]of docs)if(p.startsWith(c+"/")&&filters.every(([f,v])=>d[f]===v)&&out.length<max)out.push({data:()=>d});return{docs:out};}};}};return query;},async add(v){const p=c+"/auto"+(++id);docs.set(p,v);return{path:p};}};},async getAll(...refs){return refs.map(r=>{const d=docs.get(r.path);return{exists:d!==undefined,data:()=>d};});},async runTransaction(fn){const writes=[],tx={async get(r){const d=docs.get(r.path);return{exists:d!==undefined,data:()=>d};},create(r,v){writes.push(["create",r.path,v]);},delete(r){writes.push(["delete",r.path]);}};const result=await fn(tx);for(const[k,p,v]of writes){if(k==="delete")docs.delete(p);else{if(docs.has(p))throw Error("already exists");docs.set(p,v);}}return result;}};return db;}
-const seed=(visibility="public")=>({"usernameReservations/alice_1":{uid:"alice"},"usernameReservations/bob_22":{uid:"bob"},"publicProfiles/alice":{username:"alice_1",displayName:"Alice"},"publicProfiles/bob":{username:"bob_22",displayName:"Bob",visibility}});
+const seed=(visibility="public")=>({"usernameReservations/alice_1":{uid:"alice"},"usernameReservations/bob_22":{uid:"bob"},"publicProfiles/alice":{username:"alice_1",displayName:"Alice",visibility:"public",discoverable:true},"publicProfiles/bob":{username:"bob_22",displayName:"Bob",visibility,discoverable:true}});
 test("public follow creates a follow edge",async()=>{const db=fakeDb(seed());assert.deepEqual(await followUser({db,uid:"alice",requestedUsername:"bob_22"}),{status:"following"});assert.ok(db.docs.has("followEdges/alice__bob"));});
 test("private follow creates a pending request",async()=>{const db=fakeDb(seed("private"));assert.deepEqual(await followUser({db,uid:"alice",requestedUsername:"bob_22"}),{status:"requested"});assert.ok(db.docs.has("followRequests/bob__alice"));assert.equal(db.docs.has("followEdges/alice__bob"),false);});
 test("private profile owner can accept a pending request",async()=>{const db=fakeDb({...seed("private"),"followRequests/bob__alice":{requesterUid:"alice",targetUid:"bob"}});assert.deepEqual(await respondToFollowRequest({db,uid:"bob",requesterUsername:"alice_1",decision:"accept"}),{status:"following"});assert.ok(db.docs.has("followEdges/alice__bob"));assert.equal(db.docs.has("followRequests/bob__alice"),false);});
@@ -52,4 +52,19 @@ test("following snapshot also omits people who blocked the caller",async()=>{
   "blockEdges/bob__alice":{blockerUid:"bob",blockedUid:"alice"}
  });
  assert.deepEqual(await listFollowingUsers({db,uid:"alice"}),{followed:[]});
+});
+
+
+test("follow requests require discoverability while private discoverable profiles remain followable", async () => {
+  const privateDb = fakeDb(seed("private"));
+  assert.deepEqual(
+    await followUser({ db: privateDb, uid: "alice", requestedUsername: "bob_22" }),
+    { status: "requested" }
+  );
+  const hiddenDb = fakeDb(seed("private"));
+  hiddenDb.docs.get("publicProfiles/bob").discoverable = false;
+  await assert.rejects(
+    followUser({ db: hiddenDb, uid: "alice", requestedUsername: "bob_22" }),
+    error => error.code === "profile_not_found"
+  );
 });
