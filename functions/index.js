@@ -3,6 +3,7 @@ const { createApiHandler } = require("./api");
 const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
+const { deleteMobsterAccount } = require("./account");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -42,6 +43,7 @@ exports.mobsterApiV1 = onRequest(
     reportUser: (args) => reportUser({ db, ...args }),
     getRecommendationModel: (args) => getRecommendationModel({ db, ...args }),
     setRecommendationModel: (args) => setRecommendationModel({ db, ...args }),
+    deleteAccount: ({ uid }) => deleteMobsterAccount({ db, bucket, auth: getAuth(), uid }),
     allowedOrigins: allowedWebOrigins
   })
 );
