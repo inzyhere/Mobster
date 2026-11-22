@@ -90,7 +90,7 @@ _SEARCH_CACHE_TTL_SECONDS = {
 
 def _search_cache_key(query, limit, page, profile_json, surface):
     normalized = unicodedata.normalize("NFKC", str(query or "")).casefold()
-    normalized = " ".join(normalized.split()) or "popular videos"
+    normalized = " ".join(normalized.split())
     try:
         profile = json.dumps(json.loads(profile_json or "{}"), sort_keys=True, separators=(",", ":"))
     except Exception:
@@ -1479,8 +1479,8 @@ def _discovery_has_more(source_has_more, generic_discovery):
 
 
 def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='home'):
-    """Build one mixed feed from YouTube plus Google-indexed public video pages on other platforms."""
-    query = (query or "").strip() or "popular videos"
+    """Build one mixed feed from provider candidates, then rank the combined pool."""
+    query = (query or "").strip()
     limit = max(1, min(int(limit or 24), 32))
     page = max(0, int(page or 0))
     if surface == "music":
@@ -1499,7 +1499,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         profile = {}
     # Search intent is a first-class context feature for the same ranker used
     # by Home and Shorts, not a fabricated engagement metric.
-    profile["active_query"] = query
+    if query:
+        profile["active_query"] = query
+    else:
+        profile.pop("active_query", None)
     seen_urls = set(profile.get("seen_urls", []) or [])
     normalized_query = query.lower()
     home_region = ""
@@ -1507,7 +1510,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         if normalized_query.startswith(regional_prefix):
             home_region = query[len(regional_prefix):].strip()
             break
-    generic_home = normalized_query in {"popular videos", "trending videos", "for you"} or bool(home_region)
+    generic_home = (surface == "home" and not normalized_query) or normalized_query in {"popular videos", "trending videos", "for you"} or bool(home_region)
     generic_shorts = surface == "shorts" and query.lower() in {
         "popular short videos reels shorts", "popular shorts", "trending shorts"
     }
@@ -1588,7 +1591,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             _fetch_platform_page, prefix, label, domain, effective_query,
             surface, effective_offset, per_source
         )] = (label, domain, prefix)
-    if surface in ("home", "search", "videos") and page == 0:
+    if surface in ("search", "videos") and page == 0:
         playlist_future = pool.submit(_fetch_youtube_playlists, query, min(8, limit), 0)
     pending = set(futures)
     if playlist_future is not None:
@@ -1852,7 +1855,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
 
 
 
-def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
+def search_videos(query="", limit=24, page=0, profile_json='{}', surface='home'):
     """Serve warm metadata instantly, then bound cold discovery under load."""
     cache_key = _search_cache_key(query, limit, page, profile_json, surface)
     cached = _get_search_cache(cache_key)
@@ -1861,7 +1864,7 @@ def search_videos(query, limit=24, page=0, profile_json='{}', surface='home'):
     if not _DISCOVERY_ADMISSION.acquire(timeout=0.12):
         return json.dumps({
             "ok": False,
-            "query": (query or "").strip() or "popular videos",
+            "query": (query or "").strip(),
             "error": "Discovery is busy refreshing other sources. Please retry shortly.",
             "retryable": True,
             "videos": [],
