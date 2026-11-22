@@ -70,6 +70,20 @@ class PlaybackFormatSelectorTests(unittest.TestCase):
             feed_bridge._live_search_priority({"is_live": False, "live_status": "not_live"}),
         )
 
+    def test_kick_public_channel_routes_are_discoverable(self):
+        self.assertTrue(feed_bridge._is_video_page_url(
+            "Kick", "kick.com", "https://kick.com/somecreator"
+        ))
+        self.assertEqual(
+            feed_bridge._platform_name("https://kick.com/somecreator"),
+            "Kick",
+        )
+
+    def test_kick_category_landing_page_is_not_a_video_result(self):
+        self.assertFalse(feed_bridge._is_video_page_url(
+            "Kick", "kick.com", "https://kick.com/categories"
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()
