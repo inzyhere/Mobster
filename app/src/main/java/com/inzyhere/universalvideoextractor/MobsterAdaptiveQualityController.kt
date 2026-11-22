@@ -4,7 +4,6 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
-import java.io.IOException
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -146,9 +145,10 @@ internal class MobsterAdaptiveQualityController(
         var cause: Throwable? = error
         repeat(12) {
             val current = cause ?: return false
-            if (current is IOException || current.javaClass.simpleName in setOf(
+            if (current.javaClass.simpleName in setOf(
                     "UnknownHostException", "SocketTimeoutException", "ConnectException",
-                    "NoRouteToHostException", "InvalidResponseCodeException"
+                    "NoRouteToHostException", "EOFException", "HttpDataSourceException",
+                    "InvalidResponseCodeException"
                 )
             ) return true
             cause = current.cause
