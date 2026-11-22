@@ -1615,17 +1615,17 @@ private fun MobsterSlimSeekBar(
     ) {
         Box(
             Modifier.align(Alignment.CenterStart).fillMaxWidth()
-                .height(0.8.dp)
-                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = .28f))
+                .height(2.dp)
+                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = .32f))
         )
         Box(
             Modifier.align(Alignment.CenterStart).fillMaxWidth(progress)
-                .height(1.dp)
+                .height(2.5.dp)
                 .background(androidx.compose.ui.graphics.Color.White)
         )
-        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(8.dp)) {
+        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(10.dp)) {
             Box(
-                Modifier.align(Alignment.CenterEnd).size(3.dp)
+                Modifier.align(Alignment.CenterEnd).size(5.dp)
                     .background(androidx.compose.ui.graphics.Color.White, CircleShape)
             )
         }
