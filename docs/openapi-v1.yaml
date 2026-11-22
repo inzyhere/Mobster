@@ -280,6 +280,103 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+  /v1/profiles/{username}/follow:
+    parameters:
+      - in: path
+        name: username
+        required: true
+        schema: { type: string, minLength: 3, maxLength: 20 }
+    post:
+      operationId: followProfile
+      summary: Follow a public profile or request a private profile
+      security: [{ firebaseBearer: [] }]
+      responses:
+        "200": { description: Following or request pending }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Profile unavailable }
+    delete:
+      operationId: unfollowProfile
+      summary: Unfollow or cancel a pending request
+      security: [{ firebaseBearer: [] }]
+      responses:
+        "200": { description: Follow or request removed }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/me/follow-requests:
+    get:
+      operationId: listIncomingFollowRequests
+      summary: List pending follow requests for the authenticated account
+      security: [{ firebaseBearer: [] }]
+      responses:
+        "200": { description: Minimal requester profile projections }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /v1/me/follow-requests/{username}/accept:
+    post:
+      operationId: acceptFollowRequest
+      summary: Accept a pending follow request
+      security: [{ firebaseBearer: [] }]
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema: { type: string, minLength: 3, maxLength: 20 }
+      responses:
+        "200": { description: Request accepted }
+        "404": { description: Request not found }
+  /v1/me/follow-requests/{username}/decline:
+    post:
+      operationId: declineFollowRequest
+      summary: Decline a pending follow request
+      security: [{ firebaseBearer: [] }]
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema: { type: string, minLength: 3, maxLength: 20 }
+      responses:
+        "200": { description: Request declined }
+        "404": { description: Request not found }
+  /v1/me/blocks/{username}:
+    parameters:
+      - in: path
+        name: username
+        required: true
+        schema: { type: string, minLength: 3, maxLength: 20 }
+    post:
+      operationId: blockProfile
+      summary: Block a profile and remove follows and requests in both directions
+      security: [{ firebaseBearer: [] }]
+      responses:
+        "200": { description: Profile blocked }
+    delete:
+      operationId: unblockProfile
+      summary: Remove the caller's block
+      security: [{ firebaseBearer: [] }]
+      responses:
+        "200": { description: Profile unblocked }
+  /v1/profiles/{username}/report:
+    post:
+      operationId: reportProfile
+      summary: Submit a private moderation report
+      security: [{ firebaseBearer: [] }]
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema: { type: string, minLength: 3, maxLength: 20 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, enum: [spam, harassment, impersonation, harmful_content, other] }
+                details: { type: string, maxLength: 500 }
+      responses:
+        "202": { description: Report accepted for review }
+        "400": { description: Invalid report payload }
 components:
   securitySchemes:
     firebaseBearer:
