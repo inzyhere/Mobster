@@ -29,8 +29,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
-import com.chaquo.python.Python
-import org.json.JSONObject
 
 @Composable
 fun DownloadsScreen() {
@@ -476,26 +474,12 @@ private fun isMediaSessionAccessEnabled(context: android.content.Context): Boole
     }
 }
 
-private data class ExtractorPluginItem(
-    val name: String,
-    val enabled: Boolean,
-    val sizeBytes: Long,
-    val valid: Boolean = true,
-    val compatible: Boolean = true,
-    val validationError: String? = null
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val accountScope = rememberCoroutineScope()
-    val pluginDirectory = remember { File(context.filesDir, "yt-dlp-plugins") }
-    var pluginItems by remember { mutableStateOf(emptyList<ExtractorPluginItem>()) }
-    var pluginStatus by remember { mutableStateOf("Checking installed extractor plugins…") }
-    var showPluginTrustDialog by remember { mutableStateOf(false) }
-    var pluginToRemove by remember { mutableStateOf<String?>(null) }
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
     var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
@@ -573,119 +557,6 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     } ?: "") }
     var accessibilityEnabled by remember { mutableStateOf(isMediaAccessibilityEnabled(context)) }
     var mediaSessionAccessEnabled by remember { mutableStateOf(isMediaSessionAccessEnabled(context)) }
-    var recommendationModelStatus by remember {
-        mutableStateOf(FeedEngagement.referenceRankerSummary(context))
-    }
-    suspend fun refreshPluginInventory() {
-        val raw = withContext(Dispatchers.IO) {
-            ensureVidzapPython(context)
-            Python.getInstance().getModule("ytdlp_bridge")
-                .callAttr("plugin_inventory", pluginDirectory.absolutePath).toString()
-        }
-        val json = JSONObject(raw)
-        val rows = mutableListOf<ExtractorPluginItem>()
-        fun append(arrayName: String, enabled: Boolean) {
-            val array = json.optJSONArray(arrayName) ?: return
-            for (index in 0 until array.length()) {
-                val item = array.optJSONObject(index) ?: continue
-                val name = item.optString("name")
-                if (name.isNotBlank()) rows.add(
-                    ExtractorPluginItem(name, enabled, item.optLong("size_bytes", 0L), item.optBoolean("valid", false), item.optBoolean("compatible", true), (item.optString("validation_error").takeIf { it.isNotBlank() } ?: item.optString("compatibility_error").takeIf { it.isNotBlank() }))
-                )
-            }
-        }
-        append("enabled", true)
-        append("disabled", false)
-        pluginItems = rows
-        val pending = json.optJSONObject("pending_change")
-        val pendingAction = pending?.optString("action")?.takeIf { !it.isNullOrBlank() }
-        val loadError = json.optString("load_error").takeIf { it.isNotBlank() }
-        val pendingLabel = when {
-            loadError != null -> " · Plugin activation failed: " + loadError
-            json.optBoolean("restart_required") -> " · Restart required" + (pendingAction?.let { " ($it)" } ?: "")
-            json.optBoolean("runtime_configured") -> " · Runtime registry active"
-            else -> " · Runtime registry not initialized"
-        }
-        pluginStatus = "yt-dlp " + json.optString("yt_dlp_version", "unknown") + " · " +
-            "${rows.count { it.enabled }} enabled · ${rows.count { !it.enabled }} disabled · " +
-            "${rows.count { it.valid }} valid archives · ${rows.count { it.valid && it.compatible }} compatible · " +
-            "${json.optInt("loaded_extractor_plugin_count")} custom extractor classes loaded" + pendingLabel
-    }
-    val pluginPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) accountScope.launch {
-            val temporary = File(context.cacheDir, "mobster-plugin-${System.nanoTime()}.zip")
-            try {
-                pluginStatus = "Validating plugin archive…"
-                val displayName = DocumentFile.fromSingleUri(context, uri)?.name ?: "custom-extractor.zip"
-                val result = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        temporary.outputStream().use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            var total = 0
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                require(total <= 25 * 1024 * 1024) { "Plugin archive exceeds the 25 MB limit." }
-                                output.write(buffer, 0, count)
-                            }
-                        }
-                    } ?: error("Could not read the selected plugin archive.")
-                    ensureVidzapPython(context)
-                    val raw = Python.getInstance().getModule("ytdlp_bridge")
-                        .callAttr("install_plugin_archive", temporary.absolutePath,
-                            pluginDirectory.absolutePath, displayName).toString()
-                    JSONObject(raw)
-                }
-                require(result.optBoolean("ok")) { result.optString("error", "Plugin installation failed.") }
-                refreshPluginInventory()
-                pluginStatus += " · Restart Mobster to activate the installed plugin."
-                Toast.makeText(context, "Extractor plugin installed.", Toast.LENGTH_SHORT).show()
-            } catch (error: Exception) {
-                pluginStatus = error.localizedMessage ?: "Plugin installation failed."
-                Toast.makeText(context, pluginStatus, Toast.LENGTH_LONG).show()
-            } finally {
-                temporary.delete()
-            }
-        }
-    }
-    LaunchedEffect(Unit) {
-        runCatching { refreshPluginInventory() }
-            .onFailure { pluginStatus = it.localizedMessage ?: "Could not read plugin inventory." }
-    }
-    val referenceModelPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            val imported = runCatching {
-                val rawModel = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()?.use { reader ->
-                        buildString {
-                            val chunk = CharArray(8192)
-                            while (true) {
-                                val count = reader.read(chunk)
-                                if (count < 0) break
-                                require(length + count <= 512 * 1024) {
-                                    "Recommendation model file is too large."
-                                }
-                                append(chunk, 0, count)
-                            }
-                        }
-                    } ?: error("Could not read the selected model file.")
-                require(FeedEngagement.installReferenceRankerModel(context, rawModel)) {
-                    "This is not a supported Mobster recommendation model."
-                }
-                recommendationModelStatus = FeedEngagement.referenceRankerSummary(context)
-            }
-            imported.onSuccess {
-                Toast.makeText(context, "Recommendation model imported.", Toast.LENGTH_SHORT).show()
-            }.onFailure { error ->
-                Toast.makeText(context, error.localizedMessage ?: "Model import failed.", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
