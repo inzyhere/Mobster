@@ -79,7 +79,7 @@ Always report p50 and p95, sample count, provider, network class, device class a
   typed outcomes rather than generic retryable errors.
 - Adaptive playback prefers H.264/AVC when available. Media3 decoder fallback is
   enabled; player diagnostics capture error codes and cause classes, and network or
-  decoder failures each get at most two controlled re-resolution attempts.
+  network failures get at most two controlled re-resolution attempts; decoder failures get one strict AVC re-resolution attempt.
 
 No APK build or real-device verification has been performed for these latest changes.
 
