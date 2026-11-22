@@ -540,8 +540,8 @@ internal object MobsterExtractionEngine {
                     val attrs = attributes(match.value)
                     attrs["src"]?.let { candidates += it to attrs["type"] }
                 }
-                Regex("(?is)\\"contentUrl\\"\\s*:\\s*\\"((?:\\\\.|[^\\"])*)\\"").findAll(html).forEach { match ->
-                    candidates += match.groupValues[1].replace("\\/", "/").replace("\\u0026", "&") to null
+                Regex("""(?is)"contentUrl"\s*:\s*"((?:\\.|[^"])*)"""").findAll(html).forEach { match ->
+                    candidates += match.groupValues[1].replace("\\/", "/") to null
                 }
 
                 for ((rawCandidate, rawMime) in candidates) {
@@ -549,7 +549,7 @@ internal object MobsterExtractionEngine {
                         rawCandidate.startsWith("data:", true) || rawCandidate.startsWith("javascript:", true)) continue
                     val absolute = runCatching { URL(URL(finalPageUrl), rawCandidate).toString() }.getOrNull()
                         ?: continue
-                    val mime = rawMime?.substringBefore(';')?.trim()?.lowercase()
+                    val mime = (rawMime ?: pageVideoMime)?.substringBefore(';')?.trim()?.lowercase()
                     descriptor(absolute, mime)?.let { return@withContext Attempt.Success(it) }
                 }
                 Attempt.Unsupported("The public page contains no direct video URL in standard metadata")
