@@ -248,7 +248,10 @@ object FeedEngagement {
             .putLong("cloud_model_sync_success_at", System.currentTimeMillis()).apply()
     }
 
-    fun localAdaptiveRankerModel(context: Context): JSONObject? = adaptiveModel(context)
+    fun localAdaptiveRankerModel(context: Context): JSONObject? {
+        val model = adaptiveModel(context) ?: return null
+        return model.takeIf { (it.optJSONObject("weights")?.length() ?: 0) > 0 }
+    }
 
     /** Import only model weights/aggregate metrics; local event watermarks never cross devices. */
     fun importAdaptiveRankerModel(context: Context, remote: JSONObject?): Boolean {
@@ -292,7 +295,6 @@ object FeedEngagement {
             }
             if (safe.length() > 0) safeWeights.put(surface, safe)
         }
-        if (safeWeights.length() == 0) return false
         val training = candidate.optJSONObject("training") ?: JSONObject()
         val safeTraining = JSONObject()
         for (surface in listOf("home", "shorts")) {
@@ -317,6 +319,7 @@ object FeedEngagement {
                     .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(100.0) ?: JSONObject.NULL)
                 .put("last_event_at", row.optLong("last_event_at").coerceAtLeast(0L)))
         }
+        if (safeTraining.length() == 0) return false
         val safeModel = JSONObject()
             .put("version", 1)
             .put("algorithm", "mobster_local_pairwise_v1")
