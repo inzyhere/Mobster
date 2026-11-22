@@ -655,7 +655,7 @@ private fun FeedPersonalizationCard() {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("Sync learning across devices", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Optional and off by default. Only ranking weights and aggregate training metrics sync—not your watch or search history. Turning this off deletes the cloud model.",
+                        "Account-wide, optional and off by default. Only ranking weights and aggregate training metrics sync—not watch or search history. Turning this off deletes the cloud model and stops sync on your other devices.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
