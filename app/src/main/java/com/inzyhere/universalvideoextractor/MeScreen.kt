@@ -596,7 +596,12 @@ private fun FeedPersonalizationCard() {
     LaunchedEffect(FirebaseAuth.getInstance().currentUser?.uid) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid
         cloudSync = FeedEngagement.cloudLearningSyncEnabled(context)
-        if (uid != null && FeedEngagement.shouldRefreshCloudSyncConsent(context)) {
+        if (uid != null && FeedEngagement.hasPendingCloudRevocation(context)) {
+            scope.launch {
+                runCatching { MobsterApi.retryCloudLearningRevocation(context) }
+                cloudSync = FeedEngagement.cloudLearningSyncEnabled(context)
+            }
+        } else if (uid != null && FeedEngagement.shouldRefreshCloudSyncConsent(context)) {
             scope.launch {
                 runCatching { MobsterApi.refreshCloudLearningConsent(context) }
                 cloudSync = FeedEngagement.cloudLearningSyncEnabled(context)
@@ -666,7 +671,9 @@ private fun FeedPersonalizationCard() {
                         }
                         if (!enabled) {
                             // Stop local uploads immediately, even if the network is unavailable.
-                            FeedEngagement.setCloudLearningSyncEnabled(context, false, FirebaseAuth.getInstance().currentUser?.uid)
+                            val uid = FirebaseAuth.getInstance().currentUser?.uid
+                            FeedEngagement.setCloudLearningSyncEnabled(context, false, uid)
+                            FeedEngagement.setCloudRevocationPending(context, true, uid)
                             cloudSync = false
                         }
                         scope.launch {
@@ -679,6 +686,9 @@ private fun FeedPersonalizationCard() {
                                     cloudSync = true
                                     Toast.makeText(context, "Cross-device learning enabled. Only the model snapshot syncs.", Toast.LENGTH_SHORT).show()
                                 } else {
+                                    FeedEngagement.setCloudRevocationPending(
+                                        context, false, FirebaseAuth.getInstance().currentUser?.uid
+                                    )
                                     Toast.makeText(context, "Cloud learning model deleted. Local learning remains on this device.", Toast.LENGTH_SHORT).show()
                                 }
                             } catch (error: Exception) {
@@ -689,7 +699,7 @@ private fun FeedPersonalizationCard() {
                                 Toast.makeText(
                                     context,
                                     if (enabled) error.localizedMessage ?: "Could not enable cross-device learning."
-                                    else "Local sync is off. Connect to the internet to delete the cloud copy.",
+                                    else "Local sync is off. Cloud deletion will retry when you next connect.",
                                     Toast.LENGTH_LONG
                                 ).show()
                             } finally {
