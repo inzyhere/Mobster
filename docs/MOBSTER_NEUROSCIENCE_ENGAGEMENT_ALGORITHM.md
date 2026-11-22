@@ -85,6 +85,19 @@ Do not merge these into watch-time alone. Use pairwise ranking only for candidat
 - Never infer sensitive traits (health, religion, politics, sexuality, ethnicity) for ranking. Do not build sensitive-interest profiles.
 - Do not use contact books, precise location, microphone, camera, or notification content to infer interests.
 
+## 5A. Continual on-device learning lifecycle
+
+The current implementation uses a bounded, per-surface pairwise learner:
+
+1. Android stores a capped local event history and the latest accepted Home/Shorts weight snapshots in app-private preferences.
+2. Feed requests pass the bounded feedback window and the saved model into the Python ranker. No raw history or weights are uploaded by this learning path.
+3. New additive feedback is trained once per event-time watermark, rather than retraining on every feed refresh.
+4. Explicit preference-state changes (like/dislike switches, unlike, unsave, not-interested undo and satisfaction undo) trigger a rebuild from the bounded event window. This retracts labels that were previously learned and prevents an old preference from becoming permanent.
+5. Home and Shorts have independent weights. Weight values and feature keys are bounded; the event history and persisted model are size-limited.
+6. The next eligible feedback batch continues from the accepted local weights. A batch without enough positive and negative examples does not train a new pairwise update.
+
+This is continual model learning, **not self-modifying application code**. The learner cannot rewrite its own source, change permissions, or ship itself. It adjusts ranking weights only. The current runtime does not yet perform a statistically powered online champion/challenger experiment or automatic rollback based on user-satisfaction outcomes; that is a separate evaluation milestone and must be implemented before claiming autonomous quality assurance.
+
 ## 6. Session intent and healthy stopping
 
 Offer optional intents such as:
