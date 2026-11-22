@@ -236,3 +236,29 @@ test("account deletion can reclaim an expired job lease after a process interrup
   assert.equal(authDeleted, true);
   assert.equal(db.docs.has("accountDeletionJobs/" + uid), false);
 });
+
+
+test("account deletion retry succeeds when Firebase Auth identity was already deleted", async () => {
+  const uid = "auth-already-deleted";
+  const db = fakeDb({
+    ["accountDeletionJobs/" + uid]: {
+      status: "in_progress",
+      attempt: 1,
+      leaseUntil: new Date(Date.now() - 1_000)
+    }
+  });
+  const result = await deleteMobsterAccount({
+    db,
+    bucket: { async deleteFiles() {} },
+    auth: {
+      async deleteUser() {
+        const error = new Error("user not found");
+        error.code = "auth/user-not-found";
+        throw error;
+      }
+    },
+    uid
+  });
+  assert.deepEqual(result, { deleted: true });
+  assert.equal(db.docs.has("accountDeletionJobs/" + uid), false);
+});
