@@ -1,0 +1,225 @@
+# Mobster Universal Media Platform
+
+## Product definition
+
+Mobster is a universal media discovery and playback platform. Extraction is one
+delivery capability, not the product itself.
+
+The user journey is:
+
+1. Search once across independent media catalogs and public discovery sources.
+2. Receive useful partial results quickly; slower sources continue only within
+   bounded budgets.
+3. Rank, deduplicate and diversify results using relevance, freshness, language,
+   source quality, user signals and optional coarse regional trends.
+4. Resolve the selected item through the provider's permitted playback path.
+5. Start playback quickly, monitor stream health and recover from expired URLs,
+   missing segments, network changes and unsupported codecs.
+6. Fall back to an official embedded player or open the source when native playback
+   is not permitted or available.
+
+A search hit is not proof that media is publicly playable. A metadata API is not
+automatically a playback API. These capabilities must be represented separately.
+
+## Required architecture boundaries
+
+### Search connectors
+
+Each connector returns normalized metadata and a capability declaration:
+
+- search: can discover matching items.
+- metadata: can retrieve item metadata and refresh it.
+- native_playback: can return a permitted direct, HLS or DASH stream.
+- official_player: can be played only through the provider's player.
+- external_open: can safely hand the user to the source.
+- authentication: whether app-level or user-level authorization is required.
+- rights: known license/attribution constraints and whether offline use is allowed.
+
+The common search-hit model should include canonical URL, provider ID, provider item
+ID, title, description, creator, thumbnail, duration, publication time, language,
+engagement counts, license/rights metadata, source attribution, and capability flags.
+
+### Playback delivery
+
+Keep these paths separate:
+
+1. Direct public media URL -> native Media3.
+2. Provider's permitted public API -> provider-specific native adapter -> Media3.
+3. Public page metadata / yt-dlp compatibility fallback -> validate and normalize ->
+   Media3 only when the provider's terms and media rights allow it.
+4. Provider requires its own player -> official embedded player.
+5. Unsupported, private, login-only, DRM-protected, or unavailable -> explain the
+   limitation and offer the source link; never attempt authentication or DRM bypass.
+
+### Search pipeline
+
+query -> normalize -> intent/language detection -> connector fan-out -> partial
+results -> canonicalize -> deduplicate -> enrich -> rank/diversify -> cache -> paginate
+
+- Query normalization: trim, Unicode normalization, typo tolerance, phrase handling,
+  transliteration and safe query expansion.
+- Intent: video, music, creator, topic, live, short-form, educational, etc.
+- Connectors: independently timed and circuit-broken.
+- Partial results: do not wait for the slowest source before showing usable results.
+- Deduplication: canonical provider ID first, then canonical URL and perceptual
+  metadata similarity; do not merge unrelated re-uploads blindly.
+- Ranking: lexical relevance, semantic relevance, freshness, source trust, language,
+  quality, user satisfaction and diversity. Do not equate raw views with quality.
+- Pagination: provider cursors and continuation tokens, not fabricated offsets where
+  an API does not support offsets.
+- Cache: query-result cache with short freshness TTLs; obey each API's data retention
+  and refresh requirements. Do not cache audiovisual bytes unless explicitly allowed.
+
+## Provider/API feasibility register
+
+Status is a product integration assessment, not a claim that credentials have been
+created or a provider has approved Mobster.
+
+| Provider | Official discovery/API path | Playback reality | Current assessment |
+|---|---|---|---|
+| YouTube | YouTube Data API v3 search.list | API search returns metadata; official YouTube player is the compliant playback path for API clients. API policy prohibits caching/downloading audiovisual content through the API. | Integrate metadata only with quota budgeting and required attribution/player rules. Do not treat the Data API as a direct-stream API. |
+| Vimeo | Vimeo API v3; app token and public metadata/search endpoints | Access to a video's playback files depends on permissions, privacy and token scopes; use official player when direct playback is unavailable. | Strong candidate. API is available across plans; Vimeo Free is documented at 25 authenticated requests/minute. |
+| SoundCloud | SoundCloud API; track search and playback endpoints | Requires registered app credentials and API authorization; only return playable tracks according to API access fields and provider rules. | Useful music connector, but app registration currently requires an Artist Pro subscription. Not a free-to-register API. |
+| TikTok | Display API for an authorized creator's profile and recent videos | Display API is for creator-authorized video display, not a universal public video search or arbitrary direct-stream API. | Integrate only as creator-authorized display. Research API is separately approval-gated and limited to qualifying research use; not a commercial discovery shortcut. |
+| Reddit | Reddit Data API with OAuth and registered app | Login-only posts remain unavailable; do not forward browser cookies or bypass account restrictions. | Auth required. Register/maintain the app under Reddit's current developer program; public unauthenticated access is changing during 2027. |
+| PeerTube | Per-instance documented REST API, including /api/v1/search/videos | Instance exposes public video metadata and streaming URLs according to its configuration. | High-priority open/federated connector. Discover healthy instances, honor instance rate limits and remote-search capabilities. |
+| Internet Archive | Public Advanced Search API (advancedsearch.php) and item metadata API | Public item files can be inspected through item metadata; only select files that are actually video and respect item rights/availability. | Search adapter added to the current branch; playback/file-selection remains a separate follow-up. |
+| Mastodon | Instance API /api/v2/search and public timelines | Search depends on instance configuration; unauthenticated full-text status search is not guaranteed. | Optional social discovery connector, not a universal video index. |
+| Wikimedia Commons | MediaWiki Action/REST APIs and Commons search | Media files may be downloadable/streamable according to file type and license; attribution/license must travel with the item. | Strong open-media candidate; add as a rights-aware catalog connector. |
+
+## Important API constraints discovered
+
+### YouTube
+
+The Data API search.list is useful for discovery metadata, but it is quota
+constrained. Current official documentation describes a default quota allocation
+and a separate search quota bucket; each search.list call consumes one search
+quota unit under the current granular system. Quota extensions require compliance
+review. The YouTube API Services Developer Policies prohibit downloading, importing,
+backing up, caching or storing audiovisual content obtained through the API without
+prior written approval, and require the provider's attribution and player rules.
+
+Official references:
+- https://developers.google.com/youtube/data/getting-started
+- https://developers.google.com/youtube/data/reference/rest/v3/search/list
+- https://developers.google.com/youtube/terms/api-services-terms-of-service
+- https://developers.google.com/youtube/terms/developer-policies
+
+### Vimeo
+
+Vimeo states that API access is available to all plans and users, while some
+capabilities require paid plans. Its rate-limit documentation lists 25 authenticated
+requests per minute for Vimeo Free. Respect 429 responses and endpoint-specific
+limits; field filtering reduces response size and improves effective quota.
+
+Official references:
+- https://help.vimeo.com/hc/en-us/articles/12427702473105-API-technical-and-developer-prerequisites
+- https://developer.vimeo.com/guidelines/rate-limiting
+
+### SoundCloud
+
+Current developer documentation says an Artist Pro subscription is required to
+register API applications. The API uses OAuth 2.1 with PKCE, and client credentials
+are confidential; secrets must stay server-side. Public track search exists, but
+API requests require authorization. Reuse tokens rather than requesting one per
+search.
+
+Official references:
+- https://developers.soundcloud.com/docs/api/register-app
+- https://developers.soundcloud.com/docs/api/
+
+### TikTok
+
+The Display API can expose a consenting creator's profile and recent videos.
+Research API access requires eligibility, an application and approval for a
+research project; it is not a general commercial content-search API.
+
+Official references:
+- https://developers.tiktok.com/docs/en/display-api-overview
+- https://developers.tiktok.com/docs/en/research-api-faq
+
+### Reddit
+
+Reddit's developer registration notice says existing Data API apps must be
+registered; it describes access changes beginning January 12, 2027 and remaining
+public API access ending in March 2027. Mobster must not depend on anonymous Reddit
+scraping as its only path.
+
+Official reference:
+- https://developers.reddit.com/app-registration
+
+### PeerTube, Mastodon and Wikimedia
+
+PeerTube exposes a documented per-instance video search endpoint. Mastodon's v2
+search behavior depends on the queried instance's search backend and authentication
+state. Wikimedia provides public APIs for searching and reusing media; attribution
+and license information must be preserved.
+
+Official references:
+- https://docs.joinpeertube.org/api-rest-reference/api/operations/getvideos.html
+- https://docs.joinmastodon.org/methods/search/
+- https://www.mediawiki.org/wiki/Wikimedia_APIs
+
+## Performance and load objectives
+
+These are engineering targets to measure, not guarantees:
+
+- Warm cached search lookup: p50 under 30 ms.
+- Cold search first useful results: p50 under 700 ms, p95 under 2 s on a good
+  connection; show partial results rather than waiting for every provider.
+- Cached playback descriptor lookup: p50 under 20 ms.
+- First frame: p50 under 1.2 s on a good connection for compatible, warm sources.
+- Provider fan-out: bounded global worker pools, per-provider deadlines, request
+  admission/backpressure and cancellation.
+- Playback: adaptive HLS/DASH when available; progressive range requests otherwise.
+- Prefetch: next likely item only, with strict byte/time/memory budgets and cancellation
+  on scroll or navigation.
+- Downloads: independent queue, per-host concurrency, resume/range support only when
+  server supports it, Wi-Fi scheduling and storage checks.
+- Track p50/p95/p99, time-to-first-result, time-to-first-frame, rebuffer ratio,
+  provider success rate, decoder failure rate, bytes prefetched but never watched,
+  battery/CPU and cancellation rate.
+
+No architecture can guarantee millisecond cold extraction from arbitrary public
+websites. The practical target is near-instant cached navigation and first results,
+plus aggressive but bounded concurrency and fast first-frame delivery.
+
+## Security, rights and privacy
+
+- Never ship provider client secrets in the Android APK. Use a shared backend token
+  broker for confidential app credentials; user OAuth tokens remain scoped, encrypted
+  and revocable.
+- Never forward cookies, authorization headers or browser sessions to public search
+  connectors. User-authorized OAuth is a separate, explicit flow.
+- Never bypass DRM, paywalls, login gates, CAPTCHA or anti-bot systems.
+- Respect robots, API terms, attribution, content licenses, retention and deletion
+  requirements. A public URL is not proof of a redistribution license.
+- Keep coarse location opt-in and use aggregate signals only; do not store precise
+  coordinates for ranking.
+- Treat all remote metadata and URLs as untrusted input. Validate schemes/hosts,
+  redirect destinations, content types, response sizes and timeouts.
+
+## Delivery sequence
+
+1. Stabilize and test the current provider fan-out, circuit breakers and bounded pools.
+2. Complete Internet Archive playback metadata/file selection and add Wikimedia
+   Commons discovery with license attribution.
+3. Add PeerTube instance discovery and a health-aware instance directory.
+4. Build a server-side connector registry and secret/token broker; add official
+   YouTube/Vimeo/SoundCloud connectors where credentials and terms permit.
+5. Replace search-engine HTML scraping as the primary source with official APIs,
+   open catalogs, feeds and provider-owned public endpoints. Keep generic web search
+   as a best-effort fallback only.
+6. Build query understanding, ranking, deduplication, freshness and source diversity.
+7. Build playback capability routing: native stream vs official player vs external
+   open.
+8. Add synthetic provider tests, load tests, device benchmarks and regression gates.
+
+## Honest implementation status
+
+The current Android/Python branch has a mixed discovery fan-out, Reddit and PeerTube
+public playback adapters, generic public-page metadata extraction, yt-dlp fallback,
+a short-lived playback descriptor cache, and a new Internet Archive metadata search
+connector. It does not yet have official API credentials, a server-side connector
+broker, universal provider coverage, or verified device performance. Do not mark
+those items complete until implemented and measured.
