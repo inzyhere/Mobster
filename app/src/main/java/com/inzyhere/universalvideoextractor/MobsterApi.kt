@@ -168,36 +168,7 @@ object MobsterApi {
         if (model != null) {
             // Only non-identifying aggregate weights leave the device. Lexical
             // word/creator/platform feature keys remain local even with sync consent.
-            val cloudSafe = JSONObject(model.toString())
-            val sourceWeights = cloudSafe.optJSONObject("weights") ?: JSONObject()
-            val safeWeights = JSONObject()
-            val fixedFeatures = setOf(
-                "bias", "has_thumbnail", "query_overlap", "history_overlap",
-                "negative_history_overlap", "creator_affinity", "topic_affinity",
-                "freshness", "popularity", "novelty"
-            )
-            for (surface in listOf("home", "shorts")) {
-                val source = sourceWeights.optJSONObject(surface) ?: continue
-                val safe = JSONObject()
-                val keys = source.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    if (key in fixedFeatures || key.matches(Regex("surface:(home|shorts)")) ||
-                        key.matches(Regex("duration:(unknown|short|medium|long)"))) {
-                        safe.put(key, source.optDouble(key))
-                    }
-                }
-                if (safe.length() > 0) safeWeights.put(surface, safe)
-            }
-            if (safeWeights.length() == 0) return@let
-            cloudSafe.put("weights", safeWeights)
-            // Device event timestamps are local watermarks, not cross-device data.
-            val training = cloudSafe.optJSONObject("training") ?: JSONObject()
-            for (surface in listOf("home", "shorts")) {
-                training.optJSONObject(surface)?.put("last_event_at", 0L)
-            }
-            cloudSafe.put("training", training)
-            body.put("model", cloudSafe)
+            cloudSafeRecommendationModel(model)?.let { body.put("model", it) }
         }
         return request("PUT", "/v1/me/recommendation-model", body)
     }
