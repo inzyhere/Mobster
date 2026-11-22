@@ -156,3 +156,17 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Review caught and corrected an escaped-regex issue before recording the change.
 - Status: **source and tests committed; Python test execution still pending**.
 - Commits: `11293f4dbe42d0083ff8cded26b94fe802cccff1`, `bca610537b3f3565f1e57baa9737ead643a6f4f9`, `5e18e70ee84001b189569da7aa496ff43a800343`, `578fab21db546b07419553756e1f59b8101d11c6`.
+
+
+## Download options queue moved off the Compose thread (2026-11-23)
+
+- Audit found a second call path for the synchronous durable metadata commit: the Download Options sheet invoked `DownloadTaskManager.record()` directly inside its click handler.
+- Change: selected formats are snapshotted, then header-file persistence, recovery metadata commit and WorkManager enqueue run on `Dispatchers.IO`. The sheet reports success and dismisses only after all selected enqueue operations complete; failures restore the button state and surface an error.
+- Status: **implemented in source; Android compilation, UI responsiveness and multi-format partial-failure behavior pending**.
+- Commit: `29219654351e669f258c8b5fc7b9ce1999fff4e1`.
+
+## Social publishing gap confirmed (2026-11-23)
+
+- Source audit confirms the backend currently implements profiles, follows, follow requests, blocks and reports, but no post create/list/delete service or API route exists. The Android `MobsterApi` likewise has no post operations.
+- The current account-deletion workflow also has no dedicated post/audio collection or post-audio object prefix to clean up because publishing is not implemented yet.
+- This is an outstanding stage-6 feature, not a completed capability. Implement only text posts, Mobster-recorded voice and uploaded audio; reject image/video post attachments at both API and storage boundaries. Add privacy-aware timeline reads, block filtering, moderation/report integration, bounded pagination, retention/deletion cleanup and cross-platform API contracts before calling publishing complete.
