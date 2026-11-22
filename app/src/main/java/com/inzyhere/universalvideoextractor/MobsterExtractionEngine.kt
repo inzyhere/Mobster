@@ -293,6 +293,19 @@ internal object MobsterExtractionEngine {
         override val priority = 15
         private val userAgent = "Mobster/1.0 (Android; public media resolver)"
 
+        private data class ProgressiveFile(
+            val url: String,
+            val height: Int,
+            val mimeType: String
+        )
+
+        private fun isSafeHttpsMediaUrl(raw: String): Boolean = runCatching {
+            val uri = Uri.parse(raw)
+            uri.scheme.equals("https", true) &&
+                !uri.host.isNullOrBlank() &&
+                uri.userInfo.isNullOrBlank()
+        }.getOrDefault(false)
+
         override fun canHandle(uri: Uri): Boolean {
             val path = uri.path.orEmpty()
             return uri.scheme.equals("https", true) &&
@@ -309,8 +322,8 @@ internal object MobsterExtractionEngine {
             val connection = try {
                 (apiUrl.openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
-                    connectTimeout = 4_000
-                    readTimeout = 4_500
+                    connectTimeout = 3_000
+                    readTimeout = 3_500
                     requestMethod = "GET"
                     setRequestProperty("User-Agent", userAgent)
                     setRequestProperty("Accept", "application/json")
@@ -346,24 +359,63 @@ internal object MobsterExtractionEngine {
                         "peertube_invalid_metadata", "PeerTube returned invalid public metadata", true
                     )
 
+                // PeerTube privacy is an enum. Never infer public access from a
+                // successful metadata response: only the explicit PUBLIC value
+                // is eligible for native playback.
+                val privacy = json.optJSONObject("privacy")
+                val privacyId = privacy?.optInt("id", -1) ?: json.optInt("privacy", -1)
+                val privacyLabel = privacy?.optString("label").orEmpty()
+                if (privacyId != 1 && !privacyLabel.equals("public", ignoreCase = true)) {
+                    return@withContext Attempt.Failure(
+                        "peertube_not_public",
+                        "Only explicitly public PeerTube videos can play natively",
+                        retryable = false
+                    )
+                }
+                val state = json.optJSONObject("state")
+                if (state != null && state.optInt("id", -1) != 1) {
+                    return@withContext Attempt.Failure(
+                        "peertube_not_published",
+                        "This PeerTube video is not published yet",
+                        retryable = false
+                    )
+                }
+
                 val playlist = json.optJSONArray("streamingPlaylists") ?: JSONArray()
                 val playlistUrl = (0 until playlist.length()).asSequence()
                     .mapNotNull { playlist.optJSONObject(it)?.optString("playlistUrl") }
-                    .firstOrNull { it.startsWith("https://", true) && it.substringBefore('?').endsWith(".m3u8", true) }
+                    .firstOrNull {
+                        isSafeHttpsMediaUrl(it) &&
+                            Uri.parse(it).path.orEmpty().endsWith(".m3u8", true)
+                    }
 
                 val files = json.optJSONArray("files") ?: JSONArray()
-                val progressive = (0 until files.length()).mapNotNull { index ->
+                val candidates = (0 until files.length()).mapNotNull { index ->
                     val file = files.optJSONObject(index) ?: return@mapNotNull null
-                    val url = sequenceOf(file.optString("fileUrl"), file.optString("fileDownloadUrl"))
-                        .firstOrNull { it.startsWith("https://", true) } ?: return@mapNotNull null
-                    val resolution = file.optJSONObject("resolution")?.optInt("id")
-                        ?: file.optInt("resolution", 0)
-                    Triple(url, resolution, file.optString("mimeType"))
-                }.maxByOrNull { it.second }
+                    if (file.has("hasVideo") && !file.optBoolean("hasVideo")) return@mapNotNull null
+                    val url = file.optString("fileUrl")
+                    if (!isSafeHttpsMediaUrl(url)) return@mapNotNull null
+                    val resolution = file.optJSONObject("resolution")
+                    val height = file.optInt("height", resolution?.optInt("id") ?: 0)
+                    if (height <= 0) return@mapNotNull null
+                    val extension = Uri.parse(url).lastPathSegment.orEmpty()
+                        .substringAfterLast('.', "").lowercase()
+                    val mime = file.optString("mimeType").takeIf { it.startsWith("video/") }
+                        ?: when (extension) {
+                            "webm" -> "video/webm"
+                            "ogv" -> "video/ogg"
+                            "mp4", "m4v" -> "video/mp4"
+                            else -> return@mapNotNull null
+                        }
+                    ProgressiveFile(url, height, mime)
+                }
+                val progressive = candidates.filter { it.height <= 1080 }
+                    .maxByOrNull { it.height }
+                    ?: candidates.filter { it.height > 1080 }.minByOrNull { it.height }
 
-                val selected = playlistUrl ?: progressive?.first
+                val selected = playlistUrl ?: progressive?.url
                     ?: return@withContext Attempt.Unsupported(
-                        "PeerTube did not expose a public HLS playlist or progressive file"
+                        "PeerTube did not expose a supported public HLS playlist or progressive file"
                     )
                 val isHls = playlistUrl != null
                 Attempt.Success(
@@ -371,8 +423,7 @@ internal object MobsterExtractionEngine {
                         providerId = id,
                         sourcePageUrl = request.sourceUrl,
                         mediaUrl = selected,
-                        mimeType = if (isHls) "application/x-mpegURL"
-                            else progressive?.third?.takeIf { it.startsWith("video/") } ?: "video/mp4",
+                        mimeType = if (isHls) "application/x-mpegURL" else progressive?.mimeType,
                         deliveryType = if (isHls) DeliveryType.HLS else DeliveryType.PROGRESSIVE,
                         headers = mapOf("Referer" to request.sourceUrl, "User-Agent" to userAgent),
                         title = json.optString("name", "PeerTube video")
