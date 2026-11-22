@@ -142,3 +142,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: download snapshot persistence and WorkManager enqueue now run on `Dispatchers.IO`; the analysis card is cleared and success is shown only after both operations complete. Queue errors remain visible and are logged rather than being reported as successful.
 - Status: **implemented in source; Android compilation, UI responsiveness and enqueue-failure tests pending**.
 - Commit: `1467c390aa71c77090c7ce920340abe544c9716e`.
+
+## Notification resume moved off the broadcast thread (2026-11-23)
+
+- Audit finding: the paused-download notification's Resume action synchronously committed recovery metadata and waited for WorkManager enqueue on Android's broadcast thread. Slow storage or WorkManager initialization could stall the receiver and risk an ANR.
+- Change: Resume now uses `goAsync()` and a background thread for control-file cleanup, durable metadata persistence and WorkManager enqueue; the paused notification is dismissed only after enqueue succeeds.
+- Status: **implemented in source; Android compilation, notification ANR and resume/process-race verification pending**.
+- Commit: `155ac5a2c213b596fb4b764b8ad7315ec816ae30`.
