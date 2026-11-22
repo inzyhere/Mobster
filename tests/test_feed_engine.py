@@ -74,7 +74,7 @@ class AdaptiveRankerTests(unittest.TestCase):
                               else "Celebrity gossip drama %s") % index,
                     "creator": "Creator %s" % index,
                     "platform": "Web", "surface": surface, "duration": 100,
-                    "value": 90, "at": now + index, "position": index,
+                    "value": 90, "at": now + (1000 if surface == "shorts" else 0) + index, "position": index,
                 })
         return {"feedback_events": events, "active_query": "science videos"}
 
@@ -86,6 +86,10 @@ class AdaptiveRankerTests(unittest.TestCase):
         self.assertGreater(model["training"]["home"]["pairs"], 0)
         self.assertIn("home", model["weights"])
         self.assertIn("shorts", model["weights"])
+        self.assertLess(
+            model["training"]["home"]["last_event_at"],
+            model["training"]["shorts"]["last_event_at"],
+        )
 
     def test_same_events_are_not_retrained_on_every_feed_request(self):
         profile = self._profile()
