@@ -131,7 +131,16 @@ object MobsterApi {
 
     suspend fun setRecommendationModelSync(enabled: Boolean, model: JSONObject? = null): JSONObject {
         val body = JSONObject().put("enabled", enabled)
-        if (model != null) body.put("model", model)
+        if (model != null) {
+            // Device event timestamps are local watermarks, not cross-device data.
+            val cloudSafe = JSONObject(model.toString())
+            val training = cloudSafe.optJSONObject("training") ?: JSONObject()
+            for (surface in listOf("home", "shorts")) {
+                training.optJSONObject(surface)?.put("last_event_at", 0L)
+            }
+            cloudSafe.put("training", training)
+            body.put("model", cloudSafe)
+        }
         return request("PUT", "/v1/me/recommendation-model", body)
     }
 
