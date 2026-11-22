@@ -151,3 +151,19 @@ A change ships only if it improves satisfaction or task success without material
 The repository already contains an on-device pairwise ranker, separate Home/Shorts surfaces, explicit like/dislike/save/not-interested signals, a personalization-strength control, exposure decay, creator/topic fatigue and diversity re-ranking. It also has a reference-model distillation path for *actual observed* VidMate ordering.
 
 This document is the target design and evaluation contract. It does not claim that every feature above is implemented, clinically validated, or experimentally proven. The VidMate private ranking formula is not known; Mobster must not claim to have recovered it.
+
+## 12. Continual learning and safe model updates
+
+Mobster's on-device learner uses an incremental feedback loop:
+
+1. The Android client stores bounded feedback events locally.
+2. Home and Shorts build separate training examples from their own events.
+3. The Python ranker updates a sparse pairwise model only when a surface has at least two positive and two negative examples.
+4. Each surface stores an event-time watermark. Already-consumed events are not trained repeatedly on every refresh; an undersized batch is retained for reconsideration when more feedback arrives.
+5. Updated weights are clamped, size-limited and persisted in Android SharedPreferences on that device.
+6. The next feed request supplies those weights as the learner's starting point. New local feedback incrementally adjusts them.
+7. If evidence is insufficient, the last model or transparent baseline remains active.
+
+The model snapshot contains only bounded feature weights, training counts and timestamps. Raw feedback stays in the existing local event store. No learned model or watch history is uploaded to the backend by this path. Cross-device learning would require a separate explicit-consent design, deletion/export controls, API contracts and security review.
+
+This is bounded continual learning, not autonomous source-code modification or unrestricted self-training. It does not yet have a calibrated online holdout evaluator or automatic production rollback based on satisfaction metrics. Those are required before allowing broader automated model promotion. Until then, updates are conservative, local and reversible by clearing/resetting personalization data.
