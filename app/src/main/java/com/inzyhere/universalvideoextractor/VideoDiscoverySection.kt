@@ -1284,7 +1284,7 @@ private fun FeedVideoCard(
     }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
-    var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url)) }
+    var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url, "home")) }
     var creatorFollowed by remember(creatorKey) {
         mutableStateOf(
             if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
