@@ -2031,7 +2031,15 @@ def _direct_media_playback(page_url, request_headers):
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return None
     extension = os.path.splitext(parsed.path.lower())[1]
-    if extension not in (".mp4", ".m4v", ".webm", ".mov", ".mkv", ".m3u8", ".mpd"):
+    query = parse_qs(parsed.query)
+    manifest_hints = " ".join(
+        str(value).lower()
+        for key in ("format", "type", "mime", "protocol", "manifest_type")
+        for value in query.get(key, [])
+    )
+    is_hls = extension == ".m3u8" or "m3u8" in manifest_hints or "mpegurl" in manifest_hints or manifest_hints.strip() == "hls"
+    is_dash = extension == ".mpd" or "dash" in manifest_hints or manifest_hints.strip() == "mpd"
+    if extension not in (".mp4", ".m4v", ".webm", ".mov", ".mkv", ".m3u8", ".mpd") and not (is_hls or is_dash):
         return None
     title = os.path.basename(parsed.path) or "Video"
     return {
@@ -2043,9 +2051,13 @@ def _direct_media_playback(page_url, request_headers):
         "description": "",
         "subtitles": [],
         "http_headers": request_headers,
-        "mode": "manifest" if extension in (".m3u8", ".mpd") else "direct",
-        "mime_type": ("application/x-mpegURL" if extension == ".m3u8" else
-                      "application/dash+xml" if extension == ".mpd" else ""),
+        "mode": "manifest" if is_hls or is_dash else "direct",
+        "mime_type": ("application/x-mpegURL" if is_hls else
+                      "application/dash+xml" if is_dash else
+                      "video/mp4" if extension in (".mp4", ".m4v") else
+                      "video/webm" if extension == ".webm" else
+                      "video/quicktime" if extension == ".mov" else
+                      "video/x-matroska" if extension == ".mkv" else ""),
         "resolution_path": "direct_url_fast_path",
     }
 
