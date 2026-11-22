@@ -332,7 +332,8 @@ The current Android/Python branch includes:
   player can reuse the same behavior.
 - Bounded progressive recovery: after a recoverable network failure, the player can
   request the next lower real rendition through yt-dlp, retaining format-height
-  metadata and refusing to invent or transcode a missing quality.
+  metadata and refusing to reuse an unknown-height format or invent/transcode a
+  missing quality.
 - Download-format deduplication: one selected best rendition per video height,
   selected format IDs retained, and audio-only options grouped separately.
 
