@@ -102,16 +102,23 @@ async function listFollowingUsers({ db, uid }) {
 
 async function listBlockedUsers({ db, uid }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
-  const snapshot = await db.collection("blockEdges").where("blockerUid", "==", uid).limit(200).get();
+  const snapshot = await db.collection("blockEdges")
+    .where("blockerUid", "==", uid)
+    .limit(200)
+    .get();
+  const targetUids = [...new Set(snapshot.docs
+    .map(item => item.data().blockedUid)
+    .filter(targetUid => typeof targetUid === "string" && targetUid !== uid))];
+  if (!targetUids.length) return { blocked: [] };
+  const profiles = await db.getAll(...targetUids.map(targetUid =>
+    db.collection("publicProfiles").doc(targetUid)));
   const blocked = [];
-  for (const item of snapshot.docs) {
-    const targetUid = item.data().blockedUid;
-    if (typeof targetUid !== "string") continue;
-    const profile = await db.collection("publicProfiles").doc(targetUid).get();
+  for (const profile of profiles) {
     if (!profile.exists) continue;
     const data = profile.data();
+    if (typeof data.username !== "string" || !data.username) continue;
     blocked.push({
-      username: typeof data.username === "string" ? data.username : "",
+      username: data.username,
       displayName: typeof data.displayName === "string" ? data.displayName : ""
     });
   }
