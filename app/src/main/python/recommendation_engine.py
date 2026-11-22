@@ -689,10 +689,13 @@ def build_adaptive_model(profile):
                     incumbent_accuracy is not None and
                     candidate_accuracy >= incumbent_accuracy):
                 learned = {
-                    key: max(-5.0, min(5.0, _safe_float(value)))
-                    for key, value in candidate.items()
-                    if isinstance(key, str) and len(key) <= 120
+                    key: max(-5.0, min(5.0, _safe_float(candidate[key])))
+                    for key in sorted(candidate)
+                    if isinstance(key, str) and 1 <= len(key) <= 120
                 }
+                # Stable feature-key ordering and a strict cap keep the model
+                # portable across devices and safely below the API payload limit.
+                learned = dict(list(learned.items())[:400])
                 promoted = True
             else:
                 rejected = True
