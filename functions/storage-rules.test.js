@@ -16,5 +16,10 @@ test("profile picture storage enforces size and raster MIME restrictions", () =>
   assert.match(rules, /request\.resource\.size > 0/);
   assert.match(rules, /request\.resource\.size <= 5 \* 1024 \* 1024/);
   assert.match(rules, /image\/\(jpeg\|png\|webp\)/);
-  assert.match(rules, /profileIsDiscoverable\(uid\)/);
+});
+
+test("profile pictures are public only when profile visibility and discoverability are both enabled", () => {
+  assert.match(rules, /profile\.visibility == 'public'/);
+  assert.match(rules, /profile\.discoverable == true/);
+  assert.match(rules, /signedInAs\(uid\) \|\| profileIsPublicAndDiscoverable\(uid\)/);
 });
