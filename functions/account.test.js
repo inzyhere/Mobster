@@ -81,16 +81,21 @@ test("account deletion removes private data, identity, social edges and profile 
   });
   let deletedAuthUid = null;
   let deletedStoragePrefix = null;
+  const authStates = [];
   const result = await deleteMobsterAccount({
     db,
     bucket: { async deleteFiles({ prefix }) { deletedStoragePrefix = prefix; } },
-    auth: { async updateUser() {}, async deleteUser(value) { deletedAuthUid = value; } },
+    auth: {
+      async updateUser(value, patch) { authStates.push([value, patch.disabled]); },
+      async deleteUser(value) { deletedAuthUid = value; }
+    },
     uid
   });
 
   assert.deepEqual(result, { deleted: true });
   assert.equal(deletedAuthUid, uid);
   assert.equal(deletedStoragePrefix, "profilePictures/deleted-user/");
+  assert.deepEqual(authStates, [[uid, true]]);
   for (const path of [
     "users/" + uid, "users/" + uid + "/history/event-1",
     "users/" + uid + "/savedVideos/video-1", "publicProfiles/" + uid,
@@ -106,17 +111,22 @@ test("account deletion removes private data, identity, social edges and profile 
 
 test("account deletion does not delete the Firebase identity when storage cleanup fails", async () => {
   let authDeleted = false;
+  const authStates = [];
   const db = fakeDb({ "users/deleted-user": { uid: "deleted-user" } });
   await assert.rejects(
     deleteMobsterAccount({
       db,
       bucket: { async deleteFiles() { throw new Error("storage unavailable"); } },
-      auth: { async updateUser() {}, async deleteUser() { authDeleted = true; } },
+      auth: {
+        async updateUser(value, patch) { authStates.push([value, patch.disabled]); },
+        async deleteUser() { authDeleted = true; }
+      },
       uid: "deleted-user"
     }),
     /storage unavailable/
   );
   assert.equal(authDeleted, false);
+  assert.deepEqual(authStates, [["deleted-user", true], ["deleted-user", false]]);
   assert.equal(db.docs.has("users/deleted-user"), true);
 });
 
