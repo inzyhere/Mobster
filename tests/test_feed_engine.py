@@ -2583,6 +2583,25 @@ class ProviderDiscoveryResilienceTests(unittest.TestCase):
         self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.PLATFORM_SEARCHES)
         self.assertIn(("scsearch", "SoundCloud", "soundcloud.com"), feed_bridge.MUSIC_PLATFORM_SEARCHES)
 
+    def test_soundcloud_search_uses_native_query_without_site_operator(self):
+        observed = []
+        class CaptureYoutubeDL:
+            def __init__(self, _options):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def extract_info(self, search_term, download=False):
+                observed.append(search_term)
+                return {"entries": []}
+
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", CaptureYoutubeDL):
+            feed_bridge._fetch_platform_page(
+                "scsearch", "SoundCloud", "soundcloud.com", "lofi beats", "music", 0, 8
+            )
+        self.assertEqual(observed, ["scsearch8:lofi beats"])
+
     def test_discovery_backpressure_returns_retryable_busy_result(self):
         feed_bridge._DISCOVERY_ADMISSION.acquire()
         feed_bridge._DISCOVERY_ADMISSION.acquire()
