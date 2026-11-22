@@ -686,9 +686,11 @@ private fun FeedPersonalizationCard() {
                                     cloudSync = true
                                     Toast.makeText(context, "Cross-device learning enabled. Only the model snapshot syncs.", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    FeedEngagement.setCloudRevocationPending(
-                                        context, false, FirebaseAuth.getInstance().currentUser?.uid
+                                    val uid = FirebaseAuth.getInstance().currentUser?.uid
+                                    FeedEngagement.setCloudLearningSyncEnabled(
+                                        context, false, uid, blockLocallyOnDisable = false
                                     )
+                                    FeedEngagement.setCloudRevocationPending(context, false, uid)
                                     Toast.makeText(context, "Cloud learning model deleted. Local learning remains on this device.", Toast.LENGTH_SHORT).show()
                                 }
                             } catch (error: Exception) {
