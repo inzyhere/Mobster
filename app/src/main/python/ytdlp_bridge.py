@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import yt_dlp
 from yt_dlp import YoutubeDL
 from download_format_selection import dedupe_download_formats
+from download_range_policy import is_retryable_range_status
 
 
 _EXTRACTOR_CLASSES = None
@@ -1159,6 +1160,11 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
         return None
     try:
         if probe.status_code != 206:
+            if is_retryable_range_status(probe.status_code):
+                raise RuntimeError(
+                    "Temporary HTTP %d while checking download ranges. Existing partial data was retained for resume."
+                    % probe.status_code
+                )
             return None
         match = re.match(r"bytes\s+0-0/(\d+)$", probe.headers.get("Content-Range", ""), re.I)
         if not match:
@@ -1275,6 +1281,11 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                     allow_redirects=True, timeout=(12, 30)
                 ) as response:
                     if response.status_code != 206:
+                        if is_retryable_range_status(response.status_code):
+                            raise RuntimeError(
+                                "Temporary HTTP %d while downloading a range. Verified partial data was retained for resume."
+                                % response.status_code
+                            )
                         raise _RangeUnsupported(
                             "Server does not support stable byte ranges; use the standard downloader."
                         )
