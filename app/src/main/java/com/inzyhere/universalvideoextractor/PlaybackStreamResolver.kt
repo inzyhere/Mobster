@@ -150,8 +150,11 @@ internal object PlaybackStreamResolver {
                 }
             }.getOrNull()
         }
-        if (expiries.isEmpty()) return DEFAULT_TTL_MS
-        val remaining = expiries.minOrNull()!! * 1_000L - nowEpochMs - SIGNED_URL_SAFETY_MS
+        val descriptorExpiryMs = payload.optLong("expires_at_epoch_ms", 0L)
+            .takeIf { it > 0L }
+        val allExpiries = expiries + listOfNotNull(descriptorExpiryMs?.div(1_000L))
+        if (allExpiries.isEmpty()) return DEFAULT_TTL_MS
+        val remaining = allExpiries.minOrNull()!! * 1_000L - nowEpochMs - SIGNED_URL_SAFETY_MS
         return minOf(DEFAULT_TTL_MS, remaining).coerceAtLeast(0L)
     }
 
@@ -217,6 +220,8 @@ internal object PlaybackStreamResolver {
                             .put("http_headers", JSONObject(descriptor.headers))
                             .put("mode", mode)
                             .put("resolution_path", "native_extraction_engine")
+                            .put("provider_id", descriptor.providerId)
+                            .put("expires_at_epoch_ms", descriptor.expiresAtEpochMs ?: 0L)
                             .toString()
                     }
                 }
