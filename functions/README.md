@@ -28,7 +28,7 @@ Configure the bootstrap allowlist through trusted deployment configuration, neve
 
 ## Account deletion
 
-`DELETE /v1/me/account` requires a recently reauthenticated Firebase identity (five-minute `auth_time` window). The server temporarily disables sign-in while deleting the account's profile, username reservation, private Firestore tree, social edges, profile pictures and recommendation snapshot. Moderation reports are retained with account identifiers removed. Firebase Auth deletion occurs last. A normal cleanup failure attempts to restore sign-in and can be retried; an `account_recovery_failed` response requires support intervention.
+`DELETE /v1/me/account` requires a recently reauthenticated Firebase identity (five-minute `auth_time` window). The server creates a private deletion-job lease, temporarily disables sign-in while deleting the account's profile, username reservations, private Firestore tree, social edges, staff membership, profile pictures and recommendation snapshot, and retains moderation reports with account identifiers removed. Firebase Auth deletion occurs last. If a function process is interrupted, the signed token from the original request can retry only while the server-side job is marked `in_progress` or `retryable`; a three-minute lease prevents concurrent cleanup. Ordinary failures restore sign-in where possible and mark the job retryable. An `account_recovery_failed` response means sign-in could not be restored and needs retry/support attention.
 
 ## Local verification
 
