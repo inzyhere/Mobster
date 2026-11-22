@@ -590,6 +590,16 @@ internal fun YouTubeCustomPlayer(
             update = { webView = it }
         )
 
+        if (!playerReady) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(34.dp),
+                    color = androidx.compose.ui.graphics.Color.White,
+                    strokeWidth = 2.5.dp
+                )
+            }
+        }
+
         if (!externalPlaybackControl) {
             Box(
                 Modifier.fillMaxSize().pointerInput(videoId, playing, isFullscreen) {
@@ -797,6 +807,7 @@ fun ResolvedMediaPlayer(
     }
     var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
+    var playbackBuffering by remember(pageUrl) { mutableStateOf(false) }
     var gestureMessage by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl, requestHeadersJson, resolveAttempt) {
         if (retryDelayMs > 0L) {
@@ -805,6 +816,7 @@ fun ResolvedMediaPlayer(
             retryDelayMs = 0L
         }
         streamUrl = ""
+        playbackBuffering = false
         videoTrackUrl = ""
         audioTrackUrl = ""
         resolvedMimeType = ""
@@ -1007,11 +1019,13 @@ fun ResolvedMediaPlayer(
             val listener = object : Player.Listener {
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
+                    playbackBuffering = false
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) onPlaybackStarted()
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    playbackBuffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_ENDED) {
                         FeedEngagement.record(context, "watch_complete", pageUrl, mediaTitle,
                             uploader, platform, value = (player.duration / 1000L).coerceAtLeast(0L),
@@ -1027,6 +1041,7 @@ fun ResolvedMediaPlayer(
                         playbackError
                     )
                     firstFrameRendered = false
+                    playbackBuffering = false
                     val causes = generateSequence(playbackError as Throwable?) { it.cause }
                         .take(12).toList()
                     val causeSummary = causes.joinToString(" | ") { cause ->
@@ -1226,6 +1241,7 @@ fun ResolvedMediaPlayer(
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
                     playerIsPlaying = player.isPlaying
+                    playbackBuffering = player.playbackState == Player.STATE_BUFFERING
                     isLiveStream = player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
                         player.isCurrentMediaItemLive
                     canSeekToLive = player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)
@@ -1326,8 +1342,22 @@ fun ResolvedMediaPlayer(
                         model = thumbnailUrl,
                         contentDescription = mediaTitle,
                         modifier = Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
+                }
+                if (!firstFrameRendered || playbackBuffering) {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            androidx.compose.ui.graphics.Color.Black.copy(alpha = if (firstFrameRendered) .28f else .12f)
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(36.dp),
+                            color = androidx.compose.ui.graphics.Color.White,
+                            strokeWidth = 3.dp
+                        )
+                    }
                 }
 
                 // Double-tap hit area stays clear of the bottom controls. It is a
