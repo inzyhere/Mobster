@@ -306,7 +306,8 @@ class DownloadRecommendationWorker(
                 after("details") ?: after("download")
             else -> {
                 val videosIndex = segments.indexOfFirst { it.equals("videos", true) }
-                val videoIdIndex = if (segments.getOrNull(videosIndex + 1).equals("watch", true)) {
+                val nextSegment = segments.getOrNull(videosIndex + 1)
+                val videoIdIndex = if (nextSegment?.equals("watch", ignoreCase = true) == true) {
                     videosIndex + 2
                 } else videosIndex + 1
                 segments.getOrNull(videoIdIndex)?.takeIf(String::isNotBlank) ?: after("w")
