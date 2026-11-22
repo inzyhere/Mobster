@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 import yt_dlp
 from yt_dlp import YoutubeDL
 from download_format_selection import dedupe_download_formats
-from download_range_policy import is_retryable_range_status
+from download_range_policy import is_retryable_range_status, select_range_validator
 
 
 _EXTRACTOR_CLASSES = None
@@ -1179,10 +1179,11 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
             return None
         etag = probe.headers.get("ETag", "")
         modified = probe.headers.get("Last-Modified", "")
-        # Without a stable representation validator, parallel workers cannot
-        # prove that every segment belongs to the same remote object. Let
-        # yt-dlp's ordinary downloader handle these servers instead.
-        if not (etag or modified):
+        validator_name, validator = select_range_validator(etag, modified)
+        # If-Range only accepts a strong ETag or an HTTP date. Weak ETags
+        # cannot safely resume a representation; prefer Last-Modified when
+        # the origin supplies one, otherwise use yt-dlp's standard downloader.
+        if not validator:
             return None
         disposition = probe.headers.get("Content-Disposition", "")
         name_match = re.search(r'filename\*?=(?:UTF-8\'\')?["\']?([^"\';]+)', disposition, re.I)
@@ -1200,11 +1201,13 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
     # its token into a plaintext JSON file in the job directory.
     url_fingerprint = hashlib.sha256(url.encode("utf-8")).hexdigest()
     manifest = {
-        "version": 2,
+        "version": 3,
         "url_fingerprint": url_fingerprint,
         "total": total,
         "etag": etag,
         "modified": modified,
+        "validator_name": validator_name,
+        "validator": validator,
         "count": count,
     }
     try:
@@ -1268,7 +1271,6 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
         start, end = index * chunk, min(total - 1, (index + 1) * chunk - 1)
         expected = end - start + 1
         part = os.path.join(output_dir, "range_%d.part" % index)
-        validator = etag or modified
         for attempt in range(4):
             offset = os.path.getsize(part) if os.path.isfile(part) else 0
             if offset > expected:
@@ -1278,8 +1280,7 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                 return
             request_start = start + offset
             request_headers = {**headers, "Range": "bytes=%d-%d" % (request_start, end)}
-            if validator:
-                request_headers["If-Range"] = validator
+            request_headers["If-Range"] = validator
             try:
                 with requests.get(
                     url, headers=request_headers, stream=True,
@@ -1310,8 +1311,8 @@ def _try_segmented_http_download(url, output_dir, progress_path, control_path, h
                     # probe. Missing validators are not proof that If-Range was
                     # honoured, so fail closed rather than risk joining bytes from
                     # two different representations.
-                    response_validator = response.headers.get("ETag") if etag else response.headers.get("Last-Modified")
-                    if validator and response_validator != validator:
+                    response_validator = response.headers.get(validator_name)
+                    if response_validator != validator:
                         raise _RangeUnsupported("The remote file validator changed or disappeared during the multi-connection download.")
                     response_bytes_expected = range_end - range_start + 1
                     content_length = response.headers.get("Content-Length")
@@ -1407,7 +1408,7 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
     request_headers = _parse_http_headers(headers_json)
 
     # Segment only ordinary direct media files; keep extractor/adaptive URLs on yt-dlp.
-    if "::" not in selected:
+    if "::" not in selected and progress_path and control_path:
         try:
             segmented_path = _try_segmented_http_download(url, output_dir, progress_path, control_path, request_headers)
             if segmented_path:
