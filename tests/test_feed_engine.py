@@ -2939,7 +2939,7 @@ class InternetArchivePlaybackResolutionTests(unittest.TestCase):
     def test_archive_page_resolution_uses_public_file_metadata_before_ytdlp(self):
         payload = {"metadata": {"title": "Public Film"},
                    "files": [{"name": "film.mp4", "format": "MPEG4", "size": "9000"}]}
-        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(payload)), \\
+        with patch.object(feed_bridge, "urlopen", return_value=self.FakeResponse(payload)), \
              patch.object(feed_bridge.yt_dlp, "YoutubeDL") as ydl:
             result = json.loads(feed_bridge.resolve_playback_url(
                 "https://archive.org/details/public_film"
