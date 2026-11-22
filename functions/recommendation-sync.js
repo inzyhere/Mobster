@@ -157,8 +157,7 @@ async function setRecommendationModel({ db, uid, enabled, model }) {
     const deletion = await transaction.get(db.collection("accountDeletionJobs").doc(uid));
     const state = deletion.exists ? deletion.data() : null;
     if (state && (
-      state.status === "in_progress" ||
-      (state.status === "retryable" && state.recoveryFailed === true)
+      state.status !== "retryable" || state.recoveryFailed === true
     )) {
       throw new RecommendationSyncError("account_deletion_in_progress", "This account is being deleted.");
     }
