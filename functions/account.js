@@ -125,7 +125,13 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
     await db.recursiveDelete(db.collection("users").doc(uid));
 
     // Delete the Firebase identity last, after all Mobster-owned data is removed.
-    await auth.deleteUser(uid);
+    try {
+      await auth.deleteUser(uid);
+    } catch (error) {
+      // A retry may arrive after Auth deletion succeeded but before the
+      // previous invocation cleared its job marker.
+      if (!error || error.code !== "auth/user-not-found") throw error;
+    }
     // The Auth deletion is final. A stale job marker is harmless and can be
     // cleaned later; never turn a successful deletion into a reported failure.
     await deletionJobRef.delete().catch(cleanupError => {
