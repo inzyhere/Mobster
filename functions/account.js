@@ -60,9 +60,10 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
   // Remove every reservation owned by this UID, including stale legacy claims.
   await deleteMatchingDocuments(db, "usernameReservations", "uid", uid);
 
-  if (bucket && typeof bucket.deleteFiles === "function") {
-    await bucket.deleteFiles({ prefix: `profilePictures/${uid}/`, force: true });
+  if (!bucket || typeof bucket.deleteFiles !== "function") {
+    throw new Error("Profile-picture cleanup is unavailable; account deletion was not finalized.");
   }
+  await bucket.deleteFiles({ prefix: `profilePictures/${uid}/`, force: true });
 
   const publicProfileRef = db.collection("publicProfiles").doc(uid);
   await publicProfileRef.delete();
