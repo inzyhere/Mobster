@@ -190,6 +190,8 @@ fun VideoDiscoverySection(
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     var message by remember { mutableStateOf("Loading your feed…") }
+    var categoriesRevision by remember { mutableIntStateOf(0) }
+    val feedCategories = remember(categoriesRevision) { personalizedFeedCategories(context) }
     // LazyColumn has a variable number of non-video rows (empty-state text,
     // loading placeholders, and playlists). Compute the true first video index
     // instead of assuming a fixed offset; the old hard-coded -4 skipped the
@@ -925,7 +927,7 @@ fun VideoDiscoverySection(
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                personalizedFeedCategories(context).forEach { category ->
+                feedCategories.forEach { category ->
                     Surface(
                         onClick = {
                             val term = if (category == "For you") "" else "$category videos"
@@ -1002,6 +1004,7 @@ fun VideoDiscoverySection(
                         video.uploader, video.platform, feedQuery, surface = "home",
                         duration = video.duration.toLong(), position = videos.indexOf(video),
                         thumbnail = video.thumbnail)
+                    categoriesRevision += 1
                     Toast.makeText(context, if (selected) "Added to your likes" else "Like removed", Toast.LENGTH_SHORT).show()
                 },
                 onDislike = {
@@ -1009,6 +1012,7 @@ fun VideoDiscoverySection(
                         video.uploader, video.platform, feedQuery, surface = "home",
                         duration = video.duration.toLong(), position = videos.indexOf(video),
                         thumbnail = video.thumbnail)
+                    categoriesRevision += 1
                     Toast.makeText(context, if (selected) "Feedback saved · showing less like this" else "Dislike removed", Toast.LENGTH_SHORT).show()
                 },
                 onSave = {
@@ -1016,11 +1020,13 @@ fun VideoDiscoverySection(
                         video.uploader, video.platform, feedQuery, surface = "home",
                         duration = video.duration.toLong(), position = videos.indexOf(video),
                         thumbnail = video.thumbnail)
+                    categoriesRevision += 1
                     Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
                 },
                 onPlay = {
                     FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video), thumbnail = video.thumbnail)
                     rememberWatched(context, video.title)
+                    categoriesRevision += 1
                     // Explicit user play overrides a previous "Open original" suppression.
                     suppressedAutoPlayUrl = ""
                     manuallyClosedVideo = ""
