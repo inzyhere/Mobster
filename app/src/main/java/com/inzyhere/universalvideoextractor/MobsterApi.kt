@@ -144,6 +144,7 @@ object MobsterApi {
         val local = FeedEngagement.localAdaptiveRankerModel(context)
         if (!remote.optBoolean("enabled")) {
             setRecommendationModelSync(true, local)
+            FeedEngagement.markCloudModelSyncSuccess(context)
             return
         }
         val cloud = remote.optJSONObject("model")
