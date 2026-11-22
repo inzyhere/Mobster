@@ -218,12 +218,17 @@ and delivery path actually support it.
 Current status: Media3 already understands HLS/DASH live manifests at the playback
 engine level. The native player now observes Media3's live-window state and shows a
 LIVE action that seeks to the default live position. yt-dlp live state is now carried
-through discovery and playback metadata into Home feed cards, which can label
-confirmed live results. Recognizable .m3u8/.mpd playlists bypass disk caching while
-media segments remain cacheable. Still outstanding: complete provider-wide live
-discovery coverage, upcoming-versus-live presentation, full DVR-window controls,
-low-latency tuning, extensionless-manifest detection and dedicated live
-reconnect/network-change tests. A .m3u8 suffix alone does not prove a URL is live.
+through discovery and playback metadata into Home feed cards, which label confirmed
+LIVE, UPCOMING and ENDED results. Explicit live-stream searches prioritize confirmed
+live results and then upcoming streams without disturbing adaptive rank order within
+each group. Generic discovery also rotates through live-stream, live-sports,
+live-music and live-news topics. Recognizable .m3u8/.mpd and common manifest/playlist
+paths bypass disk caching while media segments remain cacheable. The adaptive buffer
+controller applies a smaller latency-oriented reserve to Media3-confirmed live
+playback while respecting the manifest's target live offset. Still outstanding:
+complete provider-wide live discovery coverage, full DVR-window controls, low-latency
+tuning, unknown extensionless-manifest detection and dedicated live reconnect/network-
+change tests. A .m3u8 suffix alone does not prove a URL is live.
 
 ### Five-signal adaptive quality policy
 
@@ -406,11 +411,12 @@ rejects every non-public privacy level.
 Still outstanding: official API credentials, a server-side connector broker,
 broader provider coverage, a complete capability registry and website-player
 fallback contract, proactive progressive quality switching before terminal failure,
-broader provider-wide live discovery, upcoming/live/ended state presentation, full
-DVR controls, extensionless-manifest cache bypass, reconnect/network-change behavior
-and verified device performance. Live metadata propagation, recognizable manifest
-cache bypass, and the initial Media3 LIVE/seek-to-live controls are implemented but
-remain uncompiled and unverified. Upstream resource-open timing is now instrumented, but it has
+broader provider-wide live discovery, full DVR controls, low-latency tuning,
+unknown extensionless-manifest cache bypass, reconnect/network-change behavior and
+verified device performance. Live metadata propagation, live search ranking and
+labels, recognizable manifest cache bypass, latency-oriented live buffer policy,
+and the initial Media3 LIVE/seek-to-live controls are implemented but remain
+uncompiled and unverified. Upstream resource-open timing is now instrumented, but it has
 not yet been compiled or measured on real networks.
 
 Regression tests have been added for the Python bridge and download-format selector,
