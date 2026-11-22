@@ -16,7 +16,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, blockUser, unblockUser, reportUser, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   return async function mobsterApi(req, res) {
@@ -28,7 +28,7 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
         return json(res, 403, { error: { code: "origin_not_allowed", message: "This origin is not allowed." } });
       }
       res.set("Access-Control-Allow-Origin", origin);
-      res.set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
+      res.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
       res.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
       res.set("Access-Control-Max-Age", "3600");
     }
@@ -42,6 +42,70 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
         return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
       }
       return json(res, 200, { data: { status: "ok", apiVersion: "v1" } });
+    }
+
+
+    const socialRoute = path === "/v1/me/follow-requests" ||
+      /^\/v1\/profiles\/[^/]+\/(follow|report)$/.test(path) ||
+      /^\/v1\/me\/blocks\/[^/]+$/.test(path) ||
+      /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path);
+    if (socialRoute) {
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
+      if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      let claims;
+      try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      const decodeName = (raw) => { try { return decodeURIComponent(raw); } catch (_) { throw new IdentityError("invalid_username", "Invalid username."); } };
+      try {
+        if (path === "/v1/me/follow-requests") {
+          if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (!listFollowRequests) return json(res, 503, { error: { code: "unavailable", message: "Follow requests are unavailable." } });
+          return json(res, 200, { data: await listFollowRequests({ uid: claims.uid }) });
+        }
+        let m = path.match(/^\/v1\/profiles\/([^/]+)\/follow$/);
+        if (m) {
+          if (!["POST", "DELETE"].includes(req.method)) { res.set("Allow", "POST, DELETE, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (req.body && typeof req.body === "object" && Object.keys(req.body).length) return json(res, 400, { error: { code: "invalid_request", message: "This endpoint does not accept a body." } });
+          const action = req.method === "POST" ? followUser : unfollowUser;
+          if (!action) return json(res, 503, { error: { code: "unavailable", message: "Follow actions are unavailable." } });
+          return json(res, 200, { data: await action({ uid: claims.uid, requestedUsername: decodeName(m[1]) }) });
+        }
+        m = path.match(/^\/v1\/me\/follow-requests\/([^/]+)\/(accept|decline)$/);
+        if (m) {
+          if (req.method !== "POST") { res.set("Allow", "POST, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (req.body && typeof req.body === "object" && Object.keys(req.body).length) return json(res, 400, { error: { code: "invalid_request", message: "This endpoint does not accept a body." } });
+          if (!respondToFollowRequest) return json(res, 503, { error: { code: "unavailable", message: "Follow requests are unavailable." } });
+          return json(res, 200, { data: await respondToFollowRequest({ uid: claims.uid, requesterUsername: decodeName(m[1]), decision: m[2] }) });
+        }
+        m = path.match(/^\/v1\/me\/blocks\/([^/]+)$/);
+        if (m) {
+          if (!["POST", "DELETE"].includes(req.method)) { res.set("Allow", "POST, DELETE, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (req.body && typeof req.body === "object" && Object.keys(req.body).length) return json(res, 400, { error: { code: "invalid_request", message: "This endpoint does not accept a body." } });
+          const action = req.method === "POST" ? blockUser : unblockUser;
+          if (!action) return json(res, 503, { error: { code: "unavailable", message: "Block controls are unavailable." } });
+          return json(res, 200, { data: await action({ uid: claims.uid, requestedUsername: decodeName(m[1]) }) });
+        }
+        m = path.match(/^\/v1\/profiles\/([^/]+)\/report$/);
+        if (m) {
+          if (req.method !== "POST") { res.set("Allow", "POST, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) ||
+              Object.keys(req.body).some((key) => !["reason", "details"].includes(key)) || typeof req.body.reason !== "string") {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a reason and optional details only." } });
+          }
+          if (!reportUser) return json(res, 503, { error: { code: "unavailable", message: "Reporting is unavailable." } });
+          return json(res, 202, { data: await reportUser({ uid: claims.uid, requestedUsername: decodeName(m[1]), reason: req.body.reason, details: req.body.details === undefined ? "" : req.body.details }) });
+        }
+      } catch (error) {
+        if (error instanceof IdentityError) {
+          const status = { profile_not_found:404, follow_request_not_found:404, interaction_unavailable:404,
+            cannot_follow_self:400, cannot_block_self:400, cannot_report_self:400, invalid_username:400,
+            reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400 }[error.code] || 400;
+          return json(res, status, { error: { code: error.code, message: error.message || "The social action could not be completed." } });
+        }
+        return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
+      }
     }
 
     const publicProfileMatch = path.match(/^\/v1\/profiles\/([^/]+)$/);
