@@ -85,8 +85,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
@@ -1581,16 +1579,19 @@ fun ResolvedMediaPlayer(
         }
         }
         }
-        if (isFullscreen) {
-            Dialog(
-                onDismissRequest = onToggleFullscreen,
-                properties = DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                playerContent(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
+        // Keep one PlayerView/AndroidView in the same Compose position.
+        // Moving it into a Dialog on fullscreen entry disposed the compact view
+        // and created a second native view, which could flash white or lose its
+        // rendered surface while the same ExoPlayer instance was being reused.
+        // The parent already expands this surface to the full window in
+        // fullscreen mode, so only its modifier needs to change.
+        playerContent(
+            if (isFullscreen) {
+                Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)
+            } else {
+                modifier
             }
-        } else {
-            playerContent(modifier)
-        }
+        )
     }
 }
 }
