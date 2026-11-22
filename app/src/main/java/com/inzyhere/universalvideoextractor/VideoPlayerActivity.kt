@@ -990,7 +990,7 @@ fun ResolvedMediaPlayer(
                     model = thumbnailUrl,
                     contentDescription = mediaTitle,
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
                 )
             }
             if (error.isBlank()) {
