@@ -1900,10 +1900,7 @@ def _peertube_direct_playback(page_url, request_headers):
     privacy = payload.get("privacy")
     if isinstance(privacy, dict):
         privacy_label = str(privacy.get("label") or "").strip().lower()
-        if privacy_label:
-            if privacy_label != "public":
-                return None
-        elif privacy.get("id") != 1:
+        if privacy.get("id") != 1 and privacy_label != "public":
             return None
     elif privacy != 1:
         # Fail closed: only explicitly public videos are eligible for native
