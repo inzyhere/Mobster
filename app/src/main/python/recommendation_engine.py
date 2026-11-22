@@ -596,6 +596,13 @@ def build_adaptive_model(profile):
     if not isinstance(previous_training, dict):
         previous_training = {}
 
+    reference = profile.get("reference_ranker") or {}
+    reference_weights = {}
+    if isinstance(reference, dict) and _safe_int(reference.get("version")) == FEATURE_VERSION:
+        candidate_reference = reference.get("weights") or {}
+        if isinstance(candidate_reference, dict):
+            reference_weights = candidate_reference
+
     state_change_types = {
         "like", "unlike", "dislike", "undislike", "save", "unsave",
         "not_interested", "undo_not_interested",
@@ -612,13 +619,20 @@ def build_adaptive_model(profile):
         prior = previous_weights.get(surface) or {}
         if not isinstance(prior, dict):
             prior = {}
+        reference_prior = reference_weights.get(surface) or reference_weights.get("home") or {}
+        if not isinstance(reference_prior, dict):
+            reference_prior = {}
+        incumbent = dict(prior or reference_prior or BASE_WEIGHTS)
         old_stats = previous_training.get(surface) or {}
         watermark = max(0, _safe_int(old_stats.get("last_event_at")))
         delta_profile = _events_since_watermark(profile, surface, previous)
         surface_events = delta_profile.get("feedback_events", []) or []
 
         if not surface_events:
-            output_weights[surface] = dict(prior) if prior else dict(BASE_WEIGHTS)
+            # Do not persist baseline-only weights: doing so would shadow an
+            # installed reference ranker before the user has supplied feedback.
+            if prior:
+                output_weights[surface] = dict(prior)
             idle = dict(old_stats) if isinstance(old_stats, dict) else {}
             idle.update({"updated": False, "promoted": False, "rebuilt": False})
             stats[surface] = idle
@@ -631,7 +645,6 @@ def build_adaptive_model(profile):
             str(event.get("type") or "") in state_change_types
             for event in surface_events
         )
-        incumbent = dict(prior) if prior else dict(BASE_WEIGHTS)
         learned = dict(incumbent)
         pair_count = 0
         promoted = False
@@ -654,7 +667,7 @@ def build_adaptive_model(profile):
             candidate_accuracy, candidate_pairs = _pairwise_accuracy(
                 holdout_examples, candidate
             )
-            incumbent_accuracy, holdout_pairs = _pairwise_accuracy(
+            incumbent_accuracy, incumbent_pairs = _pairwise_accuracy(
                 holdout_examples, incumbent
             )
             candidate_loss, candidate_loss_pairs = _pairwise_log_loss(
@@ -663,10 +676,10 @@ def build_adaptive_model(profile):
             incumbent_loss, incumbent_loss_pairs = _pairwise_log_loss(
                 holdout_examples, incumbent
             )
-            holdout_pairs = min(holdout_pairs, candidate_pairs,
+            holdout_pairs = min(incumbent_pairs, candidate_pairs,
                                 candidate_loss_pairs, incumbent_loss_pairs)
             # Require a meaningful held-out loss reduction, not just lower
-            # training loss or a lucky single pair. Accuracy remains a guardrail.
+            # training loss. Accuracy is a non-regression guardrail.
             if (pair_count > 0 and candidate_loss is not None and
                     incumbent_loss is not None and
                     candidate_loss <= incumbent_loss - 0.005 and
@@ -686,22 +699,24 @@ def build_adaptive_model(profile):
                  if str(event.get("surface") or "home") == surface] + [watermark]
             )
         elif state_changed:
-            # A preference reversal must not leave a stale model in place when
-            # the current bounded history is too small for a safe refit.
-            learned = dict(BASE_WEIGHTS)
+            # A preference reversal must not leave stale adaptive weights active
+            # when there is too little data for a safe challenger evaluation.
+            learned = dict(reference_prior or BASE_WEIGHTS)
             reset = bool(prior) and learned != prior
             next_watermark = max(
                 [_safe_int(event.get("at")) for event in all_events
                  if str(event.get("surface") or "home") == surface] + [watermark]
             )
-        elif prior:
-            # Retain the incumbent until the holdout has enough independent
-            # positive and negative examples for a meaningful comparison.
+        else:
+            # Retain the incumbent until enough examples exist for a holdout.
             next_watermark = max(
                 [_safe_int(event.get("at")) for event in surface_events] + [watermark]
             )
 
-        output_weights[surface] = learned
+        # Never create an adaptive snapshot from baseline alone. A rejected
+        # first challenger leaves any installed reference ranker untouched.
+        if prior or promoted or reset:
+            output_weights[surface] = learned
         stats[surface] = {
             "examples": len(examples), "positive": positives,
             "negative": negatives, "pairs": pair_count,
