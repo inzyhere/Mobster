@@ -137,7 +137,9 @@ object MobsterApi {
 
     /** Sync only the bounded model snapshot; raw watch/search events never leave the device. */
     suspend fun syncRecommendationModel(context: Context) {
-        if (!FeedEngagement.cloudLearningSyncEnabled(context)) return
+        if (!FeedEngagement.cloudLearningSyncEnabled(context) ||
+            !FeedEngagement.shouldAttemptCloudModelSync(context)) return
+        FeedEngagement.markCloudModelSyncAttempt(context)
         val remote = recommendationModel()
         val local = FeedEngagement.localAdaptiveRankerModel(context)
         if (!remote.optBoolean("enabled")) {
@@ -155,6 +157,7 @@ object MobsterApi {
                 setRecommendationModelSync(true, local)
             }
         }
+        FeedEngagement.markCloudModelSyncSuccess(context)
     }
 
     suspend fun publishRecommendationModelIfPromoted(context: Context, model: JSONObject?) {
