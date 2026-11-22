@@ -1517,7 +1517,7 @@ def _direct_media_playback(page_url, request_headers):
     }
 
 
-def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
+def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_video_codec=None):
     """Resolve combined media or a compatible separate video/audio pair for Media3 playback."""
     try:
         request_headers = _safe_context_headers(headers_json)
@@ -1532,6 +1532,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         direct_media = _direct_media_playback(page_url, request_headers)
         if direct_media:
             return json.dumps(direct_media)
+        preferred_codec = str(preferred_video_codec or "").strip().lower()
+        force_avc = preferred_codec in ("avc1", "avc", "h264")
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
@@ -1548,6 +1550,14 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             "fragment_retries": 1,
             "file_access_retries": 1,
         }
+        if force_avc:
+            # Decoder recovery is allowed to request a strict AVC-only stream.
+            # If the source has no compatible rendition, fail clearly instead
+            # of selecting the same VP9 stream that just failed in Media3.
+            options["format"] = (
+                "best[height<=1080][vcodec^=avc1]/"
+                "bestvideo[height<=1080][vcodec^=avc1]+bestaudio"
+            )
         if qjs_path and os.path.isfile(qjs_path):
             options["js_runtimes"] = {"quickjs": {"path": qjs_path}}
         if request_headers:
@@ -1559,9 +1569,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         # Explicit access denials, login walls, DRM and anti-bot challenges are
         # returned immediately; a fallback must never become an access bypass.
         fallback_options = dict(options)
-        fallback_options["format"] = (
-            "best[height<=1080]/bestvideo[height<=1080]+bestaudio/best"
-        )
+        if not force_avc:
+            fallback_options["format"] = (
+                "best[height<=1080]/bestvideo[height<=1080]+bestaudio/best"
+            )
         info = None
         last_error = None
         for attempt_index, attempt_options in enumerate((options, fallback_options)):
@@ -1759,7 +1770,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
             "verify you're human", "captcha", "proof of origin", "po token",
             "widevine", "playready", "fairplay", "drm"
         ))
-        if not access_denied and _youtube_video_id(page_url):
+        if not access_denied and not force_avc and _youtube_video_id(page_url):
             piped_result = _piped_public_fallback(page_url)
             if piped_result:
                 return json.dumps(piped_result)
@@ -1795,6 +1806,15 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None):
         elif any(term in lowered for term in ("widevine", "playready", "fairplay", "drm")):
             detail = "This media is DRM-protected and is not supported by Mobster's public-media player."
             error_code = "drm_protected"
+        elif force_avc and any(term in lowered for term in (
+            "requested format is not available", "requested format not available",
+            "no video formats found", "requested formats are incompatible"
+        )):
+            detail = (
+                "This source does not offer a compatible H.264/AVC stream. "
+                "Try another source or use the original provider player."
+            )
+            error_code = "compatible_codec_unavailable"
         elif any(term in lowered for term in ("timed out", "timeout", "connection reset",
                                                "connection aborted", "temporary failure",
                                                "network is unreachable", "http error 500",
