@@ -238,9 +238,11 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
       }
 
       if (isProfileRoute && req.method === "PATCH") {
+        const allowedProfileFields = new Set(["displayName", "bio", "visibility", "discoverable"]);
         if (!updatePublicProfile || !req.body || typeof req.body !== "object" ||
-            Array.isArray(req.body) || Object.keys(req.body).length === 0) {
-          return json(res, 400, { error: { code: "invalid_request", message: "Provide profile fields to update." } });
+            Array.isArray(req.body) || Object.keys(req.body).length === 0 ||
+            Object.keys(req.body).some((key) => !allowedProfileFields.has(key))) {
+          return json(res, 400, { error: { code: "invalid_request", message: "Only displayName, bio, visibility, and discoverable may be changed." } });
         }
         try {
           const result = await updatePublicProfile({ uid: claims.uid, patch: req.body });
