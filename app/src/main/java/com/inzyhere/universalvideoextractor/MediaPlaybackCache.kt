@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
+import android.net.Uri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -17,10 +18,98 @@ import androidx.media3.datasource.cronet.CronetUtil
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
+import java.io.IOException
+import java.util.ArrayDeque
 import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import org.chromium.net.CronetEngine
+
+/**
+ * Measures the time spent opening an upstream HTTP resource. This includes
+ * connection establishment and waiting for response headers; it is NOT pure
+ * server TTFB and excludes the subsequent body-transfer duration.
+ */
+@OptIn(UnstableApi::class)
+private object MobsterDeliveryLatencyMetrics {
+    private const val WINDOW_SIZE = 64
+    private val samplesMs = ArrayDeque<Long>()
+    private var sampleCount = 0L
+    private var failureCount = 0L
+
+    @Synchronized
+    fun record(uri: Uri, durationMs: Long, succeeded: Boolean) {
+        if (uri.scheme != "http" && uri.scheme != "https") return
+        sampleCount += 1
+        if (!succeeded) failureCount += 1
+        if (succeeded) {
+            samplesMs.addLast(durationMs.coerceAtLeast(0L))
+            while (samplesMs.size > WINDOW_SIZE) samplesMs.removeFirst()
+        }
+        // Keep log volume bounded while retaining every failure and periodic
+        // rolling latency snapshots. Only the host is logged; paths and queries
+        // may contain private identifiers or expiring signatures.
+        if (!succeeded || sampleCount % 8L == 0L) {
+            val sorted = samplesMs.sorted()
+            val p50 = sorted.getOrNull(((sorted.size - 1) * 0.50).toInt()) ?: -1L
+            val p95 = sorted.getOrNull(((sorted.size - 1) * 0.95).toInt()) ?: -1L
+            Log.i(
+                "MobsterPlaybackMetrics",
+                "upstream_open_ms=$durationMs success=$succeeded host=${uri.host.orEmpty()} " +
+                    "samples=${sorted.size} p50_ms=$p50 p95_ms=$p95 failures=$failureCount"
+            )
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class MeasuringDataSourceFactory(
+    private val upstreamFactory: DataSource.Factory
+) : DataSource.Factory {
+    override fun createDataSource(): DataSource =
+        MeasuringDataSource(upstreamFactory.createDataSource())
+}
+
+@OptIn(UnstableApi::class)
+private class MeasuringDataSource(
+    private val upstream: DataSource
+) : DataSource {
+    override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+        upstream.addTransferListener(transferListener)
+    }
+
+    @Throws(IOException::class)
+    override fun open(dataSpec: DataSpec): Long {
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        return try {
+            upstream.open(dataSpec).also {
+                MobsterDeliveryLatencyMetrics.record(
+                    dataSpec.uri,
+                    android.os.SystemClock.elapsedRealtime() - startedAt,
+                    true
+                )
+            }
+        } catch (error: IOException) {
+            MobsterDeliveryLatencyMetrics.record(
+                dataSpec.uri,
+                android.os.SystemClock.elapsedRealtime() - startedAt,
+                false
+            )
+            throw error
+        }
+    }
+
+    @Throws(IOException::class)
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        upstream.read(buffer, offset, length)
+
+    override fun getUri(): Uri? = upstream.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+    @Throws(IOException::class)
+    override fun close() = upstream.close()
+}
 
 /**
  * Shared bounded playback cache. The full player and Shorts reuse recently viewed
@@ -113,7 +202,7 @@ object MediaPlaybackCache {
         return CacheDataSource.Factory()
             .setCache(cache(context))
             .setCacheKeyFactory(cacheKeyFactory)
-            .setUpstreamDataSourceFactory(upstream)
+            .setUpstreamDataSourceFactory(MeasuringDataSourceFactory(upstream))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .setEventListener(object : CacheDataSource.EventListener {
                 override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
