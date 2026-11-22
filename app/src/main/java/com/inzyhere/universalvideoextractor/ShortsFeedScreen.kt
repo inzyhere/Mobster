@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
@@ -819,6 +820,17 @@ private fun ShortVideoPage(
                 onSave()
             }
             ShortActionButton(Icons.Outlined.Block, "Not interested", onClick = onNotInterested)
+            ShortActionButton(Icons.Outlined.Share, "Share", onClick = {
+                FeedEngagement.record(context, "share", video.url, video.title,
+                    video.uploader, video.platform, surface = "shorts",
+                    duration = video.duration.toLong(), position = index,
+                    thumbnail = video.thumbnail)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, video.url)
+                }
+                context.startActivity(Intent.createChooser(send, "Share short"))
+            })
             ShortActionButton(Icons.Outlined.Download, "Download this short", onClick = onDownload)
             ShortActionButton(Icons.Outlined.PlayArrow, "Open player", onClick = onOpen)
         }
