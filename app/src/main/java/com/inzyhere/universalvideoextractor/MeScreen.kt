@@ -305,8 +305,13 @@ private fun MobsterAccountSection(displayName: String) {
 @Composable
 private fun MobsterSocialSection() {
     val auth = remember { FirebaseAuth.getInstance() }
-    val user = auth.currentUser
+    var user by remember { mutableStateOf(auth.currentUser) }
     val scope = rememberCoroutineScope()
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { state -> user = state.currentUser }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
     var username by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var bio by remember { mutableStateOf("") }
@@ -323,6 +328,8 @@ private fun MobsterSocialSection() {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var profileLoaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(found?.username) { followState = "not_following" }
 
     LaunchedEffect(user?.uid) {
         if (user == null) return@LaunchedEffect
@@ -472,6 +479,8 @@ private fun MobsterSocialSection() {
                                         }
                                     }
                                 }
+                                OutlinedTextField(value = reportDetails, onValueChange = { reportDetails = it.take(500) },
+                                    modifier = Modifier.fillMaxWidth(), minLines = 2, label = { Text("Optional report details") })
                                 OutlinedButton(onClick = {
                                     scope.launch {
                                         busy = true
@@ -480,8 +489,6 @@ private fun MobsterSocialSection() {
                                         finally { busy = false }
                                     }
                                 }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Submit report") }
-                                OutlinedTextField(value = reportDetails, onValueChange = { reportDetails = it.take(500) },
-                                    modifier = Modifier.fillMaxWidth(), minLines = 2, label = { Text("Optional report details") })
                             }
                         }
                     }
