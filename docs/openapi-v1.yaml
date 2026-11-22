@@ -77,9 +77,13 @@ paths:
         recent authentication time (auth_time within the previous five minutes).
         The client must reauthenticate with its identity provider immediately
         before calling this endpoint. The request body must be empty. The server
-        temporarily disables sign-in while it removes the account's private
-        Firestore tree, public profile, username reservations, recommendation
-        snapshot, profile pictures, and both directions of social relationships.
+        creates a server-only deletion job with a short lease, temporarily
+        disables sign-in while it removes the account's private Firestore tree,
+        public profile, username reservations, recommendation snapshot, profile
+        pictures, staff membership, and both directions of social relationships.
+        If the function process is interrupted, a signed token from the original
+        recently authenticated request can retry only while that server-side
+        deletion job remains in progress or retryable.
         Moderation reports are retained with account identifiers removed. The
         Firebase Auth identity is deleted only after data cleanup succeeds.
         This endpoint deletes the Mobster account only; separately authorized
@@ -107,7 +111,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "401":
-          description: Missing, invalid, revoked, or stale authentication
+          description: Missing, invalid, revoked, or stale authentication without a deletion recovery job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Another account-deletion attempt currently holds the lease
           content:
             application/json:
               schema:
