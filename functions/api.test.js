@@ -448,6 +448,25 @@ test("account deletion retry accepts only a server-verified deletion job when th
   assert.equal(deletedUid, "retry-user");
 });
 
+test("account deletion retry can recover a revoked token only with an active server-side job", async () => {
+  let deletedUid = null;
+  const handler = createApiHandler({
+    verifyIdToken: async () => { throw new Error("disabled account token"); },
+    verifyDeletionRetry: async token => {
+      assert.equal(token, "interrupted-token");
+      return { uid: "interrupted-user", auth_time: 1 };
+    },
+    deleteAccount: async ({ uid }) => { deletedUid = uid; return { deleted: true }; }
+  });
+  const result = await invoke(handler, {
+    method: "DELETE",
+    path: "/v1/me/account",
+    headers: { authorization: "Bearer interrupted-token" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(deletedUid, "interrupted-user");
+});
+
 test("account deletion retry rejects when the server-side recovery marker is absent", async () => {
   let deleted = false;
   const handler = createApiHandler({
