@@ -270,6 +270,12 @@ class MobsterPlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
         player = preloadBuilder.buildExoPlayer(playerBuilder)
+        // Prefer broadly hardware-supported AVC when an adaptive manifest offers
+        // multiple codecs. This is a preference, not a claim that every device's
+        // VP9 decoder is broken; decoder fallback remains enabled above.
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setPreferredVideoMimeType(MimeTypes.VIDEO_H264)
+            .build()
         preloadManager.addListener(object : PreloadManagerListener {
             override fun onCompleted(mediaItem: MediaItem) {
                 android.util.Log.d(
