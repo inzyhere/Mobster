@@ -942,13 +942,19 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
             continue
         video_url = str(item.get("url") or "").strip()
         account = item.get("account") or {}
+        if not isinstance(account, dict):
+            account = {}
         host = str(item.get("host") or account.get("host") or "").strip().lower()
         uuid = str(item.get("uuid") or "").strip()
         if not video_url and host and uuid and re.fullmatch(r"[a-z0-9.-]{1,253}", host):
             video_url = "https://" + host + "/videos/watch/" + uuid
         parsed = urlparse(video_url)
+        try:
+            port = parsed.port
+        except ValueError:
+            continue
         if (parsed.scheme != "https" or not parsed.hostname or
-                parsed.username or parsed.password or parsed.port not in (None, 443)):
+                parsed.username or parsed.password or port not in (None, 443)):
             continue
         if video_url in seen:
             continue
@@ -963,6 +969,15 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
         channel = item.get("channel") or {}
         licence = item.get("licence") or item.get("license") or {}
         language = item.get("language") or {}
+        category = item.get("category") or {}
+        if not isinstance(channel, dict):
+            channel = {}
+        if not isinstance(licence, dict):
+            licence = {}
+        if not isinstance(language, dict):
+            language = {}
+        if not isinstance(category, dict):
+            category = {}
         rows.append({
             "id": uuid or video_url,
             "webpage_url": video_url,
@@ -978,7 +993,7 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
             "like_count": _safe_nonnegative_int(item.get("likes")),
             "license": str(licence.get("label") or ""),
             "language": str(language.get("id") or ""),
-            "category": str((item.get("category") or {}).get("label") or ""),
+            "category": str(category.get("label") or ""),
             "_indexed_result": True,
         })
         if len(rows) >= count:
