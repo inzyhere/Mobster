@@ -49,8 +49,9 @@ test("profile picture accepts only an existing bounded image owned by the caller
   const bucket = { file: (path) => ({
     getMetadata: async () => {
       assert.equal(path, objectPath);
-      return [{ contentType: "image/webp", size: "2048" }];
-    }
+      return [{ contentType: "image/webp", size: "12" }];
+    },
+    download: async () => [Buffer.from("RIFF0000WEBP")]
   }) };
   const result = await setProfilePicture({ db, bucket, uid: "user-1", objectPath });
   assert.deepEqual(result, { photoPath: objectPath });
@@ -67,7 +68,8 @@ test("replacing a profile picture removes only the previous object in the owner'
   const deleted = [];
   const bucket = {
     file: path => ({
-      getMetadata: async () => [{ contentType: "image/webp", size: "2048" }],
+      getMetadata: async () => [{ contentType: "image/webp", size: "12" }],
+      download: async () => [Buffer.from("RIFF0000WEBP")],
       delete: async options => {
         assert.deepEqual(options, { ignoreNotFound: true });
         deleted.push(path);
