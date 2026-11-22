@@ -727,7 +727,17 @@ private fun ShortVideoPage(
                 }
             }
         ) {
-            ShortInlinePlayer(video, index, playbackCoordinator, Modifier.fillMaxSize(), isActive && !manuallyPaused, shouldPrepare, muted, onEnded)
+            ShortInlinePlayer(
+                video = video,
+                index = index,
+                coordinator = playbackCoordinator,
+                modifier = Modifier.fillMaxSize(),
+                isActive = isActive,
+                shouldPlay = isActive && !manuallyPaused,
+                shouldPrepare = shouldPrepare,
+                muted = muted,
+                onEnded = onEnded
+            )
         }
         if (showLikeBurst || likeBurstAlpha > 0f) {
             Icon(
@@ -1109,6 +1119,7 @@ private fun ShortInlinePlayer(
     coordinator: ShortsPlaybackCoordinator,
     modifier: Modifier,
     isActive: Boolean,
+    shouldPlay: Boolean,
     shouldPrepare: Boolean,
     muted: Boolean,
     onEnded: () -> Unit
@@ -1116,6 +1127,7 @@ private fun ShortInlinePlayer(
     val context = LocalContext.current
     val pageUrl = video.url
     val thumbnail = video.thumbnail
+    val youtubeId = remember(pageUrl) { youtubeVideoId(pageUrl) }
     var prepared by remember(pageUrl) { mutableStateOf(false) }
     var failure by remember(pageUrl) { mutableStateOf("") }
     var buffering by remember(pageUrl) { mutableStateOf(true) }
@@ -1132,7 +1144,7 @@ private fun ShortInlinePlayer(
     }
 
     LaunchedEffect(pageUrl, shouldPrepare, resolverRefreshToken) {
-        if (!shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
+        if (youtubeId != null || !shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
         try {
             val raw = PlaybackStreamResolver.resolve(
                 context, pageUrl, resolverHeadersJson, forceRefresh = resolverRefreshToken > 0
@@ -1225,9 +1237,9 @@ private fun ShortInlinePlayer(
         }
     }
 
-    LaunchedEffect(prepared, isActive, muted, pageUrl, index) {
+    LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index) {
         if (prepared) {
-            if (isActive) {
+            if (shouldPlay) {
                 val sourceChanged = coordinator.activate(pageUrl, index, true, muted)
                 if (sourceChanged) {
                     firstFrameRendered = false
@@ -1240,8 +1252,8 @@ private fun ShortInlinePlayer(
         }
     }
 
-    LaunchedEffect(isActive, pageUrl) {
-        if (!isActive) return@LaunchedEffect
+    LaunchedEffect(shouldPlay, pageUrl) {
+        if (youtubeId != null || !shouldPlay) return@LaunchedEffect
         var lastRecordedSecond = 0L
         while (true) {
             val player = coordinator.player
@@ -1259,7 +1271,7 @@ private fun ShortInlinePlayer(
     }
 
     DisposableEffect(coordinator, pageUrl, isActive) {
-        if (!isActive) {
+        if (youtubeId != null || !isActive) {
             onDispose { }
         } else {
             val player = coordinator.player
@@ -1323,7 +1335,35 @@ private fun ShortInlinePlayer(
     }
 
     Box(modifier) {
-        if (!isActive || !prepared || failure.isNotBlank()) {
+        if (youtubeId != null) {
+            if (isActive) {
+                YouTubeCustomPlayer(
+                    videoId = youtubeId,
+                    modifier = Modifier.fillMaxSize(),
+                    onPlaybackStarted = {
+                        if (!historyRecorded) {
+                            historyRecorded = true
+                            WatchHistoryStore.record(context, WatchHistoryEntry(
+                                pageUrl, video.title, thumbnail, video.uploader, video.platform
+                            ))
+                            FeedEngagement.record(context, "watch_start", pageUrl, video.title,
+                                video.uploader, video.platform, duration = video.duration.toLong(),
+                                surface = "shorts", thumbnail = thumbnail)
+                        }
+                    },
+                    isFullscreen = false,
+                    onToggleFullscreen = {},
+                    onDownload = {},
+                    shouldPlay = shouldPlay,
+                    onEnded = onEnded,
+                    showFullscreenButton = false,
+                    externalPlaybackControl = true
+                )
+            } else if (thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        } else if (!isActive || !prepared || failure.isNotBlank()) {
             if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
