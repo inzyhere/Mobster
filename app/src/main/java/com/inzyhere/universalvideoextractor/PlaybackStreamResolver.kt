@@ -38,9 +38,9 @@ internal object PlaybackStreamResolver {
     private val keyLocks = object : LinkedHashMap<String, Mutex>(MAX_LOCKS, 0.75f, true) {}
 
     /**
-     * The extraction engine owns resolution order. Direct media is handled natively;
-     * provider pages use the existing yt-dlp bridge only as the final fallback until
-     * their dedicated, policy-compliant adapters are implemented.
+     * The extraction engine owns resolution order. Direct media and supported
+     * provider-native public APIs run first; the yt-dlp bridge is the bounded final
+     * fallback and does not add credentials or bypass access restrictions.
      */
     private val extractionEngine by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         MobsterExtractionEngine.Engine(
