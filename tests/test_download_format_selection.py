@@ -20,6 +20,17 @@ class DownloadFormatSelectionTests(unittest.TestCase):
         self.assertEqual(next(item["format_id"] for item in selected if item["height"] == 1080), "1080-mp4")
         self.assertEqual(next(item["resolution"] for item in selected if item["height"] == 720), "720p")
 
+    def test_parses_resolution_label_when_height_is_missing(self):
+        formats = [
+            {"format_id": "720-a", "resolution": "1280x720", "ext": "mp4", "tbr": 1500},
+            {"format_id": "720-b", "resolution": "720p", "ext": "webm", "tbr": 2400},
+            {"format_id": "1080", "resolution": "1080p", "ext": "mp4", "tbr": 3600},
+        ]
+        selected = dedupe_download_formats(formats)
+        self.assertEqual({item["height"] for item in selected}, {720, 1080})
+        self.assertEqual(len(selected), 2)
+        self.assertEqual(next(item["format_id"] for item in selected if item["height"] == 720), "720-b")
+
     def test_prefers_higher_bitrate_separate_stream_when_best(self):
         formats = [
             {"format_id": "combined", "height": 720, "ext": "mp4", "tbr": 1800, "filesize": 60, "separate": False},
