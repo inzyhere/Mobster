@@ -65,6 +65,21 @@ Do not scrape private endpoints, reuse another app's session, defeat anti-bot sy
 
 Always report p50 and p95, sample count, provider, network class, device class and test date. Averages alone hide slow-tail failures.
 
+## Reliability fixes in the current branch
+
+- Discovery source registries and provider-health state are now explicitly initialized;
+  this fixes undefined references in the Python search path.
+- Provider circuit breakers allow one leased half-open probe after cooldown.
+- SoundCloud music search receives a modestly longer aggregation window, while
+  first results from other providers can still return early.
+- Reddit/Vimeo login-required failures and other access restrictions are terminal,
+  typed outcomes rather than generic retryable errors.
+- Adaptive playback prefers H.264/AVC when available. Media3 decoder fallback is
+  enabled; player diagnostics capture error codes and cause classes, and network or
+  decoder failures each get one controlled re-resolution attempt.
+
+No APK build or real-device verification has been performed for these latest changes.
+
 ## Current honest status
 
 The direct, Reddit, PeerTube and standard public-page metadata paths are implemented. yt-dlp remains the broad compatibility fallback and is still the default page-extraction route for most providers. The fast-path/cache/concurrency mechanisms exist, but need test and real-device validation. This roadmap is not a declaration that native extraction coverage or playback performance is complete.
