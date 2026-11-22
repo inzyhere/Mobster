@@ -236,7 +236,8 @@ internal object PlaybackStreamResolver {
                 }
                 is MobsterExtractionEngine.Attempt.Failure ->
                     JSONObject().put("ok", false).put("error", result.message)
-                        .put("error_code", result.code).toString()
+                        .put("error_code", result.code)
+                        .put("retryable", result.retryable).toString()
                 is MobsterExtractionEngine.Attempt.Unsupported ->
                     JSONObject().put("ok", false).put("error", result.reason).toString()
             }
