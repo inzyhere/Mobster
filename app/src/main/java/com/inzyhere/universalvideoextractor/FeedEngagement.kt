@@ -216,6 +216,33 @@ object FeedEngagement {
             .getString(ADAPTIVE_MODEL, null)?.let(::JSONObject)
     }.getOrNull()
 
+    fun cloudLearningSyncEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean("cloud_learning_sync_enabled", false)
+
+    fun setCloudLearningSyncEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("cloud_learning_sync_enabled", enabled).apply()
+    }
+
+    fun localAdaptiveRankerModel(context: Context): JSONObject? = adaptiveModel(context)
+
+    /** Import only model weights/aggregate metrics; local event watermarks never cross devices. */
+    fun importAdaptiveRankerModel(context: Context, remote: JSONObject?): Boolean {
+        remote ?: return false
+        val imported = runCatching { JSONObject(remote.toString()) }.getOrNull() ?: return false
+        val training = imported.optJSONObject("training") ?: return false
+        for (surface in listOf("home", "shorts")) {
+            training.optJSONObject(surface)?.let { row ->
+                row.put("last_event_at", 0L)
+                    .put("updated", false).put("promoted", false)
+                    .put("rejected", false).put("rebuilt", false)
+            }
+        }
+        imported.put("training", training)
+        return saveAdaptiveRankerModel(context, imported)
+    }
+
     /**
      * Persists only bounded local ranking weights and aggregate training
      * counts. Raw viewing events remain in the existing on-device event store.
