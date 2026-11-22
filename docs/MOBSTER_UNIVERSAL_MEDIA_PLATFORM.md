@@ -190,6 +190,16 @@ paywall bypass or anti-bot bypass is permitted.
 
 ### Five-signal adaptive quality policy
 
+The first live controller implementation is now attached to both the Home
+MediaSession player and the Shorts player. It consumes Media3 segment-throughput
+estimates, current buffered duration, supported decoder tracks, available system
+memory and recent playback failures, then applies a conservative maximum bitrate
+and video-size envelope while leaving Media3 to select among actual manifest
+representations. It deliberately does not synthesize lower-quality variants for
+single-file progressive sources. This implementation still requires compilation,
+instrumented playback checks and device measurements before it can be considered
+verified or tuned for production.
+
 The quality controller is designed around five live signals:
 
 - Network: measured segment throughput, latency and connection changes.
