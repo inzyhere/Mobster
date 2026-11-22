@@ -56,7 +56,7 @@ def dedupe_download_formats(formats):
             if match is None:
                 match = re.search(r"\\d{2,5}\\s*[x×]\\s*(\\d{2,5})", resolution_text, re.IGNORECASE)
             if match is not None:
-                height = int(match.group(1) if "p" in match.group(0).lower() else match.group(1))
+                height = int(match.group(1))
             elif resolution_text.strip().isdigit():
                 candidate = int(resolution_text.strip())
                 if 144 <= candidate <= 4320:
