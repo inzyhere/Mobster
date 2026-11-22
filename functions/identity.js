@@ -179,11 +179,9 @@ async function updatePublicProfile({ db, uid, patch }) {
     }
     const current = snapshot.data();
     const nextVisibility = normalized.visibility || current.visibility || "private";
-    const nextDiscoverable = nextVisibility === "public"
-      ? (Object.prototype.hasOwnProperty.call(normalized, "discoverable")
-          ? normalized.discoverable
-          : current.discoverable === true)
-      : false;
+    const nextDiscoverable = Object.prototype.hasOwnProperty.call(normalized, "discoverable")
+      ? normalized.discoverable
+      : current.discoverable === true;
     const displayName = Object.prototype.hasOwnProperty.call(normalized, "displayName")
       ? normalized.displayName : (typeof current.displayName === "string" ? current.displayName : "");
     const bio = Object.prototype.hasOwnProperty.call(normalized, "bio")
@@ -224,7 +222,7 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
     const snapshot = await transaction.get(profileRef);
     if (!snapshot.exists) throw new IdentityError("profile_not_found", "Profile not found.");
     const profile = snapshot.data();
-    if (profile.visibility !== "public" || profile.discoverable !== true) {
+    if (profile.discoverable !== true) {
       throw new IdentityError("profile_not_found", "Profile not found.");
     }
     if (viewerUid && viewerUid !== targetUid) {
