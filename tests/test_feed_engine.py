@@ -187,6 +187,31 @@ class AdaptiveRankerTests(unittest.TestCase):
         self.assertTrue(home["rejected"])
         self.assertEqual(model["weights"]["home"], incumbent)
 
+    def test_holdout_features_do_not_leak_the_target_feedback_aggregates(self):
+        now = int(__import__("time").time() * 1000)
+        profile = {
+            "active_query": "space science",
+            "liked_titles": ["Space science launch"],
+            "disliked_titles": ["Cooking recipes"],
+            "watched_titles": ["Space science launch"],
+            "creator_affinity": {"Orbital Lab": 8},
+            "topic_affinity": {"Science": 8},
+            "feedback_events": [{
+                "type": "like", "surface": "home",
+                "url": "https://example.com/space",
+                "title": "Space science launch",
+                "creator": "Orbital Lab", "platform": "Web",
+                "duration": 100, "at": now,
+            }],
+        }
+        rows = recommendation_engine._surface_training_examples(profile, "home")
+        self.assertEqual(len(rows), 1)
+        features = rows[0][3]
+        self.assertEqual(features["history_overlap"], 0.0)
+        self.assertEqual(features["creator_affinity"], 0.0)
+        self.assertEqual(features["topic_affinity"], 0.0)
+        self.assertGreater(features["query_overlap"], 0.0)
+
     def test_no_feedback_does_not_create_baseline_adaptive_weights(self):
         model = recommendation_engine.build_adaptive_model({})
         self.assertEqual(model["weights"], {})
