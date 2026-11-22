@@ -4,8 +4,8 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import java.io.IOException
 import androidx.media3.common.C
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
@@ -62,7 +62,7 @@ internal class MobsterAdaptiveQualityController(
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        if (released) return
+        if (released || !isDeliveryFailure(error)) return
         val now = SystemClock.elapsedRealtime()
         if (failureWindowStartedAtMs == 0L || now - failureWindowStartedAtMs > FAILURE_WINDOW_MS) {
             failureWindowStartedAtMs = now
@@ -136,6 +136,20 @@ internal class MobsterAdaptiveQualityController(
                     "memory_mb=${memoryInfo.availMem / (1024 * 1024)} delivery_failures=$recentDeliveryFailures reason=$reason"
             )
         }
+    }
+
+    private fun isDeliveryFailure(error: PlaybackException): Boolean {
+        var cause: Throwable? = error
+        repeat(12) {
+            val current = cause ?: return false
+            if (current is IOException || current.javaClass.simpleName in setOf(
+                    "UnknownHostException", "SocketTimeoutException", "ConnectException",
+                    "NoRouteToHostException", "InvalidResponseCodeException"
+                )
+            ) return true
+            cause = current.cause
+        }
+        return false
     }
 
     private fun supportedVideoMaxHeight(): Int {
