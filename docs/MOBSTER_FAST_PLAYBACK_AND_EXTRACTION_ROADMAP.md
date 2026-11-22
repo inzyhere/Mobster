@@ -11,9 +11,9 @@ Playback is deliberately split into resolution and media delivery:
 3. PeerTube instances use their documented public video API.
 4. Unknown public pages are checked for direct media URLs in Open Graph, Twitter stream, HTML video/source and JSON-LD metadata.
 5. Remaining supported provider pages fall through to the bundled yt-dlp bridge.
-4. Media3 handles playback after resolution; the resolver does not decode or render media.
+6. Media3 handles playback after resolution; the resolver does not decode or render media.
 
-The adapter registry is real and is used by `PlaybackStreamResolver`. Matching native adapters run concurrently and the first validated playable result wins; yt-dlp is only attempted after native adapters fail. The native provider set remains limited: direct URLs, Reddit, PeerTube and generic standard page metadata. **Most third-party website pages still use yt-dlp.** The existence of the adapter interface is not evidence that YouTube, Instagram, TikTok, Vimeo, Facebook or every other provider has a native implementation.
+The adapter registry is real and is used by `PlaybackStreamResolver`. Matching native adapters run concurrently and the first structurally playable result wins; yt-dlp is only attempted after native adapters fail. The native provider set remains limited: direct URLs, Reddit, PeerTube and generic standard page metadata. **Most third-party website pages still use yt-dlp.** The existence of the adapter interface is not evidence that YouTube, Instagram, TikTok, Vimeo, Facebook or every other provider has a native implementation.
 
 ## Existing latency controls
 
@@ -24,9 +24,9 @@ The adapter registry is real and is used by `PlaybackStreamResolver`. Matching n
 - Playback extraction strips browser cookies and non-allowlisted credentials; cookies are not used to resolve public streams.
 - Short-lived in-memory resolved-URL cache (45-second default, capped at 24 entries).
 - Signed URL expiry parsing and safety margin.
-- Bounded concurrent extraction (three permits).
+- Bounded concurrent adapter attempts (three permits).
 - Per-adapter timeout (12 seconds).
-- Provider failure cooldown after repeated failures.
+- Per-adapter, per-host failure cooldown with stale-state expiry and a bounded table.
 - Feed-side concurrent provider discovery, per-provider deadlines and provider isolation.
 - Existing playback/preload/cache infrastructure is separate from extraction.
 
@@ -67,4 +67,4 @@ Always report p50 and p95, sample count, provider, network class, device class a
 
 ## Current honest status
 
-The direct, Reddit and PeerTube native paths are implemented. yt-dlp remains the broad compatibility fallback and is still the default page-extraction route for most providers. The fast-path/cache/concurrency mechanisms exist, but need test and real-device validation. This roadmap is not a declaration that native extraction coverage or playback performance is complete.
+The direct, Reddit, PeerTube and standard public-page metadata paths are implemented. yt-dlp remains the broad compatibility fallback and is still the default page-extraction route for most providers. The fast-path/cache/concurrency mechanisms exist, but need test and real-device validation. This roadmap is not a declaration that native extraction coverage or playback performance is complete.
