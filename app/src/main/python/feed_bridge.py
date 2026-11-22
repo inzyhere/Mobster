@@ -1820,8 +1820,9 @@ def _internet_archive_direct_playback(page_url, request_headers):
         if not isinstance(item, dict) or item.get("private") in (True, "true", "1", 1):
             continue
         name = str(item.get("name") or "").strip()
-        if (not name or "/" in name or "\\" in name or
-                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,239}", name)):
+        if (not name or name in (".", "..") or "/" in name or "\\" in name or
+                os.path.basename(name) != name or name.startswith(".") or
+                len(name) > 240 or any(ord(char) < 32 for char in name)):
             continue
         extension = os.path.splitext(name.lower())[1]
         if extension not in extension_rank:
@@ -1862,6 +1863,8 @@ def _internet_archive_direct_playback(page_url, request_headers):
                       else "video/webm" if filename.lower().endswith(".webm") else "video/ogg"),
         "resolution_path": "internet_archive_public_file_metadata",
         "content_length": size,
+        "license_url": str(metadata.get("licenseurl") or ""),
+        "rights": str(metadata.get("rights") or "")[:500],
     }
 
 
