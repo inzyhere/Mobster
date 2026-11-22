@@ -5,6 +5,8 @@ for the same displayed resolution. Keep one best downloadable rendition per
 resolution while preserving the selected format ID used by the download worker.
 """
 
+import re
+
 
 def _number(value):
     try:
@@ -48,6 +50,17 @@ def dedupe_download_formats(formats):
             height = int(item.get("height") or 0)
         except (TypeError, ValueError):
             height = 0
+        if height <= 0:
+            resolution_text = str(item.get("resolution") or "")
+            match = re.search(r"(?<!\\d)(\\d{3,4})p(?!\\d)", resolution_text, re.IGNORECASE)
+            if match is None:
+                match = re.search(r"\\d{2,5}\\s*[x×]\\s*(\\d{2,5})", resolution_text, re.IGNORECASE)
+            if match is not None:
+                height = int(match.group(1) if "p" in match.group(0).lower() else match.group(1))
+            elif resolution_text.strip().isdigit():
+                candidate = int(resolution_text.strip())
+                if 144 <= candidate <= 4320:
+                    height = candidate
 
         if height > 0:
             key = ("video", height)
