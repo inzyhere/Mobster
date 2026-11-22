@@ -8,15 +8,19 @@ Playback is deliberately split into resolution and media delivery:
 
 1. Direct progressive files and HLS/DASH manifests are recognized without yt-dlp.
 2. Public Reddit-hosted video posts have a native public-JSON adapter.
-3. Other supported provider pages fall through to the bundled yt-dlp bridge.
+3. PeerTube instances use their documented public video API.
+4. Unknown public pages are checked for direct media URLs in Open Graph, Twitter stream, HTML video/source and JSON-LD metadata.
+5. Remaining supported provider pages fall through to the bundled yt-dlp bridge.
 4. Media3 handles playback after resolution; the resolver does not decode or render media.
 
-The adapter registry is real and is used by `PlaybackStreamResolver`. However, the native provider set is currently small: direct URLs and Reddit public media. **Most third-party website pages still use yt-dlp.** The existence of the adapter interface is not evidence that YouTube, Instagram, TikTok, Vimeo, Facebook or every other provider has a native implementation.
+The adapter registry is real and is used by `PlaybackStreamResolver`. Matching native adapters run concurrently and the first validated playable result wins; yt-dlp is only attempted after native adapters fail. The native provider set remains limited: direct URLs, Reddit, PeerTube and generic standard page metadata. **Most third-party website pages still use yt-dlp.** The existence of the adapter interface is not evidence that YouTube, Instagram, TikTok, Vimeo, Facebook or every other provider has a native implementation.
 
 ## Existing latency controls
 
 - Direct media URL fast path.
 - One in-flight resolution per page URL + request-header key.
+- Matching native adapters race concurrently; yt-dlp remains a final-stage fallback.
+- Per-adapter latency/outcome logs omit source URLs and sensitive headers.
 - Short-lived in-memory resolved-URL cache (45-second default, capped at 24 entries).
 - Signed URL expiry parsing and safety margin.
 - Bounded concurrent extraction (three permits).
