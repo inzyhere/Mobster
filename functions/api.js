@@ -165,7 +165,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
       } catch (error) {
         if (error instanceof RecommendationSyncError) {
-          const status = error.code === "unauthenticated" ? 401 : 400;
+          const status = error.code === "unauthenticated" ? 401
+            : error.code === "account_deletion_in_progress" ? 423 : 400;
           return json(res, status, { error: { code: error.code, message: error.message } });
         }
         return json(res, 500, { error: { code: "internal", message: "The recommendation model could not be synchronized." } });
@@ -239,7 +240,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       } catch (error) {
         if (error instanceof IdentityError) {
           const status = { profile_not_found:404, follow_request_not_found:404, interaction_unavailable:404,
-            cannot_follow_self:400, cannot_block_self:400, cannot_report_self:400, invalid_username:400,
+            account_deletion_in_progress:423, cannot_follow_self:400, cannot_block_self:400, cannot_report_self:400, invalid_username:400,
             reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400 }[error.code] || 400;
           return json(res, status, { error: { code: error.code, message: error.message || "The social action could not be completed." } });
         }
@@ -275,7 +276,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         return json(res, 200, { data: profile });
       } catch (error) {
         if (error instanceof IdentityError) {
-          const status = error.code === "profile_not_found" ? 404 : 400;
+          const status = error.code === "profile_not_found" ? 404
+            : error.code === "account_deletion_in_progress" ? 423 : 400;
           return json(res, status, { error: { code: error.code, message: error.message } });
         }
         return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
@@ -346,7 +348,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           if (error instanceof IdentityError) {
             const status = error.code === "profile_not_found" ? 404
               : error.code === "unauthenticated" ? 401
-              : error.code === "profile_picture_unavailable" ? 503 : 400;
+              : error.code === "profile_picture_unavailable" ? 503
+              : error.code === "account_deletion_in_progress" ? 423 : 400;
             return json(res, status, { error: { code: error.code, message: error.message } });
           }
           return json(res, 500, { error: { code: "internal", message: "The profile picture could not be updated." } });
@@ -386,7 +389,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         } catch (error) {
           if (error instanceof IdentityError) {
             const statuses = { profile_not_found: 404, invalid_profile: 400, invalid_display_name: 400,
-              invalid_bio: 400, invalid_visibility: 400, invalid_discoverability: 400 };
+              invalid_bio: 400, invalid_visibility: 400, invalid_discoverability: 400,
+            account_deletion_in_progress: 423 };
             return json(res, statuses[error.code] || 400, {
               error: { code: error.code, message: error.message || "The profile could not be updated." }
             });
@@ -412,7 +416,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
             username_taken: 409,
             username_change_cooldown: 429,
             profile_not_found: 404,
-            unauthenticated: 401
+            unauthenticated: 401,
+            account_deletion_in_progress: 423
           };
           const status = statuses[error.code] || 400;
           return json(res, status, {
