@@ -1001,7 +1001,7 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
         pages = list(pages.values())
     rows = []
     extension_rank = {
-        ".mp4": 0, ".m4v": 0, ".mov": 1, ".ogv": 2, ".webm": 3,
+        ".mp4": 0, ".m4v": 0, ".mov": 1, ".webm": 2,
         ".m3u8": 4, ".mpd": 4,
     }
     for page in pages:
@@ -2016,7 +2016,7 @@ def _internet_archive_direct_playback(page_url, request_headers):
     if not isinstance(files, list):
         return None
     supported = []
-    extension_rank = {".mp4": 0, ".m4v": 1, ".webm": 2, ".ogv": 3}
+    extension_rank = {".mp4": 0, ".m4v": 1, ".webm": 2}
     for item in files:
         if not isinstance(item, dict) or item.get("private") in (True, "true", "1", 1):
             continue
@@ -2061,7 +2061,7 @@ def _internet_archive_direct_playback(page_url, request_headers):
         "http_headers": {"User-Agent": request_headers.get("User-Agent", "Mobster/1.0")},
         "mode": "direct",
         "mime_type": ("video/mp4" if os.path.splitext(filename.lower())[1] in (".mp4", ".m4v")
-                      else "video/webm" if filename.lower().endswith(".webm") else "video/ogg"),
+                      else "video/webm"),
         "resolution_path": "internet_archive_public_file_metadata",
         "content_length": size,
         "license_url": str(metadata.get("licenseurl") or ""),
@@ -2151,7 +2151,7 @@ def _peertube_direct_playback(page_url, request_headers):
             if not media_url:
                 continue
             extension = os.path.splitext(urlparse(media_url).path.lower())[1]
-            if extension not in (".mp4", ".m4v", ".webm", ".ogv"):
+            if extension not in (".mp4", ".m4v", ".webm"):
                 continue
             resolution = item.get("resolution") or {}
             try:
