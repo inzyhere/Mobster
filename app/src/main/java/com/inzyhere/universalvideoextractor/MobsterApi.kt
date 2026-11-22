@@ -192,7 +192,9 @@ object MobsterApi {
         val remote = recommendationModel()
         if (remote.optBoolean("configured")) {
             val enabled = remote.optBoolean("enabled")
-            FeedEngagement.setCloudLearningSyncEnabled(context, enabled, uid)
+            FeedEngagement.setCloudLearningSyncEnabled(
+                context, enabled, uid, blockLocallyOnDisable = false
+            )
             if (!enabled) FeedEngagement.setCloudRevocationPending(context, false, uid)
         } else {
             FeedEngagement.markCloudConsentChecked(context, uid)
