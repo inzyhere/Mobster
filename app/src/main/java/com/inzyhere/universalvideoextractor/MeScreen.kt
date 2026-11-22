@@ -56,7 +56,13 @@ fun MeScreen(
     val scope = rememberCoroutineScope()
     var profilePhoto by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var profilePhotoBusy by remember { mutableStateOf(false) }
-    val signedInUid = FirebaseAuth.getInstance().currentUser?.uid
+    val auth = remember { FirebaseAuth.getInstance() }
+    var signedInUid by remember { mutableStateOf(auth.currentUser?.uid) }
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { signedInUid = it.currentUser?.uid }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
     val profilePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             profilePhotoBusy = true
