@@ -343,13 +343,13 @@ internal object MobsterExtractionEngine {
                 val playlist = json.optJSONArray("streamingPlaylists") ?: JSONArray()
                 val playlistUrl = (0 until playlist.length()).asSequence()
                     .mapNotNull { playlist.optJSONObject(it)?.optString("playlistUrl") }
-                    .firstOrNull { isHttpUrl(it) && it.substringBefore('?').endsWith(".m3u8", true) }
+                    .firstOrNull { it.startsWith("https://", true) && it.substringBefore('?').endsWith(".m3u8", true) }
 
                 val files = json.optJSONArray("files") ?: JSONArray()
                 val progressive = (0 until files.length()).mapNotNull { index ->
                     val file = files.optJSONObject(index) ?: return@mapNotNull null
                     val url = sequenceOf(file.optString("fileUrl"), file.optString("fileDownloadUrl"))
-                        .firstOrNull { isHttpUrl(it) } ?: return@mapNotNull null
+                        .firstOrNull { it.startsWith("https://", true) } ?: return@mapNotNull null
                     val resolution = file.optJSONObject("resolution")?.optInt("id")
                         ?: file.optInt("resolution", 0)
                     Triple(url, resolution, file.optString("mimeType"))
