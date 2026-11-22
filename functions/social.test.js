@@ -9,3 +9,9 @@ test("block removes both directions of follows and requests",async()=>{const db=
 test("unblock removes only the caller's block",async()=>{const db=fakeDb({...seed(),"blockEdges/alice__bob":{},"blockEdges/bob__alice":{}});await unblockUser({db,uid:"alice",requestedUsername:"bob_22"});assert.equal(db.docs.has("blockEdges/alice__bob"),false);assert.equal(db.docs.has("blockEdges/bob__alice"),true);});
 test("follow request inbox exposes minimal profile data",async()=>{const db=fakeDb({...seed("private"),"followRequests/bob__alice":{requesterUid:"alice",targetUid:"bob"}});assert.deepEqual(await listFollowRequests({db,uid:"bob"}),{requests:[{username:"alice_1",displayName:"Alice",requestedAt:null}]});});
 test("report stores private moderation data and validates reason",async()=>{const db=fakeDb(seed());assert.deepEqual(await reportUser({db,uid:"alice",requestedUsername:"bob_22",reason:"spam"}),{status:"received"});const r=[...db.docs.entries()].find(([p])=>p.startsWith("userReports/"))[1];assert.equal(r.reportedUid,"bob");assert.equal(r.status,"open");await assert.rejects(reportUser({db,uid:"alice",requestedUsername:"bob_22",reason:"bad"}),e=>e.code==="invalid_report_reason");});
+
+test("blocked account list returns only the caller's blocked public handles",async()=>{
+ const db=fakeDb({...seed(),"blockEdges/alice__bob":{blockerUid:"alice",blockedUid:"bob"},"blockEdges/bob__alice":{blockerUid:"bob",blockedUid:"alice"}});
+ const {listBlockedUsers}=require("./social");
+ assert.deepEqual(await listBlockedUsers({db,uid:"alice"}),{blocked:[{username:"bob_22",displayName:"Bob"}]});
+});
