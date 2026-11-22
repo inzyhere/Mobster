@@ -50,8 +50,8 @@ class DownloadFormatSelectionTests(unittest.TestCase):
         selected = dedupe_download_formats(formats)
         self.assertEqual(len(selected), 3)
         self.assertEqual(next(item["format_id"] for item in selected if item["resolution"] == "Audio only"), "audio-high")
-        self.assertEqual({item["ext"] for item in selected if item["resolution"] == "Original quality"}, {"webp", "jpg"})
         self.assertEqual(next(item["resolution"] for item in selected if item["ext"] == "webp"), "512x512")
+        self.assertEqual(next(item["resolution"] for item in selected if item["ext"] == "jpg"), "Original quality")
 
 
 if __name__ == "__main__":
