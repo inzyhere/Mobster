@@ -259,18 +259,27 @@ object FeedEngagement {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val checkedUid = prefs.getString("cloud_consent_checked_uid", null)
         val lastCheck = prefs.getLong("cloud_consent_check_at", 0L)
-        return checkedUid != uid || System.currentTimeMillis() - lastCheck >= 15L * 60L * 1000L
+        val now = System.currentTimeMillis()
+        val attemptUid = prefs.getString("cloud_consent_attempt_uid", null)
+        val lastAttempt = prefs.getLong("cloud_consent_attempt_at", 0L)
+        if (checkedUid != uid && attemptUid == uid &&
+            now - lastAttempt < 15L * 60L * 1000L) return false
+        return checkedUid != uid || now - lastCheck >= 15L * 60L * 1000L
     }
 
     fun markCloudConsentCheckAttempt(context: Context, uid: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong("cloud_consent_check_at", System.currentTimeMillis()).apply()
+            .putString("cloud_consent_attempt_uid", uid)
+            .putLong("cloud_consent_attempt_at", System.currentTimeMillis()).apply()
     }
 
     fun markCloudConsentChecked(context: Context, uid: String) {
+        val now = System.currentTimeMillis()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("cloud_consent_checked_uid", uid)
-            .putLong("cloud_consent_check_at", System.currentTimeMillis()).apply()
+            .putLong("cloud_consent_check_at", now)
+            .putString("cloud_consent_attempt_uid", uid)
+            .putLong("cloud_consent_attempt_at", now).apply()
     }
 
     fun shouldAttemptCloudModelSync(context: Context): Boolean {
