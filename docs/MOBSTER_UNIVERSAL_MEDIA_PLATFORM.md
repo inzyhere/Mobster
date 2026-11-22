@@ -212,7 +212,9 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 
 1. Stabilize and execute regression tests for provider fan-out, circuit breakers,
    bounded pools, Internet Archive playback and PeerTube native playback.
-2. Validate Wikimedia Commons discovery, direct derivative delivery and license
+2. Route YouTube Shorts through its official embedded player, matching the existing
+   Home-feed and dedicated-player behavior; retain source-open fallback elsewhere.
+3. Validate Wikimedia Commons discovery, direct derivative delivery and license
    attribution, then expand the public catalog with additional compatible sources.
 3. Add PeerTube instance discovery and a health-aware instance directory.
 4. Build a server-side connector registry and secret/token broker; add official
@@ -230,9 +232,11 @@ plus aggressive but bounded concurrency and fast first-frame delivery.
 The current Android/Python branch has a mixed discovery fan-out with YouTube,
 Internet Archive, federated PeerTube and Wikimedia Commons search; native public
 playback adapters for Reddit, PeerTube and Internet Archive; Commons discovery
-returns validated direct derivatives with license/creator metadata; generic
-public-page metadata extraction; a bounded yt-dlp fallback; and short-lived
-metadata/playback caches. Internet Archive resolves public item file metadata to
+returns validated direct derivatives with license/creator metadata; YouTube Home
+and dedicated-player playback use the official embedded player; unsupported sources
+offer an explicit source-open fallback; generic public-page metadata extraction;
+a bounded yt-dlp fallback; and short-lived metadata/playback caches. YouTube Shorts
+still needs the same official-player routing and is tracked above. Internet Archive resolves public item file metadata to
 a source-hosted video URL. PeerTube resolves its instance API to HLS or a supported
 progressive rendition and rejects every non-public privacy level. Regression tests
 have been added for the Python bridge, but the latest branch changes have not yet
