@@ -500,3 +500,47 @@ test("account deletion returns conflict while another deletion lease is active",
   assert.equal(result.statusCode, 409);
   assert.equal(result.json.error.code, "account_deletion_in_progress");
 });
+
+
+test("account deletion lock blocks every authenticated Mobster API surface", async () => {
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "deleting-user", auth_time: Math.floor(Date.now() / 1000) }),
+    isAccountDeletionInProgress: async uid => {
+      assert.equal(uid, "deleting-user");
+      return true;
+    },
+    getRecommendationModel: async () => { throw new Error("must not be called"); },
+    getCurrentPublicProfile: async () => { throw new Error("must not be called"); },
+    getPublicProfileByUsername: async () => { throw new Error("must not be called"); },
+    followUser: async () => { throw new Error("must not be called"); }
+  });
+  for (const path of [
+    "/v1/me/recommendation-model",
+    "/v1/me/profile",
+    "/v1/profiles/alice_1",
+    "/v1/profiles/alice_1/follow"
+  ]) {
+    const result = await invoke(handler, {
+      method: path.endsWith("/follow") ? "POST" : "GET",
+      path,
+      headers: { authorization: "Bearer valid-token" }
+    });
+    assert.equal(result.statusCode, 423, path);
+    assert.equal(result.json.error.code, "account_deletion_in_progress", path);
+  }
+});
+
+test("account API fails closed when deletion state cannot be checked", async () => {
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "unknown-state-user", auth_time: Math.floor(Date.now() / 1000) }),
+    isAccountDeletionInProgress: async () => { throw new Error("Firestore unavailable"); },
+    getCurrentPublicProfile: async () => { throw new Error("must not be called"); }
+  });
+  const result = await invoke(handler, {
+    method: "GET",
+    path: "/v1/me/profile",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(result.statusCode, 503);
+  assert.equal(result.json.error.code, "account_state_unavailable");
+});
