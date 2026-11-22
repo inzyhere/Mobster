@@ -737,7 +737,17 @@ private fun ShortVideoPage(
                 shouldPlay = isActive && !manuallyPaused,
                 shouldPrepare = shouldPrepare,
                 muted = muted,
-                onEnded = onEnded
+                onEnded = onEnded,
+                onDoubleTapLike = {
+                    if (!liked) {
+                        liked = true
+                        disliked = false
+                        onLike()
+                        syncYouTubeRating("like")
+                    }
+                    showLikeBurst = false
+                    showLikeBurst = true
+                }
             )
         }
         if (showLikeBurst || likeBurstAlpha > 0f) {
@@ -1127,7 +1137,8 @@ private fun ShortInlinePlayer(
     shouldPlay: Boolean,
     shouldPrepare: Boolean,
     muted: Boolean,
-    onEnded: () -> Unit
+    onEnded: () -> Unit,
+    onDoubleTapLike: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val pageUrl = video.url
@@ -1359,10 +1370,10 @@ private fun ShortInlinePlayer(
                     isFullscreen = false,
                     onToggleFullscreen = {},
                     onDownload = {},
+                    onDoubleTapLike = onDoubleTapLike,
                     shouldPlay = shouldPlay,
                     onEnded = onEnded,
-                    showFullscreenButton = false,
-                    externalPlaybackControl = true
+                    showFullscreenButton = false
                 )
             } else if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,
