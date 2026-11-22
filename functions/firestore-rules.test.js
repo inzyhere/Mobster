@@ -18,3 +18,12 @@ test("public profiles and privileged identity collections remain server-owned", 
   assert.match(rules, /match \/usernameReservations\/\{username\} \{\s*allow read, write: if false;/);
   assert.match(rules, /match \/recommendationModels\/\{uid\} \{\s*allow read, write: if false;/);
 });
+
+
+test("direct public-profile document reads require both public visibility and discoverability", () => {
+  const profileBlock = rules.match(/match \/publicProfiles\/\{uid\} \{([\s\S]*?)\n    \}/);
+  assert.ok(profileBlock, "publicProfiles/{uid} rule block must exist");
+  assert.match(profileBlock[1], /resource\.data\.visibility == 'public'/);
+  assert.match(profileBlock[1], /resource\.data\.discoverable == true/);
+  assert.match(profileBlock[1], /allow create, update, delete: if false/);
+});
