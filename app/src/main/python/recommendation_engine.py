@@ -523,15 +523,48 @@ def _events_since_watermark(profile, surface, model=None):
     return delta
 
 
-def build_adaptive_model(profile):
-    """Refit bounded on-device ranking weights when new feedback arrives.
 
-    Each update uses the current bounded event window, not just the newest
-    batch. This lets new positive evidence combine with earlier negatives (and
-    vice versa), while rebuilding from the transparent baseline retracts
-    explicit preference reversals. Event-time watermarks prevent feed refreshes
-    from repeatedly fitting an unchanged dataset.
-    """
+def _pairwise_accuracy(examples, weights):
+    """Weighted held-out accuracy for positive-vs-negative feedback pairs."""
+    positives = [row for row in examples if row[1] > 0]
+    negatives = [row for row in examples if row[1] < 0]
+    correct = 0.0
+    total_weight = 0.0
+    comparisons = 0
+    for positive in positives:
+        for negative in negatives:
+            weight = min(positive[2], negative[2])
+            if weight <= 0:
+                continue
+            margin = _dot(weights, positive[3]) - _dot(weights, negative[3])
+            correct += weight * (1.0 if margin > 1e-9 else 0.5 if margin >= -1e-9 else 0.0)
+            total_weight += weight
+            comparisons += 1
+    return (correct / total_weight if total_weight else None), comparisons
+
+
+def _temporal_holdout(examples):
+    """Stratified deterministic split; keeps both labels in train and holdout."""
+    positives = [row for row in examples if row[1] > 0]
+    negatives = [row for row in examples if row[1] < 0]
+    if len(positives) < 4 or len(negatives) < 4:
+        return None, None
+    # Use the earlier half for fitting and the later half for validation.
+    # Requiring two examples of each class on both sides avoids a single
+    # accidental event deciding whether a model is promoted.
+    split_positive = max(2, len(positives) // 2)
+    split_negative = max(2, len(negatives) // 2)
+    train = positives[:split_positive] + negatives[:split_negative]
+    holdout = positives[split_positive:] + negatives[split_negative:]
+    if len([r for r in train if r[1] > 0]) < 2 or len([r for r in train if r[1] < 0]) < 2:
+        return None, None
+    if len([r for r in holdout if r[1] > 0]) < 2 or len([r for r in holdout if r[1] < 0]) < 2:
+        return None, None
+    return train, holdout
+
+
+def build_adaptive_model(profile):
+    """Learn bounded local weights and promote only on held-out improvement."""
     profile = profile if isinstance(profile, dict) else {}
     previous = profile.get("adaptive_ranker") or {}
     previous_weights = previous.get("weights") if isinstance(previous, dict) else {}
@@ -564,18 +597,11 @@ def build_adaptive_model(profile):
 
         if not surface_events:
             output_weights[surface] = dict(prior) if prior else dict(BASE_WEIGHTS)
-            idle_stats = dict(old_stats) if isinstance(old_stats, dict) else {
-                "examples": 0, "positive": 0, "negative": 0, "pairs": 0,
-                "last_event_at": watermark,
-            }
-            idle_stats["updated"] = False
-            idle_stats["rebuilt"] = False
-            stats[surface] = idle_stats
+            idle = dict(old_stats) if isinstance(old_stats, dict) else {}
+            idle.update({"updated": False, "promoted": False, "rebuilt": False})
+            stats[surface] = idle
             continue
 
-        # Refit from the full, capped history whenever fresh feedback arrives.
-        # This avoids training only on one-sided batches and preserves context
-        # from earlier likes/dislikes across multiple app sessions.
         examples = _surface_training_examples(profile, surface)
         positives = sum(1 for row in examples if row[1] > 0)
         negatives = sum(1 for row in examples if row[1] < 0)
@@ -583,42 +609,60 @@ def build_adaptive_model(profile):
             str(event.get("type") or "") in state_change_types
             for event in surface_events
         )
-        learned = dict(prior) if prior else dict(BASE_WEIGHTS)
+        incumbent = dict(prior) if prior else dict(BASE_WEIGHTS)
+        learned = dict(incumbent)
         pair_count = 0
-        updated = False
+        promoted = False
+        rejected = False
+        reset = False
+        candidate_accuracy = None
+        incumbent_accuracy = None
+        holdout_pairs = 0
         next_watermark = watermark
 
-        if positives >= 2 and negatives >= 2:
-            # Refit from baseline on the current rolling window. This avoids
-            # accumulating gradient drift from repeatedly fitting the same rows.
+        split = _temporal_holdout(examples)
+        if split is not None:
+            train_examples, holdout_examples = split
             candidate, pair_count = _train_pairwise(
-                examples, initial_weights=BASE_WEIGHTS, epochs=3, learning_rate=0.025
+                train_examples, initial_weights=BASE_WEIGHTS,
+                epochs=4, learning_rate=0.025
             )
-            if pair_count > 0:
+            candidate_accuracy, candidate_pairs = _pairwise_accuracy(
+                holdout_examples, candidate
+            )
+            incumbent_accuracy, holdout_pairs = _pairwise_accuracy(
+                holdout_examples, incumbent
+            )
+            holdout_pairs = min(holdout_pairs, candidate_pairs)
+            # Require a real held-out gain, not merely a training-loss reduction.
+            # The small margin prevents noisy ties from replacing a working model.
+            if (pair_count > 0 and candidate_accuracy is not None and
+                    incumbent_accuracy is not None and
+                    candidate_accuracy >= incumbent_accuracy + 0.02):
                 learned = {
                     key: max(-5.0, min(5.0, _safe_float(value)))
                     for key, value in candidate.items()
                     if isinstance(key, str) and len(key) <= 120
                 }
-                updated = True
-                next_watermark = max(
-                    [_safe_int(event.get("at")) for event in all_events
-                     if str(event.get("surface") or "home") == surface] + [watermark]
-                )
+                promoted = True
+            else:
+                rejected = True
+            next_watermark = max(
+                [_safe_int(event.get("at")) for event in all_events
+                 if str(event.get("surface") or "home") == surface] + [watermark]
+            )
         elif state_changed:
-            # If a reversal leaves too little evidence to retrain, remove stale
-            # learned preferences and return to a neutral baseline until enough
-            # feedback accumulates again.
+            # A preference reversal must not leave a stale model in place when
+            # the current bounded history is too small for a safe refit.
             learned = dict(BASE_WEIGHTS)
-            updated = bool(prior) and learned != prior
-            if updated:
-                next_watermark = max(
-                    [_safe_int(event.get("at")) for event in all_events
-                     if str(event.get("surface") or "home") == surface] + [watermark]
-                )
+            reset = bool(prior) and learned != prior
+            next_watermark = max(
+                [_safe_int(event.get("at")) for event in all_events
+                 if str(event.get("surface") or "home") == surface] + [watermark]
+            )
         elif prior:
-            # Keep the accepted model, but mark this batch consumed. The next
-            # new event refits against the full current window.
+            # Retain the incumbent until the holdout has enough independent
+            # positive and negative examples for a meaningful comparison.
             next_watermark = max(
                 [_safe_int(event.get("at")) for event in surface_events] + [watermark]
             )
@@ -627,7 +671,11 @@ def build_adaptive_model(profile):
         stats[surface] = {
             "examples": len(examples), "positive": positives,
             "negative": negatives, "pairs": pair_count,
-            "updated": updated, "rebuilt": pair_count > 0 or state_changed,
+            "updated": promoted or reset, "promoted": promoted,
+            "rejected": rejected, "rebuilt": promoted or reset,
+            "candidate_accuracy": candidate_accuracy,
+            "incumbent_accuracy": incumbent_accuracy,
+            "holdout_pairs": holdout_pairs,
             "last_event_at": next_watermark,
         }
 
