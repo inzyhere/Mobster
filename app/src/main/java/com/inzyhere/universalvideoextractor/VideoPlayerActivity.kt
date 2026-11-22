@@ -736,6 +736,8 @@ fun ResolvedMediaPlayer(
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
+    var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
+    var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var httpHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
     var videoHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
     var audioHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
@@ -750,6 +752,7 @@ fun ResolvedMediaPlayer(
         videoTrackUrl = ""
         audioTrackUrl = ""
         resolvedMimeType = ""
+        resolvedHeight = 0
         httpHeaders = emptyMap()
         videoHeaders = emptyMap()
         audioHeaders = emptyMap()
@@ -772,7 +775,8 @@ fun ResolvedMediaPlayer(
                 pageUrl,
                 resolverHeaders,
                 forceRefresh = resolveAttempt > 0,
-                preferredVideoCodec = if (preferAvcOnNextResolve) "avc1" else null
+                preferredVideoCodec = if (preferAvcOnNextResolve) "avc1" else null,
+                maxVideoHeight = preferredMaxVideoHeight.takeIf { it > 0 }
             )
             val json = JSONObject(raw)
             if (json.optBoolean("ok")) {
@@ -780,6 +784,7 @@ fun ResolvedMediaPlayer(
                 videoTrackUrl = json.optString("video_url")
                 audioTrackUrl = json.optString("audio_url")
                 resolvedMimeType = json.optString("mime_type")
+                resolvedHeight = json.optInt("height", 0).coerceIn(0, 4320)
                 fun readHeaders(key: String): Map<String, String> {
                     val source = json.optJSONObject(key) ?: return emptyMap()
                     val result = linkedMapOf<String, String>()
@@ -990,9 +995,26 @@ fun ResolvedMediaPlayer(
                                 name.contains("Decoder", ignoreCase = true) ||
                                 name.contains("VideoRenderer", ignoreCase = true)
                         }
+                    val adaptiveManifest = resolvedMimeType.contains("mpegurl", true) ||
+                        resolvedMimeType.contains("dash", true) ||
+                        streamUrl.substringBefore('?').endsWith(".m3u8", true) ||
+                        streamUrl.substringBefore('?').endsWith(".mpd", true)
+                    val nextProgressiveHeight = when {
+                        resolvedHeight > 720 -> 720
+                        resolvedHeight > 480 -> 480
+                        resolvedHeight > 360 -> 360
+                        resolvedHeight > 240 -> 240
+                        else -> 0
+                    }
                     val shouldRefreshNetwork = recoverableNetworkFailure && automaticNetworkRecoveryAttempts < 2
                     val shouldRefreshDecoder = decoderFailure && automaticDecoderRecoveryAttempts < 1
                     if (shouldRefreshNetwork || shouldRefreshDecoder) {
+                        // HLS/DASH already adapt through Media3. For a known fixed
+                        // progressive rendition, retry with the next lower real
+                        // format ceiling rather than repeatedly requesting the same file.
+                        if (shouldRefreshNetwork && !adaptiveManifest && nextProgressiveHeight > 0) {
+                            preferredMaxVideoHeight = nextProgressiveHeight
+                        }
                         // Permit at most two retries per failure class. This covers
                         // expiring CDN URLs and transient segment failures without
                         // creating an unbounded resolve/reprepare loop.
