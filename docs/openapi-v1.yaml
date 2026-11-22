@@ -357,11 +357,12 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [username, displayName, bio, visibility, discoverable]
+                    required: [username, displayName, bio, visibility, discoverable, photoPath]
                     properties:
                       username: { type: string }
                       displayName: { type: string }
                       bio: { type: string }
+                      photoPath: { type: string }
                       visibility: { type: string, enum: [private, public] }
                       discoverable: { type: boolean }
         "401":
@@ -418,11 +419,12 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [username, displayName, bio, visibility, discoverable]
+                    required: [username, displayName, bio, visibility, discoverable, photoPath]
                     properties:
                       username: { type: string }
                       displayName: { type: string }
                       bio: { type: string }
+                      photoPath: { type: string }
                       visibility: { type: string, enum: [private, public] }
                       discoverable: { type: boolean }
         "400":
@@ -472,11 +474,12 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [username, displayName, bio, relationship]
+                    required: [username, displayName, bio, photoPath, relationship]
                     properties:
                       username: { type: string }
                       displayName: { type: string }
                       bio: { type: string }
+                      photoPath: { type: string }
                       relationship: { type: string, enum: [none, requested, following] }
         "404":
           description: Profile not found
