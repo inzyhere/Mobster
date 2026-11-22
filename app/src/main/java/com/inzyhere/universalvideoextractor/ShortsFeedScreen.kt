@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Refresh
@@ -558,6 +559,7 @@ private fun ShortVideoPage(
     }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url)) }
     var muted by remember(video.url) { mutableStateOf(false) }
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
@@ -778,6 +780,24 @@ private fun ShortVideoPage(
                 if (disliked) liked = false
                 onDislike()
                 syncYouTubeRating(if (disliked) "dislike" else "none")
+            }
+            ShortActionButton(
+                Icons.Outlined.ThumbUp, "Helpful", satisfaction == "positive", Color(0xFF70D6A0)
+            ) {
+                satisfaction = FeedEngagement.setSatisfaction(
+                    context, video.url, video.title, video.uploader, video.platform,
+                    surface = "shorts", duration = video.duration.toLong(),
+                    position = index, thumbnail = video.thumbnail, positive = true
+                )
+            }
+            ShortActionButton(
+                Icons.Outlined.ThumbDown, "Not helpful", satisfaction == "negative", Color(0xFFFFB454)
+            ) {
+                satisfaction = FeedEngagement.setSatisfaction(
+                    context, video.url, video.title, video.uploader, video.platform,
+                    surface = "shorts", duration = video.duration.toLong(),
+                    position = index, thumbnail = video.thumbnail, positive = false
+                )
             }
             ShortActionButton(Icons.Outlined.BookmarkBorder, "Save", saved, Color(0xFFFFB454)) {
                 saved = !saved
