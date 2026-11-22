@@ -304,7 +304,13 @@ class DownloadRecommendationWorker(
                 uri.getQueryParameter("v") ?: after("reel") ?: after("videos")
             host == "archive.org" ->
                 after("details") ?: after("download")
-            else -> after("videos") ?: after("w")
+            else -> {
+                val videosIndex = segments.indexOfFirst { it.equals("videos", true) }
+                val videoIdIndex = if (segments.getOrNull(videosIndex + 1).equals("watch", true)) {
+                    videosIndex + 2
+                } else videosIndex + 1
+                segments.getOrNull(videoIdIndex)?.takeIf(String::isNotBlank) ?: after("w")
+            }
         }
         if (!providerId.isNullOrBlank()) {
             val provider = when {
