@@ -25,7 +25,7 @@ exports.mobsterApiV1 = onRequest(
     }),
     getCurrentPublicProfile: ({ uid }) => getCurrentPublicProfile({ db, uid }),
     updatePublicProfile: ({ uid, patch }) => updatePublicProfile({ db, uid, patch }),
-    getPublicProfileByUsername: ({ requestedUsername }) => getPublicProfileByUsername({ db, requestedUsername }),
+    getPublicProfileByUsername: ({ requestedUsername, viewerUid }) => getPublicProfileByUsername({ db, requestedUsername, viewerUid }),
     followUser: (args) => followUser({ db, ...args }),
     unfollowUser: (args) => unfollowUser({ db, ...args }),
     respondToFollowRequest: (args) => respondToFollowRequest({ db, ...args }),
