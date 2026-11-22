@@ -358,6 +358,7 @@ def _platform_name(url, extractor="", fallback=""):
         (("twitch.tv",), "Twitch"),
         (("soundcloud.com",), "SoundCloud"),
         (("bandcamp.com",), "Bandcamp"),
+        (("wikimedia.org",), "Wikimedia Commons"),
     ]
     for hosts, label in domains:
         if any(host == domain or host.endswith("." + domain) for domain in hosts):
