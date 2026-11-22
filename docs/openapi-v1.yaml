@@ -270,11 +270,12 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [username, displayName, bio]
+                    required: [username, displayName, bio, relationship]
                     properties:
                       username: { type: string }
                       displayName: { type: string }
                       bio: { type: string }
+                      relationship: { type: string, enum: [none, requested, following] }
         "404":
           description: Profile not found
           content:
