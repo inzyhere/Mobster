@@ -93,3 +93,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Change: both MediaStore and user-selected SAF folder publication now reject missing/empty source files, require a non-null output stream, compare copied byte count with the source length, and only delete the temporary source after the destination write succeeds. MediaStore publication must also confirm that the pending-state update affected a row; failures delete the incomplete destination and retain the source for diagnosis/retry.
 - Status: **implemented in source; Android compilation and device/storage-provider verification pending**.
 - Commits: `2111a20765b9b316a493e1f96514576efd791459`, `f978d52ad3bcf0e3c0feeeb706d9ee1e6b6a8330`.
+
+## Queued-download metadata recovery (2026-11-23)
+
+- Audit finding: the direct `MainActivity.startDownload()` entry point enqueued work without calling `DownloadTaskManager.record()`. If the app reopened before WorkManager emitted progress, the Downloads screen could not recover the title, URL, or job directory for that queued task, leaving it difficult or impossible to control from the UI.
+- Change: construct one immutable request-data snapshot, persist it before enqueueing, and align the direct path's job directory with the current `mobster_jobs` layout.
+- Status: **implemented in source; Android compilation and queue/process-restart verification pending**.
+- Commit: `01eaa97d5bbc7135d55d9935627adfc0f76a50ca`.
