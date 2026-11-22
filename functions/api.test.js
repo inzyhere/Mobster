@@ -127,6 +127,43 @@ test("username conflicts return a stable conflict response", async () => {
   assert.equal(result.json.error.code, "username_taken");
 });
 
+test("recommendation model sync requires verified authentication", async () => {
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-user" }),
+    getRecommendationModel: async () => ({ enabled: false, model: null })
+  });
+  const denied = await invoke(handler, { path: "/v1/me/recommendation-model" });
+  assert.equal(denied.statusCode, 401);
+  const allowed = await invoke(handler, {
+    path: "/v1/me/recommendation-model",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(allowed.statusCode, 200);
+  assert.deepEqual(allowed.json.data, { enabled: false, model: null });
+});
+
+test("recommendation model sync accepts only explicit consent and model fields", async () => {
+  let args;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-user" }),
+    setRecommendationModel: async (value) => { args = value; return { enabled: value.enabled, model: value.model }; }
+  });
+  const result = await invoke(handler, {
+    method: "PUT", path: "/v1/me/recommendation-model",
+    headers: { authorization: "Bearer valid-token" },
+    body: { enabled: true, model: null }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(args, { uid: "verified-user", enabled: true, model: null });
+
+  const invalid = await invoke(handler, {
+    method: "PUT", path: "/v1/me/recommendation-model",
+    headers: { authorization: "Bearer valid-token" },
+    body: { enabled: true, model: null, history: ["private"] }
+  });
+  assert.equal(invalid.statusCode, 400);
+});
+
 test("unknown routes return a stable not-found error", async () => {
   const handler = createApiHandler({ verifyIdToken: async () => ({ uid: "unused" }) });
   const result = await invoke(handler, { path: "/v1/private-debug" });
