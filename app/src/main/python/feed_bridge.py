@@ -2427,7 +2427,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             })
         if (info.get("url") and info.get("url") != page_url
                 and info.get("vcodec") != "none" and info.get("acodec") != "none"
-                and (not force_avc or str(info.get("vcodec") or "").lower().startswith("avc1"))):
+                and (not force_avc or str(info.get("vcodec") or "").lower().startswith("avc1"))
+                and (not height_limit or not info.get("height") or int(info.get("height") or 0) <= height_limit)):
             return json.dumps({"ok": True, "url": info["url"], "video_url": "", "audio_url": "",
                                "title": info.get("title") or "", "description": info.get("description") or "",
                                "subtitles": _subtitle_tracks(info),
