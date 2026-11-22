@@ -3167,7 +3167,7 @@ class MobsterLiveDiscoverySurfaceTests(unittest.TestCase):
                 "is_live": False, "live_status": "not_live",
             },
         ]
-        with patch.object(feed_bridge, "VIDEO_PLATFORM_SEARCHES", [("ytsearch", "YouTube", None)]), \\
+        with patch.object(feed_bridge, "VIDEO_PLATFORM_SEARCHES", [("ytsearch", "YouTube", None)]), \
              patch.object(feed_bridge, "_fetch_platform_page", return_value=entries):
             payload = json.loads(feed_bridge._search_videos_impl("music", 10, 0, "{}", "live"))
 
@@ -3189,7 +3189,7 @@ class MobsterLiveDiscoverySurfaceTests(unittest.TestCase):
             observed_queries.append(query)
             return [entry]
 
-        with patch.object(feed_bridge, "VIDEO_PLATFORM_SEARCHES", [("ytsearch", "YouTube", None)]), \\
+        with patch.object(feed_bridge, "VIDEO_PLATFORM_SEARCHES", [("ytsearch", "YouTube", None)]), \
              patch.object(feed_bridge, "_fetch_platform_page", side_effect=fetch_page):
             payload = json.loads(feed_bridge._search_videos_impl("", 10, 0, "{}", "home"))
 
