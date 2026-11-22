@@ -581,18 +581,10 @@ private fun MobsterSocialSection() {
 @Composable
 private fun FeedPersonalizationCard() {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("mobster_engagement", Context.MODE_PRIVATE) }
-    var strength by remember {
-        mutableStateOf(prefs.getInt("personalization_strength", 65).coerceIn(0, 100).toFloat())
-    }
     var cloudSync by remember { mutableStateOf(FeedEngagement.cloudLearningSyncEnabled(context)) }
     var cloudSyncBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val mode = when {
-        strength < 25f -> "Explore"
-        strength < 70f -> "Balanced"
-        else -> "Highly personal"
-    }
+
     LaunchedEffect(FirebaseAuth.getInstance().currentUser?.uid) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid
         cloudSync = FeedEngagement.cloudLearningSyncEnabled(context)
@@ -608,109 +600,69 @@ private fun FeedPersonalizationCard() {
             }
         }
     }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(MobsterCorners.panel)
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(MobsterSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("YOUR FEED", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.1.sp)
-                    Text("Personalization", style = MaterialTheme.typography.titleLarge)
-                }
-                Text(mode, style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary)
-            }
-            Text(
-                "Mobster learns from what you watch, finish, replay, search, like, save, skip and explicitly rate as helpful or not helpful. Choose how strongly those signals shape Home and Shorts.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Slider(
-                value = strength,
-                onValueChange = { next ->
-                    strength = next
-                    prefs.edit().putInt("personalization_strength", next.toInt().coerceIn(0, 100)).apply()
-                },
-                valueRange = 0f..100f
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Explore more", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Match my taste", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("Sync learning across devices", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Account-wide, optional and off by default. Only ranking weights and aggregate training metrics sync—not watch or search history. Turning this off deletes the cloud model and stops sync on your other devices.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = cloudSync,
-                    enabled = !cloudSyncBusy,
-                    onCheckedChange = syncChange@ { enabled ->
-                        if (cloudSyncBusy) return@syncChange
-                        if (enabled && FirebaseAuth.getInstance().currentUser == null) {
-                            Toast.makeText(context, "Sign in to your Mobster account before enabling cross-device learning.", Toast.LENGTH_LONG).show()
-                            return@syncChange
-                        }
-                        if (!enabled) {
-                            // Stop local uploads immediately, even if the network is unavailable.
-                            val uid = FirebaseAuth.getInstance().currentUser?.uid
-                            FeedEngagement.setCloudLearningSyncEnabled(context, false, uid)
-                            FeedEngagement.setCloudRevocationPending(context, true, uid)
-                            cloudSync = false
-                        }
-                        scope.launch {
-                            cloudSyncBusy = true
-                            try {
-                                val localModel = if (enabled) FeedEngagement.localAdaptiveRankerModel(context) else null
-                                MobsterApi.setRecommendationModelSync(enabled, localModel)
-                                if (enabled) {
-                                    FeedEngagement.setCloudLearningSyncEnabled(context, true, FirebaseAuth.getInstance().currentUser?.uid)
-                                    cloudSync = true
-                                    Toast.makeText(context, "Cross-device learning enabled. Only the model snapshot syncs.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    val uid = FirebaseAuth.getInstance().currentUser?.uid
-                                    FeedEngagement.setCloudLearningSyncEnabled(
-                                        context, false, uid, blockLocallyOnDisable = false
-                                    )
-                                    FeedEngagement.setCloudRevocationPending(context, false, uid)
-                                    Toast.makeText(context, "Cloud learning model deleted. Local learning remains on this device.", Toast.LENGTH_SHORT).show()
-                                }
-                            } catch (error: Exception) {
-                                if (enabled) {
-                                    cloudSync = false
-                                    FeedEngagement.setCloudLearningSyncEnabled(context, false, FirebaseAuth.getInstance().currentUser?.uid)
-                                }
-                                Toast.makeText(
-                                    context,
-                                    if (enabled) error.localizedMessage ?: "Could not enable cross-device learning."
-                                    else "Local sync is off. Cloud deletion will retry when you next connect.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            } finally {
-                                cloudSyncBusy = false
-                            }
-                        }
-                    }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Cross-device learning", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Optional. Only the ranking model syncs; watch and search history stays on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            Switch(
+                checked = cloudSync,
+                enabled = !cloudSyncBusy,
+                onCheckedChange = syncChange@ { enabled ->
+                    if (cloudSyncBusy) return@syncChange
+                    if (enabled && FirebaseAuth.getInstance().currentUser == null) {
+                        Toast.makeText(context, "Sign in to your Mobster account first.", Toast.LENGTH_LONG).show()
+                        return@syncChange
+                    }
+                    if (!enabled) {
+                        val uid = FirebaseAuth.getInstance().currentUser?.uid
+                        FeedEngagement.setCloudLearningSyncEnabled(context, false, uid)
+                        FeedEngagement.setCloudRevocationPending(context, true, uid)
+                        cloudSync = false
+                    }
+                    scope.launch {
+                        cloudSyncBusy = true
+                        try {
+                            val model = if (enabled) FeedEngagement.localAdaptiveRankerModel(context) else null
+                            MobsterApi.setRecommendationModelSync(enabled, model)
+                            val uid = FirebaseAuth.getInstance().currentUser?.uid
+                            FeedEngagement.setCloudLearningSyncEnabled(
+                                context, enabled, uid, blockLocallyOnDisable = false
+                            )
+                            FeedEngagement.setCloudRevocationPending(context, false, uid)
+                            cloudSync = enabled
+                        } catch (error: Exception) {
+                            if (enabled) {
+                                cloudSync = false
+                                FeedEngagement.setCloudLearningSyncEnabled(
+                                    context, false, FirebaseAuth.getInstance().currentUser?.uid
+                                )
+                            }
+                            Toast.makeText(
+                                context,
+                                error.localizedMessage ?: "Could not update cross-device learning.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } finally {
+                            cloudSyncBusy = false
+                        }
+                    }
+                }
+            )
         }
     }
 }
