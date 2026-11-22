@@ -51,9 +51,10 @@ service cloud.firestore {
     function safePublicProfile(data) {
       return data.keys().hasOnly([
           'username', 'usernameNormalized', 'displayName', 'bio',
-          'visibility', 'discoverable', 'createdAt', 'updatedAt',
+          'visibility', 'discoverable', 'photoPath', 'createdAt', 'updatedAt',
           'lastUsernameChangeAt'
         ])
+        && (!('photoPath' in data) || data.photoPath is string)
         && data.username is string
         && data.username.size() >= 3
         && data.username.size() <= 20
