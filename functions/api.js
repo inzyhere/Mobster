@@ -1,3 +1,4 @@
+const { RecommendationSyncError } = require("./recommendation-sync");
 const { IdentityError } = require("./identity");
 
 const API_PREFIX = "/v1";
@@ -16,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, blockUser, unblockUser, reportUser, listBlockedUsers, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, blockUser, unblockUser, reportUser, listBlockedUsers, getRecommendationModel, setRecommendationModel, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   return async function mobsterApi(req, res) {
@@ -44,6 +45,45 @@ function createApiHandler({ verifyIdToken, claimUsername, getCurrentPublicProfil
       return json(res, 200, { data: { status: "ok", apiVersion: "v1" } });
     }
 
+
+    const recommendationRoute = path === "/v1/me/recommendation-model";
+    if (recommendationRoute) {
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\\s+([^\\s]+)$/i);
+      if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      let claims;
+      try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      try {
+        if (req.method === "GET") {
+          if (!getRecommendationModel) return json(res, 503, { error: { code: "unavailable", message: "Recommendation sync is unavailable." } });
+          return json(res, 200, { data: await getRecommendationModel({ uid: claims.uid }) });
+        }
+        if (req.method === "PUT") {
+          if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) ||
+              Object.keys(req.body).some((key) => !["enabled", "model"].includes(key)) ||
+              typeof req.body.enabled !== "boolean") {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide an enabled consent choice and an optional model." } });
+          }
+          if (!setRecommendationModel) return json(res, 503, { error: { code: "unavailable", message: "Recommendation sync is unavailable." } });
+          return json(res, 200, { data: await setRecommendationModel({
+            uid: claims.uid, enabled: req.body.enabled,
+            model: req.body.model === undefined ? null : req.body.model
+          }) });
+        }
+        res.set("Allow", "GET, PUT, OPTIONS");
+        return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+      } catch (error) {
+        if (error instanceof RecommendationSyncError) {
+          const status = error.code === "unauthenticated" ? 401 : 400;
+          return json(res, status, { error: { code: error.code, message: error.message } });
+        }
+        return json(res, 500, { error: { code: "internal", message: "The recommendation model could not be synchronized." } });
+      }
+    }
 
     const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/blocks" ||
       /^\/v1\/profiles\/[^/]+\/(follow|report)$/.test(path) ||
