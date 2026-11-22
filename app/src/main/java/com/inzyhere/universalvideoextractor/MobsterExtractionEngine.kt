@@ -374,6 +374,11 @@ internal object MobsterExtractionEngine {
                         "Internet Archive item is private or unavailable"
                     )
                 }
+                if (request.preferredVideoCodec?.lowercase() in setOf("avc1", "avc", "h264")) {
+                    // The metadata API does not expose codec details. Let the
+                    // strict AVC yt-dlp fallback inspect alternate renditions.
+                    return@withContext Attempt.Unsupported("Codec-aware AVC fallback required")
+                }
                 val metadata = json.optJSONObject("metadata") ?: JSONObject()
                 val files = json.optJSONArray("files") ?: JSONArray()
                 val extensionOrder = mapOf("mp4" to 0, "m4v" to 1, "webm" to 2, "ogv" to 3)
@@ -530,6 +535,11 @@ internal object MobsterExtractionEngine {
                         "This PeerTube video is not published yet",
                         retryable = false
                     )
+                }
+                if (request.preferredVideoCodec?.lowercase() in setOf("avc1", "avc", "h264")) {
+                    // The PeerTube public API does not reliably expose codec
+                    // metadata. The strict AVC fallback can inspect alternatives.
+                    return@withContext Attempt.Unsupported("Codec-aware AVC fallback required")
                 }
 
                 val playlist = json.optJSONArray("streamingPlaylists") ?: JSONArray()
