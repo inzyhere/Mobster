@@ -22,3 +22,11 @@ test("profile pictures are readable by others only for discoverable accounts", (
   assert.match(rules, /profileIsDiscoverable\(uid\)/);
   assert.match(rules, /signedInAs\(uid\) \|\| profileIsDiscoverable\(uid\)/);
 });
+
+
+test("profile-picture access is blocked while account deletion is in progress", () => {
+  assert.match(rules, /function accountDeletionInProgress\(uid\)/);
+  assert.match(rules, /allow read: if !accountDeletionInProgress\(uid\)/);
+  assert.match(rules, /allow create, update: if !accountDeletionInProgress\(uid\)/);
+  assert.match(rules, /allow delete: if !accountDeletionInProgress\(uid\)/);
+});
