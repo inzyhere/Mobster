@@ -22,6 +22,45 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class ExplicitSatisfactionSignalTests(unittest.TestCase):
+    def _events(self, *kinds):
+        now = int(__import__("time").time() * 1000)
+        return [{
+            "type": kind, "url": "https://media.example.test/item",
+            "title": "A useful science explainer", "creator": "Science Lab",
+            "platform": "Web", "surface": "home", "duration": 100,
+            "value": 90, "at": now, "position": 0,
+        } for kind in kinds]
+
+    def test_explicit_satisfaction_is_a_positive_training_label(self):
+        examples = recommendation_engine._event_examples(
+            {"feedback_events": self._events("satisfied")}, "home"
+        )
+        self.assertEqual(len(examples), 1)
+        self.assertEqual(examples[0][1], 1)
+
+    def test_explicit_dissatisfaction_overrides_watch_completion(self):
+        examples = recommendation_engine._event_examples(
+            {"feedback_events": self._events("watch_complete", "not_satisfied")},
+            "home"
+        )
+        self.assertEqual(len(examples), 1)
+        self.assertEqual(examples[0][1], -1)
+
+    def test_undo_satisfaction_removes_the_explicit_label(self):
+        examples = recommendation_engine._event_examples(
+            {"feedback_events": self._events("satisfied", "undo_satisfaction")},
+            "home"
+        )
+        self.assertEqual(examples, [])
+
+    def test_satisfaction_feedback_is_isolated_by_feed_surface(self):
+        examples = recommendation_engine._event_examples(
+            {"feedback_events": self._events("satisfied")}, "shorts"
+        )
+        self.assertEqual(examples, [])
+
+
 class ShortsCandidateFilterTests(unittest.TestCase):
     def test_explicit_shorts_and_reels_routes_are_accepted_without_duration(self):
         self.assertTrue(feed_bridge._is_short_candidate({
