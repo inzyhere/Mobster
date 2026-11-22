@@ -312,7 +312,9 @@ def _event_examples(profile, surface, now_ms=None):
             pass
 
     examples = []
-    for row in grouped.values():
+    # The pairwise trainer uses a chronological holdout. Sort collapsed
+    # per-video outcomes by their final event time, not first-seen dict order.
+    for row in sorted(grouped.values(), key=lambda value: value["at"]):
         if row["not_interested"]:
             row["negative"] += 4.0
         if row["reaction"] == "like":
