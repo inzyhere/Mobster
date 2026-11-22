@@ -58,7 +58,7 @@ object MobsterApi {
             val envelope = if (raw.isBlank()) JSONObject() else JSONObject(raw)
             if (status !in 200..299) {
                 val error = envelope.optJSONObject("error")
-                throw IllegalStateException(error?.optString("message")?.takeIf(String::isNotBlank)
+                throw IllegalStateException(error?.optString("message")?.takeIf { it.isNotBlank() }
                     ?: "Mobster request failed (HTTP $status).")
             }
             envelope.optJSONObject("data") ?: JSONObject()
