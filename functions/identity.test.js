@@ -234,6 +234,18 @@ test("profile edits accept explicit discoverability independently of account pri
   ].sort());
 });
 
+test("current profile read preserves discoverability independently of profile visibility", async () => {
+  const { getCurrentPublicProfile } = require("./identity");
+  const db = fakeDb({
+    "publicProfiles/user-1": {
+      username: "alice_1", displayName: "Alice", bio: "", visibility: "private", discoverable: true
+    }
+  });
+  const profile = await getCurrentPublicProfile({ db, uid: "user-1" });
+  assert.equal(profile.visibility, "private");
+  assert.equal(profile.discoverable, true);
+});
+
 test("profile edits reject contact data, unknown fields, and oversized values", async () => {
   const { updatePublicProfile } = require("./identity");
   const db = fakeDb({ "publicProfiles/user-1": { username: "alice_1", visibility: "private", discoverable: false } });
