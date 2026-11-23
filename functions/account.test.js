@@ -117,7 +117,7 @@ test("account deletion removes private data, identity, social edges and profile 
     "postLikes/by-author": { postId: "post-1", authorUid: uid, actorUid: "other" },
     "postLikes/by-actor": { postId: "post-2", authorUid: "other", actorUid: uid },
     "notifications/owned": { recipientUid: uid, actorUid: "other", type: "new_follower" },
-    "notifications/by-actor": { recipientUid: "other", actorUid: uid, type: "post_like", preview: "Private comment preview" },
+    "notifications/by-actor": { recipientUid: "other", actorUid: uid, actorUsername: "deleted_user", actorDisplayName: "Deleted User", type: "post_like", preview: "Private comment preview" },
     "postComments/by-author": { postId: "other-post", authorUid: uid, postAuthorUid: "other", status: "published" },
     "postComments/by-post-author": { postId: "owned-post", authorUid: "other", postAuthorUid: uid, status: "published" },
     "userReports/owned": { reporterUid: uid, reportedUid: "other", reason: "spam" },
@@ -159,6 +159,8 @@ test("account deletion removes private data, identity, social edges and profile 
   assert.equal(db.docs.get("staffMembershipAudit/targeted").targetAccountDeleted, true);
   assert.equal(db.docs.get("notifications/by-actor").actorAccountDeleted, true);
   assert.equal("actorUid" in db.docs.get("notifications/by-actor"), false);
+  assert.equal("actorUsername" in db.docs.get("notifications/by-actor"), false);
+  assert.equal("actorDisplayName" in db.docs.get("notifications/by-actor"), false);
   assert.equal("preview" in db.docs.get("notifications/by-actor"), false);
   assert.equal("targetUid" in db.docs.get("staffMembershipAudit/targeted"), false);
 });
