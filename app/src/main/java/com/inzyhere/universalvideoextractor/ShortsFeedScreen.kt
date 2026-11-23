@@ -1343,7 +1343,7 @@ private fun ShortInlinePlayer(
         var lastRecordedSecond = 0L
         while (true) {
             val player = coordinator.player
-            if (player.isPlaying && coordinator.isActive(pageUrl)) {
+            if (player.isPlaying) {
                 val second = player.currentPosition / 1000L
                 if (second >= lastRecordedSecond + 5L) {
                     FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
