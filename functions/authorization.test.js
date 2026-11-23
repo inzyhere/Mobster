@@ -126,6 +126,31 @@ test("mutating staff permissions are checked against the same transaction snapsh
   });
 });
 
+
+test("stale administrator token claims do not bypass live Auth revocation", async () => {
+  const db = fakeDb();
+  await assert.rejects(
+    requirePermission({
+      db,
+      auth: { getUser: async uid => ({ uid, disabled: false, customClaims: { admin: false } }) },
+      uid: "admin-1",
+      claims: { admin: true },
+      permission: "reports:read"
+    }),
+    error => error.code === "permission_denied"
+  );
+  await assert.rejects(
+    requirePermission({
+      db,
+      auth: { getUser: async uid => ({ uid, disabled: true, customClaims: { admin: true } }) },
+      uid: "disabled-admin",
+      claims: { admin: true },
+      permission: "reports:read"
+    }),
+    error => error.code === "permission_denied"
+  );
+});
+
 test("only an administrator can assign explicit manager or employee permissions", async () => {
   const db = fakeDb();
   const auth = {
