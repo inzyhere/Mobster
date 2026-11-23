@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, MAX_AUDIO_BYTES, hasAudioSignature } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, MAX_AUDIO_BYTES, hasAudioSignature } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
@@ -299,5 +299,21 @@ test("post likes respect private-profile follows and both-direction blocks", asy
   assert.equal((await setPostLike({
     db: fakeLikeDb(rows), uid: "viewer", postId: "post_identifier_001", liked: true
   })).liked, true);
+});
+
+test("following feed cursor round-trips exact Firestore timestamp precision", () => {
+  const cursor = encodeFeedCursor({
+    seconds: 1_795_000_000,
+    nanoseconds: 987_654_321
+  }, "post_identifier_001");
+  assert.deepEqual(decodeFeedCursor(cursor), {
+    s: 1_795_000_000,
+    n: 987_654_321,
+    id: "post_identifier_001"
+  });
+  assert.throws(
+    () => decodeFeedCursor("not-a-valid-cursor"),
+    error => error.code === "invalid_cursor"
+  );
 });
 
