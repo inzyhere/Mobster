@@ -230,30 +230,29 @@ function decodeFeedCursor(cursor) {
 async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
   const pageSize = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 20, 30));
-  const [viewerDeletion, follows, blockedByViewer, blockedViewer] = await Promise.all([
+  const [viewerDeletion, follows] = await Promise.all([
     db.collection("accountDeletionJobs").doc(uid).get(),
-    db.collection("followEdges").where("followerUid", "==", uid).limit(200).get(),
-    db.collection("blockEdges").where("blockerUid", "==", uid).limit(200).get(),
-    db.collection("blockEdges").where("blockedUid", "==", uid).limit(200).get()
+    db.collection("followEdges").where("followerUid", "==", uid).limit(200).get()
   ]);
   if (viewerDeletion.exists && activeDeletion(viewerDeletion.data())) {
     throw fail("account_deletion_in_progress", "This account is being deleted.");
   }
 
-  const blocked = new Set();
-  for (const edge of blockedByViewer.docs) {
-    const target = edge.data().blockedUid;
-    if (typeof target === "string") blocked.add(target);
-  }
-  for (const edge of blockedViewer.docs) {
-    const target = edge.data().blockerUid;
-    if (typeof target === "string") blocked.add(target);
-  }
   const followedUids = [...new Set(follows.docs.map(edge => edge.data().followedUid)
-    .filter(target => typeof target === "string" && target !== uid && !blocked.has(target)))];
+    .filter(target => typeof target === "string" && target !== uid))];
   if (!followedUids.length) return { posts: [], nextCursor: null };
 
-  const profiles = await db.getAll(...followedUids.map(target =>
+  // Read both block directions by deterministic edge ID. A large block list
+  // must never be truncated by a query limit and accidentally expose a post.
+  const blockSnapshots = await db.getAll(...followedUids.flatMap(target => [
+    db.collection("blockEdges").doc(uid + "__" + target),
+    db.collection("blockEdges").doc(target + "__" + uid)
+  ]));
+  const allowedUids = followedUids.filter((_, index) =>
+    !blockSnapshots[index * 2]?.exists && !blockSnapshots[index * 2 + 1]?.exists);
+  if (!allowedUids.length) return { posts: [], nextCursor: null };
+
+  const profiles = await db.getAll(...allowedUids.map(target =>
     db.collection("publicProfiles").doc(target)));
   const eligible = [];
   profiles.forEach((snapshot, index) => {
@@ -261,7 +260,7 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
     const profile = snapshot.data();
     if (profile.discoverable === true && typeof profile.username === "string" && profile.username) {
       eligible.push({
-        uid: followedUids[index],
+        uid: allowedUids[index],
         username: profile.username,
         displayName: profile.displayName || "",
         photoPath: profile.photoPath || ""
