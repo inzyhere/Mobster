@@ -67,7 +67,10 @@ function isAudioOnlyMp4Moov(moov) {
       for (let nested = child.start; nested < child.end;) {
         const part = readIsoBox(moov, nested, child.end);
         if (!part) return false;
-        if (part.type === "mdia") media = part;
+        if (part.type === "mdia") {
+          if (media !== null) return false;
+          media = part;
+        }
         nested = part.end;
       }
       if (!media) return false;
