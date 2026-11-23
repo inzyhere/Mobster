@@ -43,3 +43,20 @@ test("post listing and deletion require a verified actor and valid post identity
   await assert.rejects(deletePost({ db: null, uid: "user", postId: "short" }),
     error => error.code === "invalid_post_id");
 });
+
+
+test("post reporting rejects invalid reasons and oversized details before database writes", async () => {
+  const { reportPost } = require("./posts");
+  await assert.rejects(
+    reportPost({ db: null, uid: "reporter", postId: "post_identifier_001", reason: "invalid" }),
+    error => error.code === "invalid_report_reason"
+  );
+  await assert.rejects(
+    reportPost({ db: null, uid: "reporter", postId: "post_identifier_001", reason: "spam", details: "x".repeat(501) }),
+    error => error.code === "invalid_report_details"
+  );
+  await assert.rejects(
+    reportPost({ db: null, uid: "reporter", postId: "bad", reason: "spam" }),
+    error => error.code === "post_not_found"
+  );
+});
