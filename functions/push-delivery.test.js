@@ -13,6 +13,7 @@ function fakeDb(notification, preferences = {}, devices = []) {
     rows,
     collection(name) {
       if (name === "notifications") return { doc: () => notificationRef };
+      if (name === "accountDeletionJobs") return { doc: () => ({ key: "accountDeletionJobs/alice" }) };
       if (name === "notificationPreferences") return { doc: () => ({ get: async () => ({
         exists: Object.keys(preferences).length > 0, data: () => preferences
       }) }) };
@@ -30,7 +31,10 @@ function fakeDb(notification, preferences = {}, devices = []) {
     },
     async runTransaction(callback) {
       return callback({
-        async get() { const value = rows.get("notifications/nid"); return { exists: !!value, data: () => value }; },
+        async get(ref) {
+          if (ref.key === "accountDeletionJobs/alice") return { exists: false, data: () => undefined };
+          const value = rows.get("notifications/nid"); return { exists: !!value, data: () => value };
+        },
         update(ref, patch) { rows.set("notifications/nid", { ...rows.get("notifications/nid"), ...patch }); }
       });
     },
