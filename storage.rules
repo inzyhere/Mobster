@@ -25,8 +25,8 @@ service firebase.storage {
     }
 
     match /userPosts/{uid}/{postId}/media {
-      // Audio objects are readable only when the corresponding post is visible
-      // to the authenticated viewer under the same privacy/block rules as the API.
+      // Direct object reads are disabled. The API checks post privacy, follows and blocks
+      // before issuing a short-lived signed URL.
       allow read: if false; // Media is delivered only through short-lived, API-authorized signed URLs.
 
       // The owner may upload one bounded audio object for a post. Images and
