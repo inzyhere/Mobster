@@ -132,3 +132,30 @@ The Home feed refactor retains the existing YouTube OAuth-backed like/rating and
 The Home player overlay now has source-level auto-hide/reveal state: it stays visible while paused, is revealed by player interaction, and hides after about three seconds of active playback. This is not yet compiler/device verified. Commits: `a48bf3d0d78c600015c97e5b97f7da0e4a192fb0`, `8b3b55b270634f8c5f8a09210df454ea14ec006c`.
 
 The Home-feed source checkpoint at `76300e1d618371987b31a16a2749d3b593bf3535` passed static source-presence checks for the main interaction requirements, including automatic `popular videos` search and the dedicated Live search tab. The video-details dialog now exposes full title, creator, platform, source and license. No Kotlin compiler or device verification has been run.
+
+
+## Sampled same-path history reconciliation (2026-11-24)
+
+Reviewed high-signal recent commits from the historical playback/recovery/browser/research branches against the active source:
+
+- Shorts canonical deduplication and short-form candidate filtering are present in active `ShortsFeedScreen.kt`.
+- YouTube authenticated like/dislike/unlike rating synchronization is present in active Shorts actions.
+- Pause-aware Shorts/player control state is present in the active player implementation.
+- YouTube subscription actions use an explicit desired subscribed state in the current UI path; active Home overflow preserves the existing subscribe/unsubscribe API path.
+- Home feed engagement carries stable item positions and thumbnails in the current feed source.
+- Browser activity and share-payload routing exist in the active manifest/source.
+- Native playback source headers and retry/recovery logic exist in the active player/resolver source.
+
+These sampled fixes are present in active source; the historical commits themselves were not cherry-picked. This does not replace exhaustive same-path patch review for every divergent commit. The historical branch's old APK script and duplicate Shorts activity remain intentionally unported.
+
+## Android primary-screen source inventory
+
+- **Home:** Mobster discovery feed; first full-width media-first implementation slice is now present, with overlay auto-hide/reveal and video details. Not compiled/device-verified.
+- **Search:** default query is `popular videos`; tabs include All, Videos, Music, Shorts and Live.
+- **Shorts:** dedicated immersive feed/player with deduplication and YouTube rating sync in source.
+- **Downloads:** WorkManager and torrent transfers; header now uses the shared Mobster editorial page heading (commit `2c2aab773a85489594cdea1a3902e7a6d634509f`).
+- **Settings:** shared Mobster page heading and grouped preferences.
+- **Me:** profile picture/display-name editing, account sign-in, social relationships, posts, following feed and notification settings/inbox.
+- **Browser/player:** built-in browser media detection and shared native/embedded playback path.
+
+This is a source inventory, not a claim that every flow is fully integrated or verified. Dedicated web/iOS and staff-panel clients remain absent from the active branch.
