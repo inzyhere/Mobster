@@ -38,12 +38,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun MobsterNotificationsSection(
     initialNotificationId: String? = null,
-    launchSequence: Int = 0
+    launchSequence: Int = 0,
+    expectedUid: String? = FirebaseAuth.getInstance().currentUser?.uid
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -61,21 +63,21 @@ internal fun MobsterNotificationsSection(
             loading = true
             error = null
             try {
-                val page = MobsterApi.notifications(limit = 20)
+                val page = MobsterApi.notifications(limit = 20, expectedUid = expectedUid)
                 items.clear()
                 items.addAll(page.items)
                 nextCursor = page.nextCursor
                 if (!initialNotificationId.isNullOrBlank()) {
                     val target = page.items.firstOrNull { it.id == initialNotificationId }
                     if (target != null && target.readAt == null) {
-                        runCatching { MobsterApi.setNotificationRead(target.id, true) }
+                        runCatching { MobsterApi.setNotificationRead(target.id, true, expectedUid = expectedUid) }
                             .onSuccess {
                                 val index = items.indexOfFirst { it.id == target.id }
                                 if (index >= 0) items[index] = target.copy(readAt = "read")
                             }
                     }
                 }
-                val serverPreferences = MobsterApi.notificationPreferences()
+                val serverPreferences = MobsterApi.notificationPreferences(expectedUid = expectedUid)
                 val permissionGranted = Build.VERSION.SDK_INT < 33 ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 preferences = serverPreferences.copy(pushEnabled = serverPreferences.pushEnabled && permissionGranted)
@@ -97,7 +99,7 @@ internal fun MobsterNotificationsSection(
             val previous = preferences
             preferences = next
             try {
-                preferences = MobsterApi.updateNotificationPreferences(next)
+                preferences = MobsterApi.updateNotificationPreferences(next, expectedUid = expectedUid)
             } catch (failure: Exception) {
                 preferences = previous
                 error = failure.localizedMessage ?: "Notification preferences could not be saved."
@@ -212,7 +214,7 @@ internal fun MobsterNotificationsSection(
                                         style = MaterialTheme.typography.labelMedium,
                                         modifier = Modifier.clickable {
                                             scope.launch {
-                                                runCatching { MobsterApi.setNotificationRead(notification.id, true) }
+                                                runCatching { MobsterApi.setNotificationRead(notification.id, true, expectedUid = expectedUid) }
                                                     .onSuccess {
                                                         val index = items.indexOfFirst { row -> row.id == notification.id }
                                                         if (index >= 0) items[index] = notification.copy(readAt = "read")
@@ -224,7 +226,7 @@ internal fun MobsterNotificationsSection(
                                 }
                                 IconButton(onClick = {
                                     scope.launch {
-                                        runCatching { MobsterApi.deleteNotification(notification.id) }
+                                        runCatching { MobsterApi.deleteNotification(notification.id, expectedUid = expectedUid) }
                                             .onSuccess { items.removeAll { row -> row.id == notification.id } }
                                             .onFailure { error = it.localizedMessage ?: "Could not delete notification." }
                                     }
@@ -240,7 +242,7 @@ internal fun MobsterNotificationsSection(
                                 if (!loading) scope.launch {
                                     loading = true
                                     try {
-                                        val page = MobsterApi.notifications(cursor = nextCursor, limit = 20)
+                                        val page = MobsterApi.notifications(cursor = nextCursor, limit = 20, expectedUid = expectedUid)
                                         items.addAll(page.items)
                                         nextCursor = page.nextCursor
                                     } catch (failure: Exception) {
