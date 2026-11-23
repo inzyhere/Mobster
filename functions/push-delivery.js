@@ -18,7 +18,7 @@ function pushCopy(notification) {
     case "new_follower": return { title: "New follower", body: actor + " started following you." };
     case "follow_request": return { title: "Follow request", body: actor + " requested to follow you." };
     case "follow_accepted": return { title: "Follow request accepted", body: actor + " accepted your follow request." };
-    case "post_comment": return { title: "New comment", body: notification.preview || actor + " commented on your post." };
+    case "post_comment": return { title: "New comment", body: actor + " commented on your post." };
     case "post_like": return { title: "New like", body: actor + " liked your post." };
     default: return { title: "Mobster notification", body: "You have a new notification." };
   }
