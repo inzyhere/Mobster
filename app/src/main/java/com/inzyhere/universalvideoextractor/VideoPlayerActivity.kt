@@ -382,6 +382,7 @@ internal fun YouTubeCustomPlayer(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var playing by remember(videoId) { mutableStateOf(false) }
+    var ended by remember(videoId) { mutableStateOf(false) }
     var playerReady by remember(videoId) { mutableStateOf(false) }
     var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
@@ -487,8 +488,12 @@ internal fun YouTubeCustomPlayer(
                             context.mainExecutor.execute {
                                 val wasPlaying = playing
                                 playing = state == 1
-                                if (state == 1) onPlaybackStarted()
+                                if (state == 1) {
+                                    ended = false
+                                    onPlaybackStarted()
+                                }
                                 if (state == 0) {
+                                    ended = true
                                     if (totalDurationMs > 0L) currentPositionMs = totalDurationMs
                                     if (wasPlaying) onEnded?.invoke()
                                 }
@@ -625,10 +630,13 @@ internal fun YouTubeCustomPlayer(
                                 webView?.evaluateJavascript("mobsterPause()", null)
                                 showPlaybackFeedback("pause")
                             } else {
-                                val ended = totalDurationMs > 0L &&
-                                    currentPositionMs >= (totalDurationMs - 750L).coerceAtLeast(0L)
-                                webView?.evaluateJavascript(if (ended) "mobsterReplay()" else "mobsterPlay()", null)
-                                if (ended) currentPositionMs = 0L
+                                val shouldReplay = ended || (totalDurationMs > 0L &&
+                                    currentPositionMs >= (totalDurationMs - 750L).coerceAtLeast(0L))
+                                webView?.evaluateJavascript(if (shouldReplay) "mobsterReplay()" else "mobsterPlay()", null)
+                                if (shouldReplay) {
+                                    ended = false
+                                    currentPositionMs = 0L
+                                }
                                 showPlaybackFeedback("play")
                                 onPlaybackStarted()
                             }
