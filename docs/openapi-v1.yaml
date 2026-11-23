@@ -737,6 +737,39 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "409": { description: Post identifier already exists }
   /v1/me/posts/{postId}:
+    get:
+      operationId: getOwnPost
+      summary: Confirm a published post owned by the caller
+      description: Used to recover a publish response that may have been lost after the server committed the post.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: postId
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 80 }
+      responses:
+        "200":
+          description: Published post owned by the caller
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [postId, type, text, status]
+                    properties:
+                      postId: { type: string }
+                      type: { type: string, enum: [text, voice, audio] }
+                      text: { type: string }
+                      mediaPath: { type: string, nullable: true }
+                      mediaContentType: { type: string, nullable: true }
+                      mediaSize: { type: integer, nullable: true }
+                      status: { type: string, enum: [published] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Post not found or not owned by caller }
     delete:
       operationId: deleteCommunityPost
       summary: Delete one of the caller's own posts
