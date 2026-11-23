@@ -182,3 +182,5 @@ The active branch's 26-document set is now classified as follows:
 | Extractor plugin contract | `MOBSTER_EXTRACTOR_PLUGINS.md` | Optional plugin architecture and security contract |
 
 The main documentation ambiguity identified in this pass was the missing explicit current-status/validation section in `MOBSTER_INSTANT_PLAYBACK_ENGINE.md`; it has now been added. Other core documents consistently distinguish source implementation from measured, built, device-verified, and deployed status. Research documents remain historical reference material and should not be treated as current product requirements.
+
+Profile-screen integration was extended: the Me header now displays the authenticated username when available, and profile metadata/photo responses are guarded against Firebase account changes. Commit: `e848b6acb49453c6fb71ce1eddac134c1bda704e`. This remains source-only until compiled and device-tested.
