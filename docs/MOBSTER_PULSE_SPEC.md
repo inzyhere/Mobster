@@ -177,6 +177,10 @@ Pulse create and join now require `provider` and `providerStreamId` in the reque
 
 Do not put the API key in Android, web, or iOS clients. Monitor YouTube API quota and configure billing/quota alerts operationally. A key missing at runtime intentionally disables new Pulse participation rather than trusting client live metadata.
 
+#### Provider-verification abuse controls
+
+Before calling an external provider, create/join validates the authenticated UID and consumes an account-wide verification budget: at most 12 provider checks per 60-second fixed window across distinct streams. This is separate from per-stream participation throttles, so an authenticated account cannot evade provider quota controls simply by rotating stream IDs. Budget records contain only a one-way UID hash, a bounded counter/window, and a TTL; Firestore client access is denied. Exceeding the budget returns the existing `rate_limited` API error (HTTP 429). The regression test covers the limit and window reset. This is a per-account control, not a substitute for project-wide provider quota monitoring or infrastructure-level abuse protection.
+
 #### Implemented server verifier boundary
 
 The backend contains `functions/live-stream-verification.js`, an injected-adapter verifier boundary with strict provider/native-ID normalization, a closed status vocabulary, bounded positive-status caching (including a 1,000-entry default cache cap), coalescing of concurrent checks for the same broadcast, timeout handling, and fail-closed behavior for missing adapters, malformed results, exceptions, and timeouts. Cache cardinality is bounded so authenticated callers cannot grow warm function-instance memory indefinitely by submitting unique native IDs. Concurrent viewers checking one broadcast share a single in-flight provider request, reducing duplicate quota use during audience bursts. Coverage is in `functions/live-stream-verification.test.js`, and both files are included in the static lint script.
