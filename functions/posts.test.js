@@ -151,6 +151,7 @@ test("audio MIME declarations must match the uploaded file signature", () => {
     ["audio/flac", Buffer.from("fLaC")],
     ["audio/mp4", Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70])],
     ["audio/mpeg", Buffer.from([0x49, 0x44, 0x33, 0x04])],
+    ["audio/ogg", Buffer.from("OggS")],
     ["audio/opus", Buffer.from("OggS")],
     ["audio/wav", Buffer.from("RIFF0000WAVE")],
     ["audio/x-wav", Buffer.from("RIFF0000WAVE")]
@@ -430,7 +431,7 @@ test("MP4 post validation accepts audio-only tracks and rejects video or mixed t
     box("mdia", box("hdlr", Buffer.concat([Buffer.alloc(8), Buffer.from("vide")])) )
   ]));
   assert.equal(isAudioOnlyMp4Moov(moov(duplicateMedia)), false);
-  assert.equal(AUDIO_TYPES.has("audio/ogg"), false);
+  assert.equal(AUDIO_TYPES.has("audio/ogg"), true);
   assert.equal(AUDIO_TYPES.has("audio/webm"), false);
 });
 
