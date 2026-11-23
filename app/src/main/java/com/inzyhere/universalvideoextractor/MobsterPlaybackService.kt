@@ -206,6 +206,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        runningInstance = this
         restoreScope.launch {
             MobsterInstantPlaybackEngine.observeTuning(this@MobsterPlaybackService).collect { updated ->
                 val previous = currentPlaybackTuning()
@@ -606,6 +607,14 @@ class MobsterPlaybackService : MediaSessionService() {
             localBinder.stopPlayback()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_PAUSE_FOR_BACKGROUND) {
+            if (::player.isInitialized) {
+                player.pause()
+                persistPlaybackPosition()
+                preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
+            }
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_RESET_HOME_PRELOADS) {
             resetHomePreloadWindow()
         }
@@ -699,6 +708,7 @@ class MobsterPlaybackService : MediaSessionService() {
         progressHandler.removeCallbacks(checkpoint)
         restoreScope.cancel()
         isPlaying = false
+        if (runningInstance === this) runningInstance = null
         mediaSession?.release()
         mediaSession = null
         if (::player.isInitialized) {
@@ -714,10 +724,23 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        @Volatile private var runningInstance: MobsterPlaybackService? = null
+
+        /** Pause active video when the app leaves the foreground; never resume it automatically. */
+        fun pauseForBackground() {
+            val service = runningInstance ?: return
+            if (service::player.isInitialized) {
+                service.player.pause()
+                service.persistPlaybackPosition()
+                service.preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
+            }
+        }
+
         @Volatile var isPlaying: Boolean = false
             private set
         const val ACTION_LOCAL_BIND = "com.inzyhere.mobster.LOCAL_PLAYBACK_BIND"
         const val ACTION_STOP_PLAYBACK = "com.inzyhere.mobster.STOP_PLAYBACK"
+        const val ACTION_PAUSE_FOR_BACKGROUND = "com.inzyhere.mobster.PAUSE_FOR_BACKGROUND"
         const val ACTION_PRELOAD_RESOLVED = "com.inzyhere.mobster.PRELOAD_RESOLVED"
         const val ACTION_RESET_HOME_PRELOADS = "com.inzyhere.mobster.RESET_HOME_PRELOADS"
         const val EXTRA_PRELOAD_URL = "preload_url"
