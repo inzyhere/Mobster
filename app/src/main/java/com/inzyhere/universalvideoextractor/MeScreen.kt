@@ -1030,7 +1030,7 @@ private fun MobsterSocialSection() {
                                         color = MaterialTheme.colorScheme.primary)
                                     if (post.text.isNotBlank()) Text(post.text)
                                     if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId)
-                                    MobsterPostComments(post.postId, post.commentCount)
+                                    MobsterPostComments(post.postId, post.commentCount, viewerUid = user?.uid)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(post.createdAt.orEmpty(), modifier = Modifier.weight(1f),
                                             style = MaterialTheme.typography.labelSmall,
@@ -1106,7 +1106,7 @@ private fun MobsterSocialSection() {
                                 }
                                 if (entry.post.text.isNotBlank()) Text(entry.post.text)
                                 if (entry.post.mediaPath != null) MobsterPostAudioPlayer(entry.post.postId)
-                                MobsterPostComments(entry.post.postId, entry.post.commentCount)
+                                MobsterPostComments(entry.post.postId, entry.post.commentCount, viewerUid = user?.uid)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     TextButton(onClick = {
                                         val requestUid = user?.uid ?: return@TextButton
@@ -2160,31 +2160,39 @@ private fun MobsterProfileAvatar(
 }
 
 @Composable
-private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
+private fun MobsterPostComments(postId: String, initialCount: Long = 0L, viewerUid: String? = null) {
     val scope = rememberCoroutineScope()
-    var expanded by remember(postId) { mutableStateOf(false) }
-    var comments by remember(postId) { mutableStateOf<List<MobsterPostComment>>(emptyList()) }
-    var cursor by remember(postId) { mutableStateOf<String?>(null) }
-    var draft by remember(postId) { mutableStateOf("") }
-    var pendingCommentId by remember(postId) { mutableStateOf<String?>(null) }
-    var pendingCommentText by remember(postId) { mutableStateOf<String?>(null) }
-    var count by remember(postId) { mutableStateOf(initialCount.coerceAtLeast(0L)) }
-    var loading by remember(postId) { mutableStateOf(false) }
-    var sending by remember(postId) { mutableStateOf(false) }
-    var error by remember(postId) { mutableStateOf<String?>(null) }
+    var expanded by remember(postId, viewerUid) { mutableStateOf(false) }
+    var comments by remember(postId, viewerUid) { mutableStateOf<List<MobsterPostComment>>(emptyList()) }
+    var cursor by remember(postId, viewerUid) { mutableStateOf<String?>(null) }
+    var draft by remember(postId, viewerUid) { mutableStateOf("") }
+    var pendingCommentId by remember(postId, viewerUid) { mutableStateOf<String?>(null) }
+    var pendingCommentText by remember(postId, viewerUid) { mutableStateOf<String?>(null) }
+    var count by remember(postId, viewerUid) { mutableStateOf(initialCount.coerceAtLeast(0L)) }
+    var loading by remember(postId, viewerUid) { mutableStateOf(false) }
+    var sending by remember(postId, viewerUid) { mutableStateOf(false) }
+    var error by remember(postId, viewerUid) { mutableStateOf<String?>(null) }
 
     val loadComments: (Boolean) -> Unit = { more ->
-        if (!loading && (more.not() || cursor != null)) scope.launch {
+        val requestUid = viewerUid
+        if (requestUid != null && FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
+            !loading && (more.not() || cursor != null)) scope.launch {
             loading = true
             error = null
             try {
-                val page = MobsterApi.postComments(postId, if (more) cursor else null)
-                comments = if (more) comments + page.comments else page.comments
-                cursor = page.nextCursor
+                val page = MobsterApi.postComments(
+                    postId, if (more) cursor else null, expectedUid = requestUid
+                )
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    comments = if (more) comments + page.comments else page.comments
+                    cursor = page.nextCursor
+                }
             } catch (exception: Exception) {
-                error = exception.localizedMessage ?: "Could not load comments."
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    error = exception.localizedMessage ?: "Could not load comments."
+                }
             } finally {
-                loading = false
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) loading = false
             }
         }
     }
@@ -2216,7 +2224,9 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
             )
             Button(
                 onClick = {
+                    val requestUid = viewerUid ?: return@Button
                     if (!sending && draft.isNotBlank()) scope.launch {
+                        if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                         sending = true
                         error = null
                         try {
@@ -2225,25 +2235,32 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
                                 pendingCommentId = it
                                 pendingCommentText = submittedText
                             }
-                            MobsterApi.createPostComment(postId, submittedText, requestId)
+                            MobsterApi.createPostComment(postId, submittedText, requestId, requestUid)
+                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                             pendingCommentId = null
                             pendingCommentText = null
                             draft = ""
                             count += 1L
                             loading = true
                             try {
-                                val page = MobsterApi.postComments(postId)
-                                comments = page.comments
-                                cursor = page.nextCursor
+                                val page = MobsterApi.postComments(postId, expectedUid = requestUid)
+                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                    comments = page.comments
+                                    cursor = page.nextCursor
+                                }
                             } catch (refreshError: Exception) {
-                                error = refreshError.localizedMessage ?: "Comment posted, but the list could not refresh."
+                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                    error = refreshError.localizedMessage ?: "Comment posted, but the list could not refresh."
+                                }
                             } finally {
-                                loading = false
+                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) loading = false
                             }
                         } catch (exception: Exception) {
-                            error = exception.localizedMessage ?: "Could not publish comment."
+                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                error = exception.localizedMessage ?: "Could not publish comment."
+                            }
                         } finally {
-                            sending = false
+                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) sending = false
                         }
                     }
                 },
@@ -2267,13 +2284,19 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
                         )
                         if (comment.canDelete) {
                             TextButton(onClick = {
+                                val requestUid = viewerUid ?: return@TextButton
                                 scope.launch {
+                                    if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                     try {
-                                        MobsterApi.deletePostComment(postId, comment.commentId)
-                                        comments = comments.filterNot { it.commentId == comment.commentId }
-                                        count = (count - 1L).coerceAtLeast(0L)
+                                        MobsterApi.deletePostComment(postId, comment.commentId, requestUid)
+                                        if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                            comments = comments.filterNot { it.commentId == comment.commentId }
+                                            count = (count - 1L).coerceAtLeast(0L)
+                                        }
                                     } catch (exception: Exception) {
-                                        error = exception.localizedMessage ?: "Could not delete comment."
+                                        if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                            error = exception.localizedMessage ?: "Could not delete comment."
+                                        }
                                     }
                                 }
                             }) { Text("Delete") }
