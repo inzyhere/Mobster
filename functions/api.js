@@ -19,7 +19,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -175,6 +175,43 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       }
     }
 
+
+
+    const staffDirectoryRoute = path === "/v1/staff/members" || path === "/v1/staff/audit";
+    if (staffDirectoryRoute) {
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\\s+([^\\s]+)$/i);
+      if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      let claims;
+      try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      const accessBlocked = await accountAccessGate(claims.uid, res);
+      if (accessBlocked) return accessBlocked;
+      if (req.method !== "GET") {
+        res.set("Allow", "GET, OPTIONS");
+        return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+      }
+      const action = path === "/v1/staff/members" ? listStaffMembers : listStaffAudit;
+      if (!action) return json(res, 503, { error: { code: "unavailable", message: "Staff directory is unavailable." } });
+      const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
+      const limit = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
+      try {
+        return json(res, 200, { data: await action({ uid: claims.uid, claims, cursor, limit }) });
+      } catch (error) {
+        if (error instanceof AuthorizationError) {
+          const status = error.code === "unauthenticated" ? 401 : 403;
+          return json(res, status, { error: { code: error.code, message: error.message } });
+        }
+        if (error && ["invalid_limit", "invalid_cursor"].includes(error.code)) {
+          return json(res, 400, { error: { code: error.code, message: error.message } });
+        }
+        console.error("Mobster staff directory request failed.", error);
+        return json(res, 500, { error: { code: "internal", message: "The staff directory could not be retrieved." } });
+      }
+    }
 
     const moderationRoute = path === "/v1/staff/reports" || /^\/v1\/staff\/reports\/[^/]+\/[^/]+$/.test(path);
     if (moderationRoute) {
