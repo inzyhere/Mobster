@@ -1198,6 +1198,78 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { description: Notification not found or not owned by caller }
         "423": { description: Account deletion is in progress }
+  /v1/me/devices:
+    post:
+      operationId: registerPushDevice
+      summary: Register the caller's push notification device
+      description: The server hashes the push token to create a stable device key. Raw tokens are stored only in the server-owned pushDevices collection.
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, platform]
+              properties:
+                token: { type: string, minLength: 100, maxLength: 4096 }
+                platform: { type: string, enum: [android, ios, web] }
+      responses:
+        "201": { description: Device registered }
+        "400": { description: Invalid token, platform or request }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "423": { description: Account deletion is in progress }
+  /v1/me/devices/{deviceId}:
+    delete:
+      operationId: unregisterPushDevice
+      summary: Remove one of the caller's registered push devices
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
+      responses:
+        "200": { description: Device registration removed }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Device not found or not owned by caller }
+  /v1/me/notification-preferences:
+    get:
+      operationId: getNotificationPreferences
+      summary: Get the caller's notification preferences
+      security:
+        - firebaseBearer: []
+      responses:
+        "200": { description: Effective preferences including defaults }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    patch:
+      operationId: updateNotificationPreferences
+      summary: Update explicit notification preference fields
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                pushEnabled: { type: boolean }
+                newFollower: { type: boolean }
+                followRequest: { type: boolean }
+                followAccepted: { type: boolean }
+                postComment: { type: boolean }
+                postLike: { type: boolean }
+      responses:
+        "200": { description: Updated effective preferences }
+        "400": { description: Invalid preference fields }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "423": { description: Account deletion is in progress }
 components:
   schemas:
     CommunityPost:
