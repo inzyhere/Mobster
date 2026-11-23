@@ -90,22 +90,28 @@ fun MeScreen(
     }
     val profilePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
+            val expectedUid = signedInUid ?: return@launch
             profilePhotoBusy = true
             try {
-                val path = MobsterProfilePictureStorage.upload(context, uri)
+                val path = MobsterProfilePictureStorage.upload(context, uri, expectedUid)
+                if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
                 val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
+                if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
                 profilePhoto = withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
                 Toast.makeText(context, "Profile picture updated.", Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
-                Toast.makeText(context, error.localizedMessage ?: "Could not update profile picture.", Toast.LENGTH_LONG).show()
+                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                    Toast.makeText(context, error.localizedMessage ?: "Could not update profile picture.", Toast.LENGTH_LONG).show()
+                }
             } finally {
-                profilePhotoBusy = false
+                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) profilePhotoBusy = false
             }
         }
     }
 
     LaunchedEffect(signedInUid) {
         profilePhoto = null
+        profilePhotoBusy = false
         profileUsername = ""
         val expectedUid = signedInUid ?: return@LaunchedEffect
         runCatching {
