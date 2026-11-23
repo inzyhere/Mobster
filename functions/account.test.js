@@ -103,15 +103,17 @@ test("account deletion removes private data, identity, social edges and profile 
     "followRequests/b": { requesterUid: "other", targetUid: uid },
     "blockEdges/a": { blockerUid: uid, blockedUid: "other" },
     "blockEdges/b": { blockerUid: "other", blockedUid: uid },
+    "postLikes/by-author": { postId: "post-1", authorUid: uid, actorUid: "other" },
+    "postLikes/by-actor": { postId: "post-2", authorUid: "other", actorUid: uid },
     "userReports/owned": { reporterUid: uid, reportedUid: "other", reason: "spam" },
     "userReports/about": { reporterUid: "other", reportedUid: uid, reason: "harassment" }
   });
   let deletedAuthUid = null;
-  let deletedStoragePrefix = null;
+  const deletedStoragePrefixes = [];
   const authStates = [];
   const result = await deleteMobsterAccount({
     db,
-    bucket: { async deleteFiles({ prefix }) { deletedStoragePrefix = prefix; } },
+    bucket: { async deleteFiles({ prefix }) { deletedStoragePrefixes.push(prefix); } },
     auth: {
       async updateUser(value, patch) { authStates.push([value, patch.disabled]); },
       async deleteUser(value) { deletedAuthUid = value; }
@@ -121,7 +123,7 @@ test("account deletion removes private data, identity, social edges and profile 
 
   assert.deepEqual(result, { deleted: true });
   assert.equal(deletedAuthUid, uid);
-  assert.equal(deletedStoragePrefix, "profilePictures/deleted-user/");
+  assert.deepEqual(deletedStoragePrefixes.sort(), ["profilePictures/deleted-user/", "userPosts/deleted-user/"].sort());
   assert.equal(db.docs.has("accountDeletionJobs/" + uid), false);
   assert.deepEqual(authStates, []);
   for (const path of [
@@ -129,7 +131,7 @@ test("account deletion removes private data, identity, social edges and profile 
     "users/" + uid + "/savedVideos/video-1", "publicProfiles/" + uid,
     "usernameReservations/gone_user", "recommendationModels/" + uid, "staffMemberships/" + uid,
     "followEdges/a", "followEdges/b", "followRequests/a", "followRequests/b",
-    "blockEdges/a", "blockEdges/b"
+    "blockEdges/a", "blockEdges/b", "postLikes/by-author", "postLikes/by-actor"
   ]) assert.equal(db.docs.has(path), false, path);
   assert.equal(db.docs.get("userReports/owned").reporterAccountDeleted, true);
   assert.equal("reporterUid" in db.docs.get("userReports/owned"), false);
