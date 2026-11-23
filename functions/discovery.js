@@ -66,10 +66,8 @@ async function searchDiscoverableUsers({ db, uid, query: rawQuery, cursor = null
     const data = doc.data();
     if (typeof data.username !== "string" || !data.username) return;
     users.push({
-      uid: doc.id,
       username: data.username,
       displayName: typeof data.displayName === "string" ? data.displayName : "",
-      photoPath: typeof data.photoPath === "string" ? data.photoPath : null,
       visibility: data.visibility === "private" ? "private" : "public",
       relationship: follows[index]?.exists ? "following" : requests[index]?.exists ? "requested" : "none"
     });
