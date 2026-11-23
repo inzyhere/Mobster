@@ -35,7 +35,8 @@ data class MobsterFollowInbox(val requests: List<MobsterFollowRequest>)
 
 data class MobsterPost(
     val postId: String, val type: String, val text: String, val mediaPath: String?,
-    val mediaContentType: String?, val mediaSize: Long?, val createdAt: String?
+    val mediaContentType: String?, val mediaSize: Long?, val createdAt: String?,
+    val likeCount: Int = 0, val likedByViewer: Boolean = false
 )
 data class MobsterPostPage(
     val username: String, val displayName: String, val photoPath: String,
@@ -369,7 +370,8 @@ object MobsterApi {
                 item.optString("mediaPath").takeIf(String::isNotBlank),
                 item.optString("mediaContentType").takeIf(String::isNotBlank),
                 item.optLong("mediaSize").takeIf { item.has("mediaSize") && !item.isNull("mediaSize") },
-                item.optString("createdAt").takeIf(String::isNotBlank))
+                item.optString("createdAt").takeIf(String::isNotBlank),
+                item.optInt("likeCount", 0), item.optBoolean("likedByViewer", false))
         }
         return MobsterPostPage(profile.optString("username"), profile.optString("displayName"),
             profile.optString("photoPath"), items, data.optString("nextCursor").takeIf(String::isNotBlank))
@@ -392,7 +394,8 @@ object MobsterApi {
                 item.optString("mediaPath").takeIf(String::isNotBlank),
                 item.optString("mediaContentType").takeIf(String::isNotBlank),
                 item.optLong("mediaSize").takeIf { item.has("mediaSize") && !item.isNull("mediaSize") },
-                item.optString("createdAt").takeIf(String::isNotBlank)
+                item.optString("createdAt").takeIf(String::isNotBlank),
+                item.optInt("likeCount", 0), item.optBoolean("likedByViewer", false)
             )
             MobsterFeedPost(
                 post,
@@ -409,6 +412,12 @@ object MobsterApi {
         val data = request("GET", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/audio")
         return data.optString("url").takeIf(String::isNotBlank)
             ?: throw IllegalStateException("Post audio is unavailable.")
+    }
+
+    suspend fun setPostLike(postId: String, liked: Boolean): Pair<Boolean, Int> {
+        val method = if (liked) "POST" else "DELETE"
+        val data = request(method, "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/like")
+        return data.optBoolean("liked", liked) to data.optInt("likeCount", 0)
     }
 
     suspend fun reportPost(postId: String, reason: String, details: String = "") {
