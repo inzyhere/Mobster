@@ -5,6 +5,7 @@ const { requirePermission, requirePermissionInTransaction, AuthorizationError } 
 
 const MAX_TEXT_LENGTH = 2000;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const POST_TYPES = new Set(["text", "voice", "audio"]);
 const AUDIO_TYPES = new Set([
   "audio/aac", "audio/flac", "audio/mp4", "audio/x-m4a", "audio/mpeg",
   "audio/ogg", "audio/opus", "audio/wav", "audio/x-wav"
@@ -320,8 +321,9 @@ async function createPost({ db, bucket, uid, type, text = "", title = "", artist
   return { postId, type, text: text.trim(), title: title.trim(), artist: artist.trim(), mediaPath: mediaMetadata ? mediaPath : null, mediaContentType: mediaMetadata ? mediaMetadata.contentType : null, mediaSize: mediaMetadata ? mediaMetadata.size : null, status: "published" };
 }
 
-async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20 }) {
+async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20, type = null }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  if (type !== null && type !== undefined && !POST_TYPES.has(type)) throw fail("invalid_post_filter", "Choose text, voice or audio posts.");
   const target = await resolveProfile(db, requestedUsername, uid);
   const own = target.uid === uid;
   const [blockedByViewer, blockedViewer, follow, deletion] = await Promise.all([
@@ -342,7 +344,9 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
 
   const pageSize = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 20, 30));
   let query = db.collection("posts").where("authorUid", "==", target.uid)
-    .where("status", "==", "published").orderBy("createdAt", "desc").limit(pageSize + 1);
+    .where("status", "==", "published");
+  if (type) query = query.where("type", "==", type);
+  query = query.orderBy("createdAt", "desc").limit(pageSize + 1);
   if (cursor) {
     if (typeof cursor !== "string" || cursor.length > 120) {
       throw fail("invalid_cursor", "The post page cursor is invalid.");
@@ -446,8 +450,9 @@ function decodeFeedCursor(cursor) {
 }
 
 /** A bounded, privacy-aware feed of posts from accounts the caller currently follows. */
-async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
+async function listFollowingPosts({ db, uid, cursor = null, limit = 20, type = null }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  if (type !== null && type !== undefined && !POST_TYPES.has(type)) throw fail("invalid_post_filter", "Choose text, voice or audio posts.");
   const pageSize = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 20, 30));
   const [viewerDeletion, follows] = await Promise.all([
     db.collection("accountDeletionJobs").doc(uid).get(),
@@ -504,7 +509,7 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
     const decoded = decodeFeedCursor(cursor);
     const cursorSnapshot = await db.collection("posts").doc(decoded.id).get();
     if (!cursorSnapshot.exists || cursorSnapshot.data().status !== "published" ||
-        !activeAuthors.includes(cursorSnapshot.data().authorUid)) {
+        (type && cursorSnapshot.data().type !== type) || !activeAuthors.includes(cursorSnapshot.data().authorUid)) {
       throw fail("invalid_cursor", "The post page cursor is invalid.");
     }
     const createdAt = cursorSnapshot.data().createdAt;
@@ -522,8 +527,9 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
   const snapshots = await Promise.all(batches.map(async authors => {
     let query = db.collection("posts")
       .where("authorUid", "in", authors)
-      .where("status", "==", "published")
-      .orderBy("createdAt", "desc")
+      .where("status", "==", "published");
+    if (type) query = query.where("type", "==", type);
+    query = query.orderBy("createdAt", "desc")
       .orderBy(FieldPath.documentId(), "desc")
       .limit(pageSize + 1);
     if (after) query = query.startAfter(after.createdAt, after.id);
@@ -1063,4 +1069,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, getMyPost, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, postReportId, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, moderatePost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
+module.exports = { createPost, listPosts, getMyPost, listFollowingPosts, POST_TYPES, encodeFeedCursor, decodeFeedCursor, postLikeId, postReportId, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, moderatePost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
