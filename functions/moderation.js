@@ -20,8 +20,8 @@ function iso(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-async function listModerationReports({ db, uid, claims = {}, type = "posts", cursor = null, limit = 20 }) {
-  await requirePermission({ db, uid, claims, permission: "reports:read" });
+async function listModerationReports({ db, auth, uid, claims = {}, type = "posts", cursor = null, limit = 20 }) {
+  await requirePermission({ db, auth, uid, claims, permission: "reports:read" });
   const collection = REPORT_COLLECTIONS[type];
   if (!collection) throw new ModerationError("invalid_report_type", "Choose posts or users.");
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
@@ -61,7 +61,7 @@ async function listModerationReports({ db, uid, claims = {}, type = "posts", cur
   };
 }
 
-async function updateModerationReport({ db, uid, claims = {}, type = "posts", reportId, status, note = "" }) {
+async function updateModerationReport({ db, auth, uid, claims = {}, type = "posts", reportId, status, note = "" }) {
   const collection = REPORT_COLLECTIONS[type];
   if (!collection) throw new ModerationError("invalid_report_type", "Choose posts or users.");
   if (typeof reportId !== "string" || !/^[A-Za-z0-9_-]{1,150}$/.test(reportId)) {
@@ -74,10 +74,11 @@ async function updateModerationReport({ db, uid, claims = {}, type = "posts", re
     throw new ModerationError("invalid_note", "The moderation note must be 500 characters or fewer.");
   }
 
+  const permission = await requirePermission({ db, auth, uid, claims, permission: "reports:resolve" });
   const reportRef = db.collection(collection).doc(reportId);
   const auditRef = db.collection("moderationAudit").doc();
   await db.runTransaction(async tx => {
-    await requirePermissionInTransaction({ tx, db, uid, claims, permission: "reports:resolve" });
+    await requirePermissionInTransaction({ tx, db, uid, claims, adminVerified: permission.role === "admin", permission: "reports:resolve" });
     const report = await tx.get(reportRef);
     if (!report.exists) throw new ModerationError("report_not_found", "The report was not found.");
     const data = report.data() || {};
