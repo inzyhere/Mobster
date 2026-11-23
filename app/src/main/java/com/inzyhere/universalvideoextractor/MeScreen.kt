@@ -1151,7 +1151,7 @@ private fun MobsterSocialSection() {
                                 }) { Text("Decline") }
                                 TextButton(onClick = {
                                     scope.launch {
-                                        try { MobsterApi.respondToFollowRequest(request.username, true); inbox = inbox.filterNot { it.username == request.username }; status = "Request accepted." }
+                                        try { MobsterApi.respondToFollowRequest(request.username, true); inbox = inbox.filterNot { it.username == request.username }; loadFollowingFeed(true); status = "Request accepted." }
                                         catch (e: Exception) { status = e.localizedMessage }
                                     }
                                 }) { Text("Accept") }
@@ -1185,6 +1185,7 @@ private fun MobsterSocialSection() {
                                         try {
                                             MobsterApi.block(blocked.username, false)
                                             blockedUsers = blockedUsers.filterNot { it.username == blocked.username }
+                                            loadFollowingFeed(true)
                                             status = "Account unblocked."
                                         } catch (e: Exception) { status = e.localizedMessage }
                                     }
