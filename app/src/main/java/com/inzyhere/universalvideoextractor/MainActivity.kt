@@ -111,6 +111,7 @@ internal fun ensureVidzapPython(context: android.content.Context) {
 
 class MainActivity : ComponentActivity() {
     private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
+    private var incomingNotificationId by mutableStateOf<String?>(null)
 
     private fun importSharedMedia(payload: SharePayload) {
         payload.mediaUris.forEach { uri ->
@@ -224,6 +225,8 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        incomingNotificationId = intent.getStringExtra("mobster_notification_id")
+            ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
         val payload = SharePayloadInspector.inspect(this, intent, referrer)
         importSharedMedia(payload)
         createSharedLinkIntent(payload)?.let(::startActivity)
@@ -237,13 +240,19 @@ class MainActivity : ComponentActivity() {
         val sharedLinkIntent = createSharedLinkIntent(payload)
         importSharedMedia(payload)
         incomingAnalyzeUrl = null
-        setContent { ExtractorApp(incomingAnalyzeUrl, clipboardLink) }
+        incomingNotificationId = intent.getStringExtra("mobster_notification_id")
+            ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
+        setContent { ExtractorApp(incomingAnalyzeUrl, clipboardLink, incomingNotificationId) }
         sharedLinkIntent?.let(::startActivity)
     }
 }
 
 @Composable
-private fun ExtractorApp(initialAnalyzeUrl: String? = null, clipboardUrl: String? = null) {
+private fun ExtractorApp(
+    initialAnalyzeUrl: String? = null,
+    clipboardUrl: String? = null,
+    initialNotificationId: String? = null
+) {
     val context = LocalContext.current
     var darkMode by remember { mutableStateOf(context.getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)) }
     val setupPrefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
@@ -261,7 +270,13 @@ private fun ExtractorApp(initialAnalyzeUrl: String? = null, clipboardUrl: String
             }
         }
         Box(Modifier.fillMaxSize()) {
-            ExtractorScreen(darkMode = darkMode, onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() }, initialAnalyzeUrl = initialAnalyzeUrl, clipboardUrl = clipboardUrl)
+            ExtractorScreen(
+                darkMode = darkMode,
+                onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() },
+                initialAnalyzeUrl = initialAnalyzeUrl,
+                clipboardUrl = clipboardUrl,
+                initialNotificationId = initialNotificationId
+            )
             if (showPermissionSetup) {
                 PermissionSetupWizard(
                     onFinish = {
@@ -275,10 +290,16 @@ private fun ExtractorApp(initialAnalyzeUrl: String? = null, clipboardUrl: String
 }
 
 @Composable
-private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, initialAnalyzeUrl: String? = null, clipboardUrl: String? = null) {
+private fun ExtractorScreen(
+    darkMode: Boolean,
+    onThemeChange: (Boolean) -> Unit,
+    initialAnalyzeUrl: String? = null,
+    clipboardUrl: String? = null,
+    initialNotificationId: String? = null
+) {
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
-    var activeTab by remember { mutableIntStateOf(0) }
+    var activeTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
     var homeReselectKey by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
@@ -292,6 +313,9 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
     val scope = rememberCoroutineScope()
     LaunchedEffect(clipboardUrl) {
         if (clipboardUrl.isNullOrBlank()) dismissedClipboardUrl = null
+    }
+    LaunchedEffect(initialNotificationId) {
+        if (!initialNotificationId.isNullOrBlank()) activeTab = 5
     }
     BackHandler(enabled = true) {
         if (activeTab == 1 || activeTab == 3) {
@@ -466,7 +490,11 @@ private fun ExtractorScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit,
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                MeScreen(onOpenHistory = { activeTab = 1 }, onOpenDownloads = { activeTab = 3 })
+                MeScreen(
+                    onOpenHistory = { activeTab = 1 },
+                    onOpenDownloads = { activeTab = 3 },
+                    notificationId = initialNotificationId
+                )
             }
         }
         if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
