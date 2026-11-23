@@ -933,6 +933,9 @@ private fun MobsterSocialSection() {
                                             try {
                                                 val next = MobsterApi.follow(profile.username, followState != "following" && followState != "requested")
                                                 followState = next
+                                                foundPosts = if (next == "following") {
+                                                    runCatching { MobsterApi.posts(profile.username).posts }.getOrDefault(emptyList())
+                                                } else emptyList()
                                                 status = when (next) {
                                                     "requested" -> "Follow request sent."
                                                     "following" -> "Now following @${profile.username}."
