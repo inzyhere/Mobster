@@ -412,7 +412,7 @@ This is the persistent implementation record for the **entire GitHub repository*
 
 | Branch | Head | Tracked files | Current role / handling |
 |---|---|---:|---|
-| `feature/mobster-discovery-feed` | `2e7d04665adca285609c940d7583ceecee3db94c` | 162 | Current Mobster integration branch; primary implementation and continuity ledger |
+| `feature/mobster-discovery-feed` | `749722589001904bf53e3aa77d454db93d7215e7` | 162 | Current Mobster integration branch; primary implementation and continuity ledger (26 docs at checkpoint) |
 | `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | Earlier playback/Shorts stability line; compare for fixes not yet integrated |
 | `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | Legacy Vidzap-era baseline; does not yet contain the current Mobster implementation |
 | `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | Earlier browser/search experiment; compare for unique useful work |
@@ -710,3 +710,10 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Private account profile synchronization now passes the Firebase user's UID through the API guard after sign-in.
 - Commits: `9ef45365832369ed79b6c48a4e5bf605f6a34039`, `12e5b5e10fe9bc2bde34980d886d62785095149f`, `fe8b89c1de8461d2442190c0d3030641080d04c9`, `edf60cac5650fa7e584b69a104d1ac0aee6ea383`, `654274068882f76319e6bf3a7b4a46884f35b2e5`, `49e2ccc78e2033fabfd7caecee092664ac9f2abc`, `aefdcfc857f2b382d4379fa7cdfef8688b1f6c48`.
 - Static review boundary: API signatures and call sites were inspected; compilation, automated tests, Firebase emulator checks, and real account-switch testing remain unperformed.
+
+
+## Current branch checkpoint (2026-11-24)
+
+- Refreshed the active-branch inventory to head `749722589001904bf53e3aa77d454db93d7215e7`; recursive tree count is 162 tracked files, including 26 under `docs/`.
+- Latest committed Android work includes account-bound profile photo, profile read/update, and private account-profile synchronization. The Termux script now supports the user's versioned API 37 platform directory and preserves a full build log outside the repository, with optional copy to Android Downloads.
+- Static presence checks for the new API guards and build-log/platform detection passed against the committed files. These are not compilation or runtime tests.
