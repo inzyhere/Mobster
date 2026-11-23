@@ -1,7 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
-import com.google.firebase.auth.FirebaseAuth
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
