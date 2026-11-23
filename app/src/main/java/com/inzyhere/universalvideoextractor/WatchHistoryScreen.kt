@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
+import com.google.firebase.auth.FirebaseAuth
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
@@ -48,8 +49,13 @@ object WatchHistoryStore {
     private const val KEY = "entries"
     private const val MAX_ENTRIES = 500
 
+    private fun historyPrefs(context: Context) = context.getSharedPreferences(
+        "${PREFS}_${FirebaseAuth.getInstance().currentUser?.uid ?: "anonymous"}",
+        Context.MODE_PRIVATE
+    )
+
     fun all(context: Context): List<WatchHistoryEntry> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]") ?: "[]"
+        val raw = historyPrefs(context).getString(KEY, "[]") ?: "[]"
         return runCatching {
             val array = JSONArray(raw)
             buildList {
@@ -79,7 +85,7 @@ object WatchHistoryStore {
     }
 
     fun clear(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
+        historyPrefs(context).edit().remove(KEY).apply()
     }
 
     private fun save(context: Context, entries: List<WatchHistoryEntry>) {
@@ -90,7 +96,7 @@ object WatchHistoryStore {
                 put("uploader", e.uploader); put("platform", e.platform); put("watchedAt", e.watchedAt)
             })
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, array.toString()).apply()
+        historyPrefs(context).edit().putString(KEY, array.toString()).apply()
     }
 }
 
