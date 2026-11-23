@@ -94,6 +94,14 @@ fun MobsterPulseOverlay(
             delay(1_000)
         }
     }
+    LaunchedEffect(streamId, signedIn) {
+        if (signedIn) {
+            // Local Compose state is lost when the player is recreated. Restore
+            // only this viewer's active participation so Leave remains available.
+            runCatching { MobsterApi.activePulseParticipation(streamId) }
+                .onSuccess { restored -> joinedMomentIds = joinedMomentIds + restored }
+        }
+    }
     val audienceSize = visibleMoments.sumOf { it.participantCount }.coerceIn(0, 40)
     val energyAlpha by animateFloatAsState(
         targetValue = if (audienceSize == 0) 0f else (0.035f + audienceSize / 40f * 0.105f),
