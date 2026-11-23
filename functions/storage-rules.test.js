@@ -18,9 +18,13 @@ test("profile picture storage enforces size and raster MIME restrictions", () =>
   assert.match(rules, /image\/\(jpeg\|png\|webp\)/);
 });
 
-test("profile pictures are readable by others only for discoverable accounts", () => {
-  assert.match(rules, /profileIsDiscoverable\(uid\)/);
-  assert.match(rules, /signedInAs\(uid\) \|\| profileIsDiscoverable\(uid\)/);
+test("profile pictures respect public/private visibility, follow edges and blocks", () => {
+  assert.match(rules, /profileIsVisibleToViewer\(uid\)/);
+  assert.match(rules, /signedInAs\(uid\) \|\| profileIsVisibleToViewer\(uid\)/);
+  assert.match(rules, /data\.visibility == 'public'/);
+  assert.match(rules, /followEdges\/\$\(request\.auth\.uid\)__\$\(uid\)/);
+  assert.match(rules, /blockEdges\/\$\(request\.auth\.uid\)__\$\(uid\)/);
+  assert.match(rules, /blockEdges\/\$\(uid\)__\$\(request\.auth\.uid\)/);
 });
 
 
