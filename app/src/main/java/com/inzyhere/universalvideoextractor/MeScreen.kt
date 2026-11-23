@@ -594,6 +594,7 @@ private fun MobsterSocialSection() {
     var discoverable by remember { mutableStateOf(false) }
     var lookup by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<MobsterPublicProfile?>(null) }
+    var foundPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
     var inbox by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
     var blockedUsers by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
     var followState by remember { mutableStateOf("not_following") }
@@ -882,8 +883,15 @@ private fun MobsterSocialSection() {
                     OutlinedButton(onClick = {
                         scope.launch {
                             busy = true; status = null; found = null
-                            try { val profile = MobsterApi.findProfile(lookup); found = profile; followState = profile.relationship }
-                            catch (e: Exception) { status = e.localizedMessage ?: "Profile not found." }
+                            try {
+                                val profile = MobsterApi.findProfile(lookup)
+                                found = profile
+                                followState = profile.relationship
+                                foundPosts = runCatching { MobsterApi.posts(profile.username).posts }.getOrDefault(emptyList())
+                            } catch (e: Exception) {
+                                foundPosts = emptyList()
+                                status = e.localizedMessage ?: "Profile not found."
+                            }
                             finally { busy = false }
                         }
                     }, enabled = !busy && lookup.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
@@ -897,6 +905,27 @@ private fun MobsterSocialSection() {
                                 Text("@${profile.username}", style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (profile.bio.isNotBlank()) Text(profile.bio, style = MaterialTheme.typography.bodyMedium)
+                                if (foundPosts.isNotEmpty()) {
+                                    HorizontalDivider()
+                                    Text("Posts", style = MaterialTheme.typography.titleSmall)
+                                    foundPosts.forEach { post ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            if (post.text.isNotBlank()) Text(post.text)
+                                            if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId)
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    try {
+                                                        MobsterApi.reportPost(post.postId, reportReason, reportDetails)
+                                                        status = "Post report submitted."
+                                                    } catch (error: Exception) {
+                                                        status = error.localizedMessage ?: "Could not report post."
+                                                    }
+                                                }
+                                            }) { Text("Report post") }
+                                        }
+                                        HorizontalDivider()
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
                                         scope.launch {
@@ -918,7 +947,7 @@ private fun MobsterSocialSection() {
                                     OutlinedButton(onClick = {
                                         scope.launch {
                                             busy = true
-                                            try { MobsterApi.block(profile.username, true); found = null; status = "Account blocked." }
+                                            try { MobsterApi.block(profile.username, true); found = null; foundPosts = emptyList(); status = "Account blocked." }
                                             catch (e: Exception) { status = e.localizedMessage }
                                             finally { busy = false }
                                         }
