@@ -57,14 +57,27 @@ async function getCurrentStaffMembership({ db, uid, claims = {} }) {
   }
 }
 
-async function requirePermission({ db, uid, claims = {}, permission }) {
+async function requirePermission({ db, auth, uid, claims = {}, permission }) {
   if (!uid || typeof uid !== "string") {
     throw new AuthorizationError("unauthenticated", "Sign in is required.");
   }
   if (typeof permission !== "string" || !PERMISSION_PATTERN.test(permission)) {
     throw new AuthorizationError("invalid_permission", "A valid permission is required.");
   }
-  const membership = await getCurrentStaffMembership({ db, uid, claims });
+  if (claims?.admin === true) {
+    if (!auth || typeof auth.getUser !== "function") {
+      throw new AuthorizationError("permission_denied", "Current administrator authority could not be verified.");
+    }
+    let actor;
+    try { actor = await auth.getUser(uid); } catch (_) {
+      throw new AuthorizationError("permission_denied", "Current administrator authority could not be verified.");
+    }
+    if (actor.disabled === true || actor.customClaims?.admin !== true) {
+      throw new AuthorizationError("permission_denied", "Only a current Mobster administrator may perform this action.");
+    }
+    return { uid, role: "admin", permissions: ["*"] };
+  }
+  const membership = await getCurrentStaffMembership({ db, uid });
   if (membership.status !== "active") {
     throw new AuthorizationError("permission_denied", "This account does not have active staff access.");
   }
@@ -75,14 +88,17 @@ async function requirePermission({ db, uid, claims = {}, permission }) {
 }
 
 
-function requirePermissionInTransaction({ tx, db, uid, claims = {}, permission }) {
+function requirePermissionInTransaction({ tx, db, uid, claims = {}, adminVerified = false, permission }) {
   if (!uid || typeof uid !== "string") {
     throw new AuthorizationError("unauthenticated", "Sign in is required.");
   }
   if (typeof permission !== "string" || !PERMISSION_PATTERN.test(permission)) {
     throw new AuthorizationError("invalid_permission", "A valid permission is required.");
   }
-  if (claims?.admin === true) return { uid, role: "admin", permissions: ["*"] };
+  if (claims?.admin === true) {
+    if (!adminVerified) throw new AuthorizationError("permission_denied", "Current administrator authority was not verified.");
+    return { uid, role: "admin", permissions: ["*"] };
+  }
   return tx.get(db.collection("staffMemberships").doc(uid)).then(snapshot => {
     if (!snapshot.exists) {
       throw new AuthorizationError("permission_denied", "This account does not have active staff access.");
