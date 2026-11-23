@@ -212,7 +212,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         }) });
       } catch (error) {
         if (error instanceof AuthorizationError) {
-          const status = error.code === "unauthenticated" ? 401 : 403;
+          const status = error.code === "unauthenticated" ? 401 : error.code === "account_deletion_in_progress" ? 423 : 403;
           return json(res, status, { error: { code: error.code, message: error.message } });
         }
         if (error instanceof IdentityError) {
@@ -272,7 +272,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         return json(res, 200, { data: await removeStaffMembership({ actorUid: claims.uid, targetUid }) });
       } catch (error) {
         if (error instanceof AuthorizationError) {
-          const status = error.code === "unauthenticated" ? 401 : 403;
+          const status = error.code === "unauthenticated" ? 401 : error.code === "account_deletion_in_progress" ? 423 : 403;
           return json(res, status, { error: { code: error.code, message: error.message } });
         }
         console.error("Mobster administrator staff operation failed.", error);
@@ -305,7 +305,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         return json(res, 200, { data: await action({ uid: claims.uid, claims, cursor, limit }) });
       } catch (error) {
         if (error instanceof AuthorizationError) {
-          const status = error.code === "unauthenticated" ? 401 : 403;
+          const status = error.code === "unauthenticated" ? 401 : error.code === "account_deletion_in_progress" ? 423 : 403;
           return json(res, status, { error: { code: error.code, message: error.message } });
         }
         if (error && ["invalid_limit", "invalid_cursor"].includes(error.code)) {
@@ -362,7 +362,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         }) });
       } catch (error) {
         if (error instanceof AuthorizationError) {
-          const status = error.code === "unauthenticated" ? 401 : 403;
+          const status = error.code === "unauthenticated" ? 401 : error.code === "account_deletion_in_progress" ? 423 : 403;
           return json(res, status, { error: { code: error.code, message: error.message } });
         }
         if (error instanceof ModerationError) {
