@@ -30,45 +30,16 @@ Potential future workflow, to be prioritized after core identity, social graph, 
 
 Do not expose private contact details or imply that a public figure is available for collaboration. No automated outreach or mass invitation feature without explicit user action and robust abuse controls.
 
-## Live audience expression: Pulse (working name)
+## Live-stream interaction boundary
 
-Pulse is a lightweight, real-time, aggregate audience-reaction layer for live streams. It lets viewers communicate how the stream is landing emotionally without flooding chat or targeting the creator with personal abuse.
+Mobster will not provide built-in like/dislike buttons, emoji reactions, audience sentiment meters, or equivalent positive/negative live-stream reaction systems. Do not implement or reserve the previously discussed Pulse concept. Live-stream interaction should use only separately approved communication and participation features; ordinary chat or moderation tools must not be repurposed into a sentiment-scoring system.
 
-Initial reaction vocabulary to evaluate:
-- Positive: appreciate, laugh, excited.
-- Neutral/constructive: curious, unsure, disagree.
-- Negative: frustrated, disappointed.
-- A playful, clearly metaphorical bonk/facepalm reaction may express "that was ridiculous" or "come on" without depicting or encouraging actual violence.
-
-### Product and safety rules
-
-- Show aggregate sentiment and reaction trends, not a public list of individual viewers who reacted negatively.
-- Make participation voluntary; viewers can change or clear their current reaction.
-- Use rate limits, per-account weighting safeguards, bot/spam detection and anomaly detection to reduce brigading.
-- Do not let a single viewer generate unlimited reaction events.
-- Give streamers controls to enable, disable, pause or hide Pulse, and choose whether it appears on screen.
-- Do not let creators identify or retaliate against individual negative reactors through Pulse.
-- Avoid presenting a small or unrepresentative sample as the opinion of the whole audience. Show sample size and context; suppress or label results when participation is too low.
-- Keep Pulse separate from moderation reports. A negative reaction is feedback, not proof of misconduct and not a substitute for reporting threats, harassment or illegal content.
-- Do not make Pulse a creator ranking, popularity score or monetization metric.
-- Avoid violent imagery, threats, slurs and targeted insults in the reaction vocabulary. The playful metaphor must remain non-graphic and non-threatening.
-- Provide accessible alternatives to emoji-only communication and support reduced-motion settings.
-
-### Technical direction when prioritized
-
-- Stream reaction events through a dedicated, bounded real-time service; do not write every tap as a permanent Firestore document.
-- Aggregate in short time windows, enforce per-viewer rate limits, and publish coarse aggregate updates.
-- Keep raw event retention minimal and privacy-reviewed; do not create a permanent viewer-by-viewer sentiment history.
-- Separate aggregate Pulse metrics from organic recommendation, creator earnings and ad measurement systems.
-- Design for high concurrency, reconnects, delayed events, stream end, replay and provider playback failures.
-- Treat results as approximate live feedback, not a scientifically representative poll.
-
-Pulse is a product concept and architectural reservation only. Do not implement it until the core live-stream and social foundations are stable and the interaction design is explicitly prioritized.
+This product decision concerns Mobster's own live-stream experience. It does not by itself remove distinct, explicitly supported actions against content on external platforms through their official APIs.
 
 ## Sequencing and boundaries
 
 Current roadmap remains: backend foundation; authentication/accounts; profiles; discovery/feed/Shorts/playback/download/live; individual user personalization; social features and cross-platform clients; community-wide aggregate intelligence last.
 
-Build the identity, relationship and community foundations so collaboration can be added without a rewrite. Collaboration workflows and Pulse are future capabilities, not a reason to delay core reliability.
+Build the identity, relationship and community foundations so collaboration can be added without a rewrite. Collaboration workflows are future capabilities, not a reason to delay core reliability.
 
-Advertising and creator-platform monetization remain separately deferred in MOBSTER_PLATFORM_EXTENSIBILITY.md. Do not mix Pulse reactions with ad measurement or creator earnings. Do not implement ads, billing, subscriptions, payouts or creator monetization as part of this work.
+Advertising and creator-platform monetization remain separately deferred in MOBSTER_PLATFORM_EXTENSIBILITY.md. Do not implement ads, billing, subscriptions, payouts or creator monetization as part of this work.
