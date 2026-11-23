@@ -919,3 +919,10 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - The internal saved-media player now observes the Activity lifecycle and pauses playback on `ON_STOP`; its observer is removed and ExoPlayer released on disposal. This prevents local downloaded audio/video from continuing unexpectedly after the app is backgrounded.
 - Status: source change committed; physical background/foreground playback regression pending.
+
+
+## Account-scoped local engagement data (2026-11-24)
+
+- `FeedEngagement` now stores watch events, recommendation signals, likes, dislikes, saved items, adaptive ranker state and related local caches in a Firebase-UID-specific SharedPreferences namespace. Signed-out activity uses a separate anonymous namespace. The old unscoped preference bucket is deliberately not migrated into any account, because its historical owner cannot be established safely.
+- This closes a local cross-account data/personalization leak. Existing unscoped local engagement history may no longer appear after this change; server-backed account data remains independent.
+- Status: source committed; account-switch/sign-out/sign-in isolation regression and Android compilation still required.
