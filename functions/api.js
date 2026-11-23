@@ -19,7 +19,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -176,6 +176,62 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
     }
 
 
+
+
+    const adminStaffRoute = path === "/v1/admin/staff" || /^\/v1\/admin\/staff\/[^/]+$/.test(path);
+    if (adminStaffRoute) {
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
+      if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      let claims;
+      try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      const accessBlocked = await accountAccessGate(claims.uid, res);
+      if (accessBlocked) return accessBlocked;
+      try {
+        if (path === "/v1/admin/staff") {
+          if (req.method !== "POST") {
+            res.set("Allow", "POST, OPTIONS");
+            return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+          }
+          const body = req.body;
+          if (!body || typeof body !== "object" || Array.isArray(body) ||
+              Object.keys(body).some(key => !["uid", "role", "permissions"].includes(key)) ||
+              typeof body.uid !== "string" || typeof body.role !== "string" ||
+              !Array.isArray(body.permissions)) {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a target uid, manager or employee role, and explicit permissions." } });
+          }
+          if (!assignStaffMembership) return json(res, 503, { error: { code: "unavailable", message: "Staff assignment is unavailable." } });
+          return json(res, 200, { data: await assignStaffMembership({
+            actorUid: claims.uid, targetUid: body.uid, role: body.role, permissions: body.permissions
+          }) });
+        }
+        if (req.method !== "DELETE") {
+          res.set("Allow", "DELETE, OPTIONS");
+          return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+        }
+        if (req.body !== undefined && req.body !== null &&
+            (typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).length)) {
+          return json(res, 400, { error: { code: "invalid_request", message: "Staff removal does not accept a request body." } });
+        }
+        const match = path.match(/^\/v1\/admin\/staff\/([^/]+)$/);
+        let targetUid;
+        try { targetUid = decodeURIComponent(match[1]); }
+        catch (_) { return json(res, 400, { error: { code: "invalid_request", message: "The target UID is invalid." } }); }
+        if (!removeStaffMembership) return json(res, 503, { error: { code: "unavailable", message: "Staff removal is unavailable." } });
+        return json(res, 200, { data: await removeStaffMembership({ actorUid: claims.uid, targetUid }) });
+      } catch (error) {
+        if (error instanceof AuthorizationError) {
+          const status = error.code === "unauthenticated" ? 401 : 403;
+          return json(res, status, { error: { code: error.code, message: error.message } });
+        }
+        console.error("Mobster administrator staff operation failed.", error);
+        return json(res, 500, { error: { code: "internal", message: "Staff access could not be changed." } });
+      }
+    }
 
     const staffDirectoryRoute = path === "/v1/staff/members" || path === "/v1/staff/audit";
     if (staffDirectoryRoute) {
