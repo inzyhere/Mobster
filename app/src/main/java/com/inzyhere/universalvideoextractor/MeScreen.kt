@@ -1073,6 +1073,10 @@ private fun MobsterSocialSection() {
                     OutlinedButton(onClick = {
                         scope.launch {
                             busy = true; status = null; found = null
+                            foundPosts = emptyList()
+                            foundPostsCursor = null
+                            foundPostsRequestToken += 1
+                            foundPostsBusy = false
                             try {
                                 val profile = MobsterApi.findProfile(lookup)
                                 found = profile
