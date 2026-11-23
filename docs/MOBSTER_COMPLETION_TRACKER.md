@@ -525,3 +525,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Source changes are committed; **no build, test, emulator, APK or device validation was run**, per the implementation hold.
 - Commits: `111504f9978017b640f9381f2ec1f8f71c03f609` (backend relationship projection), `dc8ca2933aec9ea172beba862158c68192064159` (Android API client), `04563dfc6a6fd283ceb3acf32cec093a3420cddd` (Me-screen discovery), `b380d289de0f52a62ed30ced06ed017814cfcab0` (account-bound follow action), `effa3a1aa9804ba2044b256d8e735eac93c27078` (query/pagination state guards).
 
+## Push notification deep-link handoff (2026-11-24)
+
+- MainActivity now reads a bounded notification ID from the FCM launch intent on both cold start and `onNewIntent`, then routes the app to the Me area.
+- MeScreen opens Account & settings when launched from a notification; the notification card auto-expands and loads the inbox.
+- If the target notification is present on the first inbox page, the client marks it read and acknowledges that it opened from the push alert. No global unread count is inferred from the page-scoped backend count.
+- Source implementation only; Android compilation, foreground/background FCM delivery and tap-through device checks were not run.
+- Commits: `eaeca36d8e934df3694e2f392f20980d0511dc26`, `6d1cc2a04b04a1f17c88abff44f5fc0025fae17a`, `f2a2863a02a80b0ddf5e20f66e377b85d0b49682`.
+
