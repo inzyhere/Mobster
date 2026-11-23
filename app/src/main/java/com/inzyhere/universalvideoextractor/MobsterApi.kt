@@ -15,7 +15,28 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
+
+/**
+ * Build the cross-client Pulse key from a provider namespace and its stable,
+ * provider-native broadcast ID. Hashing avoids collisions caused by replacing
+ * punctuation or truncating long provider IDs in a shared Firestore key.
+ *
+ * Keep this algorithm and input normalization identical in every Mobster client.
+ * This is an identity key only; it does not prove that the broadcast is live.
+ */
+internal fun mobsterPulseStreamId(provider: String, externalStreamId: String): String? {
+    val canonicalProvider = provider.trim().lowercase(Locale.ROOT)
+    val canonicalStreamId = externalStreamId.trim()
+    if (!canonicalProvider.matches(Regex("[a-z0-9._-]{1,80}")) ||
+        canonicalStreamId.isBlank() || canonicalStreamId.length > 2048) return null
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("$canonicalProvider\n$canonicalStreamId".toByteArray(Charsets.UTF_8))
+        .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    return "live_$digest"
+}
 
 data class MobsterPublicProfile(
     val username: String,
