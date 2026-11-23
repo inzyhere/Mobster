@@ -607,6 +607,7 @@ async function createPostComment({ db, uid, postId, text, commentId: requestedCo
   }
   const postRef = db.collection("posts").doc(postId);
   const commentRef = db.collection("postComments").doc(commentId);
+  const notificationRef = db.collection("notifications").doc();
   let alreadyExisted = false;
   await db.runTransaction(async tx => {
     const [viewerDeletion, postSnapshot, existingComment] = await Promise.all([
@@ -658,6 +659,10 @@ async function createPostComment({ db, uid, postId, text, commentId: requestedCo
       updatedAt: FieldValue.serverTimestamp()
     });
     tx.update(postRef, { commentCount: count + 1, updatedAt: FieldValue.serverTimestamp() });
+    if (uid !== authorUid) tx.create(notificationRef, {
+      recipientUid: authorUid, actorUid: uid, type: "post_comment", entityId: postId,
+      preview: text.trim().slice(0, 120), createdAt: FieldValue.serverTimestamp(), readAt: null
+    });
   });
   return { commentId, postId, text: text.trim(), status: "published", alreadyExisted };
 }
@@ -785,6 +790,7 @@ async function setPostLike({ db, uid, postId, liked }) {
   }
   const postRef = db.collection("posts").doc(postId);
   const likeRef = db.collection("postLikes").doc(postLikeId(postId, uid));
+  const notificationRef = db.collection("notifications").doc();
   return db.runTransaction(async tx => {
     const [viewerDeletion, post, existingLike] = await Promise.all([
       tx.get(db.collection("accountDeletionJobs").doc(uid)),
@@ -831,6 +837,10 @@ async function setPostLike({ db, uid, postId, liked }) {
       });
       nextCount = count + 1;
       nextLiked = true;
+      if (uid !== authorUid) tx.create(notificationRef, {
+        recipientUid: authorUid, actorUid: uid, type: "post_like", entityId: postId,
+        createdAt: FieldValue.serverTimestamp(), readAt: null
+      });
     } else if (!liked && existingLike.exists) {
       tx.delete(likeRef);
       nextCount = Math.max(0, count - 1);
