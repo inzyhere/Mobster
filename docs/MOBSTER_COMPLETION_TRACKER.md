@@ -584,3 +584,13 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Notification account-switch and preference-write guards: `f7f231df91ae200ea8ffa4e3ba77703bed72bfa6`, `79192f341fa980a82215058ad9fd5f8c490ad122`, `5155e7ffaf1c176afa6fc6e33585fdb9702a125a`, `b8ac05e376a7fb38dfe0cf7f2373ba884807f6d8`, `70c176698628ab0f93b029f2f738529f729d0b59`, `17141ea420fce6ca9ad6b0c8176b47b89acb73cb`, `7248879896f833a50c1dc0f22840933cab855f48`.
 - Filtered-page people search continuation: `816c19bfa7f6c74fd98b6202a7e482e2ac89df8e`, `67c70d9cc1448450b422b1452dfaaa557bedcaee`.
 
+
+
+## Android review APK preparation (2026-11-24)
+
+- Confirmed the active Android application ID `com.inzyhere.universalvideoextractor` matches the package configured in the bundled Firebase Google Services file. The current build is ARM64-only, with minSdk 29, targetSdk 36, compileSdk 37, Java 17 and Chaquopy Python 3.11.
+- The existing Android workflow combined APK packaging with backend lint/tests, Python tests, browser-extension checks and other validation. Added a separate manual-only review workflow at `.github/workflows/review-apk.yml`: it provisions Java 17, Android API 37 and Python 3.11, obtains the pinned ARM64 QuickJS runtime, builds `:app:assembleDebug`, verifies the debug APK signature and uploads `Mobster-Android-Review-ARM64` for 14 days. It deliberately does not run backend/unit/emulator tests and does not deploy.
+- Removed automatic push triggers from `.github/workflows/android.yml` and `.github/workflows/functions.yml` so implementation commits do not launch the deferred validation pipelines. Pull-request validation and the existing explicitly dispatched full-validation workflow remain available.
+- The workflow is prepared but has **not** been dispatched; no APK, build, test, emulator check or deployment has been run.
+- Commits: defer Android push validation `c9adaf254efa42dc875b9ebbab0ad02e7ec80982`; defer Functions push validation `73e064f1fc386e0b655729805bec65a3c7546609`; add review APK workflow `bc64d31fa4510e382a3a7b11838d53dc80c23dde`; provision API 37 and correct build shell `f0a5b34c1c6c6acd9be91a00f04ef5060f853853`, `ca81f40556b3b9ab5dcd6a328e37caccc2e98392`.
+
