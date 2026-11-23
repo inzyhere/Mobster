@@ -19,7 +19,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -130,6 +130,75 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           return json(res, 500, { error: { code: "account_recovery_failed", message: "Account cleanup failed and sign-in could not be restored. Retry deletion or contact Mobster support." } });
         }
         return json(res, 500, { error: { code: "account_deletion_failed", message: "Account data could not be fully deleted. You can safely retry." } });
+      }
+    }
+
+
+    const livePulseMatch = path.match(/^\\/v1\\/live\\/([^/]+)\\/pulse(?:\\/([^/]+)\\/(join|participation))?$/);
+    if (livePulseMatch) {
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\\s+([^\\s]+)$/i);
+      if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      let claims;
+      try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      const accessBlocked = await accountAccessGate(claims.uid, res);
+      if (accessBlocked) return accessBlocked;
+      let streamId, momentId;
+      try {
+        streamId = decodeURIComponent(livePulseMatch[1]);
+        momentId = livePulseMatch[2] ? decodeURIComponent(livePulseMatch[2]) : null;
+      } catch (_) {
+        return json(res, 400, { error: { code: "invalid_request", message: "The Pulse path is invalid." } });
+      }
+      try {
+        if (!momentId && req.method === "GET") {
+          if (!listActivePulseMoments) return json(res, 503, { error: { code: "unavailable", message: "Pulse is unavailable." } });
+          return json(res, 200, { data: await listActivePulseMoments({ uid: claims.uid, streamId }) });
+        }
+        if (!momentId && req.method === "POST") {
+          const body = req.body;
+          if (!body || typeof body !== "object" || Array.isArray(body) ||
+              Object.keys(body).some(key => key !== "expression") ||
+              typeof body.expression !== "string") {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a Pulse expression only." } });
+          }
+          if (!createPulseMoment) return json(res, 503, { error: { code: "unavailable", message: "Pulse is unavailable." } });
+          return json(res, 201, { data: await createPulseMoment({ uid: claims.uid, streamId, expression: body.expression }) });
+        }
+        if (momentId && livePulseMatch[3] === "join" && req.method === "POST") {
+          const body = req.body;
+          if (!body || typeof body !== "object" || Array.isArray(body) ||
+              Object.keys(body).some(key => key !== "expression") ||
+              typeof body.expression !== "string") {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a Pulse expression only." } });
+          }
+          if (!joinPulseMoment) return json(res, 503, { error: { code: "unavailable", message: "Pulse is unavailable." } });
+          return json(res, 200, { data: await joinPulseMoment({ uid: claims.uid, streamId, momentId, expression: body.expression }) });
+        }
+        if (momentId && livePulseMatch[3] === "participation" && req.method === "DELETE") {
+          if (req.body !== undefined && req.body !== null &&
+              (typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).length)) {
+            return json(res, 400, { error: { code: "invalid_request", message: "Leaving a Pulse does not accept a body." } });
+          }
+          if (!leavePulseMoment) return json(res, 503, { error: { code: "unavailable", message: "Pulse is unavailable." } });
+          return json(res, 200, { data: await leavePulseMoment({ uid: claims.uid, streamId, momentId }) });
+        }
+        res.set("Allow", momentId ? "POST, DELETE, OPTIONS" : "GET, POST, OPTIONS");
+        return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+      } catch (error) {
+        if (error && error.name === "PulseError") {
+          const status = error.code === "unauthenticated" ? 401
+            : error.code === "moment_not_found" ? 404
+            : error.code === "moment_expired" ? 410
+            : error.code === "rate_limited" ? 429 : 400;
+          return json(res, status, { error: { code: error.code, message: error.message } });
+        }
+        console.error("Mobster Pulse request failed.", error);
+        return json(res, 500, { error: { code: "internal", message: "The Pulse action could not be completed." } });
       }
     }
 
