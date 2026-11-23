@@ -23,10 +23,14 @@ import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import coil.compose.AsyncImage
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -180,54 +184,81 @@ fun MeScreen(
                             fontWeight = FontWeight.Medium)
                     }
                 } else {
-                    LazyColumn(
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(MobsterSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                     ) {
                         items(entries, key = { it.url }) { entry ->
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(MobsterCorners.control),
+                                shape = RoundedCornerShape(MobsterCorners.card),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 onClick = {
                                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, entry.url)
                                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, entry.title)
+                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
                                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, entry.uploader)
                                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, entry.platform)
                                     })
                                 }
                             ) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(MobsterCorners.control),
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        modifier = Modifier.size(44.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Outlined.PlayArrow, contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                                        if (entry.thumbnail.isNotBlank()) {
+                                            AsyncImage(
+                                                model = entry.thumbnail,
+                                                contentDescription = entry.title,
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        } else {
+                                            Surface(
+                                                modifier = Modifier.fillMaxSize(),
+                                                color = MaterialTheme.colorScheme.surfaceVariant
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(Icons.Outlined.PlayArrow, contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(34.dp))
+                                                }
+                                            }
+                                        }
+                                        if (libraryTab == "Watch later") {
+                                            Surface(
+                                                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surface.copy(alpha = .88f)
+                                            ) {
+                                                IconButton(
+                                                    onClick = {
+                                                        FeedEngagement.removeSaved(context, entry.url)
+                                                        saved = FeedEngagement.savedEntries(context)
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(Icons.Outlined.BookmarkRemove,
+                                                        contentDescription = "Remove from Watch later",
+                                                        modifier = Modifier.size(18.dp))
+                                                }
+                                            }
                                         }
                                     }
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
                                         Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                            fontWeight = FontWeight.Medium)
-                                        Text(entry.uploader.ifBlank { entry.platform },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    if (libraryTab == "Watch later") {
-                                        IconButton(onClick = {
-                                            FeedEngagement.removeSaved(context, entry.url)
-                                            saved = FeedEngagement.savedEntries(context)
-                                        }) {
-                                            Icon(Icons.Outlined.BookmarkRemove,
-                                                contentDescription = "Remove from Watch later")
+                                            fontWeight = FontWeight.Medium,
+                                            style = MaterialTheme.typography.bodyMedium)
+                                        if (entry.uploader.isNotBlank()) {
+                                            Text(entry.uploader,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
