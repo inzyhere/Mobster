@@ -796,6 +796,68 @@ paths:
         "200": { description: Post unliked; repeated unlikes are idempotent }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { description: Post is not visible to caller }
+  /v1/posts/{postId}/comments:
+    parameters:
+      - in: path
+        name: postId
+        required: true
+        schema: { type: string, minLength: 16, maxLength: 80 }
+    get:
+      operationId: listVisiblePostComments
+      summary: List comments on a post visible to the caller
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: query
+          name: cursor
+          required: false
+          schema: { type: string, maxLength: 512 }
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 30, default: 20 }
+      responses:
+        "200": { description: Chronological comments and next cursor }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Post is not visible to caller }
+    post:
+      operationId: createPostComment
+      summary: Add a text comment to a visible post
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        "201": { description: Comment created }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Post is not visible to caller }
+  /v1/posts/{postId}/comments/{commentId}:
+    delete:
+      operationId: deletePostComment
+      summary: Delete a comment authored by the caller or attached to the caller's post
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: postId
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 80 }
+        - in: path
+          name: commentId
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 80 }
+      responses:
+        "200": { description: Comment deleted and post count adjusted }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Comment is unavailable to caller }
   /v1/posts/{postId}/audio:
     get:
       operationId: getAuthorizedPostAudioUrl
