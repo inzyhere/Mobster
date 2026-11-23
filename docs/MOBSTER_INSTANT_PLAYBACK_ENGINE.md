@@ -80,3 +80,10 @@ Then test on a physical device:
 Performance targets are provisional until measurements are collected across devices,
 providers, codecs, and network conditions. A sub-500 ms first frame is not guaranteed
 for arbitrary third-party URLs.
+
+
+## Current implementation status (2026-11-24)
+
+The active Android source contains the resolver/preload/cache path described above, including the extraction engine, Media3 preload manager, shared disk cache, adaptive preload policy, dynamic load-control component, and playback metrics. These are source-level capabilities, not measured performance guarantees.
+
+**Validation boundary:** the current implementation checkpoint has not been compiled or tested on a physical device in this reconciliation session. The verification matrix below remains outstanding. Do not claim sub-500 ms startup, provider-wide success, stable live DVR behavior, or production performance until those measurements exist.
