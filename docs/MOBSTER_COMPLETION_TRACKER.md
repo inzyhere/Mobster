@@ -700,3 +700,13 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Existing ARM64 AAPT2 override and APK signature verification remain in place.
 - Commits: `bf8a097bd8e8cb903376ba0ef1307a23c8eb385c`, `d2d9043b735d1848b49b8bc2960cd5d5b5dff889`, `0213ff6ded40458104d0ea4ba1e4267dd1790475`.
 - Validation: script source inspection only. The script has not yet been executed on the user's Termux device; the next local run will generate an uploadable log automatically.
+
+
+## Authentication/profile session-boundary hardening (2026-11-24)
+
+- The common Mobster API request layer already supports an `expectedUid` guard. Extended profile reads/updates, profile-picture attachment, and private account-profile sync to use it where the initiating Firebase UID is known.
+- Profile picture upload now captures the initiating UID, refuses to begin if the current account already differs, sends the same expected UID to the API attach request, and drops stale image/UI results if the account changes during upload or image loading.
+- Display-name editing now uses an expected UID for both profile read and update and only applies success/error UI to the same still-active account.
+- Private account profile synchronization now passes the Firebase user's UID through the API guard after sign-in.
+- Commits: `9ef45365832369ed79b6c48a4e5bf605f6a34039`, `12e5b5e10fe9bc2bde34980d886d62785095149f`, `fe8b89c1de8461d2442190c0d3030641080d04c9`, `edf60cac5650fa7e584b69a104d1ac0aee6ea383`, `654274068882f76319e6bf3a7b4a46884f35b2e5`, `49e2ccc78e2033fabfd7caecee092664ac9f2abc`, `aefdcfc857f2b382d4379fa7cdfef8688b1f6c48`.
+- Static review boundary: API signatures and call sites were inspected; compilation, automated tests, Firebase emulator checks, and real account-switch testing remain unperformed.
