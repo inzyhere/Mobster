@@ -253,6 +253,91 @@ function fakeLikeDb(rows) {
   return db;
 }
 
+test("comment listing does not reveal undisclosed private author identities", async () => {
+  const createdAt = {
+    seconds: 1_795_000_000, nanoseconds: 123,
+    toDate: () => new Date(1_795_000_000_000),
+    toMillis: () => 1_795_000_000_000
+  };
+  const rows = {
+    "posts/post_identifier_001": { authorUid: "post_owner", status: "published" },
+    "publicProfiles/post_owner": { username: "post_owner", discoverable: true, visibility: "public" },
+    "publicProfiles/private_author": {
+      username: "private_author", displayName: "Private Person",
+      discoverable: true, visibility: "private"
+    },
+    "publicProfiles/public_author": {
+      username: "public_author", displayName: "Public Person",
+      discoverable: true, visibility: "public"
+    }
+  };
+  const comments = [
+    { id: "comment_identifier_001", data: {
+      postId: "post_identifier_001", authorUid: "private_author",
+      postAuthorUid: "post_owner", text: "private comment", status: "published", createdAt
+    } },
+    { id: "comment_identifier_002", data: {
+      postId: "post_identifier_001", authorUid: "public_author",
+      postAuthorUid: "post_owner", text: "public comment", status: "published", createdAt
+    } }
+  ];
+  const db = {
+    collection(name) {
+      return {
+        doc(id) {
+          return {
+            id, collection: name,
+            async get() {
+              const value = rows[name + "/" + id];
+              return { exists: value !== undefined, data: () => value };
+            }
+          };
+        },
+        where(field, operator, value) {
+          const filters = [[field, operator, value]];
+          const query = {
+            where(nextField, nextOperator, nextValue) {
+              filters.push([nextField, nextOperator, nextValue]);
+              return query;
+            },
+            orderBy() { return query; },
+            limit() { return query; },
+            async get() {
+              const docs = name === "postComments"
+                ? comments.filter(comment => filters.every(([key, op, expected]) =>
+                    op === "==" && comment.data[key] === expected))
+                  .map(comment => ({
+                    id: comment.id, data: () => comment.data,
+                    ref: { collection: name, id: comment.id }
+                  }))
+                : [];
+              return { docs, empty: docs.length === 0, size: docs.length };
+            }
+          };
+          return query;
+        }
+      };
+    },
+    async getAll(...refs) {
+      return refs.map(ref => {
+        const value = rows[ref.collection + "/" + ref.id];
+        return { exists: value !== undefined, data: () => value };
+      });
+    }
+  };
+  const page = await listPostComments({ db, uid: "viewer", postId: "post_identifier_001" });
+  assert.deepEqual(page.comments.map(comment => comment.authorDisplayName), [
+    "Mobster", "Public Person"
+  ]);
+  assert.deepEqual(page.comments.map(comment => comment.authorUsername), [
+    "", "public_author"
+  ]);
+  rows["followEdges/viewer__private_author"] = {};
+  const followedPage = await listPostComments({ db, uid: "viewer", postId: "post_identifier_001" });
+  assert.equal(followedPage.comments[0].authorDisplayName, "Private Person");
+  assert.equal(followedPage.comments[0].authorUsername, "private_author");
+});
+
 test("post likes are idempotent and update the published post counter transactionally", async () => {
   const rows = {
     "posts/post_identifier_001": {
