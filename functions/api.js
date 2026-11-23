@@ -474,18 +474,20 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           if (req.method !== "POST") { res.set("Allow", "POST, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
           const body = req.body;
           if (!body || typeof body !== "object" || Array.isArray(body) ||
-              Object.keys(body).some(key => !["type", "text", "title", "artist", "postId", "mediaPath"].includes(key)) ||
+              Object.keys(body).some(key => !["type", "text", "title", "artist", "rightsConfirmed", "postId", "mediaPath"].includes(key)) ||
               typeof body.type !== "string" || typeof body.postId !== "string" ||
               (body.text !== undefined && typeof body.text !== "string") ||
               (body.title !== undefined && typeof body.title !== "string") ||
               (body.artist !== undefined && typeof body.artist !== "string") ||
+              (body.rightsConfirmed !== undefined && typeof body.rightsConfirmed !== "boolean") ||
               (body.mediaPath !== undefined && typeof body.mediaPath !== "string")) {
-            return json(res, 400, { error: { code: "invalid_request", message: "Provide a supported post type, postId, optional text/title/artist metadata and optional audio mediaPath only." } });
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a supported post type, postId, optional text/title/artist metadata, audio rights confirmation and optional audio mediaPath only." } });
           }
           if (!createPost) return json(res, 503, { error: { code: "unavailable", message: "Post publishing is unavailable." } });
           return json(res, 201, { data: await createPost({
             uid: claims.uid, type: body.type, text: body.text === undefined ? "" : body.text,
             title: body.title === undefined ? "" : body.title, artist: body.artist === undefined ? "" : body.artist,
+            rightsConfirmed: body.rightsConfirmed === true,
             postId: body.postId, mediaPath: body.mediaPath
           }) });
         }
@@ -666,7 +668,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         if (error instanceof IdentityError) {
           const status = { profile_not_found:404, follow_request_not_found:404, interaction_unavailable:404,
             account_deletion_in_progress:423, cannot_follow_self:400, cannot_block_self:400, cannot_report_self:400, invalid_username:400,
-            reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400, invalid_post_type:400, invalid_post_id:400, invalid_post_text:400, invalid_post_media:400, invalid_post_metadata:400, invalid_post_filter:400, invalid_post_like:400, post_audio_unavailable:404, post_already_exists:409, post_not_found:404, invalid_cursor:400, invalid_limit:400, invalid_notification_state:400, notification_not_found:404, invalid_device_token:400, invalid_device_platform:400, device_not_found:404, invalid_notification_preferences:400, invalid_discovery_query:400 }[error.code] || 400;
+            reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400, invalid_post_type:400, invalid_post_id:400, invalid_post_text:400, invalid_post_media:400, invalid_post_metadata:400, invalid_audio_rights_declaration:400, invalid_post_filter:400, invalid_post_like:400, post_audio_unavailable:404, post_already_exists:409, post_not_found:404, invalid_cursor:400, invalid_limit:400, invalid_notification_state:400, notification_not_found:404, invalid_device_token:400, invalid_device_platform:400, device_not_found:404, invalid_notification_preferences:400, invalid_discovery_query:400 }[error.code] || 400;
           return json(res, status, { error: { code: error.code, message: error.message || "The social action could not be completed." } });
         }
         return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
