@@ -249,3 +249,5 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Commits: 7abc29934dab2cd992890f6fd0fee5592ba37202, 58d1c42e5c328155b8cf5cf3f881265a6445973c.
 - Upload UX hardening: Android now checks known content/file sizes before starting an audio upload and rejects empty or over-25-MB files locally. Providers that cannot report a size still rely on the backend/storage hard limit.
 - Commit: cfba8193fb4456bc1fefdb8c30e6c6577b0e55b6.
+- Added range-backed MP4 object inspection and Ogg Opus/Theora fixtures, not just in-memory signature checks. The MP4 test exercises a realistic top-level ftyp/mdat/moov layout; the Ogg test verifies rejection when a Theora stream marker is present.
+- Commits: 32e9951899f3a340e6536b6edebbed2910ef9a0f, 0da8426031d0a65e4acd30933571a124f447ab6e, 6a26f7cfb7876f4c2d583972ab343a19394e9e5d.
