@@ -11,7 +11,7 @@ function toIso(value) {
 async function pageCollection({ db, uid, claims = {}, kind, cursor = null, limit = 20 }) {
   const collection = COLLECTIONS[kind];
   if (!collection) throw new Error("Unsupported staff directory view.");
-  const permission = kind === "members" ? "staff:read" : "staff:audit:read";
+  const permission = kind === "members" ? "staff:read" : "staff_audit:read";
   await requirePermission({ db, uid, claims, permission });
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
     const error = new Error("Page limit must be between 1 and 50.");
