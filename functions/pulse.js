@@ -48,7 +48,7 @@ function activeMomentPayload(momentId, data) {
   };
 }
 
-function createPulseService({ db, clock = () => Date.now() }) {
+function createPulseService({ db, clock = () => Date.now(), verifyLiveStream = null }) {
   if (!db) throw new TypeError("A Firestore database is required.");
 
   async function createPulseMoment({ uid, streamId, expression }) {
