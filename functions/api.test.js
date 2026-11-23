@@ -213,12 +213,12 @@ test("public profile lookup returns only discoverable profile data", async () =>
   const handler = createApiHandler({
     verifyIdToken: async () => { throw new Error("public lookup must not require auth"); },
     getPublicProfileByUsername: async ({ requestedUsername }) => ({
-      username: requestedUsername, displayName: "Alice", bio: "Creator"
+      username: requestedUsername, displayName: "Alice", visibility: "public", bio: "Creator"
     })
   });
   const result = await invoke(handler, { method: "GET", path: "/v1/profiles/alice_1" });
   assert.equal(result.statusCode, 200);
-  assert.deepEqual(result.json.data, { username: "alice_1", displayName: "Alice", bio: "Creator" });
+  assert.deepEqual(result.json.data, { username: "alice_1", displayName: "Alice", visibility: "public", bio: "Creator" });
 });
 
 
