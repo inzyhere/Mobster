@@ -1101,7 +1101,9 @@ private fun MobsterSocialSection() {
                                 val profile = MobsterApi.findProfile(lookup)
                                 found = profile
                                 followState = profile.relationship
-                                loadFoundPosts(profile.username, true)
+                                if (profile.visibility == "public" || profile.relationship == "following") {
+                                    loadFoundPosts(profile.username, true)
+                                }
                             } catch (e: Exception) {
                                 foundPosts = emptyList()
                                 foundPostsCursor = null
@@ -1178,7 +1180,7 @@ private fun MobsterSocialSection() {
                                                 val next = MobsterApi.follow(profile.username, followState != "following" && followState != "requested")
                                                 followState = next
                                                 loadFollowingFeed(true)
-                                                if (next == "following") {
+                                                if (next == "following" || profile.visibility == "public") {
                                                     foundPosts = emptyList()
                                                     foundPostsCursor = null
                                                     loadFoundPosts(profile.username, true)
