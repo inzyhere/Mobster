@@ -324,7 +324,8 @@ private fun ExtractorScreen(
         if (!initialNotificationId.isNullOrBlank()) activeTab = 5
     }
     BackHandler(enabled = true) {
-        if (activeTab == 1 || activeTab == 3) {
+        if (activeTab == 1) {
+            // History is a subpage surfaced from Me and Home.
             activeTab = 5
         } else if (activeTab != 0) {
             activeTab = 0
