@@ -906,3 +906,10 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - Downloads now remembers whether it was opened from Home, Me, or the bottom navigation. Android Back returns to that source surface rather than always forcing Home. Bottom-navigation entry stores its previous tab as the return destination.
 - Status: source change committed; all entry paths and Android Back behavior still require device regression.
+
+
+## Live discovery cache freshness (2026-11-24)
+
+- Live search metadata now uses a 10-second cache lifetime instead of the generic 20-second fallback. This reduces the chance of presenting a stream as currently live after it has ended while retaining a short repeat-search speed benefit.
+- Added a deterministic unit test proving live cache entries expire before regular video-search entries.
+- Status: source and test committed; Python test suite has not yet been executed in this session.
