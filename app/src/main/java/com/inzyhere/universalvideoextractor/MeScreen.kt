@@ -1071,6 +1071,7 @@ private fun MobsterSocialSection() {
                                             try {
                                                 val next = MobsterApi.follow(profile.username, followState != "following" && followState != "requested")
                                                 followState = next
+                                                loadFollowingFeed(true)
                                                 foundPosts = if (next == "following") {
                                                     runCatching { MobsterApi.posts(profile.username).posts }.getOrDefault(emptyList())
                                                 } else emptyList()
@@ -1088,7 +1089,7 @@ private fun MobsterSocialSection() {
                                     OutlinedButton(onClick = {
                                         scope.launch {
                                             busy = true
-                                            try { MobsterApi.block(profile.username, true); found = null; foundPosts = emptyList(); status = "Account blocked." }
+                                            try { MobsterApi.block(profile.username, true); found = null; foundPosts = emptyList(); loadFollowingFeed(true); status = "Account blocked." }
                                             catch (e: Exception) { status = e.localizedMessage }
                                             finally { busy = false }
                                         }
