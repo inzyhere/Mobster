@@ -165,3 +165,20 @@ This is a source inventory, not a claim that every flow is fully integrated or v
 At the current reconciliation checkpoint, PR #4 reports 2,840 commits, 143 changed files, +47,915/−696 lines, remains open and draft, and GitHub reports it as not mergeable. The current active branch head `11403f73d3fcfc6ceb9685f127e40d641e3b9877` has no combined status checks reported. This supports keeping the PR draft and not merging until a safe integration strategy and actual validation evidence exist.
 
 Documentation audit also found and corrected a misleading OAuth constant name: `PLAYLIST_WRITE_SCOPE` represented `youtube.force-ssl`, which is used for subscription and video-rating writes, not only playlists. The constant is now `YOUTUBE_WRITE_SCOPE` and the platform engagement document distinguishes the read-only scope from the write-capable scope.
+
+
+## Documentation set classification
+
+The active branch's 26-document set is now classified as follows:
+
+| Document group | Files | Authority / status |
+|---|---|---|
+| Product requirements and locked boundaries | `MOBSTER_PRODUCT_VISION.md`, `MOBSTER_VISUAL_SYSTEM.md`, `MOBSTER_PULSE_SPEC.md`, `MOBSTER_PLATFORM_EXTENSIBILITY.md`, `MOBSTER_PLATFORM_ENGAGEMENT.md` | Product and interaction constraints; use as normative requirements |
+| Architecture and privacy | `adr/0001-platform-independent-modular-backend.md`, `platform-architecture.md`, `backend-architecture.md`, `privacy-security-baseline.md` | Architecture/security contracts; source implementation and deployment must be verified separately |
+| Media/playback implementation specifications | `MOBSTER_EXTRACTION_ENGINE.md`, `MOBSTER_INSTANT_PLAYBACK_ENGINE.md`, `MOBSTER_FAST_PLAYBACK_AND_EXTRACTION_ROADMAP.md`, `MOBSTER_UNIVERSAL_MEDIA_PLATFORM.md`, `platform-extraction.md`, `MOBSTER_HOME_VIDEO_FEED_UX_PROPOSAL.md` | Implementation direction plus explicit incomplete/verification boundaries; Home proposal is now approved/in progress |
+| API and operations | `openapi-v1.yaml`, `MOBSTER_FIREBASE_DEPLOYMENT.md` | API contract and manual deployment procedure; neither proves production deployment |
+| VidMate research | `VIDMATE_REVERSE_ENGINEERING.md`, `vidmate-reverse-engineering.md`, `VIDMATE_MOBSTER_IMPLEMENTATION_MAP.md`, `VIDMATE_MOBSTER_INTEGRATION_PLAN.md`, `VIDMATE_RECOMMENDATION_RECONSTRUCTION.md` | Static research and independent implementation guidance; not authorization to transplant proprietary code or endpoints |
+| Progress and audit | `MOBSTER_COMPLETION_TRACKER.md`, `REPOSITORY_RECONCILIATION_AUDIT.md` | Living implementation/evidence ledger; keep exact SHAs and test/device/deploy status current |
+| Extractor plugin contract | `MOBSTER_EXTRACTOR_PLUGINS.md` | Optional plugin architecture and security contract |
+
+The main documentation ambiguity identified in this pass was the missing explicit current-status/validation section in `MOBSTER_INSTANT_PLAYBACK_ENGINE.md`; it has now been added. Other core documents consistently distinguish source implementation from measured, built, device-verified, and deployed status. Research documents remain historical reference material and should not be treated as current product requirements.
