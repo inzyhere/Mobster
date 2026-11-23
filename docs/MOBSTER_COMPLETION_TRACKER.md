@@ -221,3 +221,12 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 
 - Platform contract follow-up: the OpenAPI v1 document now describes the authenticated following feed, post create/list/delete operations, moderation reports and short-lived audio URL issuance. The same audit found a malformed duplicated tail in the existing OpenAPI document; the duplicate was removed while preserving the single canonical components section. API contract validation is still pending.
 - Commit: ef40a84b133239521face28221adaa0eb8595e5d.
+
+## Community post reactions (2026-11-23)
+
+- Added idempotent like/unlike transactions keyed by post and viewer, with a transactionally maintained non-negative like counter. Reactions re-check caller/author deletion state, post publication, discoverability, private-profile follow access and both-direction blocks before mutation.
+- Profile-post and following-feed responses now include `likeCount` and `likedByViewer`. The Android client parses this state and exposes a Like/Liked control in the Following feed.
+- Deleting a post removes its reaction documents in bounded batches. Account deletion removes reactions authored by the deleted account and reactions attached to posts authored by that account. Firestore rules explicitly keep reaction documents server-owned.
+- Added API route tests, service tests for idempotency and privacy, Firestore policy tests, and account-cleanup fixtures. Updated the OpenAPI contract.
+- Status: **source committed; Node tests, Firestore emulator checks, Kotlin compilation and device verification remain pending.**
+- Commits: c1a2200ac0c413c0aa995890c768d2df8757b4ab, 4769f96d2373425ddb6d6fa521d1435f104b21c2, 3acbcd8a8e71da4238c8fd7efbb51d90ed910d31, 19d3a8455ca47e9e8eaff8c5ce2744e18c95057a, 62696a7ecb0dfbe0169b9ff5776fda32ee7626cb, 31d6d27141d5576ed63ace9af2a165d3af80ab2a, 91af8d5f6a171510a08d54216baaf7c3409d1adc, d3e3f7fce23262dcb36fea8cd104c33ab73cb6fd, 77b0af3e1c60824e5634d1c3bbfd1a83a40d30ad, 26274969f101088c7f1716b4ae54d80a5558c87e, 14d114d6f2979242e16929c7d15c9880ef87b98b, 88a4399028d47942661185eec3deceb2bb9e6722, 34916db5609a77b3999f1863bace209c8c38f6b4, ae5233f68692333ec13ecb47210346fe9c9b15bb, 0baa05474b5e9a5dad8f25338e7a096eff341f9c.
