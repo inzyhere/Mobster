@@ -630,3 +630,33 @@ test("post deletion is owner-scoped by the verified UID", async () => {
   assert.equal(result.statusCode, 200);
   assert.deepEqual(args, { uid: "verified-owner", postId: "post_identifier_001" });
 });
+
+
+test("post reports require verified auth and reject extra request fields", async () => {
+  let args;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-reporter" }),
+    reportPost: async value => { args = value; return { status: "received" }; }
+  });
+  const denied = await invoke(handler, {
+    method: "POST", path: "/v1/posts/post_identifier_001/report",
+    body: { reason: "spam" }
+  });
+  assert.equal(denied.statusCode, 401);
+  const rejected = await invoke(handler, {
+    method: "POST", path: "/v1/posts/post_identifier_001/report",
+    headers: { authorization: "Bearer token" },
+    body: { reason: "spam", authorUid: "forged" }
+  });
+  assert.equal(rejected.statusCode, 400);
+  const accepted = await invoke(handler, {
+    method: "POST", path: "/v1/posts/post_identifier_001/report",
+    headers: { authorization: "Bearer token" },
+    body: { reason: "spam", details: "Suspicious link" }
+  });
+  assert.equal(accepted.statusCode, 202);
+  assert.deepEqual(args, {
+    uid: "verified-reporter", postId: "post_identifier_001",
+    reason: "spam", details: "Suspicious link"
+  });
+});
