@@ -551,3 +551,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - Aligned notification deletion with the account-deletion gate used by inbox listing and read-state updates: a `retryable` deletion job with `recoveryFailed: true` is still treated as an active deletion lock. Previously, the delete path checked only the status and could permit a notification mutation while recovery had failed.
 - Added source-level regression coverage for both failed-recovery denial and genuinely retryable deletion allowance. Tests were authored but not run under the current no-validation instruction.
+
+
+## People discovery to public-profile handoff (2026-11-24)
+
+- Discovery result rows now open the existing profile view rather than limiting the experience to follow controls.
+- The selected username is handed back to the Me screen, which loads the profile and its permitted posts through the existing privacy-aware profile/posts endpoints. Private profiles remain gated by the backend relationship rules.
+- Exact profile lookup now accepts an expected Firebase UID and the Android client supplies it, preventing a response started under one signed-in account from being applied after an account switch.
+- Source-only implementation; no Android build, tests or device validation were run.
