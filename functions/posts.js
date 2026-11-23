@@ -873,8 +873,27 @@ async function reportPost({ db, uid, postId, reason, details = "" }) {
     await assertActorActive(tx, db, uid);
     const postRef = db.collection("posts").doc(postId);
     const reportRef = db.collection("postReports").doc(postReportId(uid, postId));
-    const [post, existingReport] = await Promise.all([tx.get(postRef), tx.get(reportRef)]);
+    const [post, existingReport, viewerDeletion] = await Promise.all([
+      tx.get(postRef), tx.get(reportRef), tx.get(db.collection("accountDeletionJobs").doc(uid))
+    ]);
+    if (viewerDeletion.exists && activeDeletion(viewerDeletion.data())) {
+      throw fail("account_deletion_in_progress", "This account is being deleted.");
+    }
     if (!post.exists || post.data().status !== "published" || post.data().authorUid === uid) {
+      throw fail("post_not_found", "Post not found.");
+    }
+    const authorUid = post.data().authorUid;
+    if (typeof authorUid !== "string" || !authorUid) throw fail("post_not_found", "Post not found.");
+    const [authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
+      tx.get(db.collection("accountDeletionJobs").doc(authorUid)),
+      tx.get(db.collection("publicProfiles").doc(authorUid)),
+      tx.get(db.collection("blockEdges").doc(uid + "__" + authorUid)),
+      tx.get(db.collection("blockEdges").doc(authorUid + "__" + uid)),
+      tx.get(db.collection("followEdges").doc(uid + "__" + authorUid))
+    ]);
+    if ((authorDeletion.exists && activeDeletion(authorDeletion.data())) || !profile.exists ||
+        viewerBlock.exists || authorBlock.exists || profile.data().discoverable !== true ||
+        (profile.data().visibility !== "public" && !follow.exists)) {
       throw fail("post_not_found", "Post not found.");
     }
     if (existingReport.exists) return { status: "already_received" };
