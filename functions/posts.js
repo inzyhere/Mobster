@@ -543,4 +543,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature };
+module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature };
