@@ -569,3 +569,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - A follow-up source review corrected Compose effect ordering: account-change reset/profile loading now completes before a discovery-selected profile lookup runs, preventing the account reset from invalidating the newly requested profile.
 - People search now uses a request generation guard so a late page from an old query cannot overwrite results for a newer query; responses are also discarded if the active Firebase UID changed. Commits: `6a9d1e04eabfe6edc07e465c03d67b80532e405e`, `5770f0622029c48cc7fcc2c6844cb899cb0ca66b`.
+
+- Notification preference switches now serialize writes and disable the controls while a save is in flight. This prevents rapid changes to different categories from racing full-preference PATCH requests and overwriting one another. Commit: `b8ac05e376a7fb38dfe0cf7f2373ba884807f6d8`.
