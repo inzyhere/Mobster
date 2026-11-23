@@ -1998,6 +1998,8 @@ private fun MobsterProfileAvatar(
                     MobsterProfilePictureStorage.loadBytes(photoPath)
                 }
                 image = withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
+            } catch (cancelled: java.util.concurrent.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 image = null
             }
