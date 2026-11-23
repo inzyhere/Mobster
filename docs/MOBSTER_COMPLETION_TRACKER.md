@@ -1,5 +1,59 @@
 # Mobster completion tracker
 
+## Review APK release gate — 2026-11-24
+
+**Do not build or distribute a review APK until every applicable item below is implemented and verified.** Source presence alone is not a pass. Mark an item verified only after its required automated or physical-device check has actually succeeded. Keep the user's acceptance checklist intact across future implementation sessions.
+
+### Locked visual direction
+- Player: transparent controls.
+- Navigation: Liquid Glass treatment only on navigation.
+- Profiles and social screens: selective glass surfaces.
+- Do not apply blanket glass effects to the Home feed or media content.
+
+### Acceptance checklist
+Status key: `USER-CONFIRMED` = user reported working; `IMPLEMENTED / UNVERIFIED` = source exists but acceptance test is pending; `PENDING` = not yet proven complete.
+
+1. Installation and launch
+   - [USER-CONFIRMED] App installs and opens without crashing.
+   - [USER-CONFIRMED] No old Vidzap branding/screens observed.
+   - [PENDING] Navigation and bottom tabs respond correctly.
+   - [PENDING] Back button behaves correctly.
+
+2. Home feed and playback
+   - [PENDING] Home feed loads without freezing and shows useful content without a search query.
+   - [PENDING] Thumbnails/titles load; playback starts with sound.
+   - [PENDING] Pause, resume, seek and fullscreen work.
+   - [USER-REPORTED CORRECTED] Player overlay controls hide/reappear correctly; full regression still required.
+   - [PENDING] Switching videos stops previous audio; unavailable videos fail gracefully.
+
+3. Search and discovery
+   - [IMPLEMENTED / UNVERIFIED] Search initially discovers `popular videos`.
+   - [PENDING] Search results and Video, Music, Shorts, Live categories pass.
+   - [IMPLEMENTED / UNVERIFIED] People discovery, profile routing and load-more need end-to-end verification.
+
+4. Account and profile
+   - [IMPLEMENTED / UNVERIFIED] Sign-up/sign-in, account-correct profile, display-name edit, profile-picture upload/display, sign-out and account-switch data isolation require end-to-end verification.
+
+5. Social and notifications
+   - [IMPLEMENTED / UNVERIFIED] Follow/request, text posts, in-app voice posts, audio uploads, supported likes/comments, notification inbox/routing/read-unread/delete require end-to-end verification.
+
+6. Live and Pulse
+   - [IMPLEMENTED / UNVERIFIED] Verified live-only classification and Pulse eligibility exist in source; playback, interaction responsiveness, and exclusion of VOD/upcoming/ended streams require provider/device verification.
+
+7. Downloads and stability
+   - [IMPLEMENTED / UNVERIFIED] Supported public non-DRM downloads, visible progress, pause/resume, background/reopen recovery and downloaded-file opening require device verification.
+   - [IMPLEMENTED / UNVERIFIED] Automatic subtitle sidecar downloads removed; verify no automatic subtitle-download path remains.
+   - [IMPLEMENTED / UNVERIFIED] Completion notification opens the downloaded item in Mobster's local player; tap-test required.
+   - [IMPLEMENTED / UNVERIFIED] Downloads display thumbnail grid with per-item text-only Play/Delete overflow actions; verify MediaStore and SAF deletion/opening.
+   - [PENDING] No unexpected crashes or major battery/thermal regressions.
+
+### Build policy
+- The review APK is the final acceptance artifact, not a substitute for the checklist.
+- Before building: source audit, backend/Python tests, Android compile, manifest/package/signature checks, and available emulator/device regression checks must be completed and results recorded.
+- No APK build is authorized merely because the Termux script works. Do not call the version build-ready until the acceptance gate is satisfied.
+- A physical-device-only check must remain explicitly unverified until the user or an authorized test device confirms it.
+- Remind the user when all acceptance criteria are genuinely complete; do not send a premature completion notification.
+
 ## Private download cleanup hardening (2026-11-23)
 
 - Multi-format queue submission now handles each selected format independently. A failed request rolls back its own private job directory and persisted metadata while already-enqueued formats remain intact; the UI reports partial success instead of presenting the whole batch as failed. **Android compilation and WorkManager failure-path testing pending.** Commit: `60dfa2b6d81a8534adc705c013bb752cc49aeedd`.
