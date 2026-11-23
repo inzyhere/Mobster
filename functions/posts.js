@@ -586,6 +586,9 @@ async function createPostComment({ db, uid, postId, text }) {
     }
     const post = postSnapshot.data();
     const authorUid = post.authorUid;
+    if (typeof authorUid !== "string" || !authorUid) {
+      throw fail("post_not_found", "Post not found.");
+    }
     const [authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
       tx.get(db.collection("accountDeletionJobs").doc(authorUid)),
       tx.get(db.collection("publicProfiles").doc(authorUid)),
