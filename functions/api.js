@@ -17,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -285,10 +285,15 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         }
         let postMatch = path.match(/^\/v1\/me\/posts\/([^/]+)$/);
         if (postMatch) {
-          if (req.method !== "DELETE") { res.set("Allow", "DELETE, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          const postId = decodeName(postMatch[1]);
+          if (req.method === "GET") {
+            if (!getMyPost) return json(res, 503, { error: { code: "unavailable", message: "Post lookup is unavailable." } });
+            return json(res, 200, { data: await getMyPost({ uid: claims.uid, postId }) });
+          }
+          if (req.method !== "DELETE") { res.set("Allow", "GET, DELETE, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
           if (req.body && typeof req.body === "object" && Object.keys(req.body).length) return json(res, 400, { error: { code: "invalid_request", message: "Deleting a post does not accept a body." } });
           if (!deletePost) return json(res, 503, { error: { code: "unavailable", message: "Post deletion is unavailable." } });
-          return json(res, 200, { data: await deletePost({ uid: claims.uid, postId: decodeName(postMatch[1]) }) });
+          return json(res, 200, { data: await deletePost({ uid: claims.uid, postId }) });
         }
         postMatch = path.match(/^\/v1\/profiles\/([^/]+)\/posts$/);
         if (postMatch) {
