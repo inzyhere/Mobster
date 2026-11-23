@@ -136,6 +136,7 @@ fun MeScreen(
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                 ) {
                     item { MobsterAccountSection(displayName) }
+                    item { MobsterNotificationsSection() }
                     item { MobsterSocialSection() }
                     item { YouTubeAccountSection() }
                     item { FeedPersonalizationCard() }
