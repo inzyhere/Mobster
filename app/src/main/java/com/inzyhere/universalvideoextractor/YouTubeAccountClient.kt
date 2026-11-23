@@ -56,7 +56,7 @@ object YouTubeAccountClient {
      * Store only derived recommendation signals on-device, never the OAuth token.
      * These signals personalize both mixed-platform feeds after the user connects YouTube.
      */
-    fun saveRecommendationProfile(context: Context, snapshot: YouTubeAccountSnapshot) {
+    fun saveRecommendationProfile(context: Context, snapshot: YouTubeAccountSnapshot, accountUid: String? = FirebaseAuth.getInstance().currentUser?.uid) {
         val subscriptions = JSONArray()
         snapshot.subscriptions.forEach { channel ->
             if (channel.title.isNotBlank()) subscriptions.put(channel.title)
@@ -73,7 +73,7 @@ object YouTubeAccountClient {
         snapshot.subscriptions.forEach { channel ->
             if (channel.channelId.isNotBlank()) channelIds.put(channel.channelId)
         }
-        mobsterAccountPreferences(context, RECOMMENDATION_PREFS).edit()
+        mobsterAccountPreferences(context, RECOMMENDATION_PREFS, accountUid).edit()
             .putBoolean("connected", true)
             .putString("subscribed_channel_ids", channelIds.toString())
             .putString("subscribed_channels", subscriptions.toString())
@@ -99,8 +99,8 @@ object YouTubeAccountClient {
         mobsterAccountPreferences(context, RECOMMENDATION_PREFS)
             .getBoolean("connected", false)
 
-    fun clearRecommendationProfile(context: Context) {
-        mobsterAccountPreferences(context, RECOMMENDATION_PREFS).edit().clear().apply()
+    fun clearRecommendationProfile(context: Context, accountUid: String? = FirebaseAuth.getInstance().currentUser?.uid) {
+        mobsterAccountPreferences(context, RECOMMENDATION_PREFS, accountUid).edit().clear().apply()
         YouTubeAccountSession.notifyProfileUpdated()
     }
 
