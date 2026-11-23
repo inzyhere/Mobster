@@ -89,3 +89,23 @@ test("notification inbox rejects invalid pagination and deletion-locked accounts
   await assert.rejects(listNotifications({ db, uid: "alice", limit: 51 }), error => error.code === "invalid_limit");
   await assert.rejects(listNotifications({ db, uid: "alice" }), error => error.code === "account_deletion_in_progress");
 });
+
+
+test("notification deletion rejects accounts whose retryable deletion recovery has failed", async () => {
+  const db = notificationDb({
+    "deletion:alice": { status: "retryable", recoveryFailed: true },
+    notification_000001: { recipientUid: "alice", type: "follow", createdAt: new Date() }
+  });
+  await assert.rejects(deleteNotification({ db, uid: "alice", notificationId: "notification_000001" }),
+    error => error.code === "account_deletion_in_progress");
+  assert.equal(db.rows.has("notification_000001"), true);
+});
+
+test("notification deletion remains available after a genuinely retryable deletion job", async () => {
+  const db = notificationDb({
+    "deletion:alice": { status: "retryable", recoveryFailed: false },
+    notification_000001: { recipientUid: "alice", type: "follow", createdAt: new Date() }
+  });
+  assert.deepEqual(await deleteNotification({ db, uid: "alice", notificationId: "notification_000001" }),
+    { id: "notification_000001", deleted: true });
+});
