@@ -733,17 +733,24 @@ private fun MobsterSocialSection() {
     }
 
     val audioPostPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) scope.launch {
+        val ownerUid = audioPickerOwnerUid
+        audioPickerOwnerUid = null
+        if (uri != null && ownerUid != null) scope.launch {
+            if (FirebaseAuth.getInstance().currentUser?.uid != ownerUid) return@launch
             postBusy = true
             status = null
             try {
                 MobsterApi.publishAudioPost(context, uri)
-                loadMyPosts(true)
-                status = "Audio post published."
+                if (FirebaseAuth.getInstance().currentUser?.uid == ownerUid) {
+                    loadMyPosts(true)
+                    status = "Audio post published."
+                }
             } catch (error: Exception) {
-                status = error.localizedMessage ?: "Could not publish audio."
+                if (FirebaseAuth.getInstance().currentUser?.uid == ownerUid) {
+                    status = error.localizedMessage ?: "Could not publish audio."
+                }
             } finally {
-                postBusy = false
+                if (FirebaseAuth.getInstance().currentUser?.uid == ownerUid) postBusy = false
             }
         }
     }
@@ -938,7 +945,10 @@ private fun MobsterSocialSection() {
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (postBusy) "Publishing…" else "Publish text post") }
                     OutlinedButton(
-                        onClick = { audioPostPicker.launch("audio/*") },
+                        onClick = {
+                            audioPickerOwnerUid = user?.uid
+                            audioPostPicker.launch("audio/*")
+                        },
                         enabled = !postBusy && !isRecordingVoice,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Upload audio post") }
