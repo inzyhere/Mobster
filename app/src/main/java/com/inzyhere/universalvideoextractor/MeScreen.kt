@@ -2509,7 +2509,7 @@ private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
             try {
                 val page = MobsterApi.discoverUsers(clean, cursor, expectedUid = uid)
                 if (cursor == null) searchedQuery = clean
-                users = if (cursor == null) page.users else (users + page.users).distinctBy { it.uid }
+                users = if (cursor == null) page.users else (users + page.users).distinctBy { it.username }
                 nextCursor = page.nextCursor
                 hasSearched = true
             } catch (failure: Exception) {
