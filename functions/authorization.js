@@ -68,15 +68,18 @@ async function requirePermission({ db, auth, uid, claims = {}, permission }) {
   if (deletionIsActive(deletion)) {
     throw new AuthorizationError("account_deletion_in_progress", "This account is being deleted.");
   }
+  if (!auth || typeof auth.getUser !== "function") {
+    throw new AuthorizationError("permission_denied", "Current account status could not be verified.");
+  }
+  let actor;
+  try { actor = await auth.getUser(uid); } catch (_) {
+    throw new AuthorizationError("permission_denied", "Current account status could not be verified.");
+  }
+  if (actor.disabled === true) {
+    throw new AuthorizationError("permission_denied", "Disabled accounts cannot access staff operations.");
+  }
   if (claims?.admin === true) {
-    if (!auth || typeof auth.getUser !== "function") {
-      throw new AuthorizationError("permission_denied", "Current administrator authority could not be verified.");
-    }
-    let actor;
-    try { actor = await auth.getUser(uid); } catch (_) {
-      throw new AuthorizationError("permission_denied", "Current administrator authority could not be verified.");
-    }
-    if (actor.disabled === true || actor.customClaims?.admin !== true) {
+    if (actor.customClaims?.admin !== true) {
       throw new AuthorizationError("permission_denied", "Only a current Mobster administrator may perform this action.");
     }
     return { uid, role: "admin", permissions: ["*"] };
