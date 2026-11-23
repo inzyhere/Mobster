@@ -205,3 +205,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Recorder startup failure now stops/releases any partially initialized MediaRecorder and deletes the temporary output file, including failures that happen before recording state is committed to Compose.
 - Status: **source committed; test execution, Kotlin compilation, Firebase emulator validation and physical-device checks remain pending. No APK build or Firebase deployment was run.**
 - Commits: bf57d6833f8ba421816e4dc6332c72e160757f21, db297f83ca69995bb830146fb47a435ad5df1186, 6018ef5428d10c8f5bf07dfa5909452366edbd27, da1b2b3d5b6d6f83ca5c8337edea9d12edb41ad4.
+
+- Further security audit: server-side audio publishing now reads the first 16 bytes from the uploaded object and checks the file signature against the declared audio MIME type (AAC/ADTS, FLAC, MP4, MP3, Ogg/Opus, WAV and WebM). A client-supplied MIME declaration alone is no longer sufficient to publish a post. Added focused signature fixtures, including mismatched and image content.
+- Status: **implemented in source; tests still not executed.**
+- Commits: aba35a6123c5a76c04e700fa81ebb73ad86cc476, d0acb72ec015dae97c019d29aa5662d2c4de69b7, fdadf3d122faa60d5bef2af1311c3b4f983fb452.
