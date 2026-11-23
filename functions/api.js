@@ -162,12 +162,13 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         if (!momentId && req.method === "POST") {
           const body = req.body;
           if (!body || typeof body !== "object" || Array.isArray(body) ||
-              Object.keys(body).some(key => key !== "expression") ||
-              typeof body.expression !== "string") {
-            return json(res, 400, { error: { code: "invalid_request", message: "Provide a Pulse expression only." } });
+              Object.keys(body).some(key => !["expression", "provider", "providerStreamId"].includes(key)) ||
+              typeof body.expression !== "string" || typeof body.provider !== "string" ||
+              typeof body.providerStreamId !== "string") {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a Pulse expression and provider stream identity." } });
           }
           if (!createPulseMoment) return json(res, 503, { error: { code: "unavailable", message: "Pulse is unavailable." } });
-          return json(res, 201, { data: await createPulseMoment({ uid: claims.uid, streamId, expression: body.expression }) });
+          return json(res, 201, { data: await createPulseMoment({ uid: claims.uid, streamId, provider: body.provider, providerStreamId: body.providerStreamId, expression: body.expression }) });
         }
         if (momentId && livePulseMatch[3] === "join" && req.method === "POST") {
           const body = req.body;
@@ -177,7 +178,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
             return json(res, 400, { error: { code: "invalid_request", message: "Provide a Pulse expression only." } });
           }
           if (!joinPulseMoment) return json(res, 503, { error: { code: "unavailable", message: "Pulse is unavailable." } });
-          return json(res, 200, { data: await joinPulseMoment({ uid: claims.uid, streamId, momentId, expression: body.expression }) });
+          return json(res, 200, { data: await joinPulseMoment({ uid: claims.uid, streamId, momentId, provider: body.provider, providerStreamId: body.providerStreamId, expression: body.expression }) });
         }
         if (momentId && livePulseMatch[3] === "participation" && req.method === "DELETE") {
           if (req.body !== undefined && req.body !== null &&
@@ -194,7 +195,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           const status = error.code === "unauthenticated" ? 401
             : error.code === "moment_not_found" ? 404
             : error.code === "moment_expired" ? 410
-            : error.code === "rate_limited" ? 429 : 400;
+            : error.code === "rate_limited" ? 429
+            : ["stream_not_live", "stream_unavailable", "stream_unverifiable"].includes(error.code) ? 409 : 400;
           return json(res, status, { error: { code: error.code, message: error.message } });
         }
         console.error("Mobster Pulse request failed.", error);
