@@ -339,7 +339,7 @@ object MobsterApi {
                 .put("type", if (voiceRecording) "voice" else "audio")
                 .put("text", caption.trim()).put("postId", postId).put("mediaPath", path))
             return MobsterPost(data.optString("postId"), data.optString("type"),
-                data.optString("text"), data.optString("mediaPath"), contentType, null, null)
+                data.optString("text"), data.optString("mediaPath"), data.optString("mediaContentType", contentType), data.optLong("mediaSize"), null)
         } catch (error: Exception) {
             runCatching { withContext(Dispatchers.IO) { storageRef.delete().await() } }
             throw error
