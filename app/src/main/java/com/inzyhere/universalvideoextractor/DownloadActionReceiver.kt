@@ -39,10 +39,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
                                     DownloadTaskManager.cancel(context, work)
                                 work.state == androidx.work.WorkInfo.State.SUCCEEDED &&
                                     work.outputData.getString("status") == "paused" -> {
-                                    DownloadTaskManager.dataFor(work, context)
-                                        .getString(DownloadWorker.KEY_HEADERS_FILE)
-                                        ?.let { MediaRequestHeaders.deletePersisted(File(it)) }
-                                    DownloadTaskManager.hideFromHistory(context, work.id)
+                                    DownloadTaskManager.discardPaused(context, work)
                                 }
                             }
                         }
