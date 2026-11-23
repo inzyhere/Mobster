@@ -574,7 +574,7 @@ async function readPostAccess({ db, uid, postId }) {
   const post = postSnapshot.data();
   const authorUid = post.authorUid;
   if (typeof authorUid !== "string" || !authorUid) throw fail("post_not_found", "Post not found.");
-  const [authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
+  const [authorDeletion, profile, viewerBlock, authorBlock, follow, actorProfile] = await Promise.all([
     db.collection("accountDeletionJobs").doc(authorUid).get(),
     db.collection("publicProfiles").doc(authorUid).get(),
     db.collection("blockEdges").doc(uid + "__" + authorUid).get(),
@@ -626,12 +626,13 @@ async function createPostComment({ db, uid, postId, text, commentId: requestedCo
     if (typeof authorUid !== "string" || !authorUid) {
       throw fail("post_not_found", "Post not found.");
     }
-    const [authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
+    const [authorDeletion, profile, viewerBlock, authorBlock, follow, actorProfile] = await Promise.all([
       tx.get(db.collection("accountDeletionJobs").doc(authorUid)),
       tx.get(db.collection("publicProfiles").doc(authorUid)),
       tx.get(db.collection("blockEdges").doc(uid + "__" + authorUid)),
       tx.get(db.collection("blockEdges").doc(authorUid + "__" + uid)),
-      tx.get(db.collection("followEdges").doc(uid + "__" + authorUid))
+      tx.get(db.collection("followEdges").doc(uid + "__" + authorUid)),
+      tx.get(db.collection("publicProfiles").doc(uid))
     ]);
     const owner = uid === authorUid;
     if ((authorDeletion.exists && activeDeletion(authorDeletion.data())) || !profile.exists ||
@@ -660,7 +661,9 @@ async function createPostComment({ db, uid, postId, text, commentId: requestedCo
     });
     tx.update(postRef, { commentCount: count + 1, updatedAt: FieldValue.serverTimestamp() });
     if (uid !== authorUid) tx.create(notificationRef, {
-      recipientUid: authorUid, actorUid: uid, type: "post_comment", entityId: postId,
+      recipientUid: authorUid, actorUid: uid, actorUsername: actorProfile.exists ? actorProfile.data().username : null,
+      actorDisplayName: actorProfile.exists ? actorProfile.data().displayName : null,
+      type: "post_comment", entityId: postId,
       preview: text.trim().slice(0, 120), createdAt: FieldValue.serverTimestamp(), readAt: null
     });
   });
@@ -813,7 +816,8 @@ async function setPostLike({ db, uid, postId, liked }) {
       tx.get(db.collection("publicProfiles").doc(authorUid)),
       tx.get(db.collection("blockEdges").doc(uid + "__" + authorUid)),
       tx.get(db.collection("blockEdges").doc(authorUid + "__" + uid)),
-      tx.get(db.collection("followEdges").doc(uid + "__" + authorUid))
+      tx.get(db.collection("followEdges").doc(uid + "__" + authorUid)),
+      tx.get(db.collection("publicProfiles").doc(uid))
     ]);
     const owner = uid === authorUid;
     if ((authorDeletion.exists && activeDeletion(authorDeletion.data())) || !profile.exists) {
@@ -838,7 +842,9 @@ async function setPostLike({ db, uid, postId, liked }) {
       nextCount = count + 1;
       nextLiked = true;
       if (uid !== authorUid) tx.create(notificationRef, {
-        recipientUid: authorUid, actorUid: uid, type: "post_like", entityId: postId,
+        recipientUid: authorUid, actorUid: uid, actorUsername: actorProfile.exists ? actorProfile.data().username : null,
+        actorDisplayName: actorProfile.exists ? actorProfile.data().displayName : null,
+        type: "post_like", entityId: postId,
         createdAt: FieldValue.serverTimestamp(), readAt: null
       });
     } else if (!liked && existingLike.exists) {
