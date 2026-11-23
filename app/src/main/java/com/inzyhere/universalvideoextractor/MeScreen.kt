@@ -612,7 +612,7 @@ private fun MobsterSocialSection() {
     val startVoiceRecording: () -> Unit = {
         var recorder: MediaRecorder? = null
         try {
-            val file = File(context.cacheDir, "mobster_voice_\${UUID.randomUUID()}.m4a")
+            val file = File(context.cacheDir, "mobster_voice_${UUID.randomUUID()}.m4a")
             recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
             recorder!!.setAudioSource(MediaRecorder.AudioSource.MIC)
             recorder!!.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
