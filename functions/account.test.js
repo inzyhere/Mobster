@@ -45,11 +45,20 @@ function fakeDb(seed = {}) {
           const value = docs.get(ref.path);
           return { exists: value !== undefined, data: () => value };
         },
-        set(ref, value, options) { writes.push([ref.path, value, options]); }
+        set(ref, value, options) { writes.push(["set", ref.path, value, options]); },
+        update(ref, value) { writes.push(["update", ref.path, value]); },
+        delete(ref) { writes.push(["delete", ref.path]); }
       };
       const result = await callback(transaction);
-      for (const [path, value, options] of writes) {
-        docs.set(path, options?.merge ? { ...(docs.get(path) || {}), ...value } : value);
+      for (const [operation, path, value, options] of writes) {
+        if (operation === "delete") docs.delete(path);
+        else if (operation === "update") {
+          const current = docs.get(path);
+          if (!current) throw new Error("missing document " + path);
+          Object.assign(current, value);
+        } else {
+          docs.set(path, options?.merge ? { ...(docs.get(path) || {}), ...value } : value);
+        }
       }
       return result;
     },
@@ -92,6 +101,8 @@ test("account deletion removes private data, identity, social edges and profile 
     ["users/" + uid + "/history/event-1"]: { url: "https://example.invalid/video" },
     ["users/" + uid + "/savedVideos/video-1"]: { title: "Private save" },
     ["publicProfiles/" + uid]: { username: "gone_user" },
+    "posts/other-post": { authorUid: "other", status: "published", commentCount: 2 },
+    "posts/owned-post": { authorUid: uid, status: "published", commentCount: 1 },
     ["usernameReservations/gone_user"]: { uid },
     ["recommendationModels/" + uid]: { enabled: true },
     ["staffMemberships/" + uid]: { uid, role: "manager", status: "active", permissions: ["reports:read"] },
@@ -105,8 +116,8 @@ test("account deletion removes private data, identity, social edges and profile 
     "blockEdges/b": { blockerUid: "other", blockedUid: uid },
     "postLikes/by-author": { postId: "post-1", authorUid: uid, actorUid: "other" },
     "postLikes/by-actor": { postId: "post-2", authorUid: "other", actorUid: uid },
-    "postComments/by-author": { postId: "post-1", authorUid: uid, postAuthorUid: "other" },
-    "postComments/by-post-author": { postId: "post-2", authorUid: "other", postAuthorUid: uid },
+    "postComments/by-author": { postId: "other-post", authorUid: uid, postAuthorUid: "other", status: "published" },
+    "postComments/by-post-author": { postId: "owned-post", authorUid: "other", postAuthorUid: uid, status: "published" },
     "userReports/owned": { reporterUid: uid, reportedUid: "other", reason: "spam" },
     "userReports/about": { reporterUid: "other", reportedUid: uid, reason: "harassment" }
   });
@@ -134,8 +145,9 @@ test("account deletion removes private data, identity, social edges and profile 
     "usernameReservations/gone_user", "recommendationModels/" + uid, "staffMemberships/" + uid,
     "followEdges/a", "followEdges/b", "followRequests/a", "followRequests/b",
     "blockEdges/a", "blockEdges/b", "postLikes/by-author", "postLikes/by-actor",
-    "postComments/by-author", "postComments/by-post-author"
+    "postComments/by-author", "postComments/by-post-author", "posts/owned-post"
   ]) assert.equal(db.docs.has(path), false, path);
+  assert.equal(db.docs.get("posts/other-post").commentCount, 1);
   assert.equal(db.docs.get("userReports/owned").reporterAccountDeleted, true);
   assert.equal("reporterUid" in db.docs.get("userReports/owned"), false);
   assert.equal(db.docs.get("userReports/about").reportedAccountDeleted, true);
