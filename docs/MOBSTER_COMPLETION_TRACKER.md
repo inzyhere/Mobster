@@ -795,3 +795,13 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Resume All now recognizes a CANCELLED WorkRequest carrying the persisted pause marker and recreates it from the saved request metadata. Pause All and Cancel All now include BLOCKED work as well.
 - Commit: `bb358f8b20b1e476270571f46c8d80cb1bbb771d`.
 - Validation: source-level change committed. WorkManager state transitions, partial-file resume and actual network switching still require automated/device testing; no build was run.
+
+## Download branding and legacy-job migration (2026-11-24)
+
+- New download jobs now use the `mobster_jobs` private working directory; download notification channel/tag/default title and visible destination folder/file suffixes use Mobster branding rather than Vidzap.
+- Existing app preference keys are intentionally retained for compatibility with already-installed settings and queued downloads; this is storage-key compatibility, not visible Vidzap branding.
+- Safe paused-job cleanup accepts only direct children of either the current `mobster_jobs` directory or the legacy `vidzap_jobs` directory. This preserves cleanup for jobs created by earlier installed builds without allowing arbitrary persisted paths to be recursively deleted.
+- Commits:
+  - `a40a7d6919f2838857d7e7b451a49f191281a978` — Mobster download naming and paths.
+  - `ee1a0137b93f3bf034ece64a71652f00d883e1b2` — safe cleanup compatibility for existing jobs.
+- Validation: source edits committed; no build, migration test, or device verification run yet.
