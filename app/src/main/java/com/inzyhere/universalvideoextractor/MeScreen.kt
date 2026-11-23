@@ -1233,10 +1233,13 @@ private fun MobsterSocialSection() {
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
+                                        val requestUid = user?.uid ?: return@Button
                                         scope.launch {
+                                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                             busy = true
                                             try {
                                                 val next = MobsterApi.follow(profile.username, followState != "following" && followState != "requested")
+                                                if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                                 followState = next
                                                 loadFollowingFeed(true)
                                                 if (next == "following" || profile.visibility == "public") {
@@ -1252,18 +1255,33 @@ private fun MobsterSocialSection() {
                                                     "following" -> "Now following @${profile.username}."
                                                     else -> "Follow updated."
                                                 }
-                                            } catch (e: Exception) { status = e.localizedMessage }
-                                            finally { busy = false }
+                                            } catch (e: Exception) {
+                                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = e.localizedMessage
+                                            } finally {
+                                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) busy = false
+                                            }
                                         }
                                     }, enabled = !busy, modifier = Modifier.weight(1f)) {
                                         Text(if (followState == "following") "Unfollow" else if (followState == "requested") "Cancel request" else "Follow")
                                     }
                                     OutlinedButton(onClick = {
+                                        val requestUid = user?.uid ?: return@OutlinedButton
                                         scope.launch {
+                                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                             busy = true
-                                            try { MobsterApi.block(profile.username, true); found = null; foundPosts = emptyList(); foundPostsCursor = null; loadFollowingFeed(true); status = "Account blocked." }
-                                            catch (e: Exception) { status = e.localizedMessage }
-                                            finally { busy = false }
+                                            try {
+                                                MobsterApi.block(profile.username, true)
+                                                if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
+                                                found = null
+                                                foundPosts = emptyList()
+                                                foundPostsCursor = null
+                                                loadFollowingFeed(true)
+                                                status = "Account blocked."
+                                            } catch (e: Exception) {
+                                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = e.localizedMessage
+                                            } finally {
+                                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) busy = false
+                                            }
                                         }
                                     }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Block") }
                                 }
@@ -1283,11 +1301,18 @@ private fun MobsterSocialSection() {
                                 OutlinedTextField(value = reportDetails, onValueChange = { reportDetails = it.take(500) },
                                     modifier = Modifier.fillMaxWidth(), minLines = 2, label = { Text("Optional report details") })
                                 OutlinedButton(onClick = {
+                                    val requestUid = user?.uid ?: return@OutlinedButton
                                     scope.launch {
+                                        if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                         busy = true
-                                        try { MobsterApi.report(profile.username, reportReason, reportDetails); status = "Report submitted for review." }
-                                        catch (e: Exception) { status = e.localizedMessage }
-                                        finally { busy = false }
+                                        try {
+                                            MobsterApi.report(profile.username, reportReason, reportDetails)
+                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = "Report submitted for review."
+                                        } catch (e: Exception) {
+                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) status = e.localizedMessage
+                                        } finally {
+                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) busy = false
+                                        }
                                     }
                                 }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Submit report") }
                             }
