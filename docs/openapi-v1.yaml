@@ -80,7 +80,7 @@ paths:
         creates a server-only deletion job with a short lease that blocks other API,
         Firestore, and Storage access while it removes the account's private Firestore tree,
         public profile, username reservations, recommendation snapshot, profile
-        pictures, staff membership, and both directions of social relationships.
+        pictures, staff membership, social relationships, authored posts, and post reactions.
         If the function process is interrupted, a signed token from the original
         recently authenticated request can retry only while that server-side
         deletion job remains in progress. A caught cleanup failure releases the lock
