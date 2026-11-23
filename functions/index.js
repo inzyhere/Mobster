@@ -88,6 +88,8 @@ exports.mobsterApiV1 = onRequest(
     updateModerationReport: (args) => updateModerationReport({ db, ...args }),
     listStaffMembers: (args) => listStaffMembers({ db, ...args }),
     listStaffAudit: (args) => listStaffAudit({ db, ...args }),
+    assignStaffMembership: (args) => setStaffMembership({ db, auth: getAuth(), ...args }),
+    removeStaffMembership: (args) => removeStaffMembership({ db, auth: getAuth(), ...args }),
     allowedOrigins: allowedWebOrigins
   })
 );
