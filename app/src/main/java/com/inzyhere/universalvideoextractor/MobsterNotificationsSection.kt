@@ -1,0 +1,224 @@
+package com.inzyhere.universalvideoextractor
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun MobsterNotificationsSection() {
+    val scope = rememberCoroutineScope()
+    val items = remember { mutableStateListOf<MobsterNotification>() }
+    var preferences by remember { mutableStateOf(MobsterNotificationPreferences()) }
+    var nextCursor by remember { mutableStateOf<String?>(null) }
+    var expanded by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun loadFirstPage() {
+        if (loading) return
+        scope.launch {
+            loading = true
+            error = null
+            try {
+                val page = MobsterApi.notifications(limit = 20)
+                items.clear()
+                items.addAll(page.items)
+                nextCursor = page.nextCursor
+                preferences = MobsterApi.notificationPreferences()
+                loaded = true
+            } catch (failure: Exception) {
+                error = failure.localizedMessage ?: "Notifications could not be loaded."
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    fun updatePreference(next: MobsterNotificationPreferences) {
+        scope.launch {
+            val previous = preferences
+            preferences = next
+            try {
+                preferences = MobsterApi.updateNotificationPreferences(next)
+            } catch (failure: Exception) {
+                preferences = previous
+                error = failure.localizedMessage ?: "Notification preferences could not be saved."
+            }
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Notifications, contentDescription = null)
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text("Notifications", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Your activity inbox and push preferences",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    if (expanded) "Hide" else "Open",
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clickable {
+                        expanded = !expanded
+                        if (expanded && !loaded) loadFirstPage()
+                    }.padding(8.dp)
+                )
+            }
+            if (expanded) {
+                if (loading && !loaded) {
+                    CircularProgressIndicator()
+                }
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (loaded) {
+                    Text("Push preferences", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    NotificationPreferenceRow("All push notifications", preferences.pushEnabled) {
+                        updatePreference(preferences.copy(pushEnabled = it))
+                    }
+                    NotificationPreferenceRow("New followers", preferences.newFollower) {
+                        updatePreference(preferences.copy(newFollower = it))
+                    }
+                    NotificationPreferenceRow("Follow requests", preferences.followRequest) {
+                        updatePreference(preferences.copy(followRequest = it))
+                    }
+                    NotificationPreferenceRow("Accepted follow requests", preferences.followAccepted) {
+                        updatePreference(preferences.copy(followAccepted = it))
+                    }
+                    NotificationPreferenceRow("Post comments", preferences.postComment) {
+                        updatePreference(preferences.copy(postComment = it))
+                    }
+                    NotificationPreferenceRow("Post likes", preferences.postLike) {
+                        updatePreference(preferences.copy(postLike = it))
+                    }
+                    Text("Recent activity", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (items.isEmpty()) {
+                        Text("You're all caught up.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    items(items, key = { it.id }) { notification ->
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        notification.actorDisplayName?.takeIf(String::isNotBlank)
+                                            ?: notification.actorUsername?.let { "@$it" }
+                                            ?: notification.type.replace('_', ' ').replaceFirstChar(Char::uppercase),
+                                        fontWeight = if (notification.readAt == null) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        notification.preview?.takeIf(String::isNotBlank)
+                                            ?: notification.type.replace('_', ' '),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    notification.createdAt?.let {
+                                        Text(it, style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.outline)
+                                    }
+                                }
+                                if (notification.readAt == null) {
+                                    Text(
+                                        "Mark read",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.clickable {
+                                            scope.launch {
+                                                runCatching { MobsterApi.setNotificationRead(notification.id, true) }
+                                                    .onSuccess {
+                                                        val index = items.indexOfFirst { row -> row.id == notification.id }
+                                                        if (index >= 0) items[index] = notification.copy(readAt = "read")
+                                                    }
+                                                    .onFailure { error = it.localizedMessage ?: "Could not update notification." }
+                                            }
+                                        }.padding(6.dp)
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        runCatching { MobsterApi.deleteNotification(notification.id) }
+                                            .onSuccess { items.removeAll { row -> row.id == notification.id } }
+                                            .onFailure { error = it.localizedMessage ?: "Could not delete notification." }
+                                    }
+                                }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete notification")
+                                }
+                            }
+                        }
+                    }
+                    if (nextCursor != null) {
+                        Button(
+                            onClick = {
+                                if (!loading) scope.launch {
+                                    loading = true
+                                    try {
+                                        val page = MobsterApi.notifications(cursor = nextCursor, limit = 20)
+                                        items.addAll(page.items)
+                                        nextCursor = page.nextCursor
+                                    } catch (failure: Exception) {
+                                        error = failure.localizedMessage ?: "More notifications could not be loaded."
+                                    } finally {
+                                        loading = false
+                                    }
+                                }
+                            },
+                            enabled = !loading
+                        ) { Text(if (loading) "Loading…" else "Load more") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationPreferenceRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
