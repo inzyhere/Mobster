@@ -61,3 +61,10 @@ test("post audio reads enforce private-account follows and both-direction blocks
   assert.match(rules, /blockEdges\/\$\(request\.auth\.uid \+ '__' \+ uid\)/);
   assert.match(rules, /blockEdges\/\$\(uid \+ '__' \+ request\.auth\.uid\)/);
 });
+
+
+test("post audio objects cannot be fetched directly from Storage", () => {
+  const audioRule = rules.match(/match \/userPosts[\s\S]*?match \/profilePictures/)[0];
+  assert.match(audioRule, /allow read: if false/);
+  assert.doesNotMatch(audioRule, /postIsReadable/);
+});
