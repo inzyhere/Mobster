@@ -165,3 +165,23 @@ test("Pulse hides expression aggregates until five distinct viewers participate"
   assert.deepEqual(publicMoment.expressionCounts, {});
   assert.equal(publicMoment.participantCount, 0);
 });
+
+
+test("Pulse rate-limits one viewer across different moments on the same stream", async () => {
+  const { service, advance } = pulseHarness();
+  const first = await service.createPulseMoment({ uid: "host1", streamId: "shared_live", expression: "excited" });
+  advance(4_001);
+  const second = await service.createPulseMoment({ uid: "host2", streamId: "shared_live", expression: "curious" });
+  advance(1_001);
+
+  await service.joinPulseMoment({
+    uid: "viewer", streamId: "shared_live", momentId: first.momentId, expression: "amused"
+  });
+  advance(500);
+  await assert.rejects(
+    service.joinPulseMoment({
+      uid: "viewer", streamId: "shared_live", momentId: second.momentId, expression: "surprised"
+    }),
+    error => error instanceof PulseError && error.code === "rate_limited"
+  );
+});
