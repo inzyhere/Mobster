@@ -194,3 +194,6 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 
 - Follow-up hardening: audio players now request their signed URL and allocate an ExoPlayer only after the user taps Play, avoiding one network request/player per post card. Signed URLs expire after one hour. Direct Storage deletion is allowed only for an un-published orphan upload; published post audio cannot be removed outside the API.
 - Deployment prerequisite: verify the Cloud Functions runtime identity can sign Cloud Storage URLs (IAM `signBlob` permission) before enabling this endpoint in production.
+
+
+- Remaining stage-6 work: a unified home/community feed, reactions and comments, moderation queue/review operations, and web/iOS client integration are not implemented by this publishing foundation. Do not treat the social layer as complete until those are designed, implemented and verified.
