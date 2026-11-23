@@ -234,3 +234,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Reaction hardening follow-up: reaction document IDs now use SHA-256 over the post ID and viewer UID rather than delimiter concatenation, avoiding ambiguous composite keys. Feed cursors and reaction-key helpers have focused unit fixtures. Account-deletion tests now assert that both reaction ownership directions and both media prefixes are cleaned up.
 - Status: **source and test fixtures committed; automated execution remains pending.**
 - Commits: 8c7d2c3ffeddd19ec137f5d702f67260ac6cbec1, 698777033efceee266ba5a909ae00e90ed83e112, 69d4f9664e98b816fffeb811befc46d443d618f0, ed5260725ba0cb36d8283bb82aea39e902dded0b, d29d4cf7466e443037a450de98aa9b874351a1ce, 3ceb0cbf40aeab3c3ee86d2d9ff3f8fb87b2fd35.
+
+- Post deletion reliability follow-up: deletion now first transitions the post to a non-readable `deleting` state, which immediately blocks listing, playback URL issuance and new reactions. Reaction and media cleanup then run before the document is removed. If cleanup fails, the owner can retry the same delete endpoint; the post remains hidden and its remaining cleanup work is retained for retry. Added a failure/retry service test.
+- Status: **implemented in source with a focused retry test; execution remains pending.**
+- Commits: 956ca871bbf4be602faedfe87905d39cb3b2b9d4, d99f4c2e79827cc99efca03c156b9604fe0ee7a2.
