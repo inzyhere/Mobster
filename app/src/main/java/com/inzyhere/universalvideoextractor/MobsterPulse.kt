@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -169,7 +171,7 @@ fun MobsterPulseOverlay(
             }
         }
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 14.dp),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 62.dp, top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             moments.take(4).forEach { moment ->
@@ -268,7 +270,7 @@ private fun PulseExpressionPicker(
     ) {
         Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("Add your expression", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 pulseChoices.take(4).forEach { choice ->
                     PulseChoiceChip(choice, busy, onChoose)
                 }
