@@ -753,6 +753,56 @@ test("following feed endpoint requires authentication and passes a bounded page 
   assert.equal(invalidLimit.statusCode, 400);
 });
 
+test("post comment routes authenticate, validate payloads and delegate scoped operations", async () => {
+  const calls = [];
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "trusted-viewer" }),
+    listPostComments: async args => { calls.push(["list", args]); return { comments: [], nextCursor: null }; },
+    createPostComment: async args => { calls.push(["create", args]); return { commentId: "comment_identifier_001", ...args }; },
+    deletePostComment: async args => { calls.push(["delete", args]); return { deleted: true }; }
+  });
+  const denied = await invoke(handler, { path: "/v1/posts/post_identifier_001/comments" });
+  assert.equal(denied.statusCode, 401);
+  assert.equal(calls.length, 0);
+
+  const listed = await invoke(handler, {
+    path: "/v1/posts/post_identifier_001/comments",
+    headers: { authorization: "Bearer valid-token" },
+    query: { cursor: "opaque", limit: "12" }
+  });
+  assert.equal(listed.statusCode, 200);
+  assert.deepEqual(calls[0], ["list", {
+    uid: "trusted-viewer", postId: "post_identifier_001", cursor: "opaque", limit: 12
+  }]);
+
+  const invalid = await invoke(handler, {
+    method: "POST", path: "/v1/posts/post_identifier_001/comments",
+    headers: { authorization: "Bearer valid-token" },
+    body: { text: "Hello", authorUid: "spoofed" }
+  });
+  assert.equal(invalid.statusCode, 400);
+  assert.equal(calls.length, 1);
+
+  const created = await invoke(handler, {
+    method: "POST", path: "/v1/posts/post_identifier_001/comments",
+    headers: { authorization: "Bearer valid-token" }, body: { text: "Hello" }
+  });
+  assert.equal(created.statusCode, 201);
+  assert.deepEqual(calls[1], ["create", {
+    uid: "trusted-viewer", postId: "post_identifier_001", text: "Hello"
+  }]);
+
+  const deleted = await invoke(handler, {
+    method: "DELETE",
+    path: "/v1/posts/post_identifier_001/comments/comment_identifier_001",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(deleted.statusCode, 200);
+  assert.deepEqual(calls[2], ["delete", {
+    uid: "trusted-viewer", postId: "post_identifier_001", commentId: "comment_identifier_001"
+  }]);
+});
+
 test("post like endpoint requires auth and maps POST/DELETE to idempotent state changes", async () => {
   const received = [];
   const handler = createApiHandler({
