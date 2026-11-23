@@ -69,3 +69,78 @@ test("post audio URL lookup rejects unauthenticated or malformed identities", as
   await assert.rejects(getPostAudioUrl({ db: null, bucket: null, uid: "viewer", postId: "bad" }),
     error => error.code === "post_not_found");
 });
+
+
+function fakeLookupDb(rows) {
+  return {
+    collection(name) {
+      return {
+        doc(id) {
+          return {
+            async get() {
+              const value = rows[name + "/" + id];
+              return { exists: value !== undefined, data: () => value };
+            }
+          };
+        }
+      };
+    }
+  };
+}
+
+test("public post audio URLs are signed only after server-side authorization", async () => {
+  const { getPostAudioUrl } = require("./posts");
+  const rows = {
+    "posts/post_identifier_001": {
+      authorUid: "author", status: "published",
+      mediaPath: "userPosts/author/post_identifier_001/media"
+    },
+    "publicProfiles/author": { username: "author_1", discoverable: true, visibility: "public" }
+  };
+  let signed = false;
+  const bucket = {
+    file(path) {
+      assert.equal(path, "userPosts/author/post_identifier_001/media");
+      return {
+        getMetadata: async () => [{}],
+        getSignedUrl: async options => {
+          signed = true;
+          assert.equal(options.action, "read");
+          assert.equal(options.expires, 3_600_123);
+          return ["https://signed.example/audio"];
+        }
+      };
+    }
+  };
+  const result = await getPostAudioUrl({
+    db: fakeLookupDb(rows), bucket, uid: "viewer",
+    postId: "post_identifier_001", now: () => 123
+  });
+  assert.equal(signed, true);
+  assert.deepEqual(result, { url: "https://signed.example/audio", expiresAt: 3_600_123 });
+});
+
+test("private post audio requires a follow edge and either-direction blocks deny access", async () => {
+  const { getPostAudioUrl } = require("./posts");
+  const rows = {
+    "posts/post_identifier_001": {
+      authorUid: "author", status: "published",
+      mediaPath: "userPosts/author/post_identifier_001/media"
+    },
+    "publicProfiles/author": { username: "author_1", discoverable: true, visibility: "private" }
+  };
+  const bucket = { file: () => ({ getMetadata: async () => [{}], getSignedUrl: async () => ["signed"] }) };
+  await assert.rejects(
+    getPostAudioUrl({ db: fakeLookupDb(rows), bucket, uid: "viewer", postId: "post_identifier_001" }),
+    error => error.code === "post_not_found"
+  );
+  rows["followEdges/viewer__author"] = {};
+  assert.equal((await getPostAudioUrl({
+    db: fakeLookupDb(rows), bucket, uid: "viewer", postId: "post_identifier_001"
+  })).url, "signed");
+  rows["blockEdges/author__viewer"] = {};
+  await assert.rejects(
+    getPostAudioUrl({ db: fakeLookupDb(rows), bucket, uid: "viewer", postId: "post_identifier_001" }),
+    error => error.code === "post_not_found"
+  );
+});
