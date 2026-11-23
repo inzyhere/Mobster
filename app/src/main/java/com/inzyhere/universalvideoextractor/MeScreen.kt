@@ -1039,11 +1039,20 @@ private fun MobsterSocialSection() {
                                 Modifier.padding(MobsterSpacing.md),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    entry.authorDisplayName.ifBlank { "@${entry.authorUsername}" },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                                ) {
+                                    MobsterProfileAvatar(
+                                        entry.authorPhotoPath,
+                                        entry.authorDisplayName.ifBlank { entry.authorUsername }
+                                    )
+                                    Text(
+                                        entry.authorDisplayName.ifBlank { "@${entry.authorUsername}" },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                 if (entry.post.text.isNotBlank()) Text(entry.post.text)
                                 if (entry.post.mediaPath != null) MobsterPostAudioPlayer(entry.post.postId)
                                 MobsterPostComments(entry.post.postId, entry.post.commentCount)
@@ -1130,9 +1139,22 @@ private fun MobsterSocialSection() {
                         Surface(color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(MobsterCorners.card), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(profile.displayName.ifBlank { profile.username }, style = MaterialTheme.typography.titleMedium)
-                                Text("@${profile.username}", style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                                ) {
+                                    MobsterProfileAvatar(
+                                        profile.photoPath,
+                                        profile.displayName.ifBlank { profile.username },
+                                        48.dp
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(profile.displayName.ifBlank { profile.username },
+                                            style = MaterialTheme.typography.titleMedium)
+                                        Text("@${profile.username}", style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
                                 if (profile.bio.isNotBlank()) Text(profile.bio, style = MaterialTheme.typography.bodyMedium)
                                 if (foundPosts.isNotEmpty()) {
                                     HorizontalDivider()
@@ -1960,6 +1982,50 @@ private fun decodeMobsterProfilePicture(bytes: ByteArray): androidx.compose.ui.g
 }
 
 
+
+@Composable
+private fun MobsterProfileAvatar(
+    photoPath: String,
+    displayName: String,
+    size: androidx.compose.ui.unit.Dp = 40.dp
+) {
+    var image by remember(photoPath) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(photoPath) {
+        image = null
+        if (photoPath.isNotBlank()) {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    MobsterProfilePictureStorage.loadBytes(photoPath)
+                }
+                image = withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
+            } catch (_: Exception) {
+                image = null
+            }
+        }
+    }
+    Surface(
+        modifier = Modifier.size(size),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer
+    ) {
+        if (image != null) {
+            Image(
+                bitmap = image!!,
+                contentDescription = "$displayName profile picture",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    displayName.trim().firstOrNull()?.uppercase() ?: "M",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
