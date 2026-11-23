@@ -394,7 +394,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 
 - Audio rights/moderation baseline added: publishing uploaded audio (`type=audio`) now requires `rightsConfirmed=true`; the server stores the declaration and server timestamp. Post reporting accepts a dedicated `copyright` reason, and the OpenAPI contract documents both. This is an uploader declaration and triage signal only—not independent rights verification or a complete formal takedown/appeals process. Formal copyright notice intake, counter-notice/appeal workflow and repeat-infringer policy remain outstanding.
 
-- Product direction clarified: Mobster is relationship- and collaboration-first (identity, friendships, communities and creative collaboration across both public figures and emerging creators), not merely a media discovery app. Live streams explicitly exclude built-in like/dislike buttons, emoji reactions, audience sentiment meters and the previously discussed Pulse concept. This is a product exclusion, not a deferred feature.
+- Product direction clarified: Mobster is relationship- and collaboration-first (identity, friendships, communities and creative collaboration across both public figures and emerging creators), not merely a media discovery app. Live streams exclude separate built-in like/dislike buttons, generic emoji rails, applause counters and competing reaction systems. Pulse is the sole approved built-in live audience-expression feature; see the current decision and implementation record below.
 
 
 ## Live-stream Pulse and Home full-length feed UX decisions (2026-11-23)
@@ -402,3 +402,53 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Clarification: Pulse is the **only** approved built-in live-stream audience-reaction feature. Do not add separate Mobster live like/dislike buttons or additional reaction systems. Pulse interaction details and safety/aggregation behaviour require design review and testing before implementation. No other live-stream feature expansion is included.
 - Home full-length video feed: source audit and UX proposal recorded in `docs/MOBSTER_HOME_VIDEO_FEED_UX_PROPOSAL.md`. Proposed changes remove permanent creator avatar/username/follow/source rows and the separate action row from the video card; expand video to full available content width; move title and existing actions into a transient on-player overlay; hide after about 3 seconds of idle playback; reveal on tap; keep visible while paused or interacting.
 - This is a proposal, not a code implementation. Shorts and unrelated surfaces are explicitly out of scope. Review the proposal and test the interaction model before modifying the Home feed source.
+
+
+## Repository-wide continuity ledger (2026-11-24)
+
+This is the persistent implementation record for the **entire GitHub repository**, not a claim that one branch contains every useful change. Review all branch heads before each implementation session. Preserve unique work through deliberate comparison/cherry-picking or integration; do not merge divergent branches blindly. This ledger lives on the active Mobster integration branch and must be updated in the same implementation cycle as meaningful code changes.
+
+### Repository branch inventory at this checkpoint
+
+| Branch | Head | Tracked files | Current role / handling |
+|---|---|---:|---|
+| `feature/mobster-discovery-feed` | `79f09e83ec49f43e80553e2cc728745e6c56f36f` | 158 | Current Mobster integration branch; primary implementation and continuity ledger |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | Earlier playback/Shorts stability line; compare for fixes not yet integrated |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | Legacy Vidzap-era baseline; does not yet contain the current Mobster implementation |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | Earlier browser/search experiment; compare for unique useful work |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 83 | Playback/download recovery line; compare before retiring |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 48 | Research/analysis line; preserve source findings and reusable implementation |
+
+Counts are tracked blob paths from each branch's recursive Git tree at the recorded head; they are inventory indicators, not quality or completion scores. The repository is private. No branch was merged, deleted, or force-updated during this inventory.
+
+### Implemented source areas on the active Mobster integration branch
+
+- Android client: discovery/search, Home and Shorts surfaces, Media3 playback and routing, download management, torrent engine integration, profile/social screens and Mobster-specific design/playback components.
+- Python media layer: extractor bridge, feed bridge, format selection, range policy, recommendation engine and provider locator.
+- Firebase backend: authenticated versioned API, account lifecycle, identity/profile, relationships, posts/comments/likes, moderation, staff authorization, notification inbox/push preparation, recommendation sync, discovery and Pulse services.
+- Security/data infrastructure: Firestore and Storage rules, indexes, account-deletion gates, server-only staff/audit/participant data and privacy-aware profile/media access.
+- Browser extension: Firefox background/content/popup capture/search integration.
+- Documentation/contracts: product vision, platform architecture, extraction/playback plans, security baseline, Pulse specification, completion tracker and OpenAPI v1.
+- These are **source-presence/implementation claims**, not proof of successful build, runtime, provider compatibility or device behaviour. See the verification status below.
+
+### Product capabilities still requiring implementation or integration
+
+- Platform clients and operations: web client, iOS client, and dedicated admin, manager and employee panels using the shared versioned API and permission model.
+- Social depth: communities and membership/moderation, direct and group messaging, collaboration invitations, project workspaces, team formation, milestones and contribution attribution.
+- Client integration: complete account discovery and notification inbox/push UX; device token lifecycle, permission prompts and notification channels; richer audio-post presentation and feed filters.
+- Provider reliability: provider capability/credential registry, policy-compliant official API integrations where available, live-state coverage beyond verified providers, robust pagination/deduplication/ranking/freshness and graceful provider-specific playback fallbacks.
+- Playback/download reliability: lifecycle and network-change recovery, signed URL refresh, live DVR/seek-to-live, Shorts transition resilience, durable queue/torrent recovery, storage publication and resource/battery behaviour.
+- Pulse scale and safety: replace shared aggregate write hotspots with a sharded/partitioned aggregation design and matching client subscriptions; accessibility, low-bandwidth and creator ownership controls.
+- Governance: copyright notice/counter-notice/appeal and repeat-infringer process; moderation appeals and account-suspension workflow; production monitoring/alerting and operational recovery.
+- Cross-device personalization evaluation remains individual-user scope. Community-wide aggregate ML remains **last** in the approved roadmap.
+
+### Explicit verification boundary
+
+- The user has instructed that no tests, builds, emulator checks, APK builds or deployment validation are to be run until implementation is ready for that stage. Continue source review and implementation only.
+- Do not report a source change as tested, device-verified or deployment-ready. Preserve the distinction: implemented / test added but not run / test passed / device verified / deployed.
+- Do not manually trigger CI or deployment workflows. No production deployment without explicit user authorization.
+- At implementation readiness, notify the user and request authorization for the deferred validation/deployment sequence.
+
+### Next repository-wide working rule
+
+At the start of each work session, refresh repository metadata, enumerate every branch and head, inspect the full active integration tree, and compare meaningful branch-only commits/files before choosing work. Continue the highest-priority safe implementation without waiting for a repeated “continue” instruction. Update this ledger with exact paths, commit SHAs, status and changed remaining scope. Do not claim background execution between sessions unless an automation actually ran.
