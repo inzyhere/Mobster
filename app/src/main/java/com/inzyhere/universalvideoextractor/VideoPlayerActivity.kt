@@ -492,7 +492,10 @@ internal fun YouTubeCustomPlayer(
                                 val wasPlaying = playing
                                 playing = state == 1
                                 if (state == 1) onPlaybackStarted()
-                                if (state == 0 && wasPlaying) onEnded?.invoke()
+                                if (state == 0) {
+                                    if (totalDurationMs > 0L) currentPositionMs = totalDurationMs
+                                    if (wasPlaying) onEnded?.invoke()
+                                }
                             }
                         }
 
