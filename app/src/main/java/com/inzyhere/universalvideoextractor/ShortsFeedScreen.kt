@@ -1343,7 +1343,10 @@ private fun ShortInlinePlayer(
         var lastRecordedSecond = 0L
         while (true) {
             val player = coordinator.player
-            if (player.isPlaying) {
+            // A swipe can activate the next page before Media3 completes the
+            // source handoff. Do not attribute the previous item's final seconds
+            // to the newly active page during that transition.
+            if (player.isPlaying && player.currentMediaItem?.mediaId == pageUrl) {
                 val second = player.currentPosition / 1000L
                 if (second >= lastRecordedSecond + 5L) {
                     FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
