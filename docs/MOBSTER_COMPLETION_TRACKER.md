@@ -533,3 +533,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Source implementation only; Android compilation, foreground/background FCM delivery and tap-through device checks were not run.
 - Commits: `eaeca36d8e934df3694e2f392f20980d0511dc26`, `6d1cc2a04b04a1f17c88abff44f5fc0025fae17a`, `f2a2863a02a80b0ddf5e20f66e377b85d0b49682`.
 
+## Discovery privacy and relationship-state refinement (2026-11-24)
+
+- Tightened the discoverable-user projection after reviewing the privacy baseline: the discovery endpoint no longer returns Firebase UIDs or profile-picture Storage paths. The Android list keys rows by username and displays only the safe public fields needed for discovery and follow actions.
+- The endpoint still returns relationship state, using bounded batched reads of the caller-to-target follow edge and pending request. Firestore already has the required `publicProfiles(discoverable, usernameNormalized)` composite index.
+- Expanded the discovery unit-test source to cover existing following/requested states and assert that UID and Storage paths are absent. **Tests were authored but not executed.**
+- Updated OpenAPI and privacy documentation to match the minimized response.
+- Commits: `e45a406afbb374c65c2dee8f354e79cacc4a5b71`, `1e472cbdb4ca5a24950a20a49773de05e7a0be77`, `477d0c2fa01f101f361f06168f2d019b88a45fee`, `151d58fe1b885043f2871dbbff858cb4ec03b483`, `a2242e13aeabe6c21420a47a1944c3ed150f6f72`, `9a2613725c0a64cbbc90487bdab3d945f6e23098`.
+
