@@ -663,3 +663,6 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - Updated Downloads header to the shared Mobster editorial page heading while retaining the active/queued summary and torrent action. Commit: `2c2aab773a85489594cdea1a3902e7a6d634509f`.
 - Sampled high-signal historical fixes against active source: Shorts canonical dedup and candidate filtering, authenticated YouTube dislike sync, pause-aware controls, Home engagement positions/thumbnails, browser/share routing, native playback headers/recovery, and desired-state YouTube subscriptions are present in active source. No historical branches were cherry-picked. This is a sampled check, not exhaustive same-path patch review.
+
+- PR #4 currently reports 2,840 commits, 143 changed files, +47,915/−696 lines, remains draft/open, and GitHub reports it as not mergeable. Do not merge or retarget it blindly; branch ancestry and conflict resolution need a deliberate integration strategy.
+- Current active head `11403f73d3fcfc6ceb9685f127e40d641e3b9877` has no combined status checks reported by GitHub. No CI validation has run for this implementation checkpoint; the latest source commits are not build-verified.
