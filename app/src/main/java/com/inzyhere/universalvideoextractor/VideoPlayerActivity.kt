@@ -278,7 +278,7 @@ private fun PlayerScreen(
                     ) { description = it }
                 }
 
-                // Pulse is mounted only for a Mobster live-stream session.
+                // Pulse is mounted only for an eligible currently-live session opened in Mobster.
                 // Ordinary VOD and third-party playback never receive this layer.
                 if (!liveStreamId.isNullOrBlank()) {
                     MobsterPulseOverlay(
