@@ -762,6 +762,7 @@ private fun MobsterSocialSection() {
     }
 
     LaunchedEffect(user?.uid) {
+        val requestUid = user?.uid
         username = ""
         displayName = ""
         bio = ""
@@ -783,21 +784,11 @@ private fun MobsterSocialSection() {
         myPostsCursor = null
         myPostsRequestToken += 1
         myPostsBusy = false
-        if (user == null) {
-            username = ""
-            displayName = ""
-            bio = ""
-            profileLoaded = false
-            inbox = emptyList()
-            blockedUsers = emptyList()
-            myPosts = emptyList()
-            myPostsCursor = null
-            followingPosts = emptyList()
-            followingCursor = null
-            return@LaunchedEffect
-        }
-        profileLoaded = false
-        runCatching { MobsterApi.myProfile() }.onSuccess { profile ->
+        if (requestUid == null) return@LaunchedEffect
+
+        val profileResult = runCatching { MobsterApi.myProfile() }
+        if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@LaunchedEffect
+        profileResult.onSuccess { profile ->
             username = profile.optString("username")
             displayName = profile.optString("displayName")
             bio = profile.optString("bio")
@@ -805,10 +796,18 @@ private fun MobsterSocialSection() {
             discoverable = profile.optBoolean("discoverable", false)
             profileLoaded = true
         }.onFailure { status = it.localizedMessage ?: "Could not load your Mobster profile." }
+
         if (username.isNotBlank()) loadMyPosts(true)
         loadFollowingFeed(true)
-        runCatching { MobsterApi.followInbox() }.onSuccess { inbox = it.requests }
-        runCatching { MobsterApi.blockedUsers() }.onSuccess { blockedUsers = it }
+
+        val inboxResult = runCatching { MobsterApi.followInbox() }
+        if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+            inboxResult.onSuccess { inbox = it.requests }
+        }
+        val blockedResult = runCatching { MobsterApi.blockedUsers() }
+        if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+            blockedResult.onSuccess { blockedUsers = it }
+        }
     }
 
     Card(
