@@ -1063,22 +1063,28 @@ private fun MobsterSocialSection() {
                                 MobsterPostComments(entry.post.postId, entry.post.commentCount)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     TextButton(onClick = {
+                                        val requestUid = user?.uid ?: return@TextButton
                                         scope.launch {
+                                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                             val nextLiked = !entry.post.likedByViewer
                                             try {
                                                 val (confirmedLiked, count) = MobsterApi.setPostLike(
                                                     entry.post.postId, nextLiked
                                                 )
-                                                followingPosts = followingPosts.map { current ->
-                                                    if (current.post.postId == entry.post.postId) {
-                                                        current.copy(post = current.post.copy(
-                                                            likeCount = count,
-                                                            likedByViewer = confirmedLiked
-                                                        ))
-                                                    } else current
+                                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                                    followingPosts = followingPosts.map { current ->
+                                                        if (current.post.postId == entry.post.postId) {
+                                                            current.copy(post = current.post.copy(
+                                                                likeCount = count,
+                                                                likedByViewer = confirmedLiked
+                                                            ))
+                                                        } else current
+                                                    }
                                                 }
                                             } catch (error: Exception) {
-                                                status = error.localizedMessage ?: "Could not update reaction."
+                                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                                    status = error.localizedMessage ?: "Could not update reaction."
+                                                }
                                             }
                                         }
                                     }) {
@@ -1173,29 +1179,41 @@ private fun MobsterSocialSection() {
                                             MobsterPostComments(post.postId, post.commentCount)
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 TextButton(onClick = {
+                                                    val requestUid = user?.uid ?: return@TextButton
                                                     scope.launch {
+                                                        if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                                         val nextLiked = !post.likedByViewer
                                                         try {
                                                             val (confirmedLiked, count) = MobsterApi.setPostLike(post.postId, nextLiked)
-                                                            foundPosts = foundPosts.map { current ->
-                                                                if (current.postId == post.postId) current.copy(
-                                                                    likeCount = count, likedByViewer = confirmedLiked
-                                                                ) else current
+                                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                                                foundPosts = foundPosts.map { current ->
+                                                                    if (current.postId == post.postId) current.copy(
+                                                                        likeCount = count, likedByViewer = confirmedLiked
+                                                                    ) else current
+                                                                }
                                                             }
                                                         } catch (error: Exception) {
-                                                            status = error.localizedMessage ?: "Could not update reaction."
+                                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                                                status = error.localizedMessage ?: "Could not update reaction."
+                                                            }
                                                         }
                                                     }
                                                 }) {
                                                     Text(if (post.likedByViewer) "Liked · ${post.likeCount}" else "Like · ${post.likeCount}")
                                                 }
                                                 TextButton(onClick = {
+                                                    val requestUid = user?.uid ?: return@TextButton
                                                     scope.launch {
+                                                        if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                                         try {
                                                             MobsterApi.reportPost(post.postId, reportReason, reportDetails)
-                                                            status = "Post report submitted."
+                                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                                                status = "Post report submitted."
+                                                            }
                                                         } catch (error: Exception) {
-                                                            status = error.localizedMessage ?: "Could not report post."
+                                                            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                                                status = error.localizedMessage ?: "Could not report post."
+                                                            }
                                                         }
                                                     }
                                                 }) { Text("Report post") }
