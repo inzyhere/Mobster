@@ -206,11 +206,15 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           if (req.method === "POST") {
             const body = req.body;
             if (!body || typeof body !== "object" || Array.isArray(body) ||
-                Object.keys(body).some(key => key !== "text") || typeof body.text !== "string") {
-              return json(res, 400, { error: { code: "invalid_request", message: "Provide comment text only." } });
+                Object.keys(body).some(key => !["text", "commentId"].includes(key)) ||
+                typeof body.text !== "string" ||
+                (body.commentId !== undefined && typeof body.commentId !== "string")) {
+              return json(res, 400, { error: { code: "invalid_request", message: "Provide comment text and an optional commentId only." } });
             }
             if (!createPostComment) return json(res, 503, { error: { code: "unavailable", message: "Post comments are unavailable." } });
-            return json(res, 201, { data: await createPostComment({ uid: claims.uid, postId, text: body.text }) });
+            return json(res, 201, { data: await createPostComment({
+              uid: claims.uid, postId, text: body.text, commentId: body.commentId
+            }) });
           }
           res.set("Allow", "GET, POST, OPTIONS");
           return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
