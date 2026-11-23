@@ -247,3 +247,5 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Commits: 4e042614530a0013557dc9605c7b1a44ae25d7a7, 476f12b8f377a84d2ae751a7de282d43811a0c61, 1e6300ddf050235264f318f8b7c568772918c829, 9b49393995f83023d437ac3ee3dd475340669c4b, b34e54f934843b85f1a331c4b6c20ac4325b5c45, ab8784a888c358c5d4fc114f53c034bd657ca3dd, 880d28a2b2049a47523bc6e427b5e19c42f29f35, 37e63214ca6929ec24e0134a2c44103baabaf434.
 - MP4 parser hardening: duplicate `mdia` boxes in a track are rejected rather than allowing ambiguous track metadata to bypass the audio-only check. Added a mixed duplicate-media fixture.
 - Commits: 7abc29934dab2cd992890f6fd0fee5592ba37202, 58d1c42e5c328155b8cf5cf3f881265a6445973c.
+- Upload UX hardening: Android now checks known content/file sizes before starting an audio upload and rejects empty or over-25-MB files locally. Providers that cannot report a size still rely on the backend/storage hard limit.
+- Commit: cfba8193fb4456bc1fefdb8c30e6c6577b0e55b6.
