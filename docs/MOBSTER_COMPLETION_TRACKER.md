@@ -566,3 +566,6 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Notification inbox loads, pagination, read/unread changes, deletion and preference updates now carry the signed-in UID captured by the Me screen. Requests are rejected client-side if the Firebase account changes while an operation is in flight.
 - This closes a stale-session UI race across the notification card; server-side recipient ownership checks remain authoritative.
 - Source-only change; no Android compilation or runtime checks were run.
+
+- A follow-up source review corrected Compose effect ordering: account-change reset/profile loading now completes before a discovery-selected profile lookup runs, preventing the account reset from invalidating the newly requested profile.
+- People search now uses a request generation guard so a late page from an old query cannot overwrite results for a newer query; responses are also discarded if the active Firebase UID changed. Commits: `6a9d1e04eabfe6edc07e465c03d67b80532e405e`, `5770f0622029c48cc7fcc2c6844cb899cb0ca66b`.
