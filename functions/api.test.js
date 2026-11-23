@@ -88,6 +88,51 @@ test("staff directory and audit routes require verified authentication and forwa
   assert.equal(auditArgs.uid, "verified-admin");
 });
 
+
+test("administrator staff assignment validates its allowlist and uses verified actor identity", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-admin" }),
+    assignStaffMembership: async args => { received = args; return { uid: args.targetUid, role: args.role }; }
+  });
+  const denied = await invoke(handler, { method: "POST", path: "/v1/admin/staff", body: { uid: "employee-1", role: "employee", permissions: [] } });
+  assert.equal(denied.statusCode, 401);
+  const rejected = await invoke(handler, {
+    method: "POST", path: "/v1/admin/staff",
+    headers: { authorization: "Bearer admin-token" },
+    body: { uid: "employee-1", role: "employee", permissions: [], admin: true }
+  });
+  assert.equal(rejected.statusCode, 400);
+  assert.equal(received, undefined);
+  const accepted = await invoke(handler, {
+    method: "POST", path: "/v1/admin/staff",
+    headers: { authorization: "Bearer admin-token" },
+    body: { uid: "employee-1", role: "employee", permissions: ["reports:read"] }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.equal(received.actorUid, "verified-admin");
+  assert.equal(received.targetUid, "employee-1");
+});
+
+test("administrator staff removal is authenticated and bodyless", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-admin" }),
+    removeStaffMembership: async args => { received = args; return { uid: args.targetUid, removed: true }; }
+  });
+  const rejected = await invoke(handler, {
+    method: "DELETE", path: "/v1/admin/staff/employee-1",
+    headers: { authorization: "Bearer admin-token" }, body: { actorUid: "forged" }
+  });
+  assert.equal(rejected.statusCode, 400);
+  const accepted = await invoke(handler, {
+    method: "DELETE", path: "/v1/admin/staff/employee-1",
+    headers: { authorization: "Bearer admin-token" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.deepEqual(received, { actorUid: "verified-admin", targetUid: "employee-1" });
+});
+
 test("health endpoint is public and reports API version", async () => {
   const handler = createApiHandler({ verifyIdToken: async () => { throw new Error("must not be called"); } });
   const result = await invoke(handler);
