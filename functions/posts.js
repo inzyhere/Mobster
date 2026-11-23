@@ -21,7 +21,7 @@ async function assertActorActive(tx, db, uid) {
   }
 }
 
-async function resolveProfile(db, username) {
+async function resolveProfile(db, username, viewerUid) {
   const normalized = normalizeUsername(username);
   const reservation = await db.collection("usernameReservations").doc(normalized).get();
   if (!reservation.exists || typeof reservation.data().uid !== "string") {
@@ -30,7 +30,7 @@ async function resolveProfile(db, username) {
   const uid = reservation.data().uid;
   const profile = await db.collection("publicProfiles").doc(uid).get();
   if (!profile.exists || profile.data().username !== normalized ||
-      profile.data().discoverable !== true) {
+      (uid !== viewerUid && profile.data().discoverable !== true)) {
     throw fail("profile_not_found", "Profile not found.");
   }
   const deletion = await db.collection("accountDeletionJobs").doc(uid).get();
@@ -89,7 +89,7 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
     await assertActorActive(tx, db, uid);
     const profileRef = db.collection("publicProfiles").doc(uid);
     const [profile, existing] = await Promise.all([tx.get(profileRef), tx.get(postRef)]);
-    if (!profile.exists || profile.data().discoverable !== true) {
+    if (!profile.exists) {
       throw fail("profile_not_found", "Set up a discoverable profile before posting.");
     }
     if (existing.exists) throw fail("post_already_exists", "This post has already been published.");
@@ -110,7 +110,7 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
 
 async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20 }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
-  const target = await resolveProfile(db, requestedUsername);
+  const target = await resolveProfile(db, requestedUsername, uid);
   const own = target.uid === uid;
   const [blockedByViewer, blockedViewer, follow, deletion] = await Promise.all([
     db.collection("blockEdges").doc(uid + "__" + target.uid).get(),
