@@ -200,13 +200,14 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
 
 
 function encodeFeedCursor(createdAt, postId) {
-  const millis = createdAt && typeof createdAt.toMillis === "function"
-    ? createdAt.toMillis()
-    : createdAt instanceof Date ? createdAt.getTime() : NaN;
-  if (!Number.isSafeInteger(millis) || millis < 0) {
+  const seconds = createdAt && createdAt.seconds;
+  const nanoseconds = createdAt && createdAt.nanoseconds;
+  if (!Number.isSafeInteger(seconds) || seconds < 0 ||
+      !Number.isInteger(nanoseconds) || nanoseconds < 0 || nanoseconds >= 1_000_000_000 ||
+      typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
     throw fail("invalid_cursor", "The post page cursor is invalid.");
   }
-  return Buffer.from(JSON.stringify({ at: millis, id: postId }), "utf8").toString("base64url");
+  return Buffer.from(JSON.stringify({ s: seconds, n: nanoseconds, id: postId }), "utf8").toString("base64url");
 }
 
 function decodeFeedCursor(cursor) {
@@ -216,7 +217,8 @@ function decodeFeedCursor(cursor) {
   }
   try {
     const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
-    if (!Number.isSafeInteger(parsed.at) || parsed.at < 0 ||
+    if (!Number.isSafeInteger(parsed.s) || parsed.s < 0 ||
+        !Number.isInteger(parsed.n) || parsed.n < 0 || parsed.n >= 1_000_000_000 ||
         typeof parsed.id !== "string" || !POST_ID_PATTERN.test(parsed.id)) {
       throw new Error("invalid cursor payload");
     }
@@ -289,8 +291,8 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
       throw fail("invalid_cursor", "The post page cursor is invalid.");
     }
     const createdAt = cursorSnapshot.data().createdAt;
-    if (!createdAt || typeof createdAt.toMillis !== "function" ||
-        createdAt.toMillis() !== decoded.at) {
+    if (!createdAt || createdAt.seconds !== decoded.s ||
+        createdAt.nanoseconds !== decoded.n) {
       throw fail("invalid_cursor", "The post page cursor is invalid.");
     }
     after = { createdAt, id: decoded.id };
@@ -315,8 +317,10 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
     const row = doc.data();
     return { id: doc.id, row, createdAt: row.createdAt };
   })).filter(item => item.createdAt && typeof item.createdAt.toMillis === "function");
-  rows.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis() ||
-    b.id.localeCompare(a.id));
+  rows.sort((a, b) =>
+    b.createdAt.seconds - a.createdAt.seconds ||
+    b.createdAt.nanoseconds - a.createdAt.nanoseconds ||
+    (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   const page = rows.slice(0, pageSize);
   return {
     posts: page.map(({ id, row, createdAt }) => {
