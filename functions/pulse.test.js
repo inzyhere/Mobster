@@ -96,8 +96,12 @@ test("Pulse creation and joining expose aggregates but keep viewer identities pr
   const first = await service.createPulseMoment({ uid: "u1", streamId: "live_1", expression: "excited" });
   const joined = await service.joinPulseMoment({ uid: "u2", streamId: "live_1", momentId: first.momentId, expression: "amused" });
   const aggregate = db.docs.get("livePulseMoments/" + first.momentId);
-  assert.equal(joined.participantCount, 2);
-  assert.deepEqual(aggregate.expressionCounts, { excited: 1, amused: 1 });
+  assert.equal(joined.participantCount, 0);
+  assert.deepEqual(aggregate.expressionCounts, {});
+  assert.equal(aggregate.audienceVisible, false);
+  const privateState = db.docs.get("livePulseMomentState/" + first.momentId);
+  assert.deepEqual(privateState.expressionCounts, { excited: 1, amused: 1 });
+  assert.equal(privateState.participantCount, 2);
   assert.equal(Object.hasOwn(aggregate, "uid"), false);
   assert.equal(db.docs.has("livePulseMoments/" + first.momentId + "/participants/u1"), true);
   assert.equal(db.docs.has("livePulseMoments/" + first.momentId + "/participants/u2"), true);
@@ -110,8 +114,8 @@ test("joining an existing moment lets a viewer change expression without double 
   await service.joinPulseMoment({ uid: "u2", streamId: "live_2", momentId: first.momentId, expression: "amused" });
   advance(1_001);
   const changed = await service.joinPulseMoment({ uid: "u2", streamId: "live_2", momentId: first.momentId, expression: "frustrated" });
-  assert.equal(changed.participantCount, 2);
-  assert.deepEqual(changed.expressionCounts, { excited: 1, frustrated: 1 });
+  assert.equal(changed.participantCount, 0);
+  assert.deepEqual(changed.expressionCounts, {});
 });
 
 test("leaving a Pulse removes only the caller's contribution and can be repeated safely", async () => {
@@ -122,8 +126,8 @@ test("leaving a Pulse removes only the caller's contribution and can be repeated
   await service.leavePulseMoment({ uid: "u2", streamId: "live_3", momentId: first.momentId });
   await service.leavePulseMoment({ uid: "u2", streamId: "live_3", momentId: first.momentId });
   const state = await service.listActivePulseMoments({ streamId: "live_3" });
-  assert.equal(state.moments[0].participantCount, 1);
-  assert.deepEqual(state.moments[0].expressionCounts, { surprised: 1 });
+  assert.equal(state.moments[0].participantCount, 0);
+  assert.deepEqual(state.moments[0].expressionCounts, {});
 });
 
 test("expired moments cannot be joined and are excluded from the active audience", async () => {
@@ -135,4 +139,29 @@ test("expired moments cannot be joined and are excluded from the active audience
     error => error instanceof PulseError && error.code === "moment_expired"
   );
   assert.deepEqual((await service.listActivePulseMoments({ streamId: "live_4" })).moments, []);
+});
+
+
+test("Pulse hides expression aggregates until five distinct viewers participate", async () => {
+  const { db, service, advance } = pulseHarness();
+  const first = await service.createPulseMoment({ uid: "u1", streamId: "live_privacy", expression: "excited" });
+  for (let i = 2; i <= 4; i++) {
+    advance(1_001);
+    await service.joinPulseMoment({ uid: "u" + i, streamId: "live_privacy", momentId: first.momentId, expression: i % 2 ? "amused" : "curious" });
+  }
+  let publicMoment = db.docs.get("livePulseMoments/" + first.momentId);
+  assert.equal(publicMoment.audienceVisible, false);
+  assert.deepEqual(publicMoment.expressionCounts, {});
+  assert.equal(publicMoment.participantCount, 0);
+  advance(1_001);
+  const fifth = await service.joinPulseMoment({ uid: "u5", streamId: "live_privacy", momentId: first.momentId, expression: "surprised" });
+  publicMoment = db.docs.get("livePulseMoments/" + first.momentId);
+  assert.equal(fifth.audienceVisible, true);
+  assert.equal(publicMoment.participantCount, 5);
+  assert.equal(Object.values(publicMoment.expressionCounts).reduce((sum, count) => sum + count, 0), 5);
+  await service.leavePulseMoment({ uid: "u5", streamId: "live_privacy", momentId: first.momentId });
+  publicMoment = db.docs.get("livePulseMoments/" + first.momentId);
+  assert.equal(publicMoment.audienceVisible, false);
+  assert.deepEqual(publicMoment.expressionCounts, {});
+  assert.equal(publicMoment.participantCount, 0);
 });
