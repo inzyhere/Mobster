@@ -4,6 +4,10 @@
 
 > **Project status:** Active development. This is a debug/test build, not a production release. Detection and downloads are not universal; support depends on what Android exposes, the source website, yt-dlp, and the media's access requirements.
 
+## Architecture roadmap
+
+- Future advertising and creator-platform capabilities are intentionally deferred. Their separation boundaries and privacy/financial design constraints are recorded in [`docs/MOBSTER_PLATFORM_EXTENSIBILITY.md`](docs/MOBSTER_PLATFORM_EXTENSIBILITY.md); no ads, billing or creator monetization are currently implemented.
+
 ## Features
 
 - **Home discovery:** public/indexed video discovery with cross-platform source labels, cached-feed fallback, and pagination.
