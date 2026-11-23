@@ -79,6 +79,7 @@ fun MeScreen(
     var libraryTab by remember { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
     var profilePhoto by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var profileUsername by remember { mutableStateOf("") }
     var profilePhotoBusy by remember { mutableStateOf(false) }
     val auth = remember { FirebaseAuth.getInstance() }
     var signedInUid by remember { mutableStateOf(auth.currentUser?.uid) }
@@ -105,14 +106,22 @@ fun MeScreen(
 
     LaunchedEffect(signedInUid) {
         profilePhoto = null
-        if (signedInUid != null) {
-            runCatching {
-                val profile = MobsterApi.myProfile()
-                val path = profile.optString("photoPath")
-                if (path.isNotBlank()) {
-                    val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
+        profileUsername = ""
+        val expectedUid = signedInUid ?: return@LaunchedEffect
+        runCatching {
+            val profile = MobsterApi.myProfile()
+            if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@runCatching
+            profileUsername = profile.optString("username").trim()
+            val path = profile.optString("photoPath")
+            if (path.isNotBlank()) {
+                val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
+                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
                     profilePhoto = withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
                 }
+            }
+        }.onFailure {
+            if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                android.util.Log.w("MobsterProfile", "Could not load profile header metadata", it)
             }
         }
     }
@@ -351,8 +360,11 @@ fun MeScreen(
                         Text(displayName, style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
-                        Text("Mobster profile", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            if (profileUsername.isNotBlank()) "@$profileUsername" else "Mobster profile",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     IconButton(onClick = { nameDraft = displayName; showEditName = true }) {
                         Icon(Icons.Outlined.Edit, contentDescription = "Edit profile")
