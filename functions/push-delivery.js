@@ -91,7 +91,7 @@ async function deliverNotificationPush({ db, messaging, notificationId, notifica
       },
       android: { priority: "high", notification: { channelId: "mobster_notifications" } },
       apns: { payload: { aps: { sound: "default" } } },
-      webpush: { notification: { ...copy, icon: "/icons/mobster-notification.png" } }
+      webpush: { notification: { ...copy } }
     };
     const result = await messaging.sendEachForMulticast(payload);
     const invalid = [];
