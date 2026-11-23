@@ -92,7 +92,9 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 - Aggregate-only parent documents are readable by authenticated viewers for Firestore realtime subscriptions; participant documents and rate-limit records remain server-only.
 - Short-lived moments, bounded maximum lifetime, per-viewer creation/change throttles, and Firestore TTL policies for transient records.
 - Android Pulse overlay with live aggregate updates, peripheral audience-energy visuals, expression selection, joining, and withdrawal.
-- Live discovery results pass a provider-qualified stream key into the player; ordinary VOD playback does not mount Pulse.
+- Live discovery results pass a provider-qualified stream key into the full player; ordinary VOD playback does not mount Pulse.
+- Home inline playback now mounts the same Pulse overlay for currently-live feed items, so the shared audience experience is not limited to the search-result player.
+- Double-tap like gestures are disabled on live Home feed items; Pulse remains the sole live audience-expression interaction.
 
 **Not yet verified:** automated Functions tests, Firestore rules/index deployment, Android compilation, device behavior, and production fan-out under load. The expression vocabulary remains provisional. No production deployment has been performed.
 
@@ -102,6 +104,6 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 
 Test with small and large audiences, different stream genres, mobile screen sizes, accessibility settings, poor networks, and adversarial participation. Measure whether viewers report feeling more present and connected, whether they understand how to join and add a twist, and whether Pulse distracts from the stream. Do not optimize for raw reaction volume or time spent.
 
-## 10. Explicit exclusions
+## 11. Explicit exclusions
 
 No live-stream like/dislike buttons, generic emoji reaction bar, applause counter, chat replacement, creator analytics dashboard, audience ranking, artificial crowd activity, streaks, or engagement-pressure mechanics.
