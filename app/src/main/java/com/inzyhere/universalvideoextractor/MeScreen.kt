@@ -1222,7 +1222,7 @@ private fun MobsterSocialSection() {
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             if (post.text.isNotBlank()) Text(post.text)
                                             if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId)
-                                            MobsterPostComments(post.postId, post.commentCount)
+                                            MobsterPostComments(post.postId, post.commentCount, viewerUid = user?.uid)
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 TextButton(onClick = {
                                                     val requestUid = user?.uid ?: return@TextButton
