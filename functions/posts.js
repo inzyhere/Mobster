@@ -551,6 +551,8 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
         likedByViewer: likeSnapshots[index]?.exists === true,
         type: row.type,
         text: row.text || "",
+        title: row.title || "",
+        artist: row.artist || "",
         mediaPath: row.mediaPath || null,
         mediaContentType: row.mediaContentType || null,
         mediaSize: row.mediaSize || null,
