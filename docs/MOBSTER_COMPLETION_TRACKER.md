@@ -888,3 +888,9 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Saved files remain displayed as a two-column thumbnail grid. Each card now has a three-dot overflow menu with text-only `Play` and `Delete` actions; video playback opens the internal player, while other file types use Android's appropriate viewer. Delete tries ContentResolver first and DocumentFile for user-selected folders, then refreshes the grid.
 - Commits: `b77397519b1bc67420151d0f06532a23f9454632` (no auto subtitles + notification intent), `f4cf10358d34948356a3dc2499064f8832df0299` (local player), `d89b410ccb2b8f630f0dd686e8eb177368f3fa9b` (manifest), `b0eb5776c01d41042a002cb9ed8bd74e30ad9ece` (saved-file grid actions), `1009347ada7ebdfd8c6799667d545681ddb0080e` (player layout), `f1120d60a20cf6fbc9676fcc0785e78e670252e6` (remove unused subtitle helper).
 - Validation: source review only. No Gradle build, unit test, notification tap test, MediaStore/SAF deletion test, or device playback test has been run yet. The local player currently uses Media3's standard controls; no custom player overlay has been claimed for this separate local-media activity.
+
+
+## Storage fallback consistency (2026-11-24)
+
+- The legacy analyzer's direct download queue and the worker's default/resume job-directory paths now fall back to `context.filesDir` when Android returns no app-specific external Downloads directory. This matches the owned-directory validation and the fallback already used by the multi-format download sheet.
+- Status: implemented in source; Android compilation and forced-null external-storage fallback test pending.
