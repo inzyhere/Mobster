@@ -192,4 +192,37 @@ async function deletePost({ db, bucket, uid, postId }) {
   return { deleted: true, postId };
 }
 
-module.exports = { createPost, listPosts, deletePost, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES };
+async function reportPost({ db, uid, postId, reason, details = "" }) {
+  if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const allowedReasons = new Set(["spam", "harassment", "impersonation", "harmful_content", "other"]);
+  if (typeof reason !== "string" || !allowedReasons.has(reason)) {
+    throw fail("invalid_report_reason", "Choose a valid report reason.");
+  }
+  if (typeof details !== "string" || details.trim().length > 500) {
+    throw fail("invalid_report_details", "Report details must be 500 characters or fewer.");
+  }
+  return db.runTransaction(async tx => {
+    await assertActorActive(tx, db, uid);
+    const postRef = db.collection("posts").doc(postId);
+    const post = await tx.get(postRef);
+    if (!post.exists || post.data().status !== "published" || post.data().authorUid === uid) {
+      throw fail("post_not_found", "Post not found.");
+    }
+    const reportRef = db.collection("postReports").doc();
+    tx.create(reportRef, {
+      reporterUid: uid,
+      reportedUid: post.data().authorUid,
+      postId,
+      reason,
+      details: details.trim(),
+      status: "open",
+      createdAt: FieldValue.serverTimestamp()
+    });
+    return { status: "received" };
+  });
+}
+
+module.exports = { createPost, listPosts, deletePost, reportPost, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES };
