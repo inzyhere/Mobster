@@ -326,6 +326,9 @@ test("post deletion stays hidden and can be retried after reaction cleanup failu
   const rows = {
     "posts/post_identifier_001": {
       authorUid: "owner", status: "published", mediaPath: null
+    },
+    "postComments/comment_identifier_001": {
+      postId: "post_identifier_001", authorUid: "viewer", postAuthorUid: "owner"
     }
   };
   let failCleanup = true;
@@ -339,8 +342,9 @@ test("post deletion stays hidden and can be retried after reaction cleanup failu
             delete: async () => { delete rows[name + "/" + id]; }
           };
         },
-        where(field, value) {
+        where(field, operator, value) {
           assert.equal(field, "postId");
+          assert.equal(operator, "==");
           assert.equal(value, "post_identifier_001");
           return {
             limit: () => ({
@@ -349,10 +353,25 @@ test("post deletion stays hidden and can be retried after reaction cleanup failu
                   failCleanup = false;
                   throw new Error("temporary cleanup failure");
                 }
+                if (name === "postComments" && rows["postComments/comment_identifier_001"]) {
+                  return {
+                    empty: false, size: 1,
+                    docs: [{ ref: { collection: name, id: "comment_identifier_001" } }]
+                  };
+                }
                 return { empty: true, docs: [], size: 0 };
               }
             })
           };
+        }
+      };
+    },
+    batch() {
+      const pending = [];
+      return {
+        delete(ref) { pending.push(ref); },
+        async commit() {
+          pending.forEach(ref => { delete rows[ref.collection + "/" + ref.id]; });
         }
       };
     },
@@ -381,6 +400,7 @@ test("post deletion stays hidden and can be retried after reaction cleanup failu
   });
   assert.deepEqual(retried, { deleted: true, postId: "post_identifier_001" });
   assert.equal(rows["posts/post_identifier_001"], undefined);
+  assert.equal(rows["postComments/comment_identifier_001"], undefined);
 });
 
 test("MP4 post validation accepts audio-only tracks and rejects video or mixed tracks", () => {
