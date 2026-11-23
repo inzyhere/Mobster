@@ -260,49 +260,62 @@ fun DownloadOptionsSheet(
                         val titleSnapshot = mediaTitle
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) {
+                                val queueResult = withContext(Dispatchers.IO) {
                                     val manager = WorkManager.getInstance(context)
                                     val now = System.currentTimeMillis()
                                     val initialDelayMillis = (scheduleSnapshot - now).coerceAtLeast(0L)
+                                    var queuedCount = 0
+                                    val failures = mutableListOf<String>()
                                     selectedFormats.forEach { formatId ->
                                         val downloadRoot = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                                             ?: context.filesDir
                                         val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
-                                        val headerFile = MediaRequestHeaders.persist(jobDir, headersJson)
-                                        val formatLabel = formatSnapshot[formatId]?.let { "${it.resolution} ${it.ext}" }.orEmpty()
-                                        val baseTitle = titleSnapshot.ifBlank { "Mobster download" }
-                                        val jobTitle = if (selectedFormats.size > 1) "$baseTitle · $formatLabel" else baseTitle
-                                        val input = Data.Builder()
-                                            .putString(DownloadWorker.KEY_URL, url)
-                                            .putString(DownloadWorker.KEY_FORMAT, formatId)
-                                            .putString(DownloadWorker.KEY_TITLE, jobTitle)
-                                            .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
-                                            .putLong(DownloadWorker.KEY_SCHEDULED_AT, scheduleSnapshot)
-                                        if (formatSnapshot[formatId]?.audioOnly == true) {
-                                            input.putString(DownloadWorker.KEY_AUDIO_CONVERSION, conversionSnapshot)
+                                        var requestId: UUID? = null
+                                        try {
+                                            val headerFile = MediaRequestHeaders.persist(jobDir, headersJson)
+                                            val formatLabel = formatSnapshot[formatId]?.let { "${it.resolution} ${it.ext}" }.orEmpty()
+                                            val baseTitle = titleSnapshot.ifBlank { "Mobster download" }
+                                            val jobTitle = if (selectedFormats.size > 1) "$baseTitle · $formatLabel" else baseTitle
+                                            val input = Data.Builder()
+                                                .putString(DownloadWorker.KEY_URL, url)
+                                                .putString(DownloadWorker.KEY_FORMAT, formatId)
+                                                .putString(DownloadWorker.KEY_TITLE, jobTitle)
+                                                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                                .putLong(DownloadWorker.KEY_SCHEDULED_AT, scheduleSnapshot)
+                                            if (formatSnapshot[formatId]?.audioOnly == true) {
+                                                input.putString(DownloadWorker.KEY_AUDIO_CONVERSION, conversionSnapshot)
+                                            }
+                                            headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
+                                            val requestData = input.build()
+                                            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                                                .setConstraints(DownloadWorker.networkConstraints(context))
+                                                .setInitialDelay(initialDelayMillis, TimeUnit.MILLISECONDS)
+                                                .setInputData(requestData)
+                                                .addTag(DownloadWorker.TAG)
+                                                .build()
+                                            requestId = request.id
+                                            DownloadTaskManager.record(context, request.id, requestData)
+                                            manager.enqueueUniqueWork(
+                                                "mobster-download-${jobDir.name}", ExistingWorkPolicy.KEEP, request
+                                            ).result.get()
+                                            queuedCount++
+                                        } catch (error: Exception) {
+                                            DownloadTaskManager.cleanupUnqueued(context, requestId ?: UUID.randomUUID(), jobDir)
+                                            failures += "${formatSnapshot[formatId]?.resolution ?: formatId}: ${error.message ?: "queue failed"}"
                                         }
-                                        headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
-                                        val requestData = input.build()
-                                        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                                            .setConstraints(DownloadWorker.networkConstraints(context))
-                                            .setInitialDelay(initialDelayMillis, TimeUnit.MILLISECONDS)
-                                            .setInputData(requestData)
-                                            .addTag(DownloadWorker.TAG)
-                                            .build()
-                                        DownloadTaskManager.record(context, request.id, requestData)
-                                        manager.enqueueUniqueWork(
-                                            "mobster-download-${jobDir.name}", ExistingWorkPolicy.KEEP, request
-                                        ).result.get()
                                     }
+                                    check(queuedCount > 0) {
+                                        failures.firstOrNull() ?: "No download could be added to the queue."
+                                    }
+                                    queuedCount to failures
                                 }
-                                Toast.makeText(
-                                    context,
-                                    if (scheduleSnapshot > System.currentTimeMillis())
-                                        "Download scheduled successfully"
-                                    else if (selectedFormats.size > 1) "${selectedFormats.size} downloads added to queue"
-                                    else "Download added to queue",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                val (queuedCount, failures) = queueResult
+                                val message = buildString {
+                                    append(if (scheduleSnapshot > System.currentTimeMillis()) "Scheduled " else "Queued ")
+                                    append("$queuedCount of ${selectedFormats.size} download(s)")
+                                    if (failures.isNotEmpty()) append(". ${failures.size} could not be queued.")
+                                }
+                                Toast.makeText(context, message, if (failures.isEmpty()) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
                                 onDismiss()
                             } catch (error: Exception) {
                                 queueing = false
