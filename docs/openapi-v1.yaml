@@ -1300,7 +1300,31 @@ paths:
           name: limit
           schema: { type: integer, minimum: 1, maximum: 30, default: 20 }
       responses:
-        "200": { description: Privacy-filtered account results and nextCursor }
+        "200":
+          description: Privacy-filtered account results and nextCursor
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [users, nextCursor]
+                    properties:
+                      users:
+                        type: array
+                        items:
+                          type: object
+                          required: [uid, username, displayName, visibility, relationship]
+                          properties:
+                            uid: { type: string, description: Opaque account identifier; never use as a public contact field }
+                            username: { type: string }
+                            displayName: { type: string }
+                            photoPath: { type: [string, "null"], description: Owner-scoped profile-picture object path; access remains governed by Storage rules }
+                            visibility: { type: string, enum: [public, private] }
+                            relationship: { type: string, enum: [none, following, requested] }
+                      nextCursor: { type: [string, "null"] }
         "400": { description: Invalid query, cursor or page limit }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "423": { description: Account deletion is in progress }
