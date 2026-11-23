@@ -96,7 +96,7 @@ object MobsterBackend {
         // The server derives UID, email and account photo from the verified Firebase token.
         // No client-supplied identity or private account fields cross the API boundary.
         require(auth.currentUser?.uid == user.uid) { "The signed-in Mobster account changed." }
-        MobsterApi.syncPrivateAccountProfile()
+        MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
     }
 
     suspend fun signOut(context: Context) {
