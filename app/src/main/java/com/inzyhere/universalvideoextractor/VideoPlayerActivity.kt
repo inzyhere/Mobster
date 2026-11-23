@@ -87,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.input.pointer.pointerInput
@@ -430,31 +431,35 @@ internal fun YouTubeCustomPlayer(
         }
     }
 
-    LaunchedEffect(webView) {
-        while (true) {
-            val activeWebView = webView
-            if (activeWebView != null) {
-                activeWebView.evaluateJavascript("mobsterGetProgress()") { raw ->
-                    val payload = runCatching {
-                        org.json.JSONTokener(raw).nextValue() as? String
-                    }.getOrNull()
-                    val values = payload?.let {
-                        runCatching { org.json.JSONArray(it) }.getOrNull()
+    // Progress polling is only useful while this player is visible. Suspend the
+    // WebView bridge loop when the Activity is backgrounded to avoid waking it
+    // every 400 ms while playback is already paused.
+    LaunchedEffect(webView, lifecycleOwner) {
+        if (webView != null) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    webView?.evaluateJavascript("mobsterGetProgress()") { raw ->
+                        val payload = runCatching {
+                            org.json.JSONTokener(raw).nextValue() as? String
+                        }.getOrNull()
+                        val values = payload?.let {
+                            runCatching { org.json.JSONArray(it) }.getOrNull()
+                        }
+                        if (values != null && values.length() >= 2) {
+                            val position = (values.optDouble(0, 0.0) * 1000.0)
+                                .toLong().coerceAtLeast(0L)
+                            val duration = (values.optDouble(1, 0.0) * 1000.0)
+                                .toLong().coerceAtLeast(0L)
+                            currentPositionMs = position
+                            totalDurationMs = duration
+                            onProgress?.invoke(position, duration)
+                        }
+                        // Keep the JavaScript callback's return type explicitly Unit.
+                        Unit
                     }
-                    if (values != null && values.length() >= 2) {
-                        val position = (values.optDouble(0, 0.0) * 1000.0)
-                            .toLong().coerceAtLeast(0L)
-                        val duration = (values.optDouble(1, 0.0) * 1000.0)
-                            .toLong().coerceAtLeast(0L)
-                        currentPositionMs = position
-                        totalDurationMs = duration
-                        onProgress?.invoke(position, duration)
-                    }
-                    // Keep the JavaScript callback's return type explicitly Unit.
-                    Unit
+                    kotlinx.coroutines.delay(400)
                 }
             }
-            kotlinx.coroutines.delay(400)
         }
     }
 
