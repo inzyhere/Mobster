@@ -254,3 +254,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 
 - Android source audit found the social publishing composable referenced `context` for voice recording and audio upload without obtaining `LocalContext.current` in that composable's scope. Added the missing context binding. This is a source-level fix only; Kotlin compilation remains unverified.
 - Commit: 5d695edd5bd080f7fe240198a26e9e4cba15b92f.
+
+- Ogg container validation hardening: replaced a prefix-marker check with a complete bounded Ogg page parser. It validates page boundaries, one logical stream, BOS/EOS and monotonically increasing page sequence numbers, and requires the first packet to be a valid OpusHead. Multiplexed/chained streams and Theora/video headers are rejected even when the offending stream appears after the initial header region. Added fixtures for valid Opus, Theora, multiplexing and invalid page sequence.
+- Status: **source and fixtures committed; Node test execution remains pending.**
+- Commits: 1326511d6b1559b3eafa2b3457ef7ef5f4d62f5b, d26ef80e03caa32dbb515e5a660919ce8f6327e8.
