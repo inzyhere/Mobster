@@ -612,6 +612,7 @@ private fun MobsterSocialSection() {
     var myPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
     var myPostsCursor by remember { mutableStateOf<String?>(null) }
     var myPostsBusy by remember { mutableStateOf(false) }
+    var myPostsRequestToken by remember { mutableStateOf(0) }
     var followingPosts by remember { mutableStateOf<List<MobsterFeedPost>>(emptyList()) }
     var followingCursor by remember { mutableStateOf<String?>(null) }
     var followingFeedBusy by remember { mutableStateOf(false) }
@@ -665,21 +666,26 @@ private fun MobsterSocialSection() {
     val loadMyPosts: (Boolean) -> Unit = { refresh ->
         val requestUid = user?.uid
         val requestedUsername = username
-        if (requestUid != null && requestedUsername.isNotBlank() && !myPostsBusy) scope.launch {
-            myPostsBusy = true
-            try {
-                val page = MobsterApi.posts(requestedUsername, if (refresh) null else myPostsCursor)
-                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
-                    myPosts = if (refresh) page.posts else myPosts + page.posts
-                    myPostsCursor = page.nextCursor
-                }
-            } catch (error: Exception) {
-                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
-                    status = error.localizedMessage ?: "Could not load your posts."
-                }
-            } finally {
-                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
-                    myPostsBusy = false
+        if (requestUid != null && requestedUsername.isNotBlank()) {
+            myPostsRequestToken += 1
+            val requestToken = myPostsRequestToken
+            scope.launch {
+                myPostsBusy = true
+                try {
+                    val page = MobsterApi.posts(requestedUsername, if (refresh) null else myPostsCursor)
+                    if (requestToken == myPostsRequestToken &&
+                        FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
+                        username == requestedUsername) {
+                        myPosts = if (refresh) page.posts else myPosts + page.posts
+                        myPostsCursor = page.nextCursor
+                    }
+                } catch (error: Exception) {
+                    if (requestToken == myPostsRequestToken &&
+                        FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                        status = error.localizedMessage ?: "Could not load your posts."
+                    }
+                } finally {
+                    if (requestToken == myPostsRequestToken) myPostsBusy = false
                 }
             }
         }
@@ -761,6 +767,7 @@ private fun MobsterSocialSection() {
         followingCursor = null
         myPosts = emptyList()
         myPostsCursor = null
+        myPostsRequestToken += 1
         myPostsBusy = false
         if (user == null) {
             username = ""
