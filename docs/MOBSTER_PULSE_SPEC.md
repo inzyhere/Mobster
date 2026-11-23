@@ -96,6 +96,8 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 
 **Not yet verified:** automated Functions tests, Firestore rules/index deployment, Android compilation, device behavior, and production fan-out under load. The expression vocabulary remains provisional. No production deployment has been performed.
 
+**Known production blockers:** the current implementation updates one aggregate parent document for every participation change, which is suitable only for a controlled low-volume pilot and must be replaced with sharded aggregate counters (or another bounded high-fan-out design) before large audiences. The API also validates the stream ID's shape but does not yet independently verify that the referenced provider broadcast is currently live; provider-qualified client IDs alone are not sufficient proof.
+
 ## 10. Validation before broad rollout
 
 Test with small and large audiences, different stream genres, mobile screen sizes, accessibility settings, poor networks, and adversarial participation. Measure whether viewers report feeling more present and connected, whether they understand how to join and add a twist, and whether Pulse distracts from the stream. Do not optimize for raw reaction volume or time spent.
