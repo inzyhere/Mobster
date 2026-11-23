@@ -1,7 +1,7 @@
 const { FieldValue, FieldPath } = require("firebase-admin/firestore");
 const { createHash, randomUUID } = require("node:crypto");
 const { IdentityError, normalizeUsername } = require("./identity");
-const { requirePermission, AuthorizationError } = require("./authorization");
+const { requirePermissionInTransaction, AuthorizationError } = require("./authorization");
 
 const MAX_TEXT_LENGTH = 2000;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
@@ -937,7 +937,6 @@ async function reportPost({ db, uid, postId, reason, details = "" }) {
 
 
 async function moderatePost({ db, uid, claims = {}, postId, action, note = "" }) {
-  await requirePermission({ db, uid, claims, permission: "content:moderate" });
   if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
     throw new IdentityError("post_not_found", "Post not found.");
   }
@@ -950,6 +949,7 @@ async function moderatePost({ db, uid, claims = {}, postId, action, note = "" })
   const postRef = db.collection("posts").doc(postId);
   const auditRef = db.collection("moderationAudit").doc();
   return db.runTransaction(async tx => {
+    await requirePermissionInTransaction({ tx, db, uid, claims, permission: "content:moderate" });
     const [postSnapshot, deletion] = await Promise.all([
       tx.get(postRef),
       tx.get(db.collection("accountDeletionJobs").doc(uid))
