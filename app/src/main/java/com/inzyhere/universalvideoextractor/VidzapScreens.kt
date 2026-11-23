@@ -128,7 +128,7 @@ fun DownloadsScreen() {
     }
     val items by produceState(initialValue = emptyList<SavedMediaItem>(), refresh) {
         value = withContext(Dispatchers.IO) {
-            val found = mutableListOf<Pair<Uri, String>>()
+            val found = mutableListOf<SavedMediaItem>()
             val projection = arrayOf(
                 android.provider.MediaStore.MediaColumns._ID,
                 android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
