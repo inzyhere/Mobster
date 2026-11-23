@@ -170,3 +170,14 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Source audit confirms the backend currently implements profiles, follows, follow requests, blocks and reports, but no post create/list/delete service or API route exists. The Android `MobsterApi` likewise has no post operations.
 - The current account-deletion workflow also has no dedicated post/audio collection or post-audio object prefix to clean up because publishing is not implemented yet.
 - This is an outstanding stage-6 feature, not a completed capability. Implement only text posts, Mobster-recorded voice and uploaded audio; reject image/video post attachments at both API and storage boundaries. Add privacy-aware timeline reads, block filtering, moderation/report integration, bounded pagination, retention/deletion cleanup and cross-platform API contracts before calling publishing complete.
+
+
+## Social publishing foundation and audio-only post boundary (2026-11-23)
+
+- Added a backend post service for text, Mobster voice, and uploaded audio posts. Post IDs are owner-scoped through verified API identity; audio posts require a UID/post-specific Storage object whose server metadata, MIME type and size are verified before the Firestore post is created.
+- Added authenticated API routes for creating posts, listing a profile's posts with bounded cursor pagination, deleting the caller's own posts, and reporting posts for moderation.
+- Profile timeline reads enforce discoverability, public/private visibility, existing follow relationships, account-deletion state and both-direction block edges. Audio object reads repeat privacy/follow/block checks in Storage rules; Firestore post documents and moderation reports remain backend-only.
+- Added a composite Firestore index, configured the existing Firestore rules/index files in `firebase.json`, and extended account deletion to remove authored posts and audio objects while anonymizing retained post-report identities.
+- Added Android API methods for text publishing, audio upload/publishing, profile post pagination, deletion and reporting. Image/video post fields and MIME types are rejected by the API/storage boundary.
+- Added API and Storage policy tests plus basic post-service validation tests.
+- Status: **source committed; tests not executed; Android compile, Firestore/Storage rules emulator tests, audio playback UI, in-app voice recording UI, post composer/timeline UI, moderation operations and Firebase deployment remain pending**. The API is not live until the user separately authorizes deployment.
