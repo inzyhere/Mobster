@@ -77,19 +77,19 @@ test("permission checks allow administrators and only explicit active staff gran
     { uid: "admin-1", role: "admin", permissions: ["*"] }
   );
   assert.equal(
-    (await requirePermission({ db, uid: "manager-1", permission: "reports:review" })).role,
+    (await requirePermission({ db, auth: { getUser: async uid => ({ uid, disabled: false, customClaims: {} }) }, uid: "manager-1", permission: "reports:review" })).role,
     "manager"
   );
   await assert.rejects(
-    requirePermission({ db, uid: "manager-1", permission: "users:delete" }),
+    requirePermission({ db, auth: { getUser: async uid => ({ uid, disabled: false, customClaims: {} }) }, uid: "manager-1", permission: "users:delete" }),
     error => error.code === "permission_denied"
   );
   await assert.rejects(
-    requirePermission({ db, uid: "employee-1", permission: "reports:read" }),
+    requirePermission({ db, auth: { getUser: async uid => ({ uid, disabled: false, customClaims: {} }) }, uid: "employee-1", permission: "reports:read" }),
     error => error.code === "permission_denied"
   );
   await assert.rejects(
-    requirePermission({ db, uid: "missing", permission: "reports:read" }),
+    requirePermission({ db, auth: { getUser: async uid => ({ uid, disabled: false, customClaims: {} }) }, uid: "missing", permission: "reports:read" }),
     error => error.code === "permission_denied"
   );
 });
