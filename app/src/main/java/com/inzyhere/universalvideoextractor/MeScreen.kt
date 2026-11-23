@@ -673,21 +673,31 @@ private fun MobsterSocialSection() {
     }
 
     val loadFollowingFeed: (Boolean) -> Unit = { refresh ->
-        if (!followingFeedBusy) scope.launch {
+        val requestUid = user?.uid
+        if (requestUid != null && !followingFeedBusy) scope.launch {
             followingFeedBusy = true
             try {
                 val page = MobsterApi.followingFeed(if (refresh) null else followingCursor)
-                followingPosts = if (refresh) page.posts else followingPosts + page.posts
-                followingCursor = page.nextCursor
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    followingPosts = if (refresh) page.posts else followingPosts + page.posts
+                    followingCursor = page.nextCursor
+                }
             } catch (error: Exception) {
-                status = error.localizedMessage ?: "Could not load the community feed."
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    status = error.localizedMessage ?: "Could not load the community feed."
+                }
             } finally {
-                followingFeedBusy = false
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    followingFeedBusy = false
+                }
             }
         }
     }
 
     LaunchedEffect(user?.uid) {
+        followingFeedBusy = false
+        followingPosts = emptyList()
+        followingCursor = null
         if (user == null) {
             username = ""
             displayName = ""
