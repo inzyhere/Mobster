@@ -13,6 +13,7 @@ test("staff directory requires staff:read and returns bounded membership project
     async get() { return { docs: rows.slice(0, this.pageLimit) }; }
   };
   const db = { collection(name) {
+    if (name === "accountDeletionJobs") return { doc: () => ({ get: async () => ({ exists: false }) }) };
     assert.equal(name, "staffMemberships");
     return { orderBy: () => query };
   } };
@@ -37,6 +38,7 @@ test("staff audit requires its separate permission and projects audit events", a
     }
   };
   const db = { collection(name) {
+    if (name === "accountDeletionJobs") return { doc: () => ({ get: async () => ({ exists: false }) }) };
     assert.equal(name, "staffMembershipAudit");
     return { orderBy: () => query };
   } };
