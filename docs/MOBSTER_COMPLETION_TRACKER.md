@@ -218,3 +218,6 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Added API tests for authentication/method/limit handling and service tests for anonymous callers, empty feeds and both-direction block filtering.
 - Status: **source committed; Node tests, Firestore index/emulator validation, Android compilation and device UX verification remain pending.** The feed API is not deployed.
 - Commits: ffdc7d887f2a96049655f2987e60ee58f7411066, 018e2f91befb83453641fa155e6e09273c6cc566, 7b25aee6c92b355d64630a0c77fa2fd0ce6a281b, 4c0e3de1a37b0d025a98693b47f873b564ed86ad, 2dd180a8a1eda69b6c17c039d3b8b6beae590ab2, e957500a11d9274740cede51f8ef94218cda7aee, 684da20d340272c8e537f625b9add0316ee3d8dd, 291a37220d6f53099e527e7ef7a6c2cf690537cc, 63b104d63f135119170b293a8a99f79ff940a815, 6b9b07b597909527ec9b3e28ccd05c8a6c7eb302, def0fe8e5c22519f141d4566a58e07b693449a5e.
+
+- Platform contract follow-up: the OpenAPI v1 document now describes the authenticated following feed, post create/list/delete operations, moderation reports and short-lived audio URL issuance. The same audit found a malformed duplicated tail in the existing OpenAPI document; the duplicate was removed while preserving the single canonical components section. API contract validation is still pending.
+- Commit: ef40a84b133239521face28221adaa0eb8595e5d.
