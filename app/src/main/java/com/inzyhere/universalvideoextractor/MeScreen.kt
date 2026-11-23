@@ -1882,7 +1882,6 @@ private fun YouTubeAccountSection() {
         snapshot = null
         selectedPlaylist = null
         playlistVideos = emptyList()
-        authorizationUid = expectedUid
         val prefs = mobsterAccountPreferences(context, "mobster_youtube_recommendations")
         if (prefs.getBoolean("connected", false)) {
             loading = true
