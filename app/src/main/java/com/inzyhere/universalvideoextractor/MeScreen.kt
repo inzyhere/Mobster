@@ -325,10 +325,11 @@ fun MeScreen(
                 Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
             ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary,
@@ -374,6 +375,7 @@ fun MeScreen(
                     }
                     IconButton(onClick = { nameDraft = displayName; showEditName = true }) {
                         Icon(Icons.Outlined.Edit, contentDescription = "Edit profile")
+                    }
                     }
                 }
 
