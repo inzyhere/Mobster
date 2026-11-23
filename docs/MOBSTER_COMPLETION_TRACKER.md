@@ -196,7 +196,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Deployment prerequisite: verify the Cloud Functions runtime identity can sign Cloud Storage URLs (IAM `signBlob` permission) before enabling this endpoint in production.
 
 
-- Remaining stage-6 work after the following-feed and reaction commits: comments, moderation queue/review operations, and web/iOS client integration remain outstanding. The current following feed is surfaced in Me → Account & settings → Profile & Community; it is not yet a dedicated top-level Community tab or a merged Home feed. Do not treat the social layer as complete until the remaining capabilities are implemented and verified.
+- Remaining stage-6 work after the following-feed, reactions and comments: moderation queue/review operations and web/iOS client integration remain outstanding. The current following feed is surfaced in Me → Account & settings → Profile & Community; it is not yet a dedicated top-level Community tab or a merged Home feed. Do not treat the social layer as complete until the remaining capabilities are implemented and verified.
 
 ## Social audio publishing audit follow-ups (2026-11-23)
 
@@ -242,7 +242,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Android relationship consistency: the Following feed now refreshes after follow/unfollow, private follow-request approval, block and unblock actions. This prevents stale cards from remaining visible after the local relationship state changes.
 - Commit: 6d68151964883b3055f51e01ae32b686fa929a49, 8994c6f9e0b937643c6b2367260681eca8893cfc.
 
-- Strict audio-only boundary follow-up: generic Ogg and WebM MIME types were removed because those containers can also carry video. Ogg uploads are now limited to Opus and require an OpusHead marker without a Theora marker in the initial header region. MP4/M4A validation now parses the bounded `moov` atom and accepts only `soun` tracks; any video, timed-image or other non-audio track is rejected. Storage rules and Android's picker allowlist were narrowed to the same formats.
+- Strict audio-only boundary follow-up: generic Ogg and WebM MIME types were removed because those containers can also carry video. Ogg uploads are now limited to a single Opus logical stream; a complete bounded page parser validates BOS/EOS, page sequencing and the OpusHead packet while rejecting multiplexed/chained streams. MP4/M4A validation now parses the bounded `moov` atom and accepts only `soun` tracks; any video, timed-image or other non-audio track is rejected. Storage rules and Android's picker allowlist were narrowed to the same formats.
 - Added MP4 track-layout tests for audio-only, video-only and mixed-track containers. Status: **source and fixtures committed; test execution and real-device MediaRecorder compatibility verification pending.**
 - Commits: 4e042614530a0013557dc9605c7b1a44ae25d7a7, 476f12b8f377a84d2ae751a7de282d43811a0c61, 1e6300ddf050235264f318f8b7c568772918c829, 9b49393995f83023d437ac3ee3dd475340669c4b, b34e54f934843b85f1a331c4b6c20ac4325b5c45, ab8784a888c358c5d4fc114f53c034bd657ca3dd, 880d28a2b2049a47523bc6e427b5e19c42f29f35, 37e63214ca6929ec24e0134a2c44103baabaf434.
 - MP4 parser hardening: duplicate `mdia` boxes in a track are rejected rather than allowing ambiguous track metadata to bypass the audio-only check. Added a mixed duplicate-media fixture.
@@ -258,3 +258,11 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Ogg container validation hardening: replaced a prefix-marker check with a complete bounded Ogg page parser. It validates page boundaries, one logical stream, BOS/EOS and monotonically increasing page sequence numbers, and requires the first packet to be a valid OpusHead. Multiplexed/chained streams and Theora/video headers are rejected even when the offending stream appears after the initial header region. Added fixtures for valid Opus, Theora, multiplexing and invalid page sequence.
 - Status: **source and fixtures committed; Node test execution remains pending.**
 - Commits: 1326511d6b1559b3eafa2b3457ef7ef5f4d62f5b, d26ef80e03caa32dbb515e5a660919ce8f6327e8.
+
+## Community post comments (2026-11-23)
+
+- Added authenticated comment create/list/delete endpoints. Comments are text-only (1–1,000 characters), paginated chronologically with an opaque timestamp-precision cursor, and visible only when the caller can view the underlying post under the same discoverability, public/private follow, account-deletion and both-direction block rules.
+- Comment deletion is allowed to the comment author or the owner of the post. Comment counts are updated transactionally on create/delete and are included in profile and Following feed post objects.
+- Android now has expandable comment sections on own posts, Following feed cards and discovered profile posts, with comment creation, pagination and authorized deletion.
+- Firestore rules keep comment documents server-owned. Added the chronological composite index, API contract, API route tests, service tests for text bounds/privacy/counters/ownership/author discoverability, and account-deletion cleanup for comments authored by a deleted user or attached to their posts. Post deletion also removes comments in retryable cleanup.
+- Status: **source and test fixtures committed; Node test execution, Firestore emulator/index deployment, Kotlin compilation and device UX verification remain pending. No APK build or Firebase deployment was run.**
