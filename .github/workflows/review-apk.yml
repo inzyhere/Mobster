@@ -33,6 +33,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install compile SDK platform
+        run: sdkmanager --install "platforms;android-37"
+
       - name: Set up Python for Chaquopy
         uses: actions/setup-python@v5
         with:
