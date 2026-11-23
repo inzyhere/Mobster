@@ -412,7 +412,7 @@ This is the persistent implementation record for the **entire GitHub repository*
 
 | Branch | Head | Tracked files | Current role / handling |
 |---|---|---:|---|
-| `feature/mobster-discovery-feed` | `039afc9599b0cfe0beb77354e003cebf38dd0930` | 161 | Current Mobster integration branch; primary implementation and continuity ledger |
+| `feature/mobster-discovery-feed` | `2e7d04665adca285609c940d7583ceecee3db94c` | 162 | Current Mobster integration branch; primary implementation and continuity ledger |
 | `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | Earlier playback/Shorts stability line; compare for fixes not yet integrated |
 | `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | Legacy Vidzap-era baseline; does not yet contain the current Mobster implementation |
 | `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | Earlier browser/search experiment; compare for unique useful work |
@@ -628,7 +628,17 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Corrected the active-branch inventory row above: the current `feature/mobster-discovery-feed` head is `039afc9599b0cfe0beb77354e003cebf38dd0930` and its recursive tree contains 161 tracked files (25 under `docs/`). The older `79f09e83...` / 158-file value was stale.
 - Confirmed PR #4 is open, draft, targets `main`, and GitHub reports it as not mergeable. No branch was merged, deleted, reset, or rewritten.
 - Audited 200 recent workflow runs: the newest 100 contained 91 failures and 9 cancellations; the preceding 100 contained 95 failures and 5 cancellations. No successes appeared in those 200. The newest inspected run had no runner and no steps, so its cause is not proven to be a source/build failure. This is not a claim that all 5,477 total runs failed.
-- Home full-length feed redesign remains a proposal with an explicit implementation hold in its UX document. Visual-system documentation is a contract, not proof of screen migration.
+- Home full-length feed UX proposal was explicitly approved for implementation on 2026-11-24; first media-first/full-width Android layout slice is now committed. Visual-system documentation remains a contract, not proof of complete screen migration.
 - This audit did not run tests, builds, emulator checks, APK builds, CI workflows, or deployment.
 - Reconciliation remains in progress. Branch archaeology, screen-by-screen Android integration, product acceptance criteria, and staged validation are still required.
 - Audit report commit: `6ba1d0c7c23299a3ed6321fdcef942c0e2d64823`.
+
+
+## Home full-length feed implementation (2026-11-24)
+
+- The user authorized implementation of the existing Home full-length feed UX proposal; its previous proposal-only implementation hold has been replaced with an approved/in-progress status.
+- Home video items now use the full available feed width, a tighter vertical rhythm, and a 16:9 fallback media frame. Header and category controls retain intentional horizontal insets.
+- Removed permanent creator avatar/name/follow row, source/license row, and separate below-player action row from Home video cards. Title and platform are displayed over the media; creator/source/license details remain reachable through the overflow menu.
+- Active player has a compact title/action overlay. Live Home cards do not expose like/dislike/save reactions; Pulse remains the only live audience expression feature. Download/share remain utility actions.
+- Commits: `c4c1704cbb910290f63694c9ed83cd3f17543675` (media-first full-width feed), `fef0443f401ffde98481ea4bd0fbffefd1132309` (overlay contrast), `2e7d04665adca285609c940d7583ceecee3db94c` (creator/source/license metadata in overflow), UX approval `24d8aeb141c64aa8aa164dea3cd51334670f7930`, visual contract `25a7d4cdb370529f9b8dcc3e92572825a3d876c0`.
+- Not yet complete: auto-hide/reveal state machine, preservation of source-specific aspect ratios, accessibility and responsive review, Android compile, and physical-device playback validation. Do not describe this slice as fully verified.
