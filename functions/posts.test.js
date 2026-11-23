@@ -60,3 +60,12 @@ test("post reporting rejects invalid reasons and oversized details before databa
     error => error.code === "post_not_found"
   );
 });
+
+
+test("post audio URL lookup rejects unauthenticated or malformed identities", async () => {
+  const { getPostAudioUrl } = require("./posts");
+  await assert.rejects(getPostAudioUrl({ db: null, bucket: null, uid: "", postId: "post_identifier_001" }),
+    error => error.code === "unauthenticated");
+  await assert.rejects(getPostAudioUrl({ db: null, bucket: null, uid: "viewer", postId: "bad" }),
+    error => error.code === "post_not_found");
+});
