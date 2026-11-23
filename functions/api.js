@@ -507,9 +507,12 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           if (!listPosts) return json(res, 503, { error: { code: "unavailable", message: "Posts are unavailable." } });
           const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
           const limitValue = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
+          const typeValue = req.query && typeof req.query.type === "string" ? req.query.type : undefined;
           if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 30) return json(res, 400, { error: { code: "invalid_request", message: "Post page limit must be between 1 and 30." } });
+          if (typeValue !== undefined && !["all", "text", "voice", "audio"].includes(typeValue)) return json(res, 400, { error: { code: "invalid_post_filter", message: "Choose all, text, voice or audio posts." } });
           return json(res, 200, { data: await listPosts({
-            uid: claims.uid, requestedUsername: decodeName(postMatch[1]), cursor, limit: limitValue
+            uid: claims.uid, requestedUsername: decodeName(postMatch[1]), cursor, limit: limitValue,
+            ...(typeValue && typeValue !== "all" ? { type: typeValue } : {})
           }) });
         }
         if (path === "/v1/me/feed") {
@@ -517,9 +520,12 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           if (!listFollowingPosts) return json(res, 503, { error: { code: "unavailable", message: "The community feed is unavailable." } });
           const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
           const limitValue = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
+          const typeValue = req.query && typeof req.query.type === "string" ? req.query.type : undefined;
           if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 30) return json(res, 400, { error: { code: "invalid_request", message: "Feed page limit must be between 1 and 30." } });
+          if (typeValue !== undefined && !["all", "text", "voice", "audio"].includes(typeValue)) return json(res, 400, { error: { code: "invalid_post_filter", message: "Choose all, text, voice or audio posts." } });
           return json(res, 200, { data: await listFollowingPosts({
-            uid: claims.uid, cursor, limit: limitValue
+            uid: claims.uid, cursor, limit: limitValue,
+            ...(typeValue && typeValue !== "all" ? { type: typeValue } : {})
           }) });
         }
         if (path === "/v1/me/following") {
