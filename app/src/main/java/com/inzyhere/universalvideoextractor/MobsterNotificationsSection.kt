@@ -55,6 +55,7 @@ internal fun MobsterNotificationsSection(
     var expanded by remember { mutableStateOf(!initialNotificationId.isNullOrBlank()) }
     var loading by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
+    var preferenceSaving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun loadFirstPage() {
@@ -95,14 +96,18 @@ internal fun MobsterNotificationsSection(
     }
 
     fun updatePreference(next: MobsterNotificationPreferences) {
+        if (preferenceSaving) return
         scope.launch {
             val previous = preferences
+            preferenceSaving = true
             preferences = next
             try {
                 preferences = MobsterApi.updateNotificationPreferences(next, expectedUid = expectedUid)
             } catch (failure: Exception) {
                 preferences = previous
                 error = failure.localizedMessage ?: "Notification preferences could not be saved."
+            } finally {
+                preferenceSaving = false
             }
         }
     }
@@ -150,7 +155,7 @@ internal fun MobsterNotificationsSection(
                 }
                 if (loaded) {
                     Text("Push preferences", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    NotificationPreferenceRow("All push notifications", preferences.pushEnabled) { enabled ->
+                    NotificationPreferenceRow("All push notifications", preferences.pushEnabled, enabled = !preferenceSaving) { enabled ->
                         if (!enabled) {
                             updatePreference(preferences.copy(pushEnabled = false))
                         } else if (Build.VERSION.SDK_INT >= 33 &&
@@ -161,19 +166,19 @@ internal fun MobsterNotificationsSection(
                             updatePreference(preferences.copy(pushEnabled = true))
                         }
                     }
-                    NotificationPreferenceRow("New followers", preferences.newFollower) {
+                    NotificationPreferenceRow("New followers", preferences.newFollower, enabled = !preferenceSaving) {
                         updatePreference(preferences.copy(newFollower = it))
                     }
-                    NotificationPreferenceRow("Follow requests", preferences.followRequest) {
+                    NotificationPreferenceRow("Follow requests", preferences.followRequest, enabled = !preferenceSaving) {
                         updatePreference(preferences.copy(followRequest = it))
                     }
-                    NotificationPreferenceRow("Accepted follow requests", preferences.followAccepted) {
+                    NotificationPreferenceRow("Accepted follow requests", preferences.followAccepted, enabled = !preferenceSaving) {
                         updatePreference(preferences.copy(followAccepted = it))
                     }
-                    NotificationPreferenceRow("Post comments", preferences.postComment) {
+                    NotificationPreferenceRow("Post comments", preferences.postComment, enabled = !preferenceSaving) {
                         updatePreference(preferences.copy(postComment = it))
                     }
-                    NotificationPreferenceRow("Post likes", preferences.postLike) {
+                    NotificationPreferenceRow("Post likes", preferences.postLike, enabled = !preferenceSaving) {
                         updatePreference(preferences.copy(postLike = it))
                     }
                     Text("Recent activity", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -262,12 +267,17 @@ internal fun MobsterNotificationsSection(
 }
 
 @Composable
-private fun NotificationPreferenceRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun NotificationPreferenceRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
