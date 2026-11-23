@@ -742,3 +742,27 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - User explicitly approved the visual direction: Player = transparent icon-only controls; Navigation = Liquid Glass; Profiles and social screens = selective glass. Do not apply blanket glassmorphism. Feed/content remains content-first and legible. Treat this as the locked direction for subsequent Android UI implementation.
 - Android acceptance checklist remains the full seven-section device review: installation/launch; Home feed/playback; search/discovery; account/profile; social/notifications; live/Pulse; downloads/stability. Installation was reported successful and the player overlay correction was visually confirmed by the user. All other checklist items remain unverified until device evidence is provided; do not mark them passed based on source presence or a successful build.
 - To reduce upload friction, request focused screenshots or filtered error excerpts rather than full build logs. Batch related source fixes where safe, but retain exact error context and verify each fix with a new build.
+
+## User-confirmed Android review status and continued UI implementation (2026-11-24)
+
+- User explicitly confirmed the installed APK opens without crashing and no Vidzap branding/legacy screens are visible. These two device checks are now user-confirmed PASS.
+- User has not yet confirmed all other launch/navigation/back, feed/playback, discovery, account, social, live/Pulse, downloads or stability checklist items. Do not mark them passed until device evidence is received.
+- Approved visual rules remain locked:
+  - Player: transparent, icon-only controls.
+  - Navigation: Liquid Glass-inspired translucent floating navigation surface.
+  - Profiles and social screens: selective glass only.
+  - Feed/content: content-first, readable surfaces; no blanket glassmorphism.
+- Implemented on active Android branch:
+  - Bottom navigation now uses a floating translucent surface with restrained outline, tonal depth and shadow; selected destination treatment remains clear.
+  - Added reusable `MobsterGlassSurface` primitive with translucent surface, subtle border and elevation.
+  - Applied selective glass to the current user's profile identity header, profile/community panel and notifications inbox.
+  - No blanket glass treatment applied to feed or general content cards.
+- Commits:
+  - `020d333f5bebac4a2d16b961ed1170b7a349b2e6` — Liquid Glass-inspired navigation.
+  - `dc79ee1cc74e0da1639896fa6f7e6eea70089653` — reusable selective glass surface.
+  - `a6804324b951fb98d529c872e6cfa1cadd2a5c02` — profile identity header.
+  - `6ea1cfd59c3e59f1ae1318fb4a5a11cb867e3551` — profile/community panel.
+  - `421704122cf9b9a0269fa711684507162fc687ba` — notifications inbox.
+- Static source inspection confirms the search screen defaults to `popular videos`, runs the initial query on entry, and exposes All, Videos, Music, Shorts and Live filters. This is source inspection only; category result quality and real playback remain device tests.
+- Static source inspection confirms notification inbox has read/delete operations and account-bound expected UID guards; Pulse and BitTorrent engine sources are present. Presence is not proof of successful device operation.
+- Do not build the next review APK yet. User explicitly wants the approved UI and all seven acceptance sections implemented/verified before the next review APK. Rebuild only after implementation readiness and pre-build checks are met.
