@@ -98,8 +98,20 @@ fun MobsterPulseOverlay(
         if (signedIn) {
             // Local Compose state is lost when the player is recreated. Restore
             // only this viewer's active participation so Leave remains available.
-            runCatching { MobsterApi.activePulseParticipation(streamId) }
-                .onSuccess { restored -> joinedMomentIds = joinedMomentIds + restored }
+            // A transient startup/network failure should not permanently remove
+            // the withdrawal control for this player session.
+            var retryDelayMillis = 5_000L
+            repeat(4) { attempt ->
+                val restored = runCatching { MobsterApi.activePulseParticipation(streamId) }
+                if (restored.isSuccess) {
+                    joinedMomentIds = joinedMomentIds + restored.getOrDefault(emptySet())
+                    return@LaunchedEffect
+                }
+                if (attempt < 3) {
+                    delay(retryDelayMillis)
+                    retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(30_000L)
+                }
+            }
         }
     }
     val audienceSize = visibleMoments.sumOf { it.participantCount }.coerceIn(0, 40)
