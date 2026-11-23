@@ -1847,7 +1847,7 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
     var comments by remember(postId) { mutableStateOf<List<MobsterPostComment>>(emptyList()) }
     var cursor by remember(postId) { mutableStateOf<String?>(null) }
     var draft by remember(postId) { mutableStateOf("") }
-    var count by remember(postId) { mutableLongStateOf(initialCount.coerceAtLeast(0L)) }
+    var count by remember(postId) { mutableStateOf(initialCount.coerceAtLeast(0L)) }
     var loading by remember(postId) { mutableStateOf(false) }
     var sending by remember(postId) { mutableStateOf(false) }
     var error by remember(postId) { mutableStateOf<String?>(null) }
@@ -1870,8 +1870,11 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         TextButton(onClick = {
-            expanded = !expanded
-            if (!expanded) loadComments(false)
+            if (expanded) expanded = false
+            else {
+                expanded = true
+                loadComments(false)
+            }
         }, modifier = Modifier.align(Alignment.Start)) {
             Text("Comments · $count")
         }
