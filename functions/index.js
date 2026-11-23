@@ -4,7 +4,7 @@ const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentP
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
 const { deleteMobsterAccount } = require("./account");
-const { createPost, listPosts, listFollowingPosts, deletePost, reportPost, getPostAudioUrl } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, reportPost, getPostAudioUrl } = require("./posts");
 const { AuthorizationError, getCurrentStaffMembership, setStaffMembership, removeStaffMembership } = require("./authorization");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
@@ -71,6 +71,7 @@ exports.mobsterApiV1 = onRequest(
     createPost: (args) => createPost({ db, bucket, ...args }),
     listPosts: (args) => listPosts({ db, ...args }),
     listFollowingPosts: (args) => listFollowingPosts({ db, ...args }),
+    setPostLike: (args) => setPostLike({ db, ...args }),
     deletePost: (args) => deletePost({ db, bucket, ...args }),
     reportPost: (args) => reportPost({ db, ...args }),
     getPostAudioUrl: (args) => getPostAudioUrl({ db, bucket, ...args }),
