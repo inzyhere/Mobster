@@ -1117,3 +1117,51 @@ test("profile and following feeds accept only supported post type filters", asyn
   assert.equal(audioFeed.statusCode, 200);
   assert.equal(JSON.parse(audioFeed.body).data.type, "audio");
 });
+
+
+test("Pulse routes require authentication and forward only the verified viewer identity", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-viewer" }),
+    createPulseMoment: async args => {
+      received = args;
+      return { momentId: "moment_1", streamId: args.streamId, participantCount: 1 };
+    },
+    listActivePulseMoments: async args => {
+      received = args;
+      return { moments: [] };
+    }
+  });
+
+  const denied = await invoke(handler, {
+    method: "POST", path: "/v1/live/stream_1/pulse",
+    body: { expression: "excited" }
+  });
+  assert.equal(denied.statusCode, 401);
+
+  const created = await invoke(handler, {
+    method: "POST", path: "/v1/live/stream_1/pulse",
+    headers: { authorization: "Bearer viewer-token" },
+    body: { expression: "excited", uid: "forged-user" }
+  });
+  assert.equal(created.statusCode, 400);
+  assert.equal(received, undefined);
+
+  const accepted = await invoke(handler, {
+    method: "POST", path: "/v1/live/stream_1/pulse",
+    headers: { authorization: "Bearer viewer-token" },
+    body: { expression: "excited" }
+  });
+  assert.equal(accepted.statusCode, 201);
+  assert.equal(received.uid, "verified-viewer");
+  assert.equal(received.streamId, "stream_1");
+  assert.equal(received.expression, "excited");
+
+  const state = await invoke(handler, {
+    method: "GET", path: "/v1/live/stream_1/pulse",
+    headers: { authorization: "Bearer viewer-token" }
+  });
+  assert.equal(state.statusCode, 200);
+  assert.deepEqual(state.json.data.moments, []);
+  assert.equal(received.uid, "verified-viewer");
+});
