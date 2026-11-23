@@ -41,6 +41,13 @@ data class MobsterPostPage(
     val username: String, val displayName: String, val photoPath: String,
     val posts: List<MobsterPost>, val nextCursor: String?
 )
+data class MobsterFeedPost(
+    val post: MobsterPost,
+    val authorUsername: String,
+    val authorDisplayName: String,
+    val authorPhotoPath: String
+)
+data class MobsterFeedPage(val posts: List<MobsterFeedPost>, val nextCursor: String?)
 
 object MobsterApi {
     // Firebase Functions default region. The function must be deployed before requests can succeed.
@@ -366,6 +373,35 @@ object MobsterApi {
         }
         return MobsterPostPage(profile.optString("username"), profile.optString("displayName"),
             profile.optString("photoPath"), items, data.optString("nextCursor").takeIf(String::isNotBlank))
+    }
+
+    /** Fetches the signed-in user's privacy-filtered feed from followed creators. */
+    suspend fun followingFeed(cursor: String? = null, limit: Int = 20): MobsterFeedPage {
+        require(limit in 1..30) { "Feed page size must be between 1 and 30." }
+        val query = buildString {
+            append("?limit=").append(limit)
+            if (!cursor.isNullOrBlank()) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
+        }
+        val data = request("GET", "/v1/me/feed$query")
+        val array = data.optJSONArray("posts") ?: JSONArray()
+        val items = (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val author = item.optJSONObject("author") ?: JSONObject()
+            val post = MobsterPost(
+                item.optString("postId"), item.optString("type"), item.optString("text"),
+                item.optString("mediaPath").takeIf(String::isNotBlank),
+                item.optString("mediaContentType").takeIf(String::isNotBlank),
+                item.optLong("mediaSize").takeIf { item.has("mediaSize") && !item.isNull("mediaSize") },
+                item.optString("createdAt").takeIf(String::isNotBlank)
+            )
+            MobsterFeedPost(
+                post,
+                author.optString("username"),
+                author.optString("displayName"),
+                author.optString("photoPath")
+            )
+        }
+        return MobsterFeedPage(items, data.optString("nextCursor").takeIf(String::isNotBlank))
     }
 
     /** Returns a one-hour, server-authorized URL for private/public audio playback. */
