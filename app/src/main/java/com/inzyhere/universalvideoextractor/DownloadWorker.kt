@@ -407,7 +407,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             putExtra(KEY_TITLE, inputData.getString(KEY_TITLE))
             putExtra(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR)
                 ?: File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                    "vidzap_jobs/$id").absolutePath)
+                    "mobster_jobs/$id").absolutePath)
             putExtra(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
             putExtra(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
             putExtra(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
@@ -460,7 +460,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     }.getOrNull()
                     if (command == "pause" || command == "cancel") {
                         throw IllegalStateException(
-                            if (command == "pause") "VIDZAP_PAUSE_REQUESTED" else "VIDZAP_CANCEL_REQUESTED"
+                            if (command == "pause") "MOBSTER_PAUSE_REQUESTED" else "MOBSTER_CANCEL_REQUESTED"
                         )
                     }
                     val count = input.read(buffer)
@@ -559,7 +559,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 FFmpegKit.cancel(session.sessionId)
                 while (completed.get() == null) kotlinx.coroutines.delay(100)
                 output.delete()
-                throw IllegalStateException(if (control == "pause") "VIDZAP_PAUSE_REQUESTED" else "VIDZAP_CANCEL_REQUESTED")
+                throw IllegalStateException(if (control == "pause") "MOBSTER_PAUSE_REQUESTED" else "MOBSTER_CANCEL_REQUESTED")
             }
             kotlinx.coroutines.delay(250)
         }
@@ -590,7 +590,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 FFmpegKit.cancel(session.sessionId)
                 while (completed.get() == null) kotlinx.coroutines.delay(100)
                 output.delete()
-                throw IllegalStateException(if (control == "pause") "VIDZAP_PAUSE_REQUESTED" else "VIDZAP_CANCEL_REQUESTED")
+                throw IllegalStateException(if (control == "pause") "MOBSTER_PAUSE_REQUESTED" else "MOBSTER_CANCEL_REQUESTED")
             }
             kotlinx.coroutines.delay(250)
         }
