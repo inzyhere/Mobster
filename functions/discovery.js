@@ -51,9 +51,13 @@ async function searchDiscoverableUsers({ db, uid, query: rawQuery, cursor = null
     db.collection("blockEdges").doc(doc.id + "__" + uid)
   ]);
   const deletionRefs = candidates.map(doc => db.collection("accountDeletionJobs").doc(doc.id));
-  const [blocks, deletions] = await Promise.all([
+  const followRefs = candidates.map(doc => db.collection("followEdges").doc(uid + "__" + doc.id));
+  const requestRefs = candidates.map(doc => db.collection("followRequests").doc(doc.id + "__" + uid));
+  const [blocks, deletions, follows, requests] = await Promise.all([
     db.getAll(...blockRefs),
-    db.getAll(...deletionRefs)
+    db.getAll(...deletionRefs),
+    db.getAll(...followRefs),
+    db.getAll(...requestRefs)
   ]);
   const users = [];
   candidates.forEach((doc, index) => {
@@ -66,7 +70,8 @@ async function searchDiscoverableUsers({ db, uid, query: rawQuery, cursor = null
       username: data.username,
       displayName: typeof data.displayName === "string" ? data.displayName : "",
       photoPath: typeof data.photoPath === "string" ? data.photoPath : null,
-      visibility: data.visibility === "private" ? "private" : "public"
+      visibility: data.visibility === "private" ? "private" : "public",
+      relationship: follows[index]?.exists ? "following" : requests[index]?.exists ? "requested" : "none"
     });
   });
   return {
