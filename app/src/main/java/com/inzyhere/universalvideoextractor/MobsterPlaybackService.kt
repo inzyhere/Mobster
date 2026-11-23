@@ -369,7 +369,9 @@ class MobsterPlaybackService : MediaSessionService() {
             }
         }
         val savedPosition = preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L)
-        val wasPlaying = preferences.getBoolean(KEY_PLAY_WHEN_READY, false)
+        // A process restart must never resume video in the background.
+        val wasPlaying = false
+        preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
         val json = runCatching { JSONObject(descriptor) }.getOrElse {
             clearSavedPlayback()
             return
@@ -733,6 +735,9 @@ class MobsterPlaybackService : MediaSessionService() {
                 service.player.pause()
                 service.persistPlaybackPosition()
                 service.preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
+                // Tear down the media session too: external controls cannot
+                // restart video while Mobster is backgrounded.
+                service.stopSelf()
             }
         }
 
