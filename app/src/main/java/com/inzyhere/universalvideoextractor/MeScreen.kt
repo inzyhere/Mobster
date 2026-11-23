@@ -1916,7 +1916,7 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
                 enabled = !sending && !loading && draft.isNotBlank()
             ) { Text(if (sending) "Posting…" else "Comment") }
             if (comments.isEmpty() && !loading) {
-                Text("No comments yet.", style = MaterialTheme.typography.bodySmall,
+                Text("No visible comments yet.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             comments.forEach { comment ->
