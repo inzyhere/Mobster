@@ -590,15 +590,6 @@ async function createPostComment({ db, uid, postId, text, commentId: requestedCo
     if (!postSnapshot.exists || postSnapshot.data().status !== "published") {
       throw fail("post_not_found", "Post not found.");
     }
-    if (existingComment.exists) {
-      const existing = existingComment.data();
-      if (existing.postId === postId && existing.authorUid === uid &&
-          existing.text === text.trim() && existing.status === "published") {
-        alreadyExisted = true;
-        return;
-      }
-      throw fail("comment_already_exists", "This comment ID is already in use.");
-    }
     const post = postSnapshot.data();
     const authorUid = post.authorUid;
     if (typeof authorUid !== "string" || !authorUid) {
@@ -616,6 +607,15 @@ async function createPostComment({ db, uid, postId, text, commentId: requestedCo
         (!owner && (viewerBlock.exists || authorBlock.exists || profile.data().discoverable !== true ||
           (profile.data().visibility !== "public" && !follow.exists)))) {
       throw fail("post_not_found", "Post not found.");
+    }
+    if (existingComment.exists) {
+      const existing = existingComment.data();
+      if (existing.postId === postId && existing.authorUid === uid &&
+          existing.text === text.trim() && existing.status === "published") {
+        alreadyExisted = true;
+        return;
+      }
+      throw fail("comment_already_exists", "This comment ID is already in use.");
     }
     const count = Number.isSafeInteger(post.commentCount) ? Math.max(0, post.commentCount) : 0;
     tx.create(commentRef, {
