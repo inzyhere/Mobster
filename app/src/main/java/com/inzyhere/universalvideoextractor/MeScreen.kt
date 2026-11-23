@@ -2478,6 +2478,7 @@ private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var hasSearched by remember { mutableStateOf(false) }
+    var searchedQuery by remember { mutableStateOf("") }
     val uid = auth.currentUser?.uid
 
     fun runSearch(cursor: String? = null) {
@@ -2485,7 +2486,7 @@ private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
             error = "Sign in to discover people."
             return
         }
-        val clean = query.trim().removePrefix("@")
+        val clean = (if (cursor == null) query else searchedQuery).trim().removePrefix("@")
         if (!clean.matches(Regex("[A-Za-z0-9_]{2,20}"))) {
             error = "Enter at least two letters, numbers or underscores."
             return
@@ -2495,6 +2496,7 @@ private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
             error = null
             try {
                 val page = MobsterApi.discoverUsers(clean, cursor, expectedUid = uid)
+                if (cursor == null) searchedQuery = clean
                 users = if (cursor == null) page.users else (users + page.users).distinctBy { it.uid }
                 nextCursor = page.nextCursor
                 hasSearched = true
@@ -2524,7 +2526,15 @@ private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
         ) {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it.take(21); error = null },
+                onValueChange = {
+                    query = it.take(21)
+                    error = null
+                    if (it.trim().removePrefix("@") != searchedQuery) {
+                        users = emptyList()
+                        nextCursor = null
+                        hasSearched = false
+                    }
+                },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 label = { Text("Username") },
@@ -2607,7 +2617,7 @@ private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
                                         actionBusy = true
                                         try {
                                             val shouldFollow = relationship == "none"
-                                            relationship = MobsterApi.follow(person.username, shouldFollow)
+                                            relationship = MobsterApi.follow(person.username, shouldFollow, expectedUid = uid)
                                             val index = users.indexOfFirst { it.uid == person.uid }
                                             if (index >= 0) users = users.toMutableList().also {
                                                 it[index] = it[index].copy(relationship = relationship)
