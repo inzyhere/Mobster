@@ -42,10 +42,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import com.google.firebase.auth.FirebaseAuth
 import androidx.media3.common.MediaItem
@@ -1995,7 +1996,7 @@ private object MobsterAvatarImageCache {
             (value.width.toLong() * value.height.toLong() * 4L)
                 .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<androidx.compose.ui.graphics.ImageBitmap?>>()
+    private val loadLocks = ConcurrentHashMap<String, Mutex>()
 
     fun get(key: String) = cache.get(key)
 
@@ -2004,19 +2005,12 @@ private object MobsterAvatarImageCache {
         loader: suspend () -> androidx.compose.ui.graphics.ImageBitmap?
     ): androidx.compose.ui.graphics.ImageBitmap? {
         cache.get(key)?.let { return it }
-        val pending = CompletableDeferred<androidx.compose.ui.graphics.ImageBitmap?>()
-        val existing = inFlight.putIfAbsent(key, pending)
-        if (existing != null) return existing.await()
-        try {
+        val lock = loadLocks.computeIfAbsent(key) { Mutex() }
+        return lock.withLock {
+            cache.get(key)?.let { return@withLock it }
             val loaded = loader()
             if (loaded != null) cache.put(key, loaded)
-            pending.complete(loaded)
-            return loaded
-        } catch (error: Throwable) {
-            pending.completeExceptionally(error)
-            throw error
-        } finally {
-            inFlight.remove(key, pending)
+            loaded
         }
     }
 }
