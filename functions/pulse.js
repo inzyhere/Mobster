@@ -51,8 +51,36 @@ function activeMomentPayload(momentId, data) {
 function createPulseService({ db, clock = () => Date.now(), verifyLiveStream = null }) {
   if (!db) throw new TypeError("A Firestore database is required.");
 
-  async function createPulseMoment({ uid, streamId, expression }) {
+  async function assertVerifiedLiveStream({ streamId, provider, providerStreamId }) {
+    const canonicalProvider = typeof provider === "string" ? provider.trim().toLowerCase() : "";
+    const nativeId = typeof providerStreamId === "string" ? providerStreamId.trim() : "";
+    if (!/^[a-z0-9._-]{1,80}$/.test(canonicalProvider) || !nativeId || nativeId.length > 2048) {
+      throw new PulseError("stream_unverifiable", "This stream cannot be verified by its provider.");
+    }
+    const expectedId = "live_" + createHash("sha256")
+      .update(canonicalProvider + "\n" + nativeId).digest("hex");
+    if (expectedId !== streamId) {
+      throw new PulseError("invalid_stream_identity", "The provider stream identity does not match this Pulse.");
+    }
+    if (typeof verifyLiveStream !== "function") {
+      throw new PulseError("stream_unverifiable", "Live stream verification is unavailable.");
+    }
+    const verification = await verifyLiveStream({ provider: canonicalProvider, providerStreamId: nativeId });
+    if (verification?.status !== "live") {
+      const code = verification?.status === "upcoming" || verification?.status === "ended"
+        ? "stream_not_live"
+        : verification?.status === "unavailable" ? "stream_unavailable" : "stream_unverifiable";
+      throw new PulseError(code, code === "stream_not_live"
+        ? "Pulse is available only while the stream is live."
+        : code === "stream_unavailable"
+          ? "This stream is unavailable from its provider."
+          : "The stream live status could not be verified.");
+    }
+  }
+
+  async function createPulseMoment({ uid, streamId, provider, providerStreamId, expression }) {
     validateStreamId(streamId);
+    await assertVerifiedLiveStream({ streamId, provider, providerStreamId });
     validateExpression(expression);
     if (typeof uid !== "string" || !uid) {
       throw new PulseError("unauthenticated", "Sign in to send a Pulse.");
@@ -112,8 +140,9 @@ function createPulseService({ db, clock = () => Date.now(), verifyLiveStream = n
     });
   }
 
-  async function joinPulseMoment({ uid, streamId, momentId, expression }) {
+  async function joinPulseMoment({ uid, streamId, momentId, provider, providerStreamId, expression }) {
     validateStreamId(streamId);
+    await assertVerifiedLiveStream({ streamId, provider, providerStreamId });
     validateExpression(expression);
     if (typeof uid !== "string" || !uid) {
       throw new PulseError("unauthenticated", "Sign in to join a Pulse.");
