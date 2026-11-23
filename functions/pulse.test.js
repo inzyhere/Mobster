@@ -123,6 +123,7 @@ test("leaving a Pulse removes only the caller's contribution and can be repeated
   const first = await service.createPulseMoment({ uid: "u1", streamId: "live_3", expression: "surprised" });
   advance(1_001);
   await service.joinPulseMoment({ uid: "u2", streamId: "live_3", momentId: first.momentId, expression: "curious" });
+  advance(1_001);
   await service.leavePulseMoment({ uid: "u2", streamId: "live_3", momentId: first.momentId });
   await service.leavePulseMoment({ uid: "u2", streamId: "live_3", momentId: first.momentId });
   const state = await service.listActivePulseMoments({ streamId: "live_3" });
@@ -181,6 +182,27 @@ test("Pulse rate-limits one viewer across different moments on the same stream",
   await assert.rejects(
     service.joinPulseMoment({
       uid: "viewer", streamId: "shared_live", momentId: second.momentId, expression: "surprised"
+    }),
+    error => error instanceof PulseError && error.code === "rate_limited"
+  );
+});
+
+
+test("Pulse withdrawals share the cross-moment viewer action limit", async () => {
+  const { service, advance } = pulseHarness();
+  const first = await service.createPulseMoment({ uid: "host1", streamId: "leave_limit", expression: "excited" });
+  advance(4_001);
+  const second = await service.createPulseMoment({ uid: "host2", streamId: "leave_limit", expression: "curious" });
+  advance(1_001);
+  await service.joinPulseMoment({
+    uid: "viewer", streamId: "leave_limit", momentId: first.momentId, expression: "amused"
+  });
+  advance(1_001);
+  await service.leavePulseMoment({ uid: "viewer", streamId: "leave_limit", momentId: first.momentId });
+  advance(500);
+  await assert.rejects(
+    service.joinPulseMoment({
+      uid: "viewer", streamId: "leave_limit", momentId: second.momentId, expression: "surprised"
     }),
     error => error instanceof PulseError && error.code === "rate_limited"
   );
