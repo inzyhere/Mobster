@@ -53,7 +53,8 @@ test("post audio storage rejects image and video MIME types", () => {
   assert.doesNotMatch(audioRule, /video\//);
   assert.match(audioRule, /'audio\/mpeg'/);
   assert.match(audioRule, /'audio\/opus'/);
-  assert.doesNotMatch(audioRule, /'audio\/(?:ogg|webm)'/);
+  assert.match(audioRule, /'audio\/ogg'/);
+  assert.doesNotMatch(audioRule, /'audio\/webm'/);
 });
 
 test("post audio objects cannot be fetched directly from Storage", () => {
