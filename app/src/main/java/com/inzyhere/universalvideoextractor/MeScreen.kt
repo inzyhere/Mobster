@@ -1,5 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
@@ -141,6 +142,16 @@ fun MeScreen(
             showDiscoverUsers = false
             showLibrary = false
             showSettings = true
+        }
+    }
+
+    // Android system Back should unwind nested Me destinations before leaving
+    // the parent tab/activity. The handler is disabled on the root profile view.
+    BackHandler(enabled = showDiscoverUsers || showLibrary || showSettings) {
+        when {
+            showDiscoverUsers -> showDiscoverUsers = false
+            showLibrary -> showLibrary = false
+            showSettings -> showSettings = false
         }
     }
 
