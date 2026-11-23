@@ -304,7 +304,12 @@ object MobsterApi {
             "/v1/profiles/${usernamePath(username)}/follow",
             expectedUid = expectedUid
         )
-        return data.optString("status")
+        return when (data.optString("status")) {
+            "not_following" -> "none"
+            "following" -> "following"
+            "requested" -> "requested"
+            else -> throw IllegalStateException("The follow relationship could not be updated.")
+        }
     }
 
     /** Search only explicitly discoverable usernames; never searches private contact details. */
