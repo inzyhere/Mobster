@@ -166,6 +166,14 @@ Use stable API errors: `stream_not_live` for confirmed upcoming/ended states, `s
 
 Do not enable the new fail-closed gate until at least one provider adapter is backed by an official, documented status source and its credentials, quota, timeout, cache, and outage behavior are configured. Until then, keep the current implementation explicitly non-production and do not pretend that client-side live metadata closes this gate.
 
+
+
+#### Implemented server verifier boundary
+
+The backend now contains `functions/live-stream-verification.js`, an injected-adapter verifier boundary with strict provider/native-ID normalization, a closed status vocabulary, bounded positive-status caching, timeout handling, and fail-closed behavior for missing adapters, malformed results, exceptions, and timeouts. Its contract coverage is in `functions/live-stream-verification.test.js`, and both files are included in the static lint script.
+
+This is infrastructure only: no provider adapter is registered, the Pulse API does not yet supply the required provider/native-ID pair, and the verifier is not yet wired as the create/join gate. Therefore it does not change current Pulse eligibility and does not make Pulse production-ready. Adapter selection and deployment configuration remain prerequisites; do not register a provider based on undocumented endpoints or client-supplied live flags.
+
 ## 11. Validation before broad rollout
 
 Test with small and large audiences, different stream genres, mobile screen sizes, accessibility settings, poor networks, and adversarial participation. Measure whether viewers report feeling more present and connected, whether they understand how to join and add a twist, and whether Pulse distracts from the stream. Do not optimize for raw reaction volume or time spent.
