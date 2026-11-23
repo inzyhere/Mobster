@@ -2542,6 +2542,7 @@ private fun MobsterDiscoverUsersScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var hasSearched by remember { mutableStateOf(false) }
     var searchedQuery by remember { mutableStateOf("") }
+    var requestGeneration by remember { mutableIntStateOf(0) }
     val uid = auth.currentUser?.uid
 
     fun runSearch(cursor: String? = null) {
@@ -2554,20 +2555,28 @@ private fun MobsterDiscoverUsersScreen(
             error = "Enter at least two letters, numbers or underscores."
             return
         }
+        if (cursor == null) requestGeneration += 1
+        val generation = requestGeneration
         scope.launch {
             if (cursor == null) searching = true else loadingMore = true
             error = null
             try {
                 val page = MobsterApi.discoverUsers(clean, cursor, expectedUid = uid)
-                if (cursor == null) searchedQuery = clean
-                users = if (cursor == null) page.users else (users + page.users).distinctBy { it.username }
-                nextCursor = page.nextCursor
-                hasSearched = true
+                if (generation == requestGeneration && auth.currentUser?.uid == uid) {
+                    if (cursor == null) searchedQuery = clean
+                    users = if (cursor == null) page.users else (users + page.users).distinctBy { it.username }
+                    nextCursor = page.nextCursor
+                    hasSearched = true
+                }
             } catch (failure: Exception) {
-                error = failure.localizedMessage ?: "People search is unavailable right now."
+                if (generation == requestGeneration && auth.currentUser?.uid == uid) {
+                    error = failure.localizedMessage ?: "People search is unavailable right now."
+                }
             } finally {
-                searching = false
-                loadingMore = false
+                if (generation == requestGeneration) {
+                    searching = false
+                    loadingMore = false
+                }
             }
         }
     }
@@ -2593,6 +2602,9 @@ private fun MobsterDiscoverUsersScreen(
                     query = it.take(21)
                     error = null
                     if (it.trim().removePrefix("@") != searchedQuery) {
+                        requestGeneration += 1
+                        searching = false
+                        loadingMore = false
                         users = emptyList()
                         nextCursor = null
                         hasSearched = false
