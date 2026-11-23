@@ -194,20 +194,19 @@ fun DownloadsScreen() {
             .padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
     ) {
-        Row(
+        Column(
             Modifier.fillMaxWidth(),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Downloads", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    if (activeCount + queuedCount == 0) "Your offline library"
-                    else "${activeCount} active · ${queuedCount} queued",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            MobsterPageHeading(
+                kicker = "OFFLINE LIBRARY",
+                title = "Downloads",
+                description = if (activeCount + queuedCount == 0) "Your offline library"
+                    else "${activeCount} active · ${queuedCount} queued"
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { showAddTorrent = true }) { Text("Add torrent") }
             }
-            TextButton(onClick = { showAddTorrent = true }) { Text("Add torrent") }
         }
         Row(
             Modifier.fillMaxWidth(),
