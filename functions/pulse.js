@@ -213,15 +213,26 @@ function createPulseService({ db, clock = () => Date.now() }) {
     const momentRef = db.collection("livePulseMoments").doc(momentId);
     const stateRef = db.collection("livePulseMomentState").doc(momentId);
     const participantRef = momentRef.collection("participants").doc(uid);
+    const rateLimitId = createHash("sha256").update(`${streamId}:${uid}`).digest("hex");
+    const rateLimitRef = db.collection("livePulseRateLimits").doc(rateLimitId);
     const now = clock();
     await db.runTransaction(async tx => {
-      const [momentSnap, participantSnap, stateSnap] = await Promise.all([
-        tx.get(momentRef), tx.get(participantRef), tx.get(stateRef)
+      const [momentSnap, participantSnap, stateSnap, rateLimitSnap] = await Promise.all([
+        tx.get(momentRef), tx.get(participantRef), tx.get(stateRef), tx.get(rateLimitRef)
       ]);
       if (!momentSnap.exists || !participantSnap.exists) return;
       const moment = momentSnap.data();
       if (moment.streamId !== streamId) throw new PulseError("moment_not_found", "This Pulse moment was not found.");
       const participant = participantSnap.data();
+      const rateLimit = rateLimitSnap.exists ? rateLimitSnap.data() : {};
+      const lastActionAt = Math.max(
+        rateLimit.lastStartedAt?.toMillis?.() || 0,
+        rateLimit.lastActionAt?.toMillis?.() || 0,
+        participant.updatedAt?.toMillis?.() || 0
+      );
+      if (lastActionAt && now - lastActionAt < MIN_CHANGE_INTERVAL_MS) {
+        throw new PulseError("rate_limited", "Wait a moment before changing another Pulse.");
+      }
 
       // Expired or inactive moments are no longer part of the shared audience
       // state. Still remove this viewer's private participation record, but do
@@ -241,6 +252,14 @@ function createPulseService({ db, clock = () => Date.now() }) {
       const participantCount = Math.max(0, Number(state.participantCount || 0) - 1);
       const audienceVisible = participantCount >= 5;
       tx.delete(participantRef);
+      tx.set(rateLimitRef, {
+        ...rateLimit,
+        lastActionAt: Timestamp.fromMillis(now),
+        expiresAt: Timestamp.fromMillis(Math.max(
+          rateLimit.expiresAt?.toMillis?.() || 0,
+          now + MIN_MOMENT_START_INTERVAL_MS * 2
+        ))
+      }, { merge: true });
       tx.set(stateRef, {
         expressionCounts: counts,
         participantCount,
