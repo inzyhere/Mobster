@@ -672,3 +672,21 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Me profile header now displays the authenticated public username when available instead of the generic subtitle. Profile metadata/photo loading is cleared on account changes and checks the expected Firebase UID before applying results. Commit: `e848b6acb49453c6fb71ce1eddac134c1bda704e`. Source-only; no build/device validation yet.
 
 - Signed-out users now see an explicit “Sign in to Mobster” entry in Me, leading to Account & settings, instead of needing to discover sign-in inside settings. Commit: `a32b5efb387cb78dd2f6805e60d1113353cf075e`. Source-only; no device verification yet.
+
+
+## Continued implementation slice (2026-11-24)
+
+### Home feed integration
+- Implemented the approved full-width, media-first Home feed slice and overlay behavior. Player controls remain visible while paused, reappear on player interaction, and auto-hide after approximately three seconds of active playback.
+- Preserved existing YouTube OAuth-backed like/rating and channel subscription actions in overflow; non-YouTube local creator-follow state is not presented as a Mobster server relationship.
+- Kept creator/source/license details available through the video details/overflow UI rather than permanently consuming Home feed height.
+- Relevant source commits are recorded in the Home feed section above; the source is not yet compiled or device-verified.
+
+### Account-switch safety: profile operations
+- `MobsterApi.setProfilePicture` now accepts an optional expected Firebase UID and passes it through the common request guard.
+- Profile picture storage binds its authenticated upload and API attach operation to the initiating UID; Me screen discards stale photo results after account changes and resets the busy state on account transitions.
+- `MobsterApi.myProfile` and `updateProfile` now accept an optional expected UID. Me screen uses it for profile header reads and display-name updates, preventing an account switch from applying a request/result to the wrong signed-in session.
+- Commits: `9ef45365832369ed79b6c48a4e5bf605f6a34039`, `12e5b5e10fe9bc2bde34980d886d62785095149f`, `fe8b89c1de8461d2442190c0d3030641080d04c9`, `edf60cac5650fa7e584b69a104d1ac0aee6ea383`, `654274068882f76319e6bf3a7b4a46884f35b2e5`.
+- Validation boundary: source-level API/call-site inspection only. No Kotlin compile, unit tests, Firebase emulator, or device test has been run for these changes.
+
+- Active branch head at tracker update start: `654274068882f76319e6bf3a7b4a46884f35b2e5`. Re-fetch the branch head after this tracker commit for the authoritative final SHA.
