@@ -123,10 +123,7 @@ internal fun MobsterNotificationsSection(
         else error = "Allow notifications in Android settings to enable push alerts. Your inbox remains available here."
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-    ) {
+    MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
