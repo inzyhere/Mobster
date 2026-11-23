@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, listFollowingPosts, createPostComment, deletePostComment, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus, AUDIO_TYPES } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus, AUDIO_TYPES } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
@@ -511,5 +511,72 @@ test("post comments enforce private-profile follow and both-direction block priv
   assert.equal((await createPostComment({
     db, uid: "viewer", postId: "post_identifier_001", text: "Hello"
   })).status, "published");
+});
+
+test("post comments are chronologically paginated and author identity respects discoverability", async () => {
+  const createdAt = {
+    seconds: 1_795_000_000,
+    nanoseconds: 123_456_789,
+    toDate: () => new Date(1_795_000_000_123)
+  };
+  const commentId = "comment_identifier_001";
+  const rows = {
+    "posts/post_identifier_001": { authorUid: "post-owner", status: "published" },
+    "publicProfiles/post-owner": { discoverable: true, visibility: "public" },
+    "publicProfiles/commenter": { discoverable: true, username: "commenter_1", displayName: "Commenter" },
+    ["postComments/" + commentId]: {
+      postId: "post_identifier_001", authorUid: "commenter",
+      postAuthorUid: "post-owner", text: "Hello", status: "published", createdAt
+    }
+  };
+  const refs = [];
+  const db = {
+    collection(name) {
+      return {
+        doc(id) {
+          const ref = { collection: name, id };
+          return { ...ref, async get() {
+            const value = rows[name + "/" + id];
+            return { exists: value !== undefined, data: () => value };
+          } };
+        },
+        where(field, value) {
+          assert.equal(name, "postComments");
+          assert.equal(field, "postId");
+          assert.equal(value, "post_identifier_001");
+          const query = {
+            where(nextField, nextValue) {
+              assert.equal(nextField, "status");
+              assert.equal(nextValue, "published");
+              return query;
+            },
+            orderBy() { return query; },
+            limit() { return query; },
+            async get() {
+              const value = rows["postComments/" + commentId];
+              return { docs: [{ id: commentId, data: () => value }] };
+            }
+          };
+          return query;
+        }
+      };
+    },
+    async getAll(...documents) {
+      return documents.map(ref => {
+        const value = rows[ref.collection + "/" + ref.id];
+        return { exists: value !== undefined, data: () => value };
+      });
+    }
+  };
+  const page = await listPostComments({ db, uid: "viewer", postId: "post_identifier_001", limit: 1 });
+  assert.equal(page.comments.length, 1);
+  assert.equal(page.comments[0].authorUsername, "commenter_1");
+  assert.equal(page.comments[0].authorDisplayName, "Commenter");
+  assert.equal(page.comments[0].canDelete, false);
+  assert.equal(page.nextCursor, null);
+  rows["publicProfiles/commenter"].discoverable = false;
+  const hidden = await listPostComments({ db, uid: "viewer", postId: "post_identifier_001" });
+  assert.equal(hidden.comments[0].authorUsername, "");
+  assert.equal(hidden.comments[0].authorDisplayName, "Mobster");
 });
 
