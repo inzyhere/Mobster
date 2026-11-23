@@ -599,6 +599,7 @@ private fun MobsterSocialSection() {
     var foundPostsCursor by remember { mutableStateOf<String?>(null) }
     var foundPostsBusy by remember { mutableStateOf(false) }
     var foundPostsRequestToken by remember { mutableStateOf(0) }
+    var profileLookupToken by remember { mutableStateOf(0) }
     var inbox by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
     var blockedUsers by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
     var followState by remember { mutableStateOf("not_following") }
@@ -769,6 +770,8 @@ private fun MobsterSocialSection() {
         isPrivate = true
         discoverable = false
         profileLoaded = false
+        busy = false
+        profileLookupToken += 1
         found = null
         foundPosts = emptyList()
         foundPostsCursor = null
@@ -1092,6 +1095,9 @@ private fun MobsterSocialSection() {
                         modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Username") })
                     OutlinedButton(onClick = {
                         scope.launch {
+                            val requestUid = user?.uid ?: return@launch
+                            profileLookupToken += 1
+                            val requestToken = profileLookupToken
                             busy = true; status = null; found = null
                             foundPosts = emptyList()
                             foundPostsCursor = null
@@ -1099,17 +1105,23 @@ private fun MobsterSocialSection() {
                             foundPostsBusy = false
                             try {
                                 val profile = MobsterApi.findProfile(lookup)
+                                if (requestToken != profileLookupToken ||
+                                    FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                 found = profile
                                 followState = profile.relationship
                                 if (profile.visibility == "public" || profile.relationship == "following") {
                                     loadFoundPosts(profile.username, true)
                                 }
                             } catch (e: Exception) {
-                                foundPosts = emptyList()
-                                foundPostsCursor = null
-                                status = e.localizedMessage ?: "Profile not found."
+                                if (requestToken == profileLookupToken &&
+                                    FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                    foundPosts = emptyList()
+                                    foundPostsCursor = null
+                                    status = e.localizedMessage ?: "Profile not found."
+                                }
+                            } finally {
+                                if (requestToken == profileLookupToken) busy = false
                             }
-                            finally { busy = false }
                         }
                     }, enabled = !busy && lookup.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                         Text("Search profile")
