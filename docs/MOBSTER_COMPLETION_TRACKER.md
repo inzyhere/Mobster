@@ -238,3 +238,6 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Post deletion reliability follow-up: deletion now first transitions the post to a non-readable `deleting` state, which immediately blocks listing, playback URL issuance and new reactions. Reaction and media cleanup then run before the document is removed. If cleanup fails, the owner can retry the same delete endpoint; the post remains hidden and its remaining cleanup work is retained for retry. Added a failure/retry service test.
 - Status: **implemented in source with a focused retry test; execution remains pending.**
 - Commits: 956ca871bbf4be602faedfe87905d39cb3b2b9d4, d99f4c2e79827cc99efca03c156b9604fe0ee7a2.
+
+- Android relationship consistency: the Following feed now refreshes after follow/unfollow, private follow-request approval, block and unblock actions. This prevents stale cards from remaining visible after the local relationship state changes.
+- Commit: 6d68151964883b3055f51e01ae32b686fa929a49, 8994c6f9e0b937643c6b2367260681eca8893cfc.
