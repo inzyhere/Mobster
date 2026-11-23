@@ -1,0 +1,102 @@
+# Repository Reconciliation Audit
+
+Audit date: 2026-11-24
+Repository: `inzyhere/UniversalVideoExtractor`
+Primary working branch: `feature/mobster-discovery-feed`
+Audit scope: all six repository branches, documentation inventories, branch divergence, open PR state, workflow history, and key Mobster product specifications.
+
+## Executive finding
+
+The repository contains a substantial Mobster backend and Android feature foundation, but the project is not yet a coherent, validated Mobster product. Work is split across divergent branches; the active branch's completion tracker has stale inventory values; product proposals are mixed with implementation records; the Home full-length feed redesign remains explicitly proposal-only; and recent GitHub Actions history provides no successful-run evidence in the inspected 200-run window.
+
+No branches were merged, deleted, reset, or rewritten during this audit. No workflow was dispatched. No tests, builds, emulator checks, APK builds, or deployments were run.
+
+## Branch inventory at audit
+
+| Branch | Head | Tracked files | `docs/` files | Interpretation |
+|---|---|---:|---:|---|
+| `feature/mobster-discovery-feed` | `039afc9599b0cfe0beb77354e003cebf38dd0930` | 161 | 25 | Primary Mobster integration branch |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | 8 | Earlier playback/Shorts line; inspect for unique fixes |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | 1 | Legacy Vidzap baseline |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | 1 | Earlier browser/search experiment |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 83 | 8 | Playback/download recovery line |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 48 | 2 | Research and analysis line |
+
+Counts are recursive Git tree blob counts at the audit checkpoint. The active branch count corrects the older tracker inventory of 158 files / head `79f09e83`.
+
+## Branch and PR state
+
+- The active branch is not merged into `main`.
+- PR #4, “Mobster: discovery, playback and native UI refinements”, remains open and draft, targets `main`, and GitHub reports `mergeable: false`.
+- PR #4's own description says Android CI and a real-device 5G download test remain required.
+- The branch comparison showed large divergence. Do not merge whole historical branches by name or file count. Reconcile by commit ancestry and file-level changes, then selectively cherry-pick or port only changes that are proven absent and still correct.
+- No destructive branch operation is approved by this audit.
+
+## Documentation findings
+
+### Active branch documentation set
+
+The active branch has 25 files under `docs/`. It includes product vision, architecture, OpenAPI, privacy/security, visual system, Home feed proposal, Pulse specification, and the completion tracker.
+
+### Drift and ambiguity
+
+1. The completion tracker inventory is stale: it records active head `79f09e83...` and 158 files, while the audit head is `039afc95...` and 161 files.
+2. The Home full-length feed UX document is a proposal, not implementation evidence. It explicitly says not to change the Home feed until the interaction model and acceptance criteria are reviewed. This is a direct explanation for the old Home experience persisting.
+3. The visual-system document defines a design contract; it does not prove every screen has been migrated.
+4. Historical APK workflow documentation remains in the tracker but is marked as superseded by the local Termux build. The historical section should remain clearly labelled, not mistaken for the current path.
+5. The tracker contains implementation claims alongside explicit “not yet verified” and “not deployed” boundaries. These statuses must remain separate.
+
+## Workflow history
+
+GitHub reported 5,477 workflow runs in the repository at the time of inspection.
+
+For the two most recent pages inspected (200 runs total):
+- Newest page: 91 failures, 9 cancellations, 0 successes.
+- Previous page: 95 failures, 5 cancellations, 0 successes.
+
+The newest inspected run was `45254622381`, run number 4951, for workflow “Validate Mobster and optionally build Android APK”, associated with commit `a936b684...`. It failed in about four seconds. Its job record had runner ID 0 and no execution steps, so the available evidence does not establish a compiler/test failure. The run is also older than the current active branch head.
+
+Interpretation: the inspected recent history contains no successful validation evidence, but the run records do not identify a reliable common root cause. Do not claim that all 5,477 runs failed; only the two inspected 100-run pages had the counts above.
+
+Current workflow design removes automatic push triggers from the main Android and Functions validation workflows. Pull-request/manual validation remains separate. The local Termux APK script is the current review APK path because Actions artifact storage is exhausted. No new workflow was dispatched during this audit.
+
+## Product implementation reality
+
+| Area | Source evidence | Remaining evidence gap |
+|---|---|---|
+| Authentication | Firebase Auth, Google Credential Manager, identity API | End-to-end account/session and device validation |
+| Profiles/social | Profile APIs, username discovery, follow/block/report, audio/text posts | Full product UX and cross-client parity |
+| Home feed | Discovery/source resolution, caching and player integration | Full approved Home redesign and screen-level acceptance |
+| Shorts | Discovery and playback components | Device regression and reliability validation |
+| Live | Live discovery and playback identity | Official status adapters beyond YouTube |
+| Pulse | Backend moments, privacy threshold, Android overlay and provider verification | YouTube secret provisioning, device validation and scalable aggregate fan-out |
+| Downloads | Queueing, WorkManager, resumable transfer and torrent work | Full device/network regression and review of historical branch fixes |
+| Web/iOS | Shared API and architecture | Clients are not present |
+| Staff tools | Backend permission/API groundwork | Dedicated admin/manager/employee panels are not present |
+
+Pulse's own specification describes an initial implementation slice, not a production-ready service. The current aggregate model still writes shared aggregate documents per participation change and is explicitly marked as a scale blocker. Only YouTube has an official live verification adapter; unsupported providers fail closed.
+
+## Reconciliation work order
+
+1. **Correct the source of truth:** update the completion tracker inventory and establish a canonical status vocabulary: approved, proposal, implemented-source, test-passing, device-verified, deployed.
+2. **Branch archaeology:** compare unique commits and paths from the playback, recovery, browser-search and research branches against the active branch. Build a candidate change ledger; do not merge until each candidate is reviewed for overlap, obsolescence and regressions.
+3. **Product contract:** turn the Home feed proposal and visual system into explicit acceptance criteria, retaining locked Palette 01 and both appearances. Do not invent a replacement design.
+4. **Android integration audit:** inspect actual root navigation and each screen against the product contract; identify old Vidzap screens, missing Mobster integrations, duplicate flows and dead paths.
+5. **Feature integration:** prioritize Home feed, authentication/session lifecycle, profiles/social, Live/Pulse, notifications, downloads/playback and the required discovery tabs. Preserve existing working downloader/player functionality.
+6. **Validation:** only after implementation is integrated, run backend tests, static Python checks, Android compilation and device tests in stages. Keep production deployment separate and require explicit approval.
+7. **Review APK:** generate the local Termux APK only when the app reflects the integrated Mobster experience and the corrected ARM64 AAPT2 build path has been confirmed.
+
+## Explicit completion criteria
+
+This reconciliation is not complete until:
+- all six branches have a commit/path-level disposition (integrated, intentionally retained, or rejected with reason);
+- documentation inventory and statuses match the actual source;
+- the Android navigation/screens meet approved product acceptance criteria;
+- critical feature flows have automated and device validation evidence;
+- the active branch has a reproducible successful Android review build;
+- the completion tracker records exact commits and evidence;
+- no production deployment or destructive branch operation occurs without approval.
+
+## Evidence and limits
+
+This is a GitHub source/history audit. It is not a local checkout, compiler run, emulator session, production configuration inspection, or penetration test. GitHub API snapshots and branch heads can change after this audit. Recheck refs before any cherry-pick, PR update, merge, or release action.
