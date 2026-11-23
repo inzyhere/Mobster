@@ -57,7 +57,7 @@ class LocalVideoPlayerActivity : ComponentActivity() {
                             maxLines = 1
                         )
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
                             factory = { viewContext ->
                                 PlayerView(viewContext).apply {
                                     useController = true
