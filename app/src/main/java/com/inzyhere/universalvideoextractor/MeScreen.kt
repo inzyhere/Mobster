@@ -669,6 +669,7 @@ private fun MobsterSocialSection() {
             profileLoaded = false
             inbox = emptyList()
             blockedUsers = emptyList()
+            myPosts = emptyList()
             return@LaunchedEffect
         }
         profileLoaded = false
@@ -720,6 +721,7 @@ private fun MobsterSocialSection() {
                                 isPrivate = p.optString("visibility", "private") != "public"
                                 discoverable = p.optBoolean("discoverable", false)
                                 profileLoaded = true
+                                myPosts = MobsterApi.posts(username).posts
                             } catch (e: Exception) { status = e.localizedMessage ?: "Could not claim username." }
                             finally { busy = false }
                         }
