@@ -275,7 +275,7 @@ test("post likes are idempotent and update the published post counter transactio
     db, uid: "viewer", postId: "post_identifier_001", liked: false
   });
   assert.deepEqual(removed, { postId: "post_identifier_001", liked: false, likeCount: 0 });
-  assert.equal(rows["postLikes/post_identifier_001__viewer"], undefined);
+  assert.equal(rows["postLikes/" + postLikeId("post_identifier_001", "viewer")], undefined);
 });
 
 test("post likes respect private-profile follows and both-direction blocks", async () => {
