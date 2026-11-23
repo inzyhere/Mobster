@@ -8,6 +8,33 @@ const AUDIO_TYPES = new Set([
   "audio/opus", "audio/wav", "audio/webm", "audio/x-wav"
 ]);
 const POST_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
+
+function hasAudioSignature(contentType, header) {
+  if (!Buffer.isBuffer(header) || header.length < 4) return false;
+  const ascii = header.toString("ascii");
+  switch (contentType) {
+    case "audio/aac":
+      return header[0] === 0xff && (header[1] & 0xf6) === 0xf0;
+    case "audio/flac":
+      return ascii.startsWith("fLaC");
+    case "audio/mp4":
+      return ascii.slice(4, 8) === "ftyp";
+    case "audio/mpeg":
+      return ascii.startsWith("ID3") ||
+        (header[0] === 0xff && (header[1] & 0xe0) === 0xe0);
+    case "audio/ogg":
+    case "audio/opus":
+      return ascii.startsWith("OggS");
+    case "audio/wav":
+    case "audio/x-wav":
+      return ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WAVE";
+    case "audio/webm":
+      return header[0] === 0x1a && header[1] === 0x45 &&
+        header[2] === 0xdf && header[3] === 0xa3;
+    default:
+      return false;
+  }
+}
 const fail = (code, message) => new IdentityError(code, message);
 
 function activeDeletion(data) {
@@ -69,13 +96,18 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
       throw fail("invalid_post_media", "Audio must be uploaded to the post's own Mobster audio path.");
     }
     try {
-      const [metadata] = await bucket.file(expectedPath).getMetadata();
+      const file = bucket.file(expectedPath);
+      const [metadata] = await file.getMetadata();
       const size = Number(metadata.size);
       const contentType = String(metadata.contentType || "").toLowerCase().split(";")[0].trim();
       const custom = metadata.metadata || {};
       if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_AUDIO_BYTES ||
           !AUDIO_TYPES.has(contentType) || custom.ownerUid !== uid || custom.postId !== postId) {
         throw fail("invalid_post_media", "The uploaded file is not an allowed Mobster audio attachment.");
+      }
+      const [header] = await file.download({ start: 0, end: 15 });
+      if (!hasAudioSignature(contentType, header)) {
+        throw fail("invalid_post_media", "The uploaded file content does not match a supported audio format.");
       }
       mediaMetadata = { size, contentType };
     } catch (error) {
@@ -273,4 +305,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES };
+module.exports = { createPost, listPosts, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature };
