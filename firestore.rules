@@ -104,6 +104,8 @@ service cloud.firestore {
 
     // Pulse moments and participant state are server-authoritative. Clients must
     // use the authenticated /v1/live API; participant identities are never public.
+    match /livePulseRateLimits/{rateLimitId} { allow read, write: if false; }
+
     match /livePulseMoments/{momentId} {
       // The parent document contains aggregate counts only—never participant
       // UIDs or individual expression histories—so signed-in viewers can
