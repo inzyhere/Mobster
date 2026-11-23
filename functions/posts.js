@@ -658,14 +658,16 @@ async function listPostComments({ db, uid, postId, cursor = null, limit = 20 }) 
   const hasMore = snapshot.docs.length > pageSize;
   const docs = snapshot.docs.slice(0, pageSize);
   const authorUids = [...new Set(docs.map(doc => doc.data().authorUid).filter(Boolean))];
-  const [profiles, deletions, blocks] = authorUids.length ? await Promise.all([
+  const [profiles, deletions, blocks, follows] = authorUids.length ? await Promise.all([
     db.getAll(...authorUids.map(authorUid => db.collection("publicProfiles").doc(authorUid))),
     db.getAll(...authorUids.map(authorUid => db.collection("accountDeletionJobs").doc(authorUid))),
     db.getAll(...authorUids.flatMap(authorUid => [
       db.collection("blockEdges").doc(uid + "__" + authorUid),
       db.collection("blockEdges").doc(authorUid + "__" + uid)
-    ]))
-  ]) : [[], [], []];
+    ])),
+    db.getAll(...authorUids.map(authorUid =>
+      db.collection("followEdges").doc(uid + "__" + authorUid)))
+  ]) : [[], [], [], []];
   const authors = new Map();
   authorUids.forEach((authorUid, index) => {
     const profile = profiles[index];
@@ -673,7 +675,10 @@ async function listPostComments({ db, uid, postId, cursor = null, limit = 20 }) 
     if ((deletion.exists && activeDeletion(deletion.data())) ||
         blocks[index * 2]?.exists || blocks[index * 2 + 1]?.exists) return;
     const row = profile.exists ? profile.data() : {};
-    authors.set(authorUid, row.discoverable === true ? {
+    const isSelf = authorUid === uid;
+    const mayRevealProfile = isSelf || (row.discoverable === true &&
+      (row.visibility === "public" || follows[index]?.exists === true));
+    authors.set(authorUid, mayRevealProfile ? {
       username: row.username || "",
       displayName: row.displayName || row.username || "Mobster"
     } : { username: "", displayName: "Mobster" });
