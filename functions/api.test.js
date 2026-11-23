@@ -20,6 +20,50 @@ async function invoke(handler, { method = "GET", path = "/v1/health", headers = 
   return { ...res, json: res.body ? JSON.parse(res.body) : null };
 }
 
+
+test("staff moderation queue requires verified authentication and forwards only the verified principal", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-staff", admin: true }),
+    listModerationReports: async args => { received = args; return { type: args.type, reports: [], nextCursor: null }; }
+  });
+  const denied = await invoke(handler, { path: "/v1/staff/reports" });
+  assert.equal(denied.statusCode, 401);
+  const allowed = await invoke(handler, {
+    path: "/v1/staff/reports", headers: { authorization: "Bearer staff-token" },
+    query: { type: "users", limit: "10" }
+  });
+  assert.equal(allowed.statusCode, 200);
+  assert.equal(received.uid, "verified-staff");
+  assert.equal(received.type, "users");
+  assert.equal(received.limit, 10);
+  assert.equal(allowed.json.data.reports.length, 0);
+});
+
+test("staff moderation updates reject extra fields and pass verified staff identity", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-staff", admin: true }),
+    updateModerationReport: async args => { received = args; return { reportId: args.reportId, status: args.status }; }
+  });
+  const rejected = await invoke(handler, {
+    method: "PATCH", path: "/v1/staff/reports/posts/report_1",
+    headers: { authorization: "Bearer staff-token" },
+    body: { status: "dismissed", actorUid: "forged" }
+  });
+  assert.equal(rejected.statusCode, 400);
+  assert.equal(received, undefined);
+  const accepted = await invoke(handler, {
+    method: "PATCH", path: "/v1/staff/reports/posts/report_1",
+    headers: { authorization: "Bearer staff-token" },
+    body: { status: "dismissed", note: "Reviewed" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.equal(received.uid, "verified-staff");
+  assert.equal(received.reportId, "report_1");
+  assert.equal(received.status, "dismissed");
+});
+
 test("health endpoint is public and reports API version", async () => {
   const handler = createApiHandler({ verifyIdToken: async () => { throw new Error("must not be called"); } });
   const result = await invoke(handler);
