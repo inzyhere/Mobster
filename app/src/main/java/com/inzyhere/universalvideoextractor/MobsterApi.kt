@@ -47,6 +47,20 @@ data class MobsterPublicProfile(
     val visibility: String
 )
 
+data class MobsterDiscoverableUser(
+    val uid: String,
+    val username: String,
+    val displayName: String,
+    val photoPath: String?,
+    val visibility: String,
+    val relationship: String
+)
+
+data class MobsterDiscoverableUserPage(
+    val users: List<MobsterDiscoverableUser>,
+    val nextCursor: String?
+)
+
 data class MobsterFollowRequest(
     val username: String,
     val displayName: String,
@@ -290,6 +304,46 @@ object MobsterApi {
         val data = request(if (follow) "POST" else "DELETE",
             "/v1/profiles/${usernamePath(username)}/follow")
         return data.optString("status")
+    }
+
+    /** Search only explicitly discoverable usernames; never searches private contact details. */
+    suspend fun discoverUsers(
+        query: String,
+        cursor: String? = null,
+        limit: Int = 20,
+        expectedUid: String? = null
+    ): MobsterDiscoverableUserPage {
+        val normalized = query.trim().removePrefix("@").lowercase(Locale.ROOT)
+        require(normalized.matches(Regex("[a-z0-9_]{2,20}"))) {
+            "Enter at least two letters, numbers or underscores."
+        }
+        require(limit in 1..30) { "User search page size must be between 1 and 30." }
+        val path = buildString {
+            append("/v1/discover/users?q=").append(URLEncoder.encode(normalized, "UTF-8"))
+            append("&limit=").append(limit)
+            if (!cursor.isNullOrBlank()) {
+                append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
+            }
+        }
+        val data = request("GET", path, expectedUid = expectedUid)
+        val array = data.optJSONArray("users") ?: JSONArray()
+        val users = (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val uid = item.optString("uid").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val username = item.optString("username").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            MobsterDiscoverableUser(
+                uid = uid,
+                username = username,
+                displayName = item.optString("displayName"),
+                photoPath = item.optString("photoPath").takeIf(String::isNotBlank),
+                visibility = item.optString("visibility", "private"),
+                relationship = item.optString("relationship", "none")
+            )
+        }
+        return MobsterDiscoverableUserPage(
+            users = users,
+            nextCursor = data.optString("nextCursor").takeIf(String::isNotBlank)
+        )
     }
 
     suspend fun block(username: String, blocked: Boolean) {
