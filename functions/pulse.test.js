@@ -96,7 +96,7 @@ function pulseHarness() {
     verifyLiveStream: async () => ({ status: "live" })
   });
   const canonical = streamId => "live_" + createHash("sha256")
-    .update("youtube\\n" + streamId).digest("hex");
+    .update("youtube\n" + streamId).digest("hex");
   const withIdentity = args => ({
     ...args,
     streamId: canonical(args.streamId),
