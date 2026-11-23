@@ -105,7 +105,7 @@ object YouTubeAccountClient {
     }
 
     const val READ_ONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
-    const val PLAYLIST_WRITE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
+    const val YOUTUBE_WRITE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
     private const val API_BASE = "https://www.googleapis.com/youtube/v3/"
 
     suspend fun loadAccount(accessToken: String): YouTubeAccountSnapshot = withContext(Dispatchers.IO) {
