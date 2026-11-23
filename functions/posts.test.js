@@ -927,3 +927,67 @@ test("post listing rejects unsupported type filters", async () => {
     error => error.code === "invalid_post_filter"
   );
 });
+
+
+test("profile audio filter is applied in Firestore before pagination", async () => {
+  const filters = [];
+  const query = {
+    where(field, operator, value) { filters.push([field, operator, value]); return this; },
+    orderBy(field) { filters.push(["orderBy", field]); return this; },
+    limit(value) { filters.push(["limit", value]); return this; },
+    async get() { return { docs: [] }; }
+  };
+  const rows = {
+    "usernameReservations/author_1": { uid: "author" },
+    "publicProfiles/author": { username: "author_1", discoverable: true, visibility: "public", displayName: "Author" }
+  };
+  const db = {
+    collection(name) {
+      return {
+        doc(id) { return { async get() {
+          const data = rows[name + "/" + id];
+          return { exists: data !== undefined, data: () => data };
+        } }; },
+        where() { assert.equal(name, "posts"); return query; }
+      };
+    },
+    async getAll(...refs) { return refs.map(() => ({ exists: false })); }
+  };
+  const result = await listPosts({ db, uid: "viewer", requestedUsername: "author_1", type: "audio" });
+  assert.deepEqual(result.posts, []);
+  assert.ok(filters.some(([field, operator, value]) => field === "type" && operator === "==" && value === "audio"));
+});
+
+test("followed-user audio filter is applied to each Firestore author batch", async () => {
+  const filters = [];
+  const query = {
+    where(field, operator, value) { filters.push([field, operator, value]); return this; },
+    orderBy(field) { filters.push(["orderBy", field]); return this; },
+    limit(value) { filters.push(["limit", value]); return this; },
+    async get() { return { docs: [] }; }
+  };
+  const db = {
+    collection(name) {
+      return {
+        doc(id) { return { id, async get() {
+          if (name === "publicProfiles" && id === "author") {
+            return { exists: true, data: () => ({ username: "author_1", discoverable: true, visibility: "public" }) };
+          }
+          return { exists: false, data: () => undefined };
+        } }; },
+        where(field, operator, value) {
+          if (name === "followEdges") {
+            assert.equal(field, "followerUid"); assert.equal(value, "viewer");
+            return { limit: () => ({ get: async () => ({ docs: [{ data: () => ({ followedUid: "author" }) }] }) }) };
+          }
+          assert.equal(name, "posts");
+          return query.where(field, operator, value);
+        }
+      };
+    },
+    async getAll(...refs) { return refs.map(() => ({ exists: false, data: () => undefined })); }
+  };
+  const result = await listFollowingPosts({ db, uid: "viewer", type: "audio" });
+  assert.deepEqual(result, { posts: [], nextCursor: null });
+  assert.ok(filters.some(([field, operator, value]) => field === "type" && operator === "==" && value === "audio"));
+});
