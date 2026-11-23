@@ -61,7 +61,10 @@ internal fun MobsterNotificationsSection() {
                 items.clear()
                 items.addAll(page.items)
                 nextCursor = page.nextCursor
-                preferences = MobsterApi.notificationPreferences()
+                val serverPreferences = MobsterApi.notificationPreferences()
+                val permissionGranted = Build.VERSION.SDK_INT < 33 ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                preferences = serverPreferences.copy(pushEnabled = serverPreferences.pushEnabled && permissionGranted)
                 loaded = true
             } catch (failure: Exception) {
                 error = failure.localizedMessage ?: "Notifications could not be loaded."
