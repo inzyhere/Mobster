@@ -515,3 +515,13 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Reconcile stale privacy/security documentation with the actual current API and storage rules.
 - Continue deliberate review of branch-only fixes and divergent file changes before integrating any candidate.
 
+## Android people discovery integration (2026-11-24)
+
+- Added authenticated Android username-prefix search against the existing `GET /v1/discover/users` endpoint, with 2–20 character validation, bounded 20-item pages, cursor pagination and expected-account guards.
+- Added a Me-screen **Find people** entry and discovery surface. It explains opt-in discoverability, searches usernames only (no contacts/email), shows private-profile status, and supports follow/unfollow or follow-request cancellation.
+- Backend discovery now returns the caller's relationship state (`none`, `following`, `requested`) using batched follow-edge/request reads. It continues to exclude self, either-direction blocks and active account deletions.
+- OpenAPI now documents the actual user-result fields and relationship enum.
+- Reconciled stale privacy-baseline statements about profile-picture delivery, private discoverable profiles, notifications, moderation and account deletion.
+- Source changes are committed; **no build, test, emulator, APK or device validation was run**, per the implementation hold.
+- Commits: `111504f9978017b640f9381f2ec1f8f71c03f609` (backend relationship projection), `dc8ca2933aec9ea172beba862158c68192064159` (Android API client), `04563dfc6a6fd283ceb3acf32cec093a3420cddd` (Me-screen discovery), `b380d289de0f52a62ed30ced06ed017814cfcab0` (account-bound follow action), `effa3a1aa9804ba2044b256d8e735eac93c27078` (query/pagination state guards).
+
