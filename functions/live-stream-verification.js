@@ -57,6 +57,7 @@ function createLiveStreamVerifier({
     ? Math.min(Math.max(Math.floor(maxCacheEntries), 1), 10_000)
     : DEFAULT_MAX_CACHE_ENTRIES;
   const cache = new Map();
+  const inFlight = new Map();
 
   async function verify({ provider: rawProvider, providerStreamId: rawStreamId } = {}) {
     const provider = normalizeProvider(rawProvider);
@@ -74,37 +75,51 @@ function createLiveStreamVerifier({
     }
     if (cached) cache.delete(key);
 
-    let timeout;
+    // Concurrent viewers checking the same broadcast share one provider
+    // request, preventing a burst from multiplying API quota consumption.
+    let request = inFlight.get(key);
+    if (!request) {
+      request = (async () => {
+        let timeout;
+        try {
+          const response = await Promise.race([
+            Promise.resolve().then(() => adapter.verify({ providerStreamId })),
+            new Promise((_, reject) => {
+              timeout = setTimeout(() => reject(new Error("provider_timeout")), safeTimeout);
+            })
+          ]);
+          const status = response && ALLOWED_STATUSES.has(response.status)
+            ? response.status
+            : "unverifiable";
+          const checkedAt = clock();
+          const ttl = status === "unverifiable" || status === "unavailable" ? 0 : safeCacheTtl;
+          if (ttl > 0) {
+            // Provider stream IDs are user-supplied. Bound cache cardinality so a
+            // stream of unique IDs cannot grow a warm function instance forever.
+            for (const [cachedKey, entry] of cache) {
+              if (entry.expiresAt <= checkedAt) cache.delete(cachedKey);
+            }
+            while (cache.size >= safeMaxCacheEntries) {
+              const oldestKey = cache.keys().next().value;
+              if (oldestKey === undefined) break;
+              cache.delete(oldestKey);
+            }
+            cache.set(key, { status, checkedAt, expiresAt: checkedAt + ttl });
+          }
+          return { status, checkedAt, cacheTtlMs: ttl };
+        } catch (_) {
+          return { status: "unverifiable", checkedAt: clock(), cacheTtlMs: 0 };
+        } finally {
+          if (timeout) clearTimeout(timeout);
+        }
+      })();
+      inFlight.set(key, request);
+    }
     try {
-      const response = await Promise.race([
-        Promise.resolve().then(() => adapter.verify({ providerStreamId })),
-        new Promise((_, reject) => {
-          timeout = setTimeout(() => reject(new Error("provider_timeout")), safeTimeout);
-        })
-      ]);
-      const status = response && ALLOWED_STATUSES.has(response.status)
-        ? response.status
-        : "unverifiable";
-      const checkedAt = clock();
-      const ttl = status === "unverifiable" || status === "unavailable" ? 0 : safeCacheTtl;
-      if (ttl > 0) {
-        // Provider stream IDs are user-supplied. Bound cache cardinality so a
-        // stream of unique IDs cannot grow a warm function instance forever.
-        for (const [cachedKey, entry] of cache) {
-          if (entry.expiresAt <= checkedAt) cache.delete(cachedKey);
-        }
-        while (cache.size >= safeMaxCacheEntries) {
-          const oldestKey = cache.keys().next().value;
-          if (oldestKey === undefined) break;
-          cache.delete(oldestKey);
-        }
-        cache.set(key, { status, checkedAt, expiresAt: checkedAt + ttl });
-      }
-      return result(status, checkedAt, ttl);
-    } catch (_) {
-      return result("unverifiable", clock());
+      const verified = await request;
+      return result(verified.status, verified.checkedAt, verified.cacheTtlMs);
     } finally {
-      if (timeout) clearTimeout(timeout);
+      if (inFlight.get(key) === request) inFlight.delete(key);
     }
   }
 
