@@ -512,7 +512,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         try {
             val expectedBytes = source.length()
             val copiedBytes = applicationContext.contentResolver.openOutputStream(uri, "w")?.use { out ->
-                source.inputStream().use { input -> input.copyTo(out) }
+                copyWithControl(out)
             } ?: throw IllegalStateException("Android could not open the saved download for writing.")
             if (copiedBytes != expectedBytes) {
                 throw IllegalStateException(
