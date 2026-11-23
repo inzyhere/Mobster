@@ -1,6 +1,6 @@
 # Home full-length video feed UX proposal
 
-Status: research and design proposal only. Do not change the Home feed implementation until the interaction model and acceptance criteria are reviewed.
+Status: approved for implementation on 2026-11-24. The user authorized implementation of this proposal. The first Android layout slice is committed; overlay auto-hide/reveal behavior and device validation remain in progress.
 
 ## Scope
 
@@ -108,3 +108,17 @@ Pulse should be an aggregate feedback signal, not a public roster of viewers or 
 - Player instance and playback continuity are preserved across overlay visibility changes.
 - Shorts and live-stream UI are not unintentionally changed.
 - No build/device verification is claimed until it has actually passed.
+
+
+## Implementation progress (2026-11-24)
+
+First Android implementation slice committed on `feature/mobster-discovery-feed`:
+- Full-length Home media items now use the full available feed width; the Mobster header and category chips retain their own horizontal insets.
+- Home feed vertical rhythm is tighter and the full-length media fallback is 16:9.
+- Creator avatar/name/follow row, permanent source/license row, and separate below-player action row were removed from this Home card.
+- Video title and platform label are placed over the media surface; source/license attribution remains accessible from the overflow menu.
+- Like/dislike/save actions are suppressed for live items; Pulse remains the only live audience expression feature. Download and share remain utility actions.
+- Active-player title/actions are shown as a compact bottom overlay; thumbnail actions are available through overflow.
+- Commits: `c4c1704cbb910290f63694c9ed83cd3f17543675`, `fef0443f401ffde98481ea4bd0fbffefd1132309`.
+
+**Still in progress:** overlay auto-hide/reveal and interaction state, source-aspect-ratio preservation beyond the 16:9 fallback, accessibility review, responsive/device review, and Android compilation. This source change is not yet build- or device-verified.
