@@ -85,10 +85,33 @@ class PulseFakeFirestore {
     return fn(tx);
   }
 }
+const { createHash } = require("node:crypto");
+
 function pulseHarness() {
   const db = new PulseFakeFirestore();
   let now = 1_000_000;
-  return { db, service: createPulseService({ db, clock: () => now }), advance: ms => { now += ms; } };
+  const rawService = createPulseService({
+    db,
+    clock: () => now,
+    verifyLiveStream: async () => ({ status: "live" })
+  });
+  const canonical = streamId => "live_" + createHash("sha256")
+    .update("youtube\\n" + streamId).digest("hex");
+  const withIdentity = args => ({
+    ...args,
+    streamId: canonical(args.streamId),
+    provider: "youtube",
+    providerStreamId: args.streamId
+  });
+  const service = {
+    createPulseMoment: args => rawService.createPulseMoment(withIdentity(args)),
+    joinPulseMoment: args => rawService.joinPulseMoment(withIdentity(args)),
+    leavePulseMoment: args => rawService.leavePulseMoment(withIdentity(args)),
+    listActivePulseMoments: args => rawService.listActivePulseMoments({
+      ...args, streamId: canonical(args.streamId)
+    })
+  };
+  return { db, service, advance: ms => { now += ms; } };
 }
 
 test("Pulse creation and joining expose aggregates but keep viewer identities private", async () => {
