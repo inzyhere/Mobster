@@ -6,8 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.weight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Notifications
@@ -21,7 +20,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -137,14 +135,14 @@ internal fun MobsterNotificationsSection() {
                         Text("You're all caught up.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    items(items, key = { it.id }) { notification ->
+                    items.forEach { notification ->
                         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         notification.actorDisplayName?.takeIf(String::isNotBlank)
                                             ?: notification.actorUsername?.let { "@$it" }
-                                            ?: notification.type.replace('_', ' ').replaceFirstChar(Char::uppercase),
+                                            ?: notification.type.replace('_', ' ').replaceFirstChar { it.uppercase() },
                                         fontWeight = if (notification.readAt == null) FontWeight.SemiBold else FontWeight.Normal
                                     )
                                     Text(
