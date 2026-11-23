@@ -1306,37 +1306,51 @@ private fun FeedVideoCard(
                     onFullscreenChange(false)
                     onDownload()
                 }
-                if (officialYouTubeId != null) {
-                    // YouTube playback stays inside its official embedded player;
-                    // do not extract or proxy audiovisual bytes for the Home feed.
-                    YouTubeCustomPlayer(
-                        videoId = officialYouTubeId,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
-                        onPlaybackStarted = playbackStarted,
-                        isFullscreen = isFullscreen,
-                        onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
-                        onDownload = downloadAction,
-                        onDoubleTapLike = { setLiked(true) },
-                        autoplayMuted = true,
-                        shouldPlay = isPlaying
-                    )
-                } else {
-                    ResolvedMediaPlayer(
-                        pageUrl = video.url,
-                        mediaTitle = video.title,
-                        requestHeadersJson = headers,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
-                        thumbnailUrl = video.thumbnail,
-                        autoplayMuted = false,
-                        uploader = video.uploader,
-                        platform = video.platform,
-                        recommendationSurface = "home",
-                        isFullscreen = isFullscreen,
-                        onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
-                        onDoubleTapLike = { setLiked(true) },
-                        onDownload = downloadAction,
-                        onPlaybackStarted = playbackStarted
-                    )
+                val pulseStreamId = if (video.isLive && video.id.isNotBlank()) {
+                    "${video.platform}_${video.id}"
+                        .replace(Regex("[^A-Za-z0-9_-]"), "_")
+                        .take(160)
+                        .takeIf(String::isNotBlank)
+                } else null
+                Box(Modifier.fillMaxWidth()) {
+                    if (officialYouTubeId != null) {
+                        // YouTube playback stays inside its official embedded player;
+                        // do not extract or proxy audiovisual bytes for the Home feed.
+                        YouTubeCustomPlayer(
+                            videoId = officialYouTubeId,
+                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
+                            onPlaybackStarted = playbackStarted,
+                            isFullscreen = isFullscreen,
+                            onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
+                            onDownload = downloadAction,
+                            onDoubleTapLike = { if (!video.isLive) setLiked(true) },
+                            autoplayMuted = true,
+                            shouldPlay = isPlaying
+                        )
+                    } else {
+                        ResolvedMediaPlayer(
+                            pageUrl = video.url,
+                            mediaTitle = video.title,
+                            requestHeadersJson = headers,
+                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
+                            thumbnailUrl = video.thumbnail,
+                            autoplayMuted = false,
+                            uploader = video.uploader,
+                            platform = video.platform,
+                            recommendationSurface = "home",
+                            isFullscreen = isFullscreen,
+                            onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
+                            onDoubleTapLike = { if (!video.isLive) setLiked(true) },
+                            onDownload = downloadAction,
+                            onPlaybackStarted = playbackStarted
+                        )
+                    }
+                    if (!pulseStreamId.isNullOrBlank()) {
+                        MobsterPulseOverlay(
+                            streamId = pulseStreamId,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
