@@ -618,5 +618,9 @@ test("post comments are chronologically paginated and author identity respects d
   const hidden = await listPostComments({ db, uid: "viewer", postId: "post_identifier_001" });
   assert.equal(hidden.comments[0].authorUsername, "");
   assert.equal(hidden.comments[0].authorDisplayName, "Mobster");
+  rows["publicProfiles/commenter"].discoverable = true;
+  rows["blockEdges/viewer__commenter"] = {};
+  const blocked = await listPostComments({ db, uid: "viewer", postId: "post_identifier_001" });
+  assert.equal(blocked.comments.length, 0);
 });
 
