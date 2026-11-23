@@ -852,38 +852,6 @@ private fun MobsterSocialSection(
         }
     }
 
-    LaunchedEffect(initialLookup, lookupSequence, user?.uid) {
-        val requestedUsername = initialLookup?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
-        val requestUid = user?.uid ?: return@LaunchedEffect
-        profileLookupToken += 1
-        val requestToken = profileLookupToken
-        lookup = requestedUsername
-        busy = true
-        status = null
-        found = null
-        foundPosts = emptyList()
-        foundPostsCursor = null
-        foundPostsRequestToken += 1
-        foundPostsBusy = false
-        try {
-            val profile = MobsterApi.findProfile(requestedUsername, expectedUid = requestUid)
-            if (requestToken != profileLookupToken ||
-                FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@LaunchedEffect
-            found = profile
-            followState = profile.relationship
-            if (profile.visibility == "public" || profile.relationship == "following") {
-                loadFoundPosts(profile.username, true)
-            }
-        } catch (failure: Exception) {
-            if (requestToken == profileLookupToken &&
-                FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
-                status = failure.localizedMessage ?: "Profile not found."
-            }
-        } finally {
-            if (requestToken == profileLookupToken) busy = false
-        }
-    }
-
     LaunchedEffect(user?.uid) {
         MobsterAvatarImageCache.clearForAccountChange()
         val requestUid = user?.uid
@@ -945,6 +913,38 @@ private fun MobsterSocialSection(
         val blockedResult = runCatching { MobsterApi.blockedUsers() }
         if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
             blockedResult.onSuccess { blockedUsers = it }
+        }
+    }
+
+    LaunchedEffect(initialLookup, lookupSequence, user?.uid) {
+        val requestedUsername = initialLookup?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+        val requestUid = user?.uid ?: return@LaunchedEffect
+        profileLookupToken += 1
+        val requestToken = profileLookupToken
+        lookup = requestedUsername
+        busy = true
+        status = null
+        found = null
+        foundPosts = emptyList()
+        foundPostsCursor = null
+        foundPostsRequestToken += 1
+        foundPostsBusy = false
+        try {
+            val profile = MobsterApi.findProfile(requestedUsername, expectedUid = requestUid)
+            if (requestToken != profileLookupToken ||
+                FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@LaunchedEffect
+            found = profile
+            followState = profile.relationship
+            if (profile.visibility == "public" || profile.relationship == "following") {
+                loadFoundPosts(profile.username, true)
+            }
+        } catch (failure: Exception) {
+            if (requestToken == profileLookupToken &&
+                FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                status = failure.localizedMessage ?: "Profile not found."
+            }
+        } finally {
+            if (requestToken == profileLookupToken) busy = false
         }
     }
 
