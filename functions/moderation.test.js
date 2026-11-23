@@ -17,7 +17,7 @@ test("moderation queue returns bounded, minimal report projections and a next cu
   };
   const db = {
     collection(name) {
-      if (name === "accountDeletionJobs") return { doc: () => ({ get: async () => ({ exists: false }) }) };
+      if (name === "accountDeletionJobs") return { doc: () => ({ id: "staff-1", get: async () => ({ exists: false }) }) };
       assert.equal(name, "postReports");
       return { orderBy: () => query };
     }
@@ -51,7 +51,7 @@ test("moderation actions atomically update open reports and append an audit reco
     },
     async runTransaction(callback) {
       return callback({
-        get: async () => reportSnapshot,
+        get: async ref => ref.id === "staff-1" ? { exists: false } : reportSnapshot,
         update: (ref, data) => writes.push({ kind: "update", collection: "postReports", id: ref.id, data }),
         create: (ref, data) => writes.push({ kind: "create", collection: "moderationAudit", id: ref.id, data })
       });
@@ -71,11 +71,11 @@ test("moderation actions atomically update open reports and append an audit reco
 test("moderation actions reject already-processed reports", async () => {
   const db = {
     collection(name) {
-      return { doc: id => ({ id }) };
+      return { doc: id => ({ id, get: async () => ({ exists: false }) }) };
     },
     async runTransaction(callback) {
       return callback({
-        get: async () => ({ exists: true, data: () => ({ status: "dismissed" }) }),
+        get: async ref => ref.id === "staff-1" ? { exists: false } : ({ exists: true, data: () => ({ status: "dismissed" }) }),
         update() { throw new Error("must not update"); },
         create() { throw new Error("must not audit"); }
       });
@@ -88,7 +88,7 @@ test("moderation actions reject already-processed reports", async () => {
 });
 
 test("moderation service rejects invalid filters and statuses", async () => {
-  const db = { collection: () => ({ orderBy: () => ({}) }) };
+  const db = { collection: () => ({ doc: id => ({ id, get: async () => ({ exists: false }) }), orderBy: () => ({}) }) };
   await assert.rejects(
     listModerationReports({ db, ...admin(), type: "everything" }),
     error => error instanceof ModerationError && error.code === "invalid_report_type"
