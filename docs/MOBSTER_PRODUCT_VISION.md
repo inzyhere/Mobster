@@ -32,9 +32,13 @@ Do not expose private contact details or imply that a public figure is available
 
 ## Live-stream interaction: Pulse only
 
-Pulse is the sole built-in live-stream audience-reaction feature currently approved for Mobster. It lets viewers express how the live stream is making them feel, with an aggregate audience signal for the creator and viewers. Pulse is the previously discussed real-time sentiment concept; it is not a conventional like/dislike counter.
+Pulse is the sole built-in live-stream audience-expression experience approved for Mobster. Its purpose is to make viewers feel that they are living inside the same unfolding moment together, like a concert crowd—not merely watching a stream or pressing a reaction button.
 
-Do not add separate Mobster live-stream like/dislike buttons, emoji-reaction rails, applause counters, or additional reaction systems alongside Pulse. Do not repurpose chat or moderation reports as sentiment data. Pulse's interaction model, reaction vocabulary, aggregation thresholds, anti-brigading controls, privacy and creator controls must be tested and agreed before implementation. No other live-stream feature expansion is included in this decision.
+Pulse is visible across the livestream viewing experience, not confined to a small reaction panel. Viewers express genuine feelings about what is happening. Their expressions contribute to a shared, evolving audience moment that other viewers can notice, join, and add their own expressive twist to. Joining must not require copying the initiating expression; different feelings can coexist. The collective signal should emerge from real, voluntary viewer activity, evolve in real time, and fade naturally without obscuring the stream.
+
+Pulse is not a conventional like/dislike counter, generic emoji rail, applause counter, chat replacement, popularity contest, or creator analytics dashboard. Do not add separate Mobster live-stream like/dislike buttons, emoji-reaction rails, applause counters, or additional reaction systems alongside Pulse. Do not repurpose chat or moderation reports as sentiment data. Do not fabricate audience activity, inflate participation, or reward constant reacting.
+
+The implementation must define and test the expressive vocabulary, on-stream visual language, real-time aggregation, privacy thresholds, anti-brigading and anti-harassment safeguards, rate limits, accessibility/reduced-motion behavior, low-bandwidth behavior, and creator pause/disable controls. Pulse must not affect recommendations, ranking, monetization, or moderation decisions. No other live-stream feature expansion is included in this decision.
 
 This boundary applies to Mobster's own live-stream experience. It does not by itself remove distinct, explicitly supported actions against content on external platforms through their official APIs.
 
