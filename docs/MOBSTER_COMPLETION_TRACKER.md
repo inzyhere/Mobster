@@ -197,3 +197,11 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 
 
 - Remaining stage-6 work: a unified home/community feed, reactions and comments, moderation queue/review operations, and web/iOS client integration are not implemented by this publishing foundation. Do not treat the social layer as complete until those are designed, implemented and verified.
+
+## Social audio publishing audit follow-ups (2026-11-23)
+
+- Static audit found that functions/package.json omitted posts.js and posts.test.js from the backend lint syntax-check list even though the test runner would discover the tests. Both are now included so the regular lint command at least parses the newly added post service and tests.
+- Added an API route test for the signed post-audio URL endpoint: unauthenticated requests are rejected, non-GET methods are rejected, and the service receives only the verified UID plus decoded post ID.
+- Recorder startup failure now stops/releases any partially initialized MediaRecorder and deletes the temporary output file, including failures that happen before recording state is committed to Compose.
+- Status: **source committed; test execution, Kotlin compilation, Firebase emulator validation and physical-device checks remain pending. No APK build or Firebase deployment was run.**
+- Commits: bf57d6833f8ba421816e4dc6332c72e160757f21, db297f83ca69995bb830146fb47a435ad5df1186, 6018ef5428d10c8f5bf07dfa5909452366edbd27, da1b2b3d5b6d6f83ca5c8337edea9d12edb41ad4.
