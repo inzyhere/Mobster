@@ -79,12 +79,13 @@ fun MobsterPulseOverlay(
     var joinedMomentIds by remember(streamId) { mutableStateOf(emptySet<String>()) }
     var busy by remember(streamId) { mutableStateOf(false) }
     var feedback by remember(streamId) { mutableStateOf<String?>(null) }
-    var signedIn by remember { mutableStateOf(FirebaseAuth.getInstance().currentUser != null) }
+    var viewerUid by remember { mutableStateOf(FirebaseAuth.getInstance().currentUser?.uid) }
+    val signedIn = viewerUid != null
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
         val auth = FirebaseAuth.getInstance()
-        val listener = FirebaseAuth.AuthStateListener { signedIn = it.currentUser != null }
+        val listener = FirebaseAuth.AuthStateListener { viewerUid = it.currentUser?.uid }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
@@ -94,8 +95,11 @@ fun MobsterPulseOverlay(
             delay(1_000)
         }
     }
-    LaunchedEffect(streamId, signedIn) {
-        if (signedIn) {
+    LaunchedEffect(streamId, viewerUid) {
+        // Participation belongs to an account, not merely to a signed-in session.
+        // Clear the previous viewer before restoring the newly active account.
+        joinedMomentIds = emptySet()
+        if (viewerUid != null) {
             // Local Compose state is lost when the player is recreated. Restore
             // only this viewer's active participation so Leave remains available.
             // A transient startup/network failure should not permanently remove
