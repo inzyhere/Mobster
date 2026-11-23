@@ -677,3 +677,39 @@ test("post audio URL endpoint requires auth and delegates by verified post ID", 
   assert.equal(accepted.statusCode, 200);
   assert.deepEqual(args, { uid: "viewer", postId: "post_identifier_001" });
 });
+
+test("post audio URL endpoint requires authentication and passes only verified identity", async () => {
+  let received = null;
+  const handler = createApiHandler({
+    verifyIdToken: async (_token, checkRevoked) => {
+      assert.equal(checkRevoked, true);
+      return { uid: "trusted-viewer" };
+    },
+    getPostAudioUrl: async args => {
+      received = args;
+      return { url: "https://signed.example/audio", expiresAt: 123456 };
+    }
+  });
+
+  const denied = await invoke(handler, { path: "/v1/posts/post_identifier_001/audio" });
+  assert.equal(denied.statusCode, 401);
+  assert.equal(received, null);
+
+  const wrongMethod = await invoke(handler, {
+    method: "POST", path: "/v1/posts/post_identifier_001/audio",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(wrongMethod.statusCode, 405);
+  assert.equal(received, null);
+
+  const accepted = await invoke(handler, {
+    path: "/v1/posts/post_identifier_001/audio",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.deepEqual(received, { uid: "trusted-viewer", postId: "post_identifier_001" });
+  assert.deepEqual(accepted.json.data, {
+    url: "https://signed.example/audio", expiresAt: 123456
+  });
+});
+
