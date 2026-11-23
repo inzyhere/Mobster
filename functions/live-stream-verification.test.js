@@ -66,3 +66,20 @@ test("maps adapter exceptions and timeouts to unverifiable", async () => {
   });
   assert.equal(response.status, "unverifiable");
 });
+
+test("bounds cache cardinality when callers submit many unique stream IDs", async () => {
+  let calls = 0;
+  const verifier = createLiveStreamVerifier({
+    maxCacheEntries: 2,
+    adapters: { example: { verify: async () => {
+      calls += 1;
+      return { status: "live" };
+    } } }
+  });
+  for (const providerStreamId of ["one", "two", "three"]) {
+    assert.equal((await verifier.verify({ provider: "example", providerStreamId })).status, "live");
+  }
+  // The oldest entry is evicted instead of allowing unbounded process memory.
+  assert.equal((await verifier.verify({ provider: "example", providerStreamId: "one" })).status, "live");
+  assert.equal(calls, 4);
+});
