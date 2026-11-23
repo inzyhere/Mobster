@@ -2849,6 +2849,16 @@ class SearchResultCacheTests(unittest.TestCase):
         )
         self.assertIsNone(feed_bridge._get_search_cache(key, now=121.0))
 
+    def test_live_search_cache_expires_before_regular_video_cache(self):
+        payload = json.dumps({"ok": True, "videos": [{"id": "live-one"}]})
+        live_key = "live-cache-test"
+        video_key = "video-cache-test"
+        feed_bridge._put_search_cache(live_key, payload, "live", now=100.0)
+        feed_bridge._put_search_cache(video_key, payload, "videos", now=100.0)
+
+        self.assertIsNone(feed_bridge._get_search_cache(live_key, now=111.0))
+        self.assertIsNotNone(feed_bridge._get_search_cache(video_key, now=111.0))
+
 
 class WikimediaCommonsVideoDiscoveryTests(unittest.TestCase):
     class FakeResponse:
