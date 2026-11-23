@@ -1896,8 +1896,16 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
                             MobsterApi.createPostComment(postId, draft)
                             draft = ""
                             count += 1L
-                            cursor = null
-                            loadComments(false)
+                            loading = true
+                            try {
+                                val page = MobsterApi.postComments(postId)
+                                comments = page.comments
+                                cursor = page.nextCursor
+                            } catch (refreshError: Exception) {
+                                error = refreshError.localizedMessage ?: "Comment posted, but the list could not refresh."
+                            } finally {
+                                loading = false
+                            }
                         } catch (exception: Exception) {
                             error = exception.localizedMessage ?: "Could not publish comment."
                         } finally {
@@ -1905,8 +1913,12 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
                         }
                     }
                 },
-                enabled = !sending && draft.isNotBlank()
+                enabled = !sending && !loading && draft.isNotBlank()
             ) { Text(if (sending) "Posting…" else "Comment") }
+            if (comments.isEmpty() && !loading) {
+                Text("No comments yet.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             comments.forEach { comment ->
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(start = MobsterSpacing.sm),
