@@ -63,6 +63,14 @@ data class MobsterPostComment(
 )
 data class MobsterCommentPage(val comments: List<MobsterPostComment>, val nextCursor: String?)
 
+data class MobsterPulseMoment(
+    val momentId: String,
+    val streamId: String,
+    val expressionCounts: Map<String, Int>,
+    val participantCount: Int,
+    val expiresAt: String?
+)
+
 object MobsterApi {
     // Firebase Functions default region. The function must be deployed before requests can succeed.
     private const val BASE_URL = "https://us-central1-mobster-cac5b.cloudfunctions.net/mobsterApiV1"
@@ -112,6 +120,44 @@ object MobsterApi {
 
     private fun usernamePath(username: String): String =
         URLEncoder.encode(username.trim().removePrefix("@"), "UTF-8").replace("+", "%20")
+
+    private fun parsePulseMoment(value: JSONObject): MobsterPulseMoment {
+        val counts = value.optJSONObject("expressionCounts") ?: JSONObject()
+        val parsedCounts = buildMap {
+            val keys = counts.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, counts.optInt(key).coerceAtLeast(0))
+            }
+        }
+        return MobsterPulseMoment(
+            momentId = value.optString("momentId"),
+            streamId = value.optString("streamId"),
+            expressionCounts = parsedCounts,
+            participantCount = value.optInt("participantCount").coerceAtLeast(0),
+            expiresAt = value.optString("expiresAt").takeIf(String::isNotBlank)
+        )
+    }
+
+    private fun pulseStreamPath(streamId: String): String =
+        URLEncoder.encode(streamId, "UTF-8").replace("+", "%20")
+
+    suspend fun startPulse(streamId: String, expression: String): MobsterPulseMoment {
+        val data = request("POST", "/v1/live/${pulseStreamPath(streamId)}/pulse",
+            JSONObject().put("expression", expression))
+        return parsePulseMoment(data)
+    }
+
+    suspend fun joinPulse(streamId: String, momentId: String, expression: String): MobsterPulseMoment {
+        val data = request("POST",
+            "/v1/live/${pulseStreamPath(streamId)}/pulse/${URLEncoder.encode(momentId, "UTF-8")}/join",
+            JSONObject().put("expression", expression))
+        return parsePulseMoment(data)
+    }
+
+    suspend fun leavePulse(streamId: String, momentId: String): JSONObject =
+        request("DELETE",
+            "/v1/live/${pulseStreamPath(streamId)}/pulse/${URLEncoder.encode(momentId, "UTF-8")}/participation")
 
     suspend fun syncPrivateAccountProfile(): JSONObject =
         request("POST", "/v1/me/account-profile")
