@@ -180,7 +180,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Added a composite Firestore index, configured the existing Firestore rules/index files in `firebase.json`, and extended account deletion to remove authored posts and audio objects while anonymizing retained post-report identities.
 - Added Android API methods for text publishing, audio upload/publishing, profile post pagination, deletion and reporting. Image/video post fields and MIME types are rejected by the API/storage boundary.
 - Added API and Storage policy tests plus basic post-service validation tests.
-- Status: **source committed; tests not executed; Android compile, Firestore/Storage rules emulator tests, audio playback UI, in-app voice recording UI, post composer/timeline UI, moderation operations and Firebase deployment remain pending**. The API is not live until the user separately authorizes deployment.
+- Status at initial API commit: **source committed; tests not executed**. The later “Social post composer, voice capture and protected audio playback” entry records the subsequent Android UI implementation and remaining device-validation/deployment work. The API is not live until the user separately authorizes deployment.
 
 
 ## Social post composer, voice capture and protected audio playback (2026-11-23)
