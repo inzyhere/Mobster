@@ -717,3 +717,6 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Refreshed the active-branch inventory to head `749722589001904bf53e3aa77d454db93d7215e7`; recursive tree count is 162 tracked files, including 26 under `docs/`.
 - Latest committed Android work includes account-bound profile photo, profile read/update, and private account-profile synchronization. The Termux script now supports the user's versioned API 37 platform directory and preserves a full build log outside the repository, with optional copy to Android Downloads.
 - Static presence checks for the new API guards and build-log/platform detection passed against the committed files. These are not compilation or runtime tests.
+
+
+- Additional API session guard: after Firebase asynchronously refreshes the ID token, the common request helper rechecks that the current Firebase UID still matches `expectedUid` before opening the HTTP connection. This closes the account-switch window between the initial identity check and token acquisition. Commit: `a9c48b4b2faffa5ad3a43f5c918b66eb84af261b`.
