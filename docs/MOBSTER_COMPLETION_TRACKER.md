@@ -206,7 +206,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Status: **source committed; test execution, Kotlin compilation, Firebase emulator validation and physical-device checks remain pending. No APK build or Firebase deployment was run.**
 - Commits: bf57d6833f8ba421816e4dc6332c72e160757f21, db297f83ca69995bb830146fb47a435ad5df1186, 6018ef5428d10c8f5bf07dfa5909452366edbd27, da1b2b3d5b6d6f83ca5c8337edea9d12edb41ad4.
 
-- Further security audit: server-side audio publishing now reads the first 16 bytes from the uploaded object and checks the file signature against the declared audio MIME type (AAC/ADTS, FLAC, MP4, MP3, Ogg/Opus, WAV and WebM). A client-supplied MIME declaration alone is no longer sufficient to publish a post. Added focused signature fixtures, including mismatched and image content.
+- Further security audit: server-side audio publishing now reads the first 16 bytes from the uploaded object and checks the file signature against the declared audio MIME type (AAC/ADTS, FLAC, MP4, MP3, Ogg Opus and WAV). A client-supplied MIME declaration alone is no longer sufficient to publish a post. Added focused signature fixtures, including mismatched and image content.
 - Status: **implemented in source; tests still not executed.**
 - Commits: aba35a6123c5a76c04e700fa81ebb73ad86cc476, d0acb72ec015dae97c019d29aa5662d2c4de69b7, fdadf3d122faa60d5bef2af1311c3b4f983fb452.
 
@@ -241,3 +241,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 
 - Android relationship consistency: the Following feed now refreshes after follow/unfollow, private follow-request approval, block and unblock actions. This prevents stale cards from remaining visible after the local relationship state changes.
 - Commit: 6d68151964883b3055f51e01ae32b686fa929a49, 8994c6f9e0b937643c6b2367260681eca8893cfc.
+
+- Strict audio-only boundary follow-up: generic Ogg and WebM MIME types were removed because those containers can also carry video. Ogg uploads are now limited to Opus and require an OpusHead marker without a Theora marker in the initial header region. MP4/M4A validation now parses the bounded `moov` atom and accepts only `soun` tracks; any video, timed-image or other non-audio track is rejected. Storage rules and Android's picker allowlist were narrowed to the same formats.
+- Added MP4 track-layout tests for audio-only, video-only and mixed-track containers. Status: **source and fixtures committed; test execution and real-device MediaRecorder compatibility verification pending.**
+- Commits: 4e042614530a0013557dc9605c7b1a44ae25d7a7, 476f12b8f377a84d2ae751a7de282d43811a0c61, 1e6300ddf050235264f318f8b7c568772918c829, 9b49393995f83023d437ac3ee3dd475340669c4b, b34e54f934843b85f1a331c4b6c20ac4325b5c45, ab8784a888c358c5d4fc114f53c034bd657ca3dd, 880d28a2b2049a47523bc6e427b5e19c42f29f35, 37e63214ca6929ec24e0134a2c44103baabaf434.
