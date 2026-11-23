@@ -170,7 +170,7 @@ internal fun ShortsFeedScreen(
     // requesting the same next page at the same time.
     var retryScheduled by remember { mutableStateOf(false) }
     var autoScroll by remember {
-        mutableStateOf(context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
+        mutableStateOf(mobsterAccountPreferences(context, "mobster_shorts")
             .getBoolean("auto_scroll", false))
     }
     val pager = rememberPagerState(initialPage = initialIndex.coerceAtLeast(0), pageCount = { videos.size })
@@ -204,7 +204,7 @@ internal fun ShortsFeedScreen(
         loading = true
         error = ""
         try {
-            val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
+            val prefs = mobsterAccountPreferences(context, "mobster_shorts")
             val cacheKey = "shorts_page_$nextPage"
             run {
                 val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
@@ -419,7 +419,7 @@ internal fun ShortsFeedScreen(
 
     LaunchedEffect(screenResumed, initialVideos) {
         if (!screenResumed || initialVideos.isNotEmpty()) return@LaunchedEffect
-        val prefs = context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
+        val prefs = mobsterAccountPreferences(context, "mobster_shorts")
         // A fresh activity/resume starts a new discovery lane instead of
         // replaying the same persisted 8–20 items from the previous session.
         val freshPage = prefs.getInt("refresh_seed", 0) + 1
@@ -537,7 +537,7 @@ internal fun ShortsFeedScreen(
                 Text("Auto-scroll", color = Color.White, style = MaterialTheme.typography.labelMedium)
                 Switch(checked = autoScroll, onCheckedChange = {
                     autoScroll = it
-                    context.getSharedPreferences("mobster_shorts", Context.MODE_PRIVATE)
+                    mobsterAccountPreferences(context, "mobster_shorts")
                         .edit().putBoolean("auto_scroll", it).apply()
                 })
             }
@@ -567,12 +567,12 @@ private fun shortsCreatorKey(video: ShortFeedVideo): String =
     "${video.platform}:" + video.channelId.ifBlank { video.channelUrl }.ifBlank { video.uploader }
 
 private fun isShortsCreatorFollowed(context: Context, key: String): Boolean =
-    key.isNotBlank() && context.getSharedPreferences("mobster_creator_follows", 0)
+    key.isNotBlank() && mobsterAccountPreferences(context, "mobster_creator_follows")
         .getStringSet("followed", mutableSetOf<String>()).orEmpty().contains(key)
 
 private fun setShortsCreatorFollowed(context: Context, key: String, followed: Boolean) {
     if (key.isBlank()) return
-    val prefs = context.getSharedPreferences("mobster_creator_follows", 0)
+    val prefs = mobsterAccountPreferences(context, "mobster_creator_follows")
     val values = prefs.getStringSet("followed", mutableSetOf<String>()).orEmpty().toMutableSet()
     if (followed) values.add(key) else values.remove(key)
     prefs.edit().putStringSet("followed", values).apply()
