@@ -367,6 +367,13 @@ object MobsterApi {
             profile.optString("photoPath"), items, data.optString("nextCursor").takeIf(String::isNotBlank))
     }
 
+    suspend fun reportPost(postId: String, reason: String, details: String = "") {
+        require(reason in setOf("spam", "harassment", "impersonation", "harmful_content", "other"))
+        require(details.length <= 500)
+        request("POST", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/report",
+            JSONObject().put("reason", reason).put("details", details))
+    }
+
     suspend fun deletePost(postId: String) {
         request("DELETE", "/v1/me/posts/\${URLEncoder.encode(postId, "UTF-8")}")
     }
