@@ -1388,67 +1388,51 @@ private fun FeedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    FeedVideoOverflowMenu(
-                        expanded = moreExpanded,
-                        onExpandedChange = { moreExpanded = it; if (it) revealPlayerOverlay() },
-                        video = video,
-                        liked = liked,
-                        disliked = disliked,
-                        saved = saved,
-                        creatorFollowed = creatorFollowed,
-                        creatorActionBusy = creatorActionBusy,
-                        onToggleCreatorFollow = ::toggleCreatorSubscription,
-                        onToggleLike = { setLiked(!liked) },
-                        onToggleDislike = ::toggleDislike,
-                        onToggleSave = ::toggleSaved,
-                        onDownload = downloadAction,
-                        onShare = { shareFeedVideo(context, video) },
-                        onOpen = onOpen,
-                        onCopy = onCopy,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
-                    )
                     if (playerOverlayVisible) {
-                        Column(
-                            Modifier.align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .background(Color.Black.copy(alpha = 0.58f))
-                                .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
+                        Row(
+                            modifier = Modifier.align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text(
-                                video.title,
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
-                            ) {
-                                if (!video.isLive) {
-                                    IconButton(onClick = { revealPlayerOverlay(); setLiked(!liked) }) {
-                                        Icon(
-                                            if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                            contentDescription = if (liked) "Unlike" else "Like",
-                                            tint = if (liked) Color(0xFFFF315D) else Color.White
-                                        )
-                                    }
-                                }
-                                IconButton(onClick = downloadAction) {
-                                    Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
-                                }
-                                IconButton(onClick = { revealPlayerOverlay(); shareFeedVideo(context, video) }) {
-                                    Icon(Icons.Outlined.Share, contentDescription = "Share", tint = Color.White)
-                                }
-                                Spacer(Modifier.weight(1f))
-                                TextButton(onClick = onClosePlayer) {
-                                    Text("Close", color = Color.White)
+                            if (!video.isLive) {
+                                IconButton(onClick = { revealPlayerOverlay(); setLiked(!liked) }) {
+                                    Icon(
+                                        if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = if (liked) "Unlike" else "Like",
+                                        tint = if (liked) Color(0xFFFF315D) else Color.White
+                                    )
                                 }
                             }
+                            IconButton(onClick = downloadAction) {
+                                Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
+                            }
+                            IconButton(onClick = { revealPlayerOverlay(); shareFeedVideo(context, video) }) {
+                                Icon(Icons.Outlined.Share, contentDescription = "Share", tint = Color.White)
+                            }
+                            FeedVideoOverflowMenu(
+                                expanded = moreExpanded,
+                                onExpandedChange = { moreExpanded = it; if (it) revealPlayerOverlay() },
+                                video = video,
+                                liked = liked,
+                                disliked = disliked,
+                                saved = saved,
+                                creatorFollowed = creatorFollowed,
+                                creatorActionBusy = creatorActionBusy,
+                                onToggleCreatorFollow = ::toggleCreatorSubscription,
+                                onToggleLike = { setLiked(!liked) },
+                                onToggleDislike = ::toggleDislike,
+                                onToggleSave = ::toggleSaved,
+                                onDownload = downloadAction,
+                                onShare = { shareFeedVideo(context, video) },
+                                onOpen = onOpen,
+                                onCopy = onCopy,
+                                modifier = Modifier
+                            )
+                            TextButton(onClick = onClosePlayer) {
+                                Text("Close", color = Color.White)
+                            }
                         }
-    
                     }
                 }
             } else {
@@ -1602,7 +1586,6 @@ private fun FeedVideoOverflowMenu(
         IconButton(
             onClick = { onExpandedChange(true) },
             modifier = Modifier.size(MobsterTouchTarget.minimum)
-                .background(Color.Black.copy(alpha = 0.48f), CircleShape)
         ) {
             Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions", tint = Color.White)
         }
