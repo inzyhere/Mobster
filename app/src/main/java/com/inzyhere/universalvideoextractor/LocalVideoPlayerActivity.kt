@@ -16,6 +16,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
@@ -39,6 +42,7 @@ class LocalVideoPlayerActivity : ComponentActivity() {
         setContent {
             VidzapTheme(dark) {
                 val context = LocalContext.current
+                val lifecycleOwner = LocalLifecycleOwner.current
                 val player = remember(mediaUri) {
                     ExoPlayer.Builder(context).build().apply {
                         setMediaItem(MediaItem.fromUri(mediaUri))
@@ -46,8 +50,18 @@ class LocalVideoPlayerActivity : ComponentActivity() {
                         prepare()
                     }
                 }
-                DisposableEffect(player) {
-                    onDispose { player.release() }
+                DisposableEffect(player, lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_STOP) {
+                            // Downloaded media must not keep playing after the app is backgrounded.
+                            player.pause()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                        player.release()
+                    }
                 }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
