@@ -1270,6 +1270,29 @@ paths:
         "400": { description: Invalid preference fields }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "423": { description: Account deletion is in progress }
+  /v1/discover/users:
+    get:
+      operationId: searchDiscoverableUsers
+      summary: Search discoverable Mobster accounts by username prefix
+      description: Requires authentication. Only profiles with discoverable=true are considered; either-direction blocks and active account deletions are excluded. Search is username-prefix only, not full-text display-name search.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 20, pattern: "^[A-Za-z0-9_]+$" }
+        - in: query
+          name: cursor
+          schema: { type: string, maxLength: 128 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 30, default: 20 }
+      responses:
+        "200": { description: Privacy-filtered account results and nextCursor }
+        "400": { description: Invalid query, cursor or page limit }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "423": { description: Account deletion is in progress }
 components:
   schemas:
     CommunityPost:
