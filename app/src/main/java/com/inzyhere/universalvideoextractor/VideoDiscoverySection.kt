@@ -1306,8 +1306,12 @@ private fun FeedVideoCard(
                     onFullscreenChange(false)
                     onDownload()
                 }
+                val pulseProvider = when (video.platform.trim().lowercase()) {
+                    "youtube", "youtube.com", "youtu.be" -> "youtube"
+                    else -> video.platform.trim().lowercase()
+                }
                 val pulseStreamId = if (video.isLive) {
-                    mobsterPulseStreamId(video.platform, video.id)
+                    mobsterPulseStreamId(pulseProvider, video.id)
                 } else null
                 Box(Modifier.fillMaxWidth()) {
                     if (officialYouTubeId != null) {
@@ -1345,6 +1349,8 @@ private fun FeedVideoCard(
                     if (!pulseStreamId.isNullOrBlank()) {
                         MobsterPulseOverlay(
                             streamId = pulseStreamId,
+                            provider = pulseProvider,
+                            providerStreamId = video.id,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
