@@ -479,6 +479,10 @@ test("Ogg Opus validation rejects Theora and multiplexed streams", async () => {
 });
 
 test("post comments are authenticated, bounded, counted transactionally and deletable by author or post owner", async () => {
+  await assert.rejects(
+    createPostComment({ db: null, uid: "", postId: "post_identifier_001", text: "Hello" }),
+    error => error.code === "unauthenticated"
+  );
   const rows = {
     "posts/post_identifier_001": {
       authorUid: "author", status: "published", commentCount: 0
@@ -506,8 +510,14 @@ test("post comments are authenticated, bounded, counted transactionally and dele
     error => error.code === "comment_not_found"
   );
   assert.deepEqual(await deletePostComment({
-    db, uid: "author", postId: "post_identifier_001", commentId: created.commentId
+    db, uid: "viewer", postId: "post_identifier_001", commentId: created.commentId
   }), { deleted: true, commentId: created.commentId });
+  const second = await createPostComment({
+    db, uid: "viewer", postId: "post_identifier_001", text: "Second comment"
+  });
+  assert.deepEqual(await deletePostComment({
+    db, uid: "author", postId: "post_identifier_001", commentId: second.commentId
+  }), { deleted: true, commentId: second.commentId });
   assert.equal(rows["posts/post_identifier_001"].commentCount, 0);
 });
 
