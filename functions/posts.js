@@ -562,7 +562,7 @@ async function readPostAccess({ db, uid, postId }) {
   return { post, author, owner };
 }
 
-async function createPostComment({ db, uid, postId, text }) {
+async function createPostComment({ db, uid, postId, text, commentId: requestedCommentId = null }) {
   if (typeof text !== "string" || !text.trim() || text.trim().length > 1000) {
     throw fail("invalid_comment", "Comments must contain 1–1000 characters.");
   }
@@ -570,19 +570,29 @@ async function createPostComment({ db, uid, postId, text }) {
   if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
     throw fail("post_not_found", "Post not found.");
   }
-  const commentId = randomUUID();
+  const commentId = requestedCommentId === null ? randomUUID() : requestedCommentId;
+  if (typeof commentId !== "string" || !POST_ID_PATTERN.test(commentId)) {
+    throw fail("invalid_comment_id", "A valid comment ID is required.");
+  }
   const postRef = db.collection("posts").doc(postId);
   const commentRef = db.collection("postComments").doc(commentId);
   await db.runTransaction(async tx => {
-    const [viewerDeletion, postSnapshot] = await Promise.all([
+    const [viewerDeletion, postSnapshot, existingComment] = await Promise.all([
       tx.get(db.collection("accountDeletionJobs").doc(uid)),
-      tx.get(postRef)
+      tx.get(postRef),
+      tx.get(commentRef)
     ]);
     if (viewerDeletion.exists && activeDeletion(viewerDeletion.data())) {
       throw fail("account_deletion_in_progress", "This account is being deleted.");
     }
     if (!postSnapshot.exists || postSnapshot.data().status !== "published") {
       throw fail("post_not_found", "Post not found.");
+    }
+    if (existingComment.exists) {
+      const existing = existingComment.data();
+      if (existing.postId === postId && existing.authorUid === uid &&
+          existing.text === text.trim() && existing.status === "published") return;
+      throw fail("comment_already_exists", "This comment ID is already in use.");
     }
     const post = postSnapshot.data();
     const authorUid = post.authorUid;
@@ -614,7 +624,7 @@ async function createPostComment({ db, uid, postId, text }) {
     });
     tx.update(postRef, { commentCount: count + 1, updatedAt: FieldValue.serverTimestamp() });
   });
-  return { commentId, postId, text: text.trim(), status: "published" };
+  return { commentId, postId, text: text.trim(), status: "published", idempotent: true };
 }
 
 async function listPostComments({ db, uid, postId, cursor = null, limit = 20 }) {
