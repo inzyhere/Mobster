@@ -74,6 +74,35 @@ async function requirePermission({ db, uid, claims = {}, permission }) {
   return { uid, role: membership.role, permissions: membership.permissions };
 }
 
+
+function requirePermissionInTransaction({ tx, db, uid, claims = {}, permission }) {
+  if (!uid || typeof uid !== "string") {
+    throw new AuthorizationError("unauthenticated", "Sign in is required.");
+  }
+  if (typeof permission !== "string" || !PERMISSION_PATTERN.test(permission)) {
+    throw new AuthorizationError("invalid_permission", "A valid permission is required.");
+  }
+  if (claims?.admin === true) return { uid, role: "admin", permissions: ["*"] };
+  return tx.get(db.collection("staffMemberships").doc(uid)).then(snapshot => {
+    if (!snapshot.exists) {
+      throw new AuthorizationError("permission_denied", "This account does not have active staff access.");
+    }
+    const membership = snapshot.data() || {};
+    if (membership.status !== "active" || !STAFF_ROLES.has(membership.role)) {
+      throw new AuthorizationError("permission_denied", "This account does not have active staff access.");
+    }
+    let permissions;
+    try { permissions = normalizePermissions(membership.permissions || []); }
+    catch (_) {
+      throw new AuthorizationError("permission_denied", "This account's staff permissions are invalid.");
+    }
+    if (!permissions.includes("*") && !permissions.includes(permission)) {
+      throw new AuthorizationError("permission_denied", "This account does not have the required permission.");
+    }
+    return { uid, role: membership.role, permissions };
+  });
+}
+
 async function setStaffMembership({ db, auth, actorUid, targetUid, role, permissions }) {
   if (!actorUid || !targetUid || typeof targetUid !== "string" || targetUid.length > 128) {
     throw new AuthorizationError("invalid_request", "A valid target account is required.");
@@ -161,6 +190,7 @@ module.exports = {
   normalizePermissions,
   getCurrentStaffMembership,
   requirePermission,
+  requirePermissionInTransaction,
   setStaffMembership,
   removeStaffMembership
 };
