@@ -178,16 +178,16 @@ object MobsterApi {
         }
     }
 
-    suspend fun startPulse(streamId: String, expression: String): MobsterPulseMoment {
+    suspend fun startPulse(streamId: String, provider: String, providerStreamId: String, expression: String): MobsterPulseMoment {
         val data = request("POST", "/v1/live/${pulseStreamPath(streamId)}/pulse",
-            JSONObject().put("expression", expression))
+            JSONObject().put("expression", expression).put("provider", provider).put("providerStreamId", providerStreamId))
         return parsePulseMoment(data)
     }
 
-    suspend fun joinPulse(streamId: String, momentId: String, expression: String): MobsterPulseMoment {
+    suspend fun joinPulse(streamId: String, momentId: String, provider: String, providerStreamId: String, expression: String): MobsterPulseMoment {
         val data = request("POST",
             "/v1/live/${pulseStreamPath(streamId)}/pulse/${URLEncoder.encode(momentId, "UTF-8")}/join",
-            JSONObject().put("expression", expression))
+            JSONObject().put("expression", expression).put("provider", provider).put("providerStreamId", providerStreamId))
         return parsePulseMoment(data)
     }
 
