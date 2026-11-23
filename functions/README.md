@@ -45,3 +45,8 @@ npm run lint
 A trusted project maintainer must authenticate with Firebase and select the existing project before deployment. Deployment may require Cloud Functions billing configuration. A GitHub commit does not deploy backend code. Do not enable billing or deploy paid resources without explicit approval.
 
 Never commit service-account keys, admin credentials, OAuth access tokens, or private provider cookies.
+
+
+## Staff moderation API
+
+The versioned HTTP API exposes `GET /v1/staff/reports?type=posts|users` for callers with the explicit `reports:read` permission. Results are paginated and projected to a bounded, minimal report shape. `PATCH /v1/staff/reports/{type}/{reportId}` requires `reports:resolve` and can mark an open report as `dismissed` or `actioned`; every transition is transactional and appends a server-only `moderationAudit` record. Marking a report `actioned` records that staff handled it separately; it does not itself delete content or suspend an account. Client access to report and audit collections remains denied by Firestore rules.
