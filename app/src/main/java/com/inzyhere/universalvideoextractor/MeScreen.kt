@@ -115,7 +115,7 @@ fun MeScreen(
         profileUsername = ""
         val expectedUid = signedInUid ?: return@LaunchedEffect
         runCatching {
-            val profile = MobsterApi.myProfile()
+            val profile = MobsterApi.myProfile(expectedUid = expectedUid)
             if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@runCatching
             profileUsername = profile.optString("username").trim()
             val path = profile.optString("photoPath")
@@ -436,26 +436,31 @@ fun MeScreen(
             confirmButton = {
                 TextButton(onClick = {
                     val clean = nameDraft.trim().ifBlank { "Mobster user" }
-                    if (FirebaseAuth.getInstance().currentUser != null) {
+                    val expectedUid = FirebaseAuth.getInstance().currentUser?.uid
+                    if (expectedUid != null) {
                         scope.launch {
                             try {
-                                val current = MobsterApi.myProfile()
+                                val current = MobsterApi.myProfile(expectedUid = expectedUid)
                                 MobsterApi.updateProfile(
                                     clean,
                                     current.optString("bio"),
                                     current.optString("visibility", "private"),
-                                    current.optBoolean("discoverable", false)
+                                    current.optBoolean("discoverable", false),
+                                    expectedUid = expectedUid
                                 )
+                                if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
                                 displayName = clean
                                 preferences.edit().putString("display_name", clean).apply()
                                 showEditName = false
                                 Toast.makeText(context, "Display name updated.", Toast.LENGTH_SHORT).show()
                             } catch (error: Exception) {
-                                Toast.makeText(
-                                    context,
-                                    error.localizedMessage ?: "Claim a username in Account & settings before syncing your display name.",
-                                    Toast.LENGTH_LONG
-                                ).show()
+                                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                    Toast.makeText(
+                                        context,
+                                        error.localizedMessage ?: "Claim a username in Account & settings before syncing your display name.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                             }
                         }
                     } else {
