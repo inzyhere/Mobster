@@ -72,10 +72,14 @@ object MobsterApi {
         path: String,
         body: JSONObject? = null,
         forceRefreshToken: Boolean = false,
-        readTimeoutMs: Int = 15_000
+        readTimeoutMs: Int = 15_000,
+        expectedUid: String? = null
     ): JSONObject = withContext(Dispatchers.IO) {
         val user = FirebaseAuth.getInstance().currentUser
             ?: throw IllegalStateException("Sign in to your Mobster account first.")
+        if (expectedUid != null && user.uid != expectedUid) {
+            throw IllegalStateException("The signed-in account changed. Retry this action from the active account.")
+        }
         val token = user.getIdToken(forceRefreshToken).await().token
             ?: throw IllegalStateException("Could not obtain a Mobster access token.")
         val connection = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
@@ -126,8 +130,11 @@ object MobsterApi {
     suspend fun myProfile(): JSONObject = request("GET", "/v1/me/profile")
 
     /** Confirms a post that may have been committed even if its publish response was lost. */
-    suspend fun myPost(postId: String): MobsterPost {
-        val data = request("GET", "/v1/me/posts/${URLEncoder.encode(postId, "UTF-8")}")
+    suspend fun myPost(postId: String, expectedUid: String? = null): MobsterPost {
+        val data = request(
+            "GET", "/v1/me/posts/${URLEncoder.encode(postId, "UTF-8")}",
+            expectedUid = expectedUid
+        )
         return MobsterPost(
             data.optString("postId"), data.optString("type"), data.optString("text"),
             data.optString("mediaPath").takeIf(String::isNotBlank),
@@ -342,12 +349,15 @@ object MobsterApi {
     /** Publish a text-only post. Media fields are intentionally not accepted here. */
     suspend fun publishTextPost(text: String): MobsterPost {
         require(text.isNotBlank() && text.length <= 2000) { "Text posts must contain 1–2000 characters." }
+        val expectedUid = FirebaseAuth.getInstance().currentUser?.uid
+            ?: throw IllegalStateException("Sign in to your Mobster account first.")
         val postId = UUID.randomUUID().toString()
         val data = try {
             request("POST", "/v1/me/posts", JSONObject()
-                .put("type", "text").put("text", text.trim()).put("postId", postId))
+                .put("type", "text").put("text", text.trim()).put("postId", postId),
+                expectedUid = expectedUid)
         } catch (error: Exception) {
-            val confirmed = try { myPost(postId) } catch (_: Exception) { null }
+            val confirmed = try { myPost(postId, expectedUid) } catch (_: Exception) { null }
             if (confirmed != null) return confirmed
             throw error
         }
@@ -389,11 +399,12 @@ object MobsterApi {
         try {
             val data = request("POST", "/v1/me/posts", JSONObject()
                 .put("type", if (voiceRecording) "voice" else "audio")
-                .put("text", caption.trim()).put("postId", postId).put("mediaPath", path))
+                .put("text", caption.trim()).put("postId", postId).put("mediaPath", path),
+                expectedUid = user.uid)
             return MobsterPost(data.optString("postId"), data.optString("type"),
                 data.optString("text"), data.optString("mediaPath"), data.optString("mediaContentType", contentType), data.optLong("mediaSize"), null)
         } catch (error: Exception) {
-            val confirmed = try { myPost(postId) } catch (_: Exception) { null }
+            val confirmed = try { myPost(postId, user.uid) } catch (_: Exception) { null }
             if (confirmed != null) return confirmed
             runCatching { withContext(Dispatchers.IO) { storageRef.delete().await() } }
             throw error
