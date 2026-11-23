@@ -190,3 +190,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Security refinement: direct client reads of `userPosts` Storage objects are denied. The API returns a one-hour expiring signed URL after authorization, avoiding a long-lived Firebase download token and avoiding complex cross-service Storage-rule lookups.
 - Post reports are deduplicated per reporter/post pair. Account deletion removes authored posts and audio objects and anonymizes retained post moderation reports.
 - Status: **source committed; no Android compilation, emulator/device recording/playback test, Storage/Firestore emulator test, or Node test execution yet. Voice recording is an initial foreground-only implementation; interruption/recovery and upload progress UX still need device validation.**
+
+
+- Follow-up hardening: audio players now request their signed URL and allocate an ExoPlayer only after the user taps Play, avoiding one network request/player per post card. Signed URLs expire after one hour. Direct Storage deletion is allowed only for an un-published orphan upload; published post audio cannot be removed outside the API.
+- Deployment prerequisite: verify the Cloud Functions runtime identity can sign Cloud Storage URLs (IAM `signBlob` permission) before enabling this endpoint in production.
