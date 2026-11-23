@@ -5,6 +5,18 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# Keep the full build transcript outside the repository so it can be uploaded
+# without adding large logs to Git history.
+command -v tee >/dev/null 2>&1 || {
+  printf 'ERROR: Missing command: tee (install coreutils in Termux).\\n' >&2
+  exit 1
+}
+LOG_DIR="${MOBSTER_BUILD_LOG_DIR:-$HOME/Mobster-build-logs}"
+mkdir -p "$LOG_DIR"
+LOG_FILE="${MOBSTER_BUILD_LOG:-$LOG_DIR/mobster-termux-$(date +%Y%m%d-%H%M%S).log}"
+exec > >(tee -a "$LOG_FILE") 2>&1
+trap 'status=$?; printf "\\nBuild script exit status: %s\\nFull build log: %s\\n" "$status" "$LOG_FILE"' EXIT
+
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "Missing command: $1"; }
 
@@ -26,13 +38,23 @@ PYTHON_VERSION="$("$PYTHON_BIN" -c 'import sys; print("%d.%d" % sys.version_info
   || fail "Chaquopy 17.2.0 is configured for Python 3.11; found $PYTHON_VERSION. Set CHAQUOPY_HOST_PYTHON to a Python 3.11 executable."
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+find_platform_37() {
+  local root="$1" candidate
+  for candidate in "$root"/platforms/android-37*; do
+    if [[ -d "$candidate" && -s "$candidate/android.jar" ]]; then
+      printf '%s\\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
 if [[ -z "$SDK_ROOT" ]]; then
   for candidate in "$HOME/Android/Sdk" "$HOME/android-sdk" "${PREFIX:-/nonexistent}/opt/android-sdk" "${PREFIX:-/nonexistent}/share/android-sdk"; do
-    if [[ -d "$candidate/platforms/android-37" ]]; then SDK_ROOT="$candidate"; break; fi
+    if PLATFORM_DIR="$(find_platform_37 "$candidate")"; then SDK_ROOT="$candidate"; break; fi
   done
 fi
 [[ -n "$SDK_ROOT" && -d "$SDK_ROOT" ]] || fail "Set ANDROID_HOME or ANDROID_SDK_ROOT to your Android SDK directory."
-[[ -f "$SDK_ROOT/platforms/android-37/android.jar" ]] || fail "Android SDK Platform 37 is missing under $SDK_ROOT/platforms/android-37."
+PLATFORM_DIR="$(find_platform_37 "$SDK_ROOT")" || fail "Android SDK Platform 37 is missing. Expected android.jar under $SDK_ROOT/platforms/android-37* (for example android-37.0)."
 export ANDROID_HOME="$SDK_ROOT"
 export ANDROID_SDK_ROOT="$SDK_ROOT"
 
