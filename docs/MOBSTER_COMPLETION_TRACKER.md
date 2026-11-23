@@ -778,3 +778,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
   - Opening an unread notification marks it read with the existing expected-UID session guard; failures are surfaced only if the initiating account is still active.
   - Commits: `c9784661cb927798fe73a3ed65ef659c2a224e36`, `e4f78246cb97bd9da3fa358ccc1ad3135631fe51`, `2ed2194a85b16451360c0bd00ed1ad58f0085631`.
   - This is source-level navigation wiring; notification-specific destination behaviour still needs device verification.
+
+## Notification deep-link and nested Back handling (2026-11-24)
+
+- Post-like and post-comment notifications now use their `entityId` to request the exact post through the authenticated `myPost` endpoint, insert it at the top of the user's post list, and label it as opened from the notification. The request is bound to the initiating Firebase UID and stale-account responses are ignored. Follow-related notifications continue to open the actor's profile context.
+- Added Compose system-Back handling for nested Me destinations (Discover People, Library, Account & Settings). Back closes the active nested destination first; the handler is disabled on the root Me screen.
+- Commits:
+  - `47c013ea4bb0be890c2cef1b644daa04ed0f79b4` — post notification deep-link.
+  - `bdc09bc02e8e29eaebc32955ff8b969d4b6eed76` — nested Back handling.
+- Validation: source changes committed. No Kotlin compile, automated tests, APK build or device verification has been run for this slice.
