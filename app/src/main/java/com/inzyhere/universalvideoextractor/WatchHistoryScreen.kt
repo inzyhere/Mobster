@@ -166,7 +166,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                         else -> "Your watch history is empty"
                     }
                     Text(if (sourceEntries.isEmpty()) emptyMessage else "No matching videos", style = MaterialTheme.typography.titleMedium)
-                    Text(if (sourceEntries.isEmpty()) "Videos you interact with in Mobster will appear here." else "Try another title, creator or platform.",
+                    Text(if (sourceEntries.isEmpty()) "Videos you interact with in Mobster will appear here." else "Try another title or creator.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -235,9 +235,11 @@ private fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: (
         Column(Modifier.weight(1f).clickable(onClick = onPlay), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOf(entry.uploader.ifBlank { entry.platform }, entry.platform).distinct().joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (entry.uploader.isNotBlank()) {
+                Text(entry.uploader,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Text(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(entry.watchedAt)),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
