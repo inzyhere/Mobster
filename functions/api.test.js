@@ -751,11 +751,11 @@ test("post publishing requires verified auth and rejects image/video fields", as
   const accepted = await invoke(handler, {
     method: "POST", path: "/v1/me/posts",
     headers: { authorization: "Bearer token" },
-    body: { type: "audio", text: "caption", title: "Track", artist: "Artist", postId: "post_identifier_001" }
+    body: { type: "audio", text: "caption", title: "Track", artist: "Artist", rightsConfirmed: true, postId: "post_identifier_001" }
   });
   assert.equal(accepted.statusCode, 201);
   assert.deepEqual(args, {
-    uid: "verified-user", type: "audio", text: "caption", title: "Track", artist: "Artist",
+    uid: "verified-user", type: "audio", text: "caption", title: "Track", artist: "Artist", rightsConfirmed: true,
     postId: "post_identifier_001", mediaPath: undefined
   });
 });
