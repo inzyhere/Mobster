@@ -926,18 +926,25 @@ private fun MobsterSocialSection() {
                     )
                     Button(
                         onClick = {
+                            val ownerUid = user?.uid ?: return@Button
+                            val submittedText = postDraft
                             scope.launch {
+                                if (FirebaseAuth.getInstance().currentUser?.uid != ownerUid) return@launch
                                 postBusy = true
                                 status = null
                                 try {
-                                    MobsterApi.publishTextPost(postDraft)
-                                    postDraft = ""
-                                    loadMyPosts(true)
-                                    status = "Post published."
+                                    MobsterApi.publishTextPost(submittedText)
+                                    if (FirebaseAuth.getInstance().currentUser?.uid == ownerUid) {
+                                        postDraft = ""
+                                        loadMyPosts(true)
+                                        status = "Post published."
+                                    }
                                 } catch (error: Exception) {
-                                    status = error.localizedMessage ?: "Could not publish post."
+                                    if (FirebaseAuth.getInstance().currentUser?.uid == ownerUid) {
+                                        status = error.localizedMessage ?: "Could not publish post."
+                                    }
                                 } finally {
-                                    postBusy = false
+                                    if (FirebaseAuth.getInstance().currentUser?.uid == ownerUid) postBusy = false
                                 }
                             }
                         },
