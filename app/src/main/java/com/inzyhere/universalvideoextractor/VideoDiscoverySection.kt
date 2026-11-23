@@ -26,20 +26,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -79,7 +75,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -87,7 +82,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
@@ -1196,21 +1190,6 @@ private fun findMobsterActivity(context: Context): android.app.Activity? {
     }
 }
 
-private fun homeCreatorKey(video: FeedVideo): String =
-    "${video.platform}:" + video.channelId.ifBlank { video.channelUrl }.ifBlank { video.uploader }
-
-private fun isHomeCreatorFollowed(context: Context, key: String): Boolean =
-    key.isNotBlank() && context.getSharedPreferences("mobster_creator_follows", 0)
-        .getStringSet("followed", mutableSetOf<String>()).orEmpty().contains(key)
-
-private fun setHomeCreatorFollowed(context: Context, key: String, followed: Boolean) {
-    if (key.isBlank()) return
-    val prefs = context.getSharedPreferences("mobster_creator_follows", 0)
-    val values = prefs.getStringSet("followed", mutableSetOf<String>()).orEmpty().toMutableSet()
-    if (followed) values.add(key) else values.remove(key)
-    prefs.edit().putStringSet("followed", values).apply()
-}
-
 @Composable
 private fun FeedVideoCard(
     video: FeedVideo,
@@ -1663,30 +1642,6 @@ private fun FeedVideoOverflowMenu(
         }
     }
 }
-
-@Composable
-private fun FeedActionButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    selected: Boolean = false,
-    selectedColor: Color = Color.White,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val tint by animateColorAsState(
-        targetValue = if (selected) selectedColor else MaterialTheme.colorScheme.onSurfaceVariant,
-        label = "feed-action-tint"
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1.14f else 1f,
-        label = "feed-action-scale"
-    )
-    IconButton(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum)) {
-        Icon(icon, contentDescription = description, tint = tint,
-            modifier = Modifier.size(23.dp).graphicsLayer { scaleX = scale; scaleY = scale })
-    }
-}
-
 
 private fun personalizedFeedCategories(context: Context): List<String> {
     val profile = FeedEngagement.profile(context)
