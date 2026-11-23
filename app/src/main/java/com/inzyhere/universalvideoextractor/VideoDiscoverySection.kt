@@ -1512,6 +1512,11 @@ private fun FeedVideoOverflowMenu(
     onCopy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    fun openMetadataUrl(url: String) {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
     Box(modifier) {
         IconButton(
             onClick = { onExpandedChange(true) },
@@ -1523,14 +1528,21 @@ private fun FeedVideoOverflowMenu(
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
             DropdownMenuItem(
                 text = { Text("Source · ${video.platform}") },
-                enabled = false,
-                onClick = {}
+                enabled = video.sourceUrl.startsWith("https://") || video.sourceUrl.startsWith("http://"),
+                onClick = { onExpandedChange(false); openMetadataUrl(video.sourceUrl) }
             )
             if (video.license.isNotBlank()) {
                 DropdownMenuItem(
                     text = { Text("License · ${video.license}") },
-                    enabled = false,
-                    onClick = {}
+                    enabled = video.licenseUrl.startsWith("https://") || video.licenseUrl.startsWith("http://"),
+                    onClick = { onExpandedChange(false); openMetadataUrl(video.licenseUrl) }
+                )
+            }
+            if (video.uploader.isNotBlank()) {
+                DropdownMenuItem(
+                    text = { Text("Creator · ${video.uploader}") },
+                    enabled = video.channelUrl.startsWith("https://") || video.channelUrl.startsWith("http://"),
+                    onClick = { onExpandedChange(false); openMetadataUrl(video.channelUrl) }
                 )
             }
             if (!video.isLive) {
