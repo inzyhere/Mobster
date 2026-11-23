@@ -4,6 +4,7 @@ const {
   normalizePermissions,
   getCurrentStaffMembership,
   requirePermission,
+  requirePermissionInTransaction,
   setStaffMembership,
   removeStaffMembership
 } = require("./authorization");
@@ -49,8 +50,8 @@ function fakeDb(seed = {}) {
 
 test("permission normalization deduplicates and rejects wildcard or malformed grants", () => {
   assert.deepEqual(
-    normalizePermissions(["reports:read", "users:manage", "reports:read"]),
-    ["reports:read", "users:manage"]
+    normalizePermissions(["reports:read", "users:manage", "staff_audit:read", "reports:read"]),
+    ["reports:read", "staff_audit:read", "users:manage"]
   );
   assert.throws(() => normalizePermissions(["admin:*"]), error => error.code === "invalid_permissions");
   assert.throws(() => normalizePermissions(["reports"]), error => error.code === "invalid_permissions");
@@ -91,6 +92,38 @@ test("permission checks allow administrators and only explicit active staff gran
     requirePermission({ db, uid: "missing", permission: "reports:read" }),
     error => error.code === "permission_denied"
   );
+});
+
+
+test("mutating staff permissions are checked against the same transaction snapshot", async () => {
+  const db = fakeDb({
+    "staffMemberships/manager-1": {
+      uid: "manager-1", role: "manager", status: "active",
+      permissions: ["content:moderate", "reports:resolve"]
+    },
+    "staffMemberships/revoked-1": {
+      uid: "revoked-1", role: "manager", status: "inactive",
+      permissions: ["content:moderate"]
+    }
+  });
+  await db.runTransaction(async tx => {
+    const grant = await requirePermissionInTransaction({
+      tx, db, uid: "manager-1", permission: "content:moderate"
+    });
+    assert.equal(grant.role, "manager");
+  });
+  await assert.rejects(
+    db.runTransaction(tx => requirePermissionInTransaction({
+      tx, db, uid: "revoked-1", permission: "content:moderate"
+    })),
+    error => error.code === "permission_denied"
+  );
+  await db.runTransaction(async tx => {
+    const grant = await requirePermissionInTransaction({
+      tx, db, uid: "admin-1", claims: { admin: true }, permission: "content:moderate"
+    });
+    assert.equal(grant.role, "admin");
+  });
 });
 
 test("only an administrator can assign explicit manager or employee permissions", async () => {
