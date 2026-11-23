@@ -335,13 +335,14 @@ test("username lookup exposes limited previews for discoverable private profiles
     }
   });
   const result = await getPublicProfileByUsername({ db, requestedUsername: "@ALICE_1" });
-  assert.deepEqual(result, { username: "alice_1", displayName: "Alice", bio: "Creator", photoPath: "", relationship: "none" });
+  assert.deepEqual(result, { username: "alice_1", displayName: "Alice", visibility: "public", bio: "Creator", photoPath: "", relationship: "none" });
   assert.equal(JSON.stringify(result).includes("private@example.invalid"), false);
   db.documents.get("publicProfiles/user-1").visibility = "private";
   const privatePreview = await getPublicProfileByUsername({ db, requestedUsername: "alice_1" });
   assert.equal(privatePreview.username, "alice_1");
   assert.equal(privatePreview.displayName, "Alice");
   assert.equal(privatePreview.bio, "");
+  assert.equal(privatePreview.visibility, "private");
   db.documents.get("publicProfiles/user-1").discoverable = false;
   await assert.rejects(getPublicProfileByUsername({ db, requestedUsername: "alice_1" }),
     (error) => error.code === "profile_not_found");
