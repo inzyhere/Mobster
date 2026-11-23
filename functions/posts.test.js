@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, deletePost, MAX_AUDIO_BYTES, hasAudioSignature } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, deletePost, MAX_AUDIO_BYTES, hasAudioSignature } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
@@ -163,5 +163,30 @@ test("audio MIME declarations must match the uploaded file signature", () => {
   assert.equal(hasAudioSignature("audio/mpeg", Buffer.from("not audio")), false);
   assert.equal(hasAudioSignature("audio/mp4", Buffer.from("OggS")), false);
   assert.equal(hasAudioSignature("image/png", Buffer.from([0x89, 0x50, 0x4e, 0x47])), false);
+});
+
+test("following feed rejects anonymous callers and returns an empty first page without follows", async () => {
+  await assert.rejects(
+    listFollowingPosts({ db: null, uid: "" }),
+    error => error.code === "unauthenticated"
+  );
+  const db = {
+    collection(name) {
+      return {
+        doc() {
+          return { get: async () => ({ exists: false, data: () => undefined }) };
+        },
+        where(field, value) {
+          assert.equal(name, "followEdges");
+          assert.equal(field, "followerUid");
+          assert.equal(value, "viewer");
+          return { limit: () => ({ get: async () => ({ docs: [] }) }) };
+        }
+      };
+    }
+  };
+  assert.deepEqual(await listFollowingPosts({ db, uid: "viewer" }), {
+    posts: [], nextCursor: null
+  });
 });
 
