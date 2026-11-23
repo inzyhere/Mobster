@@ -98,15 +98,46 @@ object DownloadTaskManager {
      * Paused workers are already terminal, so deleting their temporary files
      * cannot race an active extractor or publisher.
      */
+    /**
+     * Delete only a task directory that is a direct child of this app's
+     * Mobster jobs directory. Never trust a persisted path for recursive deletion.
+     */
+    private fun deleteOwnedJobDirectory(context: Context, directory: File): Boolean {
+        val canonical = runCatching { directory.canonicalFile }.getOrNull() ?: return false
+        val roots = listOfNotNull(
+            context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS),
+            context.filesDir
+        ).mapNotNull { root ->
+            runCatching { File(root, "mobster_jobs").canonicalFile }.getOrNull()
+        }
+        if (roots.none { canonical.parentFile == it } || canonical.name.isBlank()) return false
+        return !canonical.exists() || canonical.deleteRecursively()
+    }
+
+    /** Roll back metadata and private files when a request never entered WorkManager. */
+    fun cleanupUnqueued(context: Context, workId: java.util.UUID, jobDirectory: File) {
+        if (!deleteOwnedJobDirectory(context, jobDirectory)) return
+        context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+            .edit().remove(workId.toString()).commit()
+    }
+
     fun discardPaused(context: Context, work: WorkInfo) {
         if (work.state != WorkInfo.State.SUCCEEDED ||
             work.outputData.getString("status") != "paused"
         ) return
         val data = dataFor(work, context)
-        data.getString(DownloadWorker.KEY_HEADERS_FILE)
-            ?.let { MediaRequestHeaders.deletePersisted(File(it)) }
-        data.getString(DownloadWorker.KEY_JOB_DIR)
-            ?.let { path -> runCatching { File(path).deleteRecursively() } }
+        val path = data.getString(DownloadWorker.KEY_JOB_DIR) ?: return
+        val directory = File(path)
+        val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
+        if (headerPath != null) {
+            val header = File(headerPath)
+            val sameDirectory = runCatching {
+                header.canonicalFile.parentFile == directory.canonicalFile
+            }.getOrDefault(false)
+            if (!sameDirectory) return
+            MediaRequestHeaders.deletePersisted(header)
+        }
+        if (!deleteOwnedJobDirectory(context, directory)) return
         hideFromHistory(context, work.id)
     }
 
