@@ -196,7 +196,29 @@ internal fun MobsterNotificationsSection(
                     items.forEach { notification ->
                         Column(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                .clickable { onOpenNotification(notification) }
+                                .clickable {
+                                    onOpenNotification(notification)
+                                    if (notification.readAt == null && expectedUid != null) {
+                                        scope.launch {
+                                            runCatching {
+                                                MobsterApi.setNotificationRead(
+                                                    notification.id,
+                                                    true,
+                                                    expectedUid = expectedUid
+                                                )
+                                            }.onSuccess {
+                                                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                                    val index = items.indexOfFirst { row -> row.id == notification.id }
+                                                    if (index >= 0) items[index] = notification.copy(readAt = "read")
+                                                }
+                                            }.onFailure {
+                                                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                                    error = it.localizedMessage ?: "Could not update notification."
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
