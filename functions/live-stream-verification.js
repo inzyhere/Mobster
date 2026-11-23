@@ -4,6 +4,7 @@ const ALLOWED_STATUSES = new Set([
 const DEFAULT_TIMEOUT_MS = 4_000;
 const DEFAULT_CACHE_TTL_MS = 5_000;
 const MAX_CACHE_TTL_MS = 30_000;
+const DEFAULT_MAX_CACHE_ENTRIES = 1_000;
 
 function normalizeProvider(value) {
   if (typeof value !== "string") return null;
@@ -36,7 +37,8 @@ function createLiveStreamVerifier({
   adapters = {},
   clock = () => Date.now(),
   timeoutMs = DEFAULT_TIMEOUT_MS,
-  cacheTtlMs = DEFAULT_CACHE_TTL_MS
+  cacheTtlMs = DEFAULT_CACHE_TTL_MS,
+  maxCacheEntries = DEFAULT_MAX_CACHE_ENTRIES
 } = {}) {
   const registry = new Map();
   for (const [key, adapter] of Object.entries(adapters)) {
@@ -51,6 +53,9 @@ function createLiveStreamVerifier({
   const safeCacheTtl = Number.isFinite(cacheTtlMs)
     ? Math.min(Math.max(Math.floor(cacheTtlMs), 0), MAX_CACHE_TTL_MS)
     : DEFAULT_CACHE_TTL_MS;
+  const safeMaxCacheEntries = Number.isFinite(maxCacheEntries)
+    ? Math.min(Math.max(Math.floor(maxCacheEntries), 1), 10_000)
+    : DEFAULT_MAX_CACHE_ENTRIES;
   const cache = new Map();
 
   async function verify({ provider: rawProvider, providerStreamId: rawStreamId } = {}) {
@@ -83,6 +88,16 @@ function createLiveStreamVerifier({
       const checkedAt = clock();
       const ttl = status === "unverifiable" || status === "unavailable" ? 0 : safeCacheTtl;
       if (ttl > 0) {
+        // Provider stream IDs are user-supplied. Bound cache cardinality so a
+        // stream of unique IDs cannot grow a warm function instance forever.
+        for (const [cachedKey, entry] of cache) {
+          if (entry.expiresAt <= checkedAt) cache.delete(cachedKey);
+        }
+        while (cache.size >= safeMaxCacheEntries) {
+          const oldestKey = cache.keys().next().value;
+          if (oldestKey === undefined) break;
+          cache.delete(oldestKey);
+        }
         cache.set(key, { status, checkedAt, expiresAt: checkedAt + ttl });
       }
       return result(status, checkedAt, ttl);
