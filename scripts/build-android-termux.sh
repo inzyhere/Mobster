@@ -8,14 +8,14 @@ cd "$ROOT"
 # Keep the full build transcript outside the repository so it can be uploaded
 # without adding large logs to Git history.
 command -v tee >/dev/null 2>&1 || {
-  printf 'ERROR: Missing command: tee (install coreutils in Termux).\\n' >&2
+  printf 'ERROR: Missing command: tee (install coreutils in Termux).\n' >&2
   exit 1
 }
 LOG_DIR="${MOBSTER_BUILD_LOG_DIR:-$HOME/Mobster-build-logs}"
 mkdir -p "$LOG_DIR"
 LOG_FILE="${MOBSTER_BUILD_LOG:-$LOG_DIR/mobster-termux-$(date +%Y%m%d-%H%M%S).log}"
 exec > >(tee -a "$LOG_FILE") 2>&1
-trap 'status=$?; printf "\\nBuild script exit status: %s\\nFull build log: %s\\n" "$status" "$LOG_FILE"' EXIT
+trap 'status=$?; printf "\nBuild script exit status: %s\nFull build log: %s\n" "$status" "$LOG_FILE"' EXIT
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "Missing command: $1"; }
@@ -42,7 +42,7 @@ find_platform_37() {
   local root="$1" candidate
   for candidate in "$root"/platforms/android-37*; do
     if [[ -d "$candidate" && -s "$candidate/android.jar" ]]; then
-      printf '%s\\n' "$candidate"
+      printf '%s\n' "$candidate"
       return 0
     fi
   done
@@ -65,7 +65,7 @@ AAPT2_BIN="${ANDROID_AAPT2:-$(command -v aapt2 || true)}"
 "$AAPT2_BIN" version >/dev/null 2>&1 || fail "AAPT2 is not executable in this Termux environment: $AAPT2_BIN"
 
 printf '\n== Mobster Termux review build ==\n'
-printf 'Project: %s\nJava: %s\nPython: %s\nSDK: %s\nAAPT2: %s\n' "$ROOT" "$JAVA_VERSION" "$PYTHON_VERSION" "$SDK_ROOT" "$AAPT2_BIN"
+printf 'Project: %s\nJava: %s\nPython: %s\nSDK: %s\nPlatform: %s\nAAPT2: %s\nLog: %s\n' "$ROOT" "$JAVA_VERSION" "$PYTHON_VERSION" "$SDK_ROOT" "$PLATFORM_DIR" "$AAPT2_BIN" "$LOG_FILE"
 gradle --version
 
 # Chaquopy's yt-dlp Android runtime expects the pinned ARM64 QuickJS shared library.
