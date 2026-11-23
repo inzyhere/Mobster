@@ -224,15 +224,6 @@ function createPulseService({ db, clock = () => Date.now() }) {
       const moment = momentSnap.data();
       if (moment.streamId !== streamId) throw new PulseError("moment_not_found", "This Pulse moment was not found.");
       const participant = participantSnap.data();
-      const rateLimit = rateLimitSnap.exists ? rateLimitSnap.data() : {};
-      const lastActionAt = Math.max(
-        rateLimit.lastStartedAt?.toMillis?.() || 0,
-        rateLimit.lastActionAt?.toMillis?.() || 0,
-        participant.updatedAt?.toMillis?.() || 0
-      );
-      if (lastActionAt && now - lastActionAt < MIN_CHANGE_INTERVAL_MS) {
-        throw new PulseError("rate_limited", "Wait a moment before changing another Pulse.");
-      }
 
       // Expired or inactive moments are no longer part of the shared audience
       // state. Still remove this viewer's private participation record, but do
@@ -241,6 +232,16 @@ function createPulseService({ db, clock = () => Date.now() }) {
           moment.expiresAt.toMillis() <= now) {
         tx.delete(participantRef);
         return;
+      }
+
+      const rateLimit = rateLimitSnap.exists ? rateLimitSnap.data() : {};
+      const lastActionAt = Math.max(
+        rateLimit.lastStartedAt?.toMillis?.() || 0,
+        rateLimit.lastActionAt?.toMillis?.() || 0,
+        participant.updatedAt?.toMillis?.() || 0
+      );
+      if (lastActionAt && now - lastActionAt < MIN_CHANGE_INTERVAL_MS) {
+        throw new PulseError("rate_limited", "Wait a moment before changing another Pulse.");
       }
 
       const state = stateSnap.exists ? stateSnap.data() : moment;
