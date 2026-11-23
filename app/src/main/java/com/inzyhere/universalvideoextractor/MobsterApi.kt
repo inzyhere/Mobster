@@ -48,10 +48,8 @@ data class MobsterPublicProfile(
 )
 
 data class MobsterDiscoverableUser(
-    val uid: String,
     val username: String,
     val displayName: String,
-    val photoPath: String?,
     val visibility: String,
     val relationship: String
 )
@@ -332,13 +330,10 @@ object MobsterApi {
         val array = data.optJSONArray("users") ?: JSONArray()
         val users = (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
-            val uid = item.optString("uid").takeIf(String::isNotBlank) ?: return@mapNotNull null
             val username = item.optString("username").takeIf(String::isNotBlank) ?: return@mapNotNull null
             MobsterDiscoverableUser(
-                uid = uid,
                 username = username,
                 displayName = item.optString("displayName"),
-                photoPath = item.optString("photoPath").takeIf(String::isNotBlank),
                 visibility = item.optString("visibility", "private"),
                 relationship = item.optString("relationship", "none")
             )
