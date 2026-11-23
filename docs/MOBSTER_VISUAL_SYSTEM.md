@@ -39,7 +39,7 @@ Display typography uses a restrained serif treatment for editorial page titles. 
 
 ### Home / Discover
 - Start with a clear Mobster identity, one editorial page title and one search entry point.
-- Make the video thumbnail the primary visual object; use 16:9 media, concise title and creator/platform metadata.
+- Make full-length video media the full-width primary surface; use 16:9 as a fallback, concise title/platform overlay, and keep creator identity plus source/license details available without a permanent metadata block.
 - Show useful duration and source labels on the thumbnail.
 - Keep high-frequency actions visible; move secondary actions into an overflow menu.
 - Keep category selection compact and visually distinct from content cards.
