@@ -104,7 +104,7 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 
 **Not yet verified:** automated Functions tests, Firestore rules/index deployment, Android compilation, device behavior, and production fan-out under load. The expression vocabulary remains provisional. No production deployment has been performed.
 
-**Known production blockers:** the current implementation updates one aggregate parent document and one private aggregate-state document for every participation change. The privacy split prevents small-group sentiment disclosure, but does not solve the single-moment write hotspot; sharded aggregate counters (or another bounded high-fan-out design) are still required before large audiences. The API also validates the stream ID's shape but does not yet independently verify that the referenced provider broadcast is currently live; provider-qualified client IDs alone are not sufficient proof.
+**Known production blocker:** the current implementation updates one aggregate parent document and one private aggregate-state document for every participation change. The privacy split prevents small-group sentiment disclosure, but does not solve the single-moment write hotspot; a complete sharded or otherwise bounded high-fan-out design is required before large audiences. Server-side live verification is now enforced for YouTube through the official Data API adapter. Other providers fail closed as `unverifiable` until an official adapter is added. The YouTube secret must be provisioned in the target Firebase project before YouTube Pulse create/join can work in production.
 
 ## 10. Scale and live-source implementation gates
 
@@ -154,7 +154,7 @@ Creator pause/disable controls also require a trustworthy ownership or channel-m
 
 The current `live_<sha256>` key is intentionally one-way. It cannot be used by the backend to look up a provider broadcast, so it must not be treated as the verifier's input.
 
-Before wiring provider adapters, introduce a versioned server request contract carrying both:
+The implemented server request contract carries both:
 - `provider`: the normalized provider namespace from the shared source-resolution result; and
 - `providerStreamId`: the provider-native broadcast identifier, preserved exactly after the same outer whitespace trimming used by the canonical-key algorithm.
 
@@ -164,7 +164,7 @@ The verifier should be an injected server-side dependency with a provider adapte
 
 Use stable API errors: `stream_not_live` for confirmed upcoming/ended states, `stream_unavailable` for confirmed unavailable broadcasts, and `stream_unverifiable` when the provider cannot be checked. Only `live` permits create/join. Listing and withdrawal should remain available for cleanup/recovery when a stream transitions out of live; new participation and expression changes should be rejected. Existing moments should be marked inactive or allowed to expire through a server-owned lifecycle path, not extended by client activity.
 
-Do not enable the new fail-closed gate until at least one provider adapter is backed by an official, documented status source and its credentials, quota, timeout, cache, and outage behavior are configured. Until then, keep the current implementation explicitly non-production and do not pretend that client-side live metadata closes this gate.
+The YouTube adapter is registered and the fail-closed create/join gate is enabled. The target Firebase project still needs the `YOUTUBE_DATA_API_KEY` secret configured, with YouTube Data API v3 enabled and quota monitoring in place. Unsupported providers remain blocked from Pulse participation until their own official adapters are implemented.
 
 
 
@@ -179,7 +179,7 @@ Do not put the API key in Android, web, or iOS clients. Monitor YouTube API quot
 
 #### Implemented server verifier boundary
 
-The backend now contains `functions/live-stream-verification.js`, an injected-adapter verifier boundary with strict provider/native-ID normalization, a closed status vocabulary, bounded positive-status caching, timeout handling, and fail-closed behavior for missing adapters, malformed results, exceptions, and timeouts. Its contract coverage is in `functions/live-stream-verification.test.js`, and both files are included in the static lint script.
+The backend now contains `functions/live-stream-verification.js`, an injected-adapter verifier boundary with strict provider/native-ID normalization, a closed status vocabulary, bounded positive-status caching (including a 1,000-entry default cache cap), timeout handling, and fail-closed behavior for missing adapters, malformed results, exceptions, and timeouts. Its contract coverage is in `functions/live-stream-verification.test.js`, and both files are included in the static lint script.
 
 This is infrastructure only: no provider adapter is registered, the Pulse API does not yet supply the required provider/native-ID pair, and the verifier is not yet wired as the create/join gate. Therefore it does not change current Pulse eligibility and does not make Pulse production-ready. Adapter selection and deployment configuration remain prerequisites; do not register a provider based on undocumented endpoints or client-supplied live flags.
 
