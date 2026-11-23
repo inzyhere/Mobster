@@ -367,6 +367,13 @@ object MobsterApi {
             profile.optString("photoPath"), items, data.optString("nextCursor").takeIf(String::isNotBlank))
     }
 
+    /** Returns a five-minute, server-authorized URL for private/public audio playback. */
+    suspend fun postAudioUrl(postId: String): String {
+        val data = request("GET", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/audio")
+        return data.optString("url").takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("Post audio is unavailable.")
+    }
+
     suspend fun reportPost(postId: String, reason: String, details: String = "") {
         require(reason in setOf("spam", "harassment", "impersonation", "harmful_content", "other"))
         require(details.length <= 500)
