@@ -265,8 +265,13 @@ object MobsterApi {
         )
     }
 
-    suspend fun setProfilePicture(objectPath: String): JSONObject =
-        request("PUT", "/v1/me/profile-picture", JSONObject().put("objectPath", objectPath))
+    suspend fun setProfilePicture(objectPath: String, expectedUid: String? = null): JSONObject =
+        request(
+            "PUT",
+            "/v1/me/profile-picture",
+            JSONObject().put("objectPath", objectPath),
+            expectedUid = expectedUid
+        )
 
     suspend fun removeProfilePicture(): JSONObject =
         request("DELETE", "/v1/me/profile-picture")
