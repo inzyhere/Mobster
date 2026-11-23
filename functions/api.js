@@ -17,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -179,7 +179,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||
       /^\/v1\/profiles\/[^/]+\/posts$/.test(path) ||
       /^\/v1\/me\/posts\/[^/]+$/.test(path) ||
-      /^\/v1\/posts\/[^/]+\/(report|audio|like)$/.test(path);
+      /^\/v1\/posts\/[^/]+\/(report|audio|like|comments)$/.test(path) ||
+      /^\/v1\/posts\/[^/]+\/comments\/[^/]+$/.test(path);
     if (socialRoute) {
       const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
       if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
@@ -192,6 +193,40 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       if (accessBlocked) return accessBlocked;
       const decodeName = (raw) => { try { return decodeURIComponent(raw); } catch (_) { throw new IdentityError("invalid_username", "Invalid username."); } };
       try {
+        let postCommentsMatch = path.match(/^\/v1\/posts\/([^/]+)\/comments$/);
+        if (postCommentsMatch) {
+          const postId = decodeName(postCommentsMatch[1]);
+          if (req.method === "GET") {
+            if (!listPostComments) return json(res, 503, { error: { code: "unavailable", message: "Post comments are unavailable." } });
+            const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
+            const limitValue = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
+            if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 30) return json(res, 400, { error: { code: "invalid_request", message: "Comment page limit must be between 1 and 30." } });
+            return json(res, 200, { data: await listPostComments({ uid: claims.uid, postId, cursor, limit: limitValue }) });
+          }
+          if (req.method === "POST") {
+            const body = req.body;
+            if (!body || typeof body !== "object" || Array.isArray(body) ||
+                Object.keys(body).some(key => key !== "text") || typeof body.text !== "string") {
+              return json(res, 400, { error: { code: "invalid_request", message: "Provide comment text only." } });
+            }
+            if (!createPostComment) return json(res, 503, { error: { code: "unavailable", message: "Post comments are unavailable." } });
+            return json(res, 201, { data: await createPostComment({ uid: claims.uid, postId, text: body.text }) });
+          }
+          res.set("Allow", "GET, POST, OPTIONS");
+          return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+        }
+        let postCommentMatch = path.match(/^\/v1\/posts\/([^/]+)\/comments\/([^/]+)$/);
+        if (postCommentMatch) {
+          if (req.method !== "DELETE") { res.set("Allow", "DELETE, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (req.body !== undefined && req.body !== null &&
+              (typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).length)) {
+            return json(res, 400, { error: { code: "invalid_request", message: "Comment deletion does not accept a body." } });
+          }
+          if (!deletePostComment) return json(res, 503, { error: { code: "unavailable", message: "Comment deletion is unavailable." } });
+          return json(res, 200, { data: await deletePostComment({
+            uid: claims.uid, postId: decodeName(postCommentMatch[1]), commentId: decodeName(postCommentMatch[2])
+          }) });
+        }
         let postLikeMatch = path.match(/^\/v1\/posts\/([^/]+)\/like$/);
         if (postLikeMatch) {
           if (!["POST", "DELETE"].includes(req.method)) { res.set("Allow", "POST, DELETE, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
