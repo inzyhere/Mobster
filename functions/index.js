@@ -9,6 +9,7 @@ const { AuthorizationError, getCurrentStaffMembership, setStaffMembership, remov
 const { listModerationReports, updateModerationReport } = require("./moderation");
 const { listStaffMembers, listStaffAudit } = require("./staff-directory");
 const { listNotifications, markNotificationRead, deleteNotification } = require("./notifications");
+const { registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences } = require("./notification-settings");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -95,6 +96,10 @@ exports.mobsterApiV1 = onRequest(
     listNotifications: (args) => listNotifications({ db, ...args }),
     markNotificationRead: (args) => markNotificationRead({ db, ...args }),
     deleteNotification: (args) => deleteNotification({ db, ...args }),
+    registerDevice: (args) => registerDevice({ db, ...args }),
+    unregisterDevice: (args) => unregisterDevice({ db, ...args }),
+    getNotificationPreferences: (args) => getNotificationPreferences({ db, ...args }),
+    updateNotificationPreferences: (args) => updateNotificationPreferences({ db, ...args }),
     allowedOrigins: allowedWebOrigins
   })
 );
