@@ -112,6 +112,7 @@ internal fun ensureVidzapPython(context: android.content.Context) {
 class MainActivity : ComponentActivity() {
     private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
     private var incomingNotificationId by mutableStateOf<String?>(null)
+    private var notificationLaunchSequence by mutableIntStateOf(0)
 
     private fun importSharedMedia(payload: SharePayload) {
         payload.mediaUris.forEach { uri ->
@@ -227,6 +228,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
+        if (incomingNotificationId != null) notificationLaunchSequence++
         val payload = SharePayloadInspector.inspect(this, intent, referrer)
         importSharedMedia(payload)
         createSharedLinkIntent(payload)?.let(::startActivity)
@@ -242,7 +244,8 @@ class MainActivity : ComponentActivity() {
         incomingAnalyzeUrl = null
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
-        setContent { ExtractorApp(incomingAnalyzeUrl, clipboardLink, incomingNotificationId) }
+        if (incomingNotificationId != null) notificationLaunchSequence++
+        setContent { ExtractorApp(incomingAnalyzeUrl, clipboardLink, incomingNotificationId, notificationLaunchSequence) }
         sharedLinkIntent?.let(::startActivity)
     }
 }
@@ -251,7 +254,8 @@ class MainActivity : ComponentActivity() {
 private fun ExtractorApp(
     initialAnalyzeUrl: String? = null,
     clipboardUrl: String? = null,
-    initialNotificationId: String? = null
+    initialNotificationId: String? = null,
+    notificationLaunchSequence: Int = 0
 ) {
     val context = LocalContext.current
     var darkMode by remember { mutableStateOf(context.getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)) }
@@ -275,7 +279,8 @@ private fun ExtractorApp(
                 onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() },
                 initialAnalyzeUrl = initialAnalyzeUrl,
                 clipboardUrl = clipboardUrl,
-                initialNotificationId = initialNotificationId
+                initialNotificationId = initialNotificationId,
+                notificationLaunchSequence = notificationLaunchSequence
             )
             if (showPermissionSetup) {
                 PermissionSetupWizard(
@@ -295,7 +300,8 @@ private fun ExtractorScreen(
     onThemeChange: (Boolean) -> Unit,
     initialAnalyzeUrl: String? = null,
     clipboardUrl: String? = null,
-    initialNotificationId: String? = null
+    initialNotificationId: String? = null,
+    notificationLaunchSequence: Int = 0
 ) {
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
@@ -314,7 +320,7 @@ private fun ExtractorScreen(
     LaunchedEffect(clipboardUrl) {
         if (clipboardUrl.isNullOrBlank()) dismissedClipboardUrl = null
     }
-    LaunchedEffect(initialNotificationId) {
+    LaunchedEffect(initialNotificationId, notificationLaunchSequence) {
         if (!initialNotificationId.isNullOrBlank()) activeTab = 5
     }
     BackHandler(enabled = true) {
@@ -493,7 +499,8 @@ private fun ExtractorScreen(
                 MeScreen(
                     onOpenHistory = { activeTab = 1 },
                     onOpenDownloads = { activeTab = 3 },
-                    notificationId = initialNotificationId
+                    notificationId = initialNotificationId,
+                    notificationLaunchSequence = notificationLaunchSequence
                 )
             }
         }
