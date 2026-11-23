@@ -1,4 +1,5 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { createApiHandler } = require("./api");
 const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
@@ -10,10 +11,12 @@ const { listModerationReports, updateModerationReport } = require("./moderation"
 const { listStaffMembers, listStaffAudit } = require("./staff-directory");
 const { listNotifications, markNotificationRead, deleteNotification } = require("./notifications");
 const { registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences } = require("./notification-settings");
+const { deliverNotificationPush } = require("./push-delivery");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getStorage } = require("firebase-admin/storage");
+const { getMessaging } = require("firebase-admin/messaging");
 const { FieldValue } = require("firebase-admin/firestore");
 
 initializeApp();
@@ -24,6 +27,20 @@ const allowedWebOrigins = String(process.env.MOBSTER_ALLOWED_WEB_ORIGINS || "")
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
+
+
+exports.deliverMobsterNotificationPush = onDocumentCreated(
+  { document: "notifications/{notificationId}", retry: true },
+  async event => {
+    if (!event.data) return;
+    await deliverNotificationPush({
+      db,
+      messaging: getMessaging(),
+      notificationId: event.params.notificationId,
+      notification: event.data.data()
+    });
+  }
+);
 
 exports.mobsterApiV1 = onRequest(
   { cors: false, timeoutSeconds: 120, memory: "512MiB" },
