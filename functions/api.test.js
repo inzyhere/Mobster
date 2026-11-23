@@ -14,9 +14,9 @@ function response() {
   };
 }
 
-async function invoke(handler, { method = "GET", path = "/v1/health", headers = {}, body } = {}) {
+async function invoke(handler, { method = "GET", path = "/v1/health", headers = {}, body, query } = {}) {
   const res = response();
-  await handler({ method, path, headers, body }, res);
+  await handler({ method, path, headers, body, query }, res);
   return { ...res, json: res.body ? JSON.parse(res.body) : null };
 }
 
@@ -711,5 +711,45 @@ test("post audio URL endpoint requires authentication and passes only verified i
   assert.deepEqual(accepted.json.data, {
     url: "https://signed.example/audio", expiresAt: 123456
   });
+});
+
+test("following feed endpoint requires authentication and passes a bounded page request", async () => {
+  let received = null;
+  const handler = createApiHandler({
+    verifyIdToken: async (_token, checkRevoked) => {
+      assert.equal(checkRevoked, true);
+      return { uid: "trusted-viewer" };
+    },
+    listFollowingPosts: async args => {
+      received = args;
+      return { posts: [], nextCursor: null };
+    }
+  });
+  const denied = await invoke(handler, { path: "/v1/me/feed" });
+  assert.equal(denied.statusCode, 401);
+  assert.equal(received, null);
+
+  const wrongMethod = await invoke(handler, {
+    method: "POST", path: "/v1/me/feed",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(wrongMethod.statusCode, 405);
+  assert.equal(received, null);
+
+  const accepted = await invoke(handler, {
+    path: "/v1/me/feed",
+    headers: { authorization: "Bearer valid-token" },
+    query: { cursor: "opaque_cursor", limit: "12" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.deepEqual(received, { uid: "trusted-viewer", cursor: "opaque_cursor", limit: 12 });
+  assert.deepEqual(accepted.json.data, { posts: [], nextCursor: null });
+
+  const invalidLimit = await invoke(handler, {
+    path: "/v1/me/feed",
+    headers: { authorization: "Bearer valid-token" },
+    query: { limit: "31" }
+  });
+  assert.equal(invalidLimit.statusCode, 400);
 });
 
