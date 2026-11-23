@@ -119,6 +119,8 @@ class VideoPlayerActivity : ComponentActivity() {
         val url = intent.getStringExtra(EXTRA_PLAYER_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" }
         val requestHeadersJson = intent.getStringExtra(EXTRA_PLAYER_HEADERS).orEmpty()
+        val mobsterLiveStreamId = intent.getStringExtra(EXTRA_MOBSTER_LIVE_STREAM_ID)
+            ?.takeIf { Regex("[A-Za-z0-9_-]{1,160}").matches(it) }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
             ?.takeIf { it == "shorts" } ?: "home"
         if (!isValidPlayerUrl(url)) {
@@ -145,6 +147,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     uploader = historyEntry.uploader,
                     platform = historyEntry.platform,
                     recommendationSurface = recommendationSurface,
+                    liveStreamId = mobsterLiveStreamId,
                     onBack = { finish() },
                     onPlaybackStarted = {
                         if (!historyRecorded) {
@@ -168,6 +171,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_PLATFORM = "com.inzyhere.mobster.PLAYER_PLATFORM"
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
+        const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
     }
 }
 
@@ -183,6 +187,7 @@ private fun PlayerScreen(
     uploader: String,
     platform: String,
     recommendationSurface: String,
+    liveStreamId: String?,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
 ) {
@@ -273,6 +278,14 @@ private fun PlayerScreen(
                     ) { description = it }
                 }
 
+                // Pulse is mounted only for a Mobster live-stream session.
+                // Ordinary VOD and third-party playback never receive this layer.
+                if (!liveStreamId.isNullOrBlank()) {
+                    MobsterPulseOverlay(
+                        streamId = liveStreamId,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             if (!fullscreen) {
