@@ -141,6 +141,11 @@ function createPulseService({ db, clock = () => Date.now() }) {
       }
 
       const previous = participantSnap.exists ? participantSnap.data() : null;
+      // Repeated taps on the viewer's current expression are idempotent. They
+      // should not refresh the moment or write counters/rate-limit documents.
+      if (previous?.expression === expression) {
+        return activeMomentPayload(momentId, moment);
+      }
       const rateLimit = rateLimitSnap.exists ? rateLimitSnap.data() : {};
       const lastActionAt = Math.max(
         rateLimit.lastStartedAt?.toMillis?.() || 0,
