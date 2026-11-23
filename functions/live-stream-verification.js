@@ -1,0 +1,103 @@
+const ALLOWED_STATUSES = new Set([
+  "live", "upcoming", "ended", "unavailable", "unverifiable"
+]);
+const DEFAULT_TIMEOUT_MS = 4_000;
+const DEFAULT_CACHE_TTL_MS = 5_000;
+const MAX_CACHE_TTL_MS = 30_000;
+
+function normalizeProvider(value) {
+  if (typeof value !== "string") return null;
+  const provider = value.trim().toLowerCase();
+  return /^[a-z0-9._-]{1,80}$/.test(provider) ? provider : null;
+}
+
+function normalizeNativeStreamId(value) {
+  if (typeof value !== "string") return null;
+  const streamId = value.trim();
+  return streamId.length > 0 && streamId.length <= 2_048 ? streamId : null;
+}
+
+function result(status, checkedAt, cacheTtlMs = 0) {
+  return {
+    status: ALLOWED_STATUSES.has(status) ? status : "unverifiable",
+    checkedAt: new Date(checkedAt).toISOString(),
+    cacheTtlMs
+  };
+}
+
+/**
+ * Server-only provider verification boundary.
+ *
+ * Adapters must use documented provider status APIs and return a status from
+ * the closed vocabulary. Client metadata is never accepted as verification.
+ * An empty registry intentionally fails closed as "unverifiable".
+ */
+function createLiveStreamVerifier({
+  adapters = {},
+  clock = () => Date.now(),
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  cacheTtlMs = DEFAULT_CACHE_TTL_MS
+} = {}) {
+  const registry = new Map();
+  for (const [key, adapter] of Object.entries(adapters)) {
+    const provider = normalizeProvider(key);
+    if (!provider || !adapter || typeof adapter.verify !== "function") continue;
+    registry.set(provider, adapter);
+  }
+
+  const safeTimeout = Number.isFinite(timeoutMs)
+    ? Math.min(Math.max(Math.floor(timeoutMs), 100), 15_000)
+    : DEFAULT_TIMEOUT_MS;
+  const safeCacheTtl = Number.isFinite(cacheTtlMs)
+    ? Math.min(Math.max(Math.floor(cacheTtlMs), 0), MAX_CACHE_TTL_MS)
+    : DEFAULT_CACHE_TTL_MS;
+  const cache = new Map();
+
+  async function verify({ provider: rawProvider, providerStreamId: rawStreamId } = {}) {
+    const provider = normalizeProvider(rawProvider);
+    const providerStreamId = normalizeNativeStreamId(rawStreamId);
+    const startedAt = clock();
+    if (!provider || !providerStreamId) return result("unverifiable", startedAt);
+
+    const adapter = registry.get(provider);
+    if (!adapter) return result("unverifiable", startedAt);
+
+    const key = `${provider}\n${providerStreamId}`;
+    const cached = cache.get(key);
+    if (cached && cached.expiresAt > startedAt) {
+      return result(cached.status, cached.checkedAt, Math.max(0, cached.expiresAt - startedAt));
+    }
+    if (cached) cache.delete(key);
+
+    let timeout;
+    try {
+      const response = await Promise.race([
+        Promise.resolve().then(() => adapter.verify({ providerStreamId })),
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error("provider_timeout")), safeTimeout);
+        })
+      ]);
+      const status = response && ALLOWED_STATUSES.has(response.status)
+        ? response.status
+        : "unverifiable";
+      const checkedAt = clock();
+      const ttl = status === "unverifiable" || status === "unavailable" ? 0 : safeCacheTtl;
+      if (ttl > 0) {
+        cache.set(key, { status, checkedAt, expiresAt: checkedAt + ttl });
+      }
+      return result(status, checkedAt, ttl);
+    } catch (_) {
+      return result("unverifiable", clock());
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  }
+
+  return { verify };
+}
+
+module.exports = {
+  createLiveStreamVerifier,
+  normalizeProvider,
+  normalizeNativeStreamId
+};
