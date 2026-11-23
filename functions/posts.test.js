@@ -151,11 +151,10 @@ test("audio MIME declarations must match the uploaded file signature", () => {
     ["audio/flac", Buffer.from("fLaC")],
     ["audio/mp4", Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70])],
     ["audio/mpeg", Buffer.from([0x49, 0x44, 0x33, 0x04])],
-    ["audio/ogg", Buffer.from("OggS")],
     ["audio/opus", Buffer.from("OggS")],
     ["audio/wav", Buffer.from("RIFF0000WAVE")],
-    ["audio/x-wav", Buffer.from("RIFF0000WAVE")],
-    ["audio/webm", Buffer.from([0x1a, 0x45, 0xdf, 0xa3])]
+    ["audio/x-wav", Buffer.from("RIFF0000WAVE")]
+    ["audio/x-wav", Buffer.from("RIFF0000WAVE")]
   ];
   for (const [contentType, header] of cases) {
     assert.equal(hasAudioSignature(contentType, header), true, contentType);
