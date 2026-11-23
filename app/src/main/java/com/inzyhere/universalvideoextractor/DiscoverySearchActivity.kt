@@ -202,9 +202,7 @@ private fun DiscoverySearchScreen(
             // A provider-qualified stable key lets Mobster viewers watching the
             // same live broadcast share one Pulse audience. VOD stays untouched.
             if (item.isLive && item.id.isNotBlank()) {
-                val pulseStreamId = "${item.platform}_${item.id}"
-                    .replace(Regex("[^A-Za-z0-9_-]"), "_")
-                    .take(160)
+                val pulseStreamId = mobsterPulseStreamId(item.platform, item.id)
                 if (pulseStreamId.isNotBlank()) {
                     putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_STREAM_ID, pulseStreamId)
                 }
