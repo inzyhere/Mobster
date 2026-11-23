@@ -663,8 +663,195 @@ paths:
       responses:
         "202": { description: Report accepted for review }
         "400": { description: Invalid report payload }
+  /v1/me/feed:
+    get:
+      operationId: listFollowingCommunityFeed
+      summary: List recent posts from followed creators
+      description: >
+        Returns a bounded, newest-first feed from accounts the caller currently
+        follows. Both directions of block relationships, discoverability,
+        account-deletion state and private-profile follow edges are checked
+        server-side. The opaque cursor preserves exact Firestore ordering.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: query
+          name: cursor
+          required: false
+          schema: { type: string, maxLength: 512 }
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 30, default: 20 }
+      responses:
+        "200":
+          description: A page of followed-creator posts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [posts, nextCursor]
+                    properties:
+                      posts:
+                        type: array
+                        maxItems: 30
+                        items:
+                          $ref: "#/components/schemas/CommunityPost"
+                      nextCursor: { type: [string, "null"] }
+        "400": { description: Invalid cursor or page size }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /v1/me/posts:
+    post:
+      operationId: createCommunityPost
+      summary: Publish a text, Mobster voice or uploaded audio post
+      description: >
+        Text posts contain no media. Voice and audio posts require a completed
+        upload to the caller's own userPosts/{uid}/{postId}/media object. The
+        server validates object ownership, size, MIME type and file signature.
+        Image and video attachments are not supported.
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, postId]
+              properties:
+                type: { type: string, enum: [text, voice, audio] }
+                postId: { type: string, minLength: 16, maxLength: 80 }
+                text: { type: string, maxLength: 2000 }
+                mediaPath: { type: string, maxLength: 256 }
+      responses:
+        "201": { description: Post published }
+        "400": { description: Invalid post content or audio object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409": { description: Post identifier already exists }
+  /v1/me/posts/{postId}:
+    delete:
+      operationId: deleteCommunityPost
+      summary: Delete one of the caller's own posts
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: postId
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 80 }
+      responses:
+        "200": { description: Post deleted }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Post not found or not owned by caller }
+  /v1/profiles/{username}/posts:
+    get:
+      operationId: listProfilePosts
+      summary: List posts visible on a discoverable profile
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema: { type: string, minLength: 3, maxLength: 20 }
+        - in: query
+          name: cursor
+          required: false
+          schema: { type: string, maxLength: 120 }
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 30, default: 20 }
+      responses:
+        "200": { description: Visible profile posts and next cursor }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Profile is unavailable or not visible to caller }
+  /v1/posts/{postId}/audio:
+    get:
+      operationId: getAuthorizedPostAudioUrl
+      summary: Obtain a short-lived signed URL for an audio post
+      description: >
+        The server re-checks post state, author discoverability, private-profile
+        follow relationship, both-direction blocks and account-deletion state
+        before issuing a one-hour bearer URL. Direct Storage reads remain denied.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: postId
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 80 }
+      responses:
+        "200":
+          description: Authorized temporary media URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [url, expiresAt]
+                    properties:
+                      url: { type: string, format: uri }
+                      expiresAt: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Post or audio is unavailable to caller }
+  /v1/posts/{postId}/report:
+    post:
+      operationId: reportCommunityPost
+      summary: Submit a private report for a post
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: postId
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 80 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, enum: [spam, harassment, impersonation, harmful_content, other] }
+                details: { type: string, maxLength: 500 }
+      responses:
+        "202": { description: Report accepted or already received }
+        "400": { description: Invalid report payload }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Post not found }
+
 components:
   schemas:
+    CommunityPost:
+      type: object
+      required: [postId, type, text, mediaPath, mediaContentType, mediaSize, createdAt, author]
+      properties:
+        postId: { type: string }
+        type: { type: string, enum: [text, voice, audio] }
+        text: { type: string }
+        mediaPath: { type: [string, "null"] }
+        mediaContentType: { type: [string, "null"] }
+        mediaSize: { type: [integer, "null"] }
+        createdAt: { type: [string, "null"], format: date-time }
+        author:
+          type: object
+          required: [username, displayName, photoPath]
+          properties:
+            username: { type: string }
+            displayName: { type: string }
+            photoPath: { type: string }
     RecommendationModel:
       type: object
       additionalProperties: false
@@ -741,129 +928,3 @@ components:
             message:
               type: string
 
-              additionalProperties: { type: number, minimum: -5, maximum: 5 }
-            shorts:
-              type: object
-              maxProperties: 400
-              propertyNames:
-                pattern: '^(bias|has_thumbnail|query_overlap|history_overlap|negative_history_overlap|creator_affinity|topic_affinity|freshness|popularity|novelty|followed_creator|friend_share_signal|friend_like_signal|content_quality|playability|language_match|surface:(home|shorts)|duration:(unknown|short|medium|long))
-        training:
-          type: object
-          additionalProperties: false
-          properties:
-            home: { $ref: "#/components/schemas/RecommendationTrainingStats" }
-            shorts: { $ref: "#/components/schemas/RecommendationTrainingStats" }
-    RecommendationTrainingStats:
-      type: object
-      additionalProperties: false
-      required: [examples, positive, negative, pairs, updated, promoted, rejected, rebuilt, holdout_pairs, last_event_at]
-      properties:
-        examples: { type: integer, minimum: 0, maximum: 100000 }
-        positive: { type: integer, minimum: 0, maximum: 100000 }
-        negative: { type: integer, minimum: 0, maximum: 100000 }
-        pairs: { type: integer, minimum: 0, maximum: 100000 }
-        updated: { type: boolean }
-        promoted: { type: boolean }
-        rejected: { type: boolean }
-        rebuilt: { type: boolean }
-        candidate_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
-        incumbent_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
-        candidate_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
-        incumbent_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
-        holdout_pairs: { type: integer, minimum: 0, maximum: 100000 }
-        last_event_at: { type: integer, minimum: 0 }
-  securitySchemes:
-    firebaseBearer:
-      type: http
-      scheme: bearer
-      bearerFormat: Firebase ID Token
-  responses:
-    Unauthenticated:
-      description: Missing, invalid, or revoked Firebase ID token
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorEnvelope"
-    MethodNotAllowed:
-      description: HTTP method is not supported for this route
-      headers:
-        Allow:
-          schema:
-            type: string
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorEnvelope"
-    ErrorEnvelope:
-      type: object
-      required: [error]
-      properties:
-        error:
-          type: object
-          required: [code, message]
-          properties:
-            code:
-              type: string
-            message:
-              type: string
-
-              additionalProperties: { type: number, minimum: -5, maximum: 5 }
-        training:
-          type: object
-          additionalProperties: false
-          properties:
-            home: { $ref: "#/components/schemas/RecommendationTrainingStats" }
-            shorts: { $ref: "#/components/schemas/RecommendationTrainingStats" }
-    RecommendationTrainingStats:
-      type: object
-      additionalProperties: false
-      required: [examples, positive, negative, pairs, updated, promoted, rejected, rebuilt, holdout_pairs, last_event_at]
-      properties:
-        examples: { type: integer, minimum: 0, maximum: 100000 }
-        positive: { type: integer, minimum: 0, maximum: 100000 }
-        negative: { type: integer, minimum: 0, maximum: 100000 }
-        pairs: { type: integer, minimum: 0, maximum: 100000 }
-        updated: { type: boolean }
-        promoted: { type: boolean }
-        rejected: { type: boolean }
-        rebuilt: { type: boolean }
-        candidate_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
-        incumbent_accuracy: { type: [number, "null"], minimum: 0, maximum: 1 }
-        candidate_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
-        incumbent_loss: { type: [number, "null"], minimum: 0, maximum: 100 }
-        holdout_pairs: { type: integer, minimum: 0, maximum: 100000 }
-        last_event_at: { type: integer, minimum: 0 }
-  securitySchemes:
-    firebaseBearer:
-      type: http
-      scheme: bearer
-      bearerFormat: Firebase ID Token
-  responses:
-    Unauthenticated:
-      description: Missing, invalid, or revoked Firebase ID token
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorEnvelope"
-    MethodNotAllowed:
-      description: HTTP method is not supported for this route
-      headers:
-        Allow:
-          schema:
-            type: string
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorEnvelope"
-    ErrorEnvelope:
-      type: object
-      required: [error]
-      properties:
-        error:
-          type: object
-          required: [code, message]
-          properties:
-            code:
-              type: string
-            message:
-              type: string
