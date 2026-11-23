@@ -91,7 +91,7 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 - Authenticated API routes under `/v1/live/{streamId}/pulse`.
 - Aggregate-only parent documents are readable by authenticated viewers for Firestore realtime subscriptions; participant documents, raw aggregate state, and rate-limit records remain server-only.
 - Public expression counts and audience size remain hidden until at least five distinct viewers participate in the same moment; they are hidden again if the active audience falls below that threshold.
-- Short-lived moments, bounded maximum lifetime, per-viewer creation/change throttles, and Firestore TTL policies for transient records.
+- Short-lived moments, bounded maximum lifetime, and per-viewer creation/change/withdrawal throttles shared across moments on the same stream, with Firestore TTL policies for transient records.
 - When a moment is below the five-viewer privacy floor, the Android client still presents a neutral “Add to this moment” entry point. It does not expose hidden counts or expression categories, and allows participation to build the audience to the threshold.
 - Android overlay filters moment expiry against a ticking local clock; Firestore query listeners do not automatically re-evaluate time-based predicates as wall-clock time passes. Realtime listener failures clear stale audience visuals rather than leaving an old crowd state on screen.
 - Private raw aggregate state separated from the realtime-readable moment document, with a five-viewer privacy floor for public audience counts and expression breakdowns.
