@@ -660,7 +660,7 @@ paths:
               additionalProperties: false
               required: [reason]
               properties:
-                reason: { type: string, enum: [spam, harassment, impersonation, harmful_content, other] }
+                reason: { type: string, enum: [spam, harassment, impersonation, harmful_content, copyright, other] }
                 details: { type: string, maxLength: 500 }
       responses:
         "202": { description: Report accepted for review }
@@ -736,6 +736,7 @@ paths:
                 text: { type: string, maxLength: 2000 }
                 title: { type: string, maxLength: 120, description: Optional audio title; forbidden for text posts }
                 artist: { type: string, maxLength: 80, description: Optional artist or performer attribution; forbidden for text posts }
+                rightsConfirmed: { type: boolean, description: Required true for uploaded audio posts; uploader declares ownership or permission to share }
                 mediaPath: { type: string, maxLength: 256 }
       responses:
         "201": { description: Post published }
