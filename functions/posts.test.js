@@ -86,13 +86,13 @@ test("owner post confirmation lookup returns only the caller's published post", 
   const rows = {
     "posts/post_identifier_001": {
       authorUid: "owner", status: "published", type: "audio",
-      text: "caption", mediaPath: "userPosts/owner/post_identifier_001/media",
+      text: "caption", title: "Track title", artist: "Artist name", mediaPath: "userPosts/owner/post_identifier_001/media",
       mediaContentType: "audio/mp4", mediaSize: 1234
     }
   };
   const db = fakeLookupDb(rows);
   assert.deepEqual(await getMyPost({ db, uid: "owner", postId: "post_identifier_001" }), {
-    postId: "post_identifier_001", type: "audio", text: "caption",
+    postId: "post_identifier_001", type: "audio", text: "caption", title: "Track title", artist: "Artist name",
     mediaPath: "userPosts/owner/post_identifier_001/media",
     mediaContentType: "audio/mp4", mediaSize: 1234, status: "published"
   });
@@ -850,3 +850,18 @@ test("post comments are chronologically paginated and author identity respects d
   assert.equal(blocked.comments.length, 0);
 });
 
+
+test("audio post metadata is bounded and text posts cannot masquerade as audio", async () => {
+  await assert.rejects(createPost({
+    db: null, uid: "user", type: "audio", postId: "post_identifier_001",
+    title: "x".repeat(121)
+  }), error => error.code === "invalid_post_metadata");
+  await assert.rejects(createPost({
+    db: null, uid: "user", type: "audio", postId: "post_identifier_001",
+    artist: "x".repeat(81)
+  }), error => error.code === "invalid_post_metadata");
+  await assert.rejects(createPost({
+    db: null, uid: "user", type: "text", postId: "post_identifier_001",
+    text: "hello", title: "Track title"
+  }), error => error.code === "invalid_post_metadata");
+});
