@@ -265,8 +265,9 @@ fun DownloadOptionsSheet(
                                     val now = System.currentTimeMillis()
                                     val initialDelayMillis = (scheduleSnapshot - now).coerceAtLeast(0L)
                                     selectedFormats.forEach { formatId ->
-                                        val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                                            "mobster_jobs/${UUID.randomUUID()}")
+                                        val downloadRoot = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                                            ?: context.filesDir
+                                        val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
                                         val headerFile = MediaRequestHeaders.persist(jobDir, headersJson)
                                         val formatLabel = formatSnapshot[formatId]?.let { "${it.resolution} ${it.ext}" }.orEmpty()
                                         val baseTitle = titleSnapshot.ifBlank { "Mobster download" }
