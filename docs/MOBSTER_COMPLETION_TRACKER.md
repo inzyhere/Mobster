@@ -16,8 +16,8 @@ Status key: `USER-CONFIRMED` = user reported working; `IMPLEMENTED / UNVERIFIED`
 1. Installation and launch
    - [USER-CONFIRMED] App installs and opens without crashing.
    - [USER-CONFIRMED] No old Vidzap branding/screens observed.
-   - [PENDING] Navigation and bottom tabs respond correctly.
-   - [PENDING] Back button behaves correctly.
+   - [IMPLEMENTED / UNVERIFIED] Bottom navigation routes Home, Shorts, Downloads, Settings and Me; History is a Me subpage. Verify every destination on device.
+   - [IMPLEMENTED / UNVERIFIED] Back from History returns to Me; Back from other non-Home destinations returns Home; Back from Home backgrounds the task. Verify on device.
 
 2. Home feed and playback
    - [PENDING] Home feed loads without freezing and shows useful content without a search query.
