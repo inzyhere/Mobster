@@ -148,7 +148,7 @@ fun DownloadsScreen() {
                     val mimeCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.MIME_TYPE)
                     while (cursor.moveToNext()) {
                         val path = cursor.getString(pathCol) ?: ""
-                        if (path.contains("Vidzap", ignoreCase = true)) {
+                        if (path.contains("Mobster", ignoreCase = true) || path.contains("Vidzap", ignoreCase = true)) {
                             val uri = Uri.withAppendedPath(
                                 android.provider.MediaStore.Files.getContentUri("external"),
                                 cursor.getLong(idCol).toString()
@@ -554,7 +554,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val accountScope = rememberCoroutineScope()
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
-    var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap") }
+    var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Mobster") ?: "Downloads/Vidzap") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
     var downloadRecommendations by remember {
         mutableStateOf(
