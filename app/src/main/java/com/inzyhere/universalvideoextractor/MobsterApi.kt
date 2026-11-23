@@ -151,6 +151,9 @@ object MobsterApi {
         }
         val token = user.getIdToken(forceRefreshToken).await().token
             ?: throw IllegalStateException("Could not obtain a Mobster access token.")
+        if (expectedUid != null && FirebaseAuth.getInstance().currentUser?.uid != expectedUid) {
+            throw IllegalStateException("The signed-in account changed. Retry this action from the active account.")
+        }
         val connection = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10_000
