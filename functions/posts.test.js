@@ -324,3 +324,65 @@ test("post reaction keys cannot collide on separator-containing identities", () 
   );
 });
 
+test("post deletion stays hidden and can be retried after reaction cleanup failure", async () => {
+  const rows = {
+    "posts/post_identifier_001": {
+      authorUid: "owner", status: "published", mediaPath: null
+    }
+  };
+  let failCleanup = true;
+  const db = {
+    collection(name) {
+      return {
+        doc(id) {
+          return {
+            collection: name,
+            id,
+            delete: async () => { delete rows[name + "/" + id]; }
+          };
+        },
+        where(field, value) {
+          assert.equal(name, "postLikes");
+          assert.equal(field, "postId");
+          assert.equal(value, "post_identifier_001");
+          return {
+            limit: () => ({
+              get: async () => {
+                if (failCleanup) {
+                  failCleanup = false;
+                  throw new Error("temporary cleanup failure");
+                }
+                return { empty: true, docs: [], size: 0 };
+              }
+            })
+          };
+        }
+      };
+    },
+    async runTransaction(callback) {
+      const tx = {
+        get: async ref => {
+          const value = rows[ref.collection + "/" + ref.id];
+          return { exists: value !== undefined, data: () => value };
+        },
+        update: (ref, patch) => {
+          rows[ref.collection + "/" + ref.id] = {
+            ...rows[ref.collection + "/" + ref.id], ...patch
+          };
+        }
+      };
+      return callback(tx);
+    }
+  };
+  await assert.rejects(
+    deletePost({ db, bucket: null, uid: "owner", postId: "post_identifier_001" }),
+    /temporary cleanup failure/
+  );
+  assert.equal(rows["posts/post_identifier_001"].status, "deleting");
+  const retried = await deletePost({
+    db, bucket: null, uid: "owner", postId: "post_identifier_001"
+  });
+  assert.deepEqual(retried, { deleted: true, postId: "post_identifier_001" });
+  assert.equal(rows["posts/post_identifier_001"], undefined);
+});
+
