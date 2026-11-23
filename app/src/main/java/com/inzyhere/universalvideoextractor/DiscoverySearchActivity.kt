@@ -203,8 +203,10 @@ private fun DiscoverySearchScreen(
             // same live broadcast share one Pulse audience. VOD stays untouched.
             if (item.isLive && item.id.isNotBlank()) {
                 val pulseStreamId = mobsterPulseStreamId(item.platform, item.id)
-                if (pulseStreamId.isNotBlank()) {
+                if (!pulseStreamId.isNullOrBlank()) {
                     putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_STREAM_ID, pulseStreamId)
+                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER, item.platform.lowercase())
+                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, item.id)
                 }
             }
         })
