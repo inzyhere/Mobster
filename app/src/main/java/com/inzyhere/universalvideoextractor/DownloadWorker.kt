@@ -41,7 +41,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val url = inputData.getString(KEY_URL) ?: return Result.failure()
         val format = inputData.getString(KEY_FORMAT) ?: return Result.failure()
         val title = inputData.getString(KEY_TITLE) ?: "Mobster download"
-        val root = File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mobster_jobs")
+        val downloadRoot = applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: applicationContext.filesDir
+        val root = File(downloadRoot, "mobster_jobs")
         if (!root.exists()) root.mkdirs()
         val jobDir = File(inputData.getString(KEY_JOB_DIR) ?: File(root, id.toString()).absolutePath).apply { mkdirs() }
         val headersFile = inputData.getString(KEY_HEADERS_FILE)?.let(::File)
@@ -396,8 +398,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             putExtra(KEY_FORMAT, inputData.getString(KEY_FORMAT))
             putExtra(KEY_TITLE, inputData.getString(KEY_TITLE))
             putExtra(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR)
-                ?: File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                    "mobster_jobs/$id").absolutePath)
+                ?: File(
+                    applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                        ?: applicationContext.filesDir,
+                    "mobster_jobs/$id"
+                ).absolutePath)
             putExtra(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
             putExtra(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
             putExtra(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
