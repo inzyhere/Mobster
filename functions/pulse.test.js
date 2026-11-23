@@ -131,6 +131,21 @@ test("leaving a Pulse removes only the caller's contribution and can be repeated
   assert.deepEqual(state.moments[0].expressionCounts, {});
 });
 
+test("active Pulse listing restores only the requesting viewer's participation", async () => {
+  const { service, advance } = pulseHarness();
+  const first = await service.createPulseMoment({ uid: "viewer_one", streamId: "restore_live", expression: "excited" });
+  advance(4_001);
+  await service.createPulseMoment({ uid: "viewer_two", streamId: "restore_live", expression: "curious" });
+
+  const forViewerOne = await service.listActivePulseMoments({ uid: "viewer_one", streamId: "restore_live" });
+  const byMoment = new Map(forViewerOne.moments.map(moment => [moment.momentId, moment.viewerParticipating]));
+  assert.equal(byMoment.get(first.momentId), true);
+  assert.equal([...byMoment.values()].filter(Boolean).length, 1);
+
+  const forAnonymousListing = await service.listActivePulseMoments({ streamId: "restore_live" });
+  assert.equal(forAnonymousListing.moments.every(moment => moment.viewerParticipating === false), true);
+});
+
 test("expired moments cannot be joined and are excluded from the active audience", async () => {
   const { service, advance } = pulseHarness();
   const first = await service.createPulseMoment({ uid: "u1", streamId: "live_4", expression: "appreciative" });
