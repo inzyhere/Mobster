@@ -285,8 +285,9 @@ private fun PlayerScreen(
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
                         onToggleFullscreen = { fullscreen = !fullscreen },
-                        onDownload = { showDownloadOptions = true }
-                    ) { description = it }
+                        onDownload = { showDownloadOptions = true },
+                        onMetadata = { description = it }
+                    )
                 }
 
                 // Pulse is mounted only for an eligible currently-live session opened in Mobster.
