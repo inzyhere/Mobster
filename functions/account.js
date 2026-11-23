@@ -32,6 +32,49 @@ async function deleteMatchingDocuments(db, collectionName, field, uid, transform
   }
 }
 
+
+async function deleteAuthoredPostComments(db, uid) {
+  const batchSize = 200;
+  while (true) {
+    const snapshot = await db.collection("postComments")
+      .where("authorUid", "==", uid)
+      .limit(batchSize)
+      .get();
+    if (snapshot.empty) return;
+
+    await db.runTransaction(async transaction => {
+      const commentSnapshots = await Promise.all(snapshot.docs.map(doc =>
+        transaction.get(doc.ref)
+      ));
+      const liveComments = commentSnapshots.flatMap((comment, index) => {
+        if (!comment.exists || comment.data().authorUid !== uid) return [];
+        return [{ ref: snapshot.docs[index].ref, row: comment.data() }];
+      });
+      const countsByPost = new Map();
+      liveComments.forEach(({ row }) => {
+        if (row.status === "published" && typeof row.postId === "string") {
+          countsByPost.set(row.postId, (countsByPost.get(row.postId) || 0) + 1);
+        }
+      });
+      const postIds = [...countsByPost.keys()];
+      const postRefs = postIds.map(postId => db.collection("posts").doc(postId));
+      const postSnapshots = await Promise.all(postRefs.map(ref => transaction.get(ref)));
+
+      liveComments.forEach(({ ref }) => transaction.delete(ref));
+      postSnapshots.forEach((post, index) => {
+        if (!post.exists || post.data().status !== "published") return;
+        const current = Number.isSafeInteger(post.data().commentCount)
+          ? Math.max(0, post.data().commentCount) : 0;
+        transaction.update(postRefs[index], {
+          commentCount: Math.max(0, current - countsByPost.get(postIds[index]))
+        });
+      });
+    });
+
+    if (snapshot.size < batchSize) return;
+  }
+}
+
 /**
  * Delete one authenticated user's Mobster-owned account data.
  *
@@ -90,7 +133,7 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       deleteMatchingDocuments(db, "blockEdges", "blockerUid", uid),
       deleteMatchingDocuments(db, "blockEdges", "blockedUid", uid),
       deleteMatchingDocuments(db, "posts", "authorUid", uid),
-      deleteMatchingDocuments(db, "postComments", "authorUid", uid),
+      deleteAuthoredPostComments(db, uid),
       deleteMatchingDocuments(db, "postComments", "postAuthorUid", uid),
       deleteMatchingDocuments(db, "postLikes", "actorUid", uid),
       deleteMatchingDocuments(db, "postLikes", "authorUid", uid)
@@ -179,4 +222,4 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
   }
 }
 
-module.exports = { deleteMobsterAccount };
+module.exports = { deleteMobsterAccount, deleteAuthoredPostComments };
