@@ -2578,9 +2578,9 @@ private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
                 contentPadding = PaddingValues(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
             ) {
-                items(users, key = { it.uid }) { person ->
-                    var actionBusy by remember(person.uid) { mutableStateOf(false) }
-                    var relationship by remember(person.uid, person.relationship) {
+                items(users, key = { it.username }) { person ->
+                    var actionBusy by remember(person.username) { mutableStateOf(false) }
+                    var relationship by remember(person.username, person.relationship) {
                         mutableStateOf(person.relationship)
                     }
                     Surface(
@@ -2622,7 +2622,7 @@ private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
                                         try {
                                             val shouldFollow = relationship == "none"
                                             relationship = MobsterApi.follow(person.username, shouldFollow, expectedUid = uid)
-                                            val index = users.indexOfFirst { it.uid == person.uid }
+                                            val index = users.indexOfFirst { it.username == person.username }
                                             if (index >= 0) users = users.toMutableList().also {
                                                 it[index] = it[index].copy(relationship = relationship)
                                             }
