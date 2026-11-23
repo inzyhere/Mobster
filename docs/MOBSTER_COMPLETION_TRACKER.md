@@ -787,3 +787,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
   - `47c013ea4bb0be890c2cef1b644daa04ed0f79b4` — post notification deep-link.
   - `bdc09bc02e8e29eaebc32955ff8b969d4b6eed76` — nested Back handling.
 - Validation: source changes committed. No Kotlin compile, automated tests, APK build or device verification has been run for this slice.
+
+## Download queue pause/resume reliability (2026-11-24)
+
+- Fixed a queue-control gap in `DownloadTaskManager`: scheduled or network-blocked WorkManager requests could receive a pause marker but remain enqueued indefinitely because no worker was running to consume it.
+- Pausing ENQUEUED or BLOCKED jobs now persists the pause marker and cancels only the queued WorkRequest. Running workers are not forcibly cancelled; they continue to observe the control marker and stop through their normal pause path.
+- Resume All now recognizes a CANCELLED WorkRequest carrying the persisted pause marker and recreates it from the saved request metadata. Pause All and Cancel All now include BLOCKED work as well.
+- Commit: `bb358f8b20b1e476270571f46c8d80cb1bbb771d`.
+- Validation: source-level change committed. WorkManager state transitions, partial-file resume and actual network switching still require automated/device testing; no build was run.
