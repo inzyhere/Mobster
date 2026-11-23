@@ -36,8 +36,14 @@ fi
 export ANDROID_HOME="$SDK_ROOT"
 export ANDROID_SDK_ROOT="$SDK_ROOT"
 
+# Google Maven's bundled AAPT2 is a glibc x86-64 executable and cannot run
+# directly in Android/Termux ARM64. Use the native Termux AAPT2 instead.
+AAPT2_BIN="${ANDROID_AAPT2:-$(command -v aapt2 || true)}"
+[[ -n "$AAPT2_BIN" && -x "$AAPT2_BIN" ]] || fail "Termux AAPT2 is missing. Install it with: pkg install aapt2"
+"$AAPT2_BIN" version >/dev/null 2>&1 || fail "AAPT2 is not executable in this Termux environment: $AAPT2_BIN"
+
 printf '\n== Mobster Termux review build ==\n'
-printf 'Project: %s\nJava: %s\nPython: %s\nSDK: %s\n' "$ROOT" "$JAVA_VERSION" "$PYTHON_VERSION" "$SDK_ROOT"
+printf 'Project: %s\nJava: %s\nPython: %s\nSDK: %s\nAAPT2: %s\n' "$ROOT" "$JAVA_VERSION" "$PYTHON_VERSION" "$SDK_ROOT" "$AAPT2_BIN"
 gradle --version
 
 # Chaquopy's yt-dlp Android runtime expects the pinned ARM64 QuickJS shared library.
@@ -63,7 +69,7 @@ print("QuickJS ELF architecture: AArch64")
 PY
 
 printf '\nBuilding debug APK (no test suites are run)...\n'
-gradle --no-daemon --stacktrace --warning-mode all :app:assembleDebug
+gradle --no-daemon --stacktrace --warning-mode all -Pandroid.aapt2FromMavenOverride="$AAPT2_BIN" :app:assembleDebug
 
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 [[ -s "$APK" ]] || fail "Gradle finished without producing $APK"
