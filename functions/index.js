@@ -12,6 +12,7 @@ const { listStaffMembers, listStaffAudit } = require("./staff-directory");
 const { listNotifications, markNotificationRead, deleteNotification } = require("./notifications");
 const { registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences } = require("./notification-settings");
 const { deliverNotificationPush } = require("./push-delivery");
+const { searchDiscoverableUsers } = require("./discovery");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -117,6 +118,7 @@ exports.mobsterApiV1 = onRequest(
     unregisterDevice: (args) => unregisterDevice({ db, ...args }),
     getNotificationPreferences: (args) => getNotificationPreferences({ db, ...args }),
     updateNotificationPreferences: (args) => updateNotificationPreferences({ db, ...args }),
+    searchDiscoverableUsers: (args) => searchDiscoverableUsers({ db, ...args }),
     allowedOrigins: allowedWebOrigins
   })
 );
