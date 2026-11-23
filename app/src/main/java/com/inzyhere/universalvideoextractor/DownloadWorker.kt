@@ -57,6 +57,24 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
         // Preserve commands written while this work item is waiting in WorkManager's queue.
+        suspend fun terminalControlResult(): Result? {
+            val command = runCatching {
+                controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase()
+            }.getOrNull()
+            val percent = readProgress(progressFile).optInt("percent", 0).coerceIn(0, 99)
+            return when (command) {
+                "pause" -> {
+                    setProgress(jobProgress(percent, "Paused"))
+                    postPausedNotification(title, percent)
+                    Result.success(jobResult("paused", percent).build())
+                }
+                "cancel" -> {
+                    removeHeadersAfterFinish = true
+                    Result.success(jobResult("cancelled", percent).build())
+                }
+                else -> null
+            }
+        }
 
         createChannel()
         try {
@@ -162,6 +180,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     convertAudioToFormat(source, audioConversion, controlFile)
                 }
             }
+            // A control command may arrive after yt-dlp finishes, while merge
+            // or conversion has completed and optional sidecars are being resolved.
+            terminalControlResult()?.let { return it }
             // Subtitle sidecars are optional: a source may expose none, or its
             // subtitle endpoint may reject a second metadata request. Never fail
             // an otherwise successful media download because captions are absent.
@@ -183,6 +204,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     }
                 }.getOrDefault(emptyList())
             }
+            // Do not publish if the user paused or cancelled while optional
+            // subtitle requests were in flight.
+            terminalControlResult()?.let { return it }
             val uri = withContext(Dispatchers.IO) { publish(source) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
