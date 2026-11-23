@@ -35,13 +35,13 @@ import java.util.concurrent.atomic.AtomicReference
 
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val notificationId = id.hashCode()
-    private val channelId = "vidzap_downloads"
+    private val channelId = "mobster_downloads"
 
     override suspend fun doWork(): Result {
         val url = inputData.getString(KEY_URL) ?: return Result.failure()
         val format = inputData.getString(KEY_FORMAT) ?: return Result.failure()
-        val title = inputData.getString(KEY_TITLE) ?: "Vidzap download"
-        val root = File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "vidzap_jobs")
+        val title = inputData.getString(KEY_TITLE) ?: "Mobster download"
+        val root = File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mobster_jobs")
         if (!root.exists()) root.mkdirs()
         val jobDir = File(inputData.getString(KEY_JOB_DIR) ?: File(root, id.toString()).absolutePath).apply { mkdirs() }
         val headersFile = inputData.getString(KEY_HEADERS_FILE)?.let(::File)
@@ -448,8 +448,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (Build.VERSION.SDK_INT < 29) return null
         val prefs = applicationContext.getSharedPreferences("vidzap_settings", 0)
         val customTree = prefs.getString("download_tree_uri", null)
-        val movies = (prefs.getString("download_location", "Downloads/Vidzap") ?: "").startsWith("Movies/")
-        val path = if (movies) Environment.DIRECTORY_MOVIES + "/Vidzap" else Environment.DIRECTORY_DOWNLOADS + "/Vidzap"
+        val movies = (prefs.getString("download_location", "Downloads/Mobster") ?: "").startsWith("Movies/")
+        val path = if (movies) Environment.DIRECTORY_MOVIES + "/Mobster" else Environment.DIRECTORY_DOWNLOADS + "/Mobster"
         suspend fun copyWithControl(output: java.io.OutputStream): Long {
             var copied = 0L
             source.inputStream().buffered().use { input ->
@@ -482,7 +482,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (!customTree.isNullOrBlank()) {
             val tree = DocumentFile.fromTreeUri(applicationContext, android.net.Uri.parse(customTree))
                 ?: throw IllegalStateException("The selected download folder is no longer available.")
-            if (!tree.canWrite()) throw IllegalStateException("Vidzap cannot write to the selected folder. Choose it again in Settings.")
+            if (!tree.canWrite()) throw IllegalStateException("Mobster cannot write to the selected folder. Choose it again in Settings.")
             val target = tree.createFile(mime, source.name)
                 ?: throw IllegalStateException("Could not create the download file in the selected folder.")
             try {
@@ -577,7 +577,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private suspend fun mergeWithFfmpeg(video: File, audio: File, requestedExtension: String, controlFile: File): File {
         val extension = requestedExtension.lowercase().takeIf { it in setOf("mp4", "webm", "mkv") } ?: "mkv"
-        val output = File(video.parentFile, video.nameWithoutExtension + "_Vidzap." + extension)
+        val output = File(video.parentFile, video.nameWithoutExtension + "_Mobster." + extension)
         output.delete()
         // Stream-copy only: no re-encoding and no +faststart second pass.
         val command = "-y -i '${video.absolutePath}' -i '${audio.absolutePath}' " +
@@ -609,7 +609,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     companion object {
         const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"; const val KEY_AUDIO_CONVERSION = "audio_conversion"; const val KEY_SCHEDULED_AT = "scheduled_at"
-        const val TAG = "vidzap-download"
+        const val TAG = "mobster-download"
         private const val completedChannelId = "mobster_downloads_completed"
         private const val failedChannelId = "mobster_downloads_failed"
         fun networkConstraints(context: Context): androidx.work.Constraints {
