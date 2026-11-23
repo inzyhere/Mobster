@@ -91,6 +91,8 @@ _SEARCH_CACHE_TTL_SECONDS = {
     "home": 20.0,
     "search": 45.0,
     "shorts": 15.0,
+    # Live listings go stale quickly as streams end; keep their cache brief.
+    "live": 10.0,
     "music": 30.0,
     "videos": 30.0,
 }
