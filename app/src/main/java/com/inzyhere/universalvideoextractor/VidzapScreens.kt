@@ -40,6 +40,7 @@ private data class SavedMediaItem(
     val mimeType: String?
 )
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DownloadsScreen() {
     val context = LocalContext.current
@@ -152,7 +153,7 @@ fun DownloadsScreen() {
                                 cursor.getLong(idCol).toString()
                             )
                             val mime = cursor.getString(mimeCol)
-                            val thumbnail = if (mime?.startsWith("video/", true) == true) {
+                            val thumbnail = if (android.os.Build.VERSION.SDK_INT >= 29 && mime?.startsWith("video/", true) == true) {
                                 runCatching { context.contentResolver.loadThumbnail(uri, Size(480, 270), null) }.getOrNull()
                             } else null
                             found.add(SavedMediaItem(uri, cursor.getString(nameCol), thumbnail, mime))
