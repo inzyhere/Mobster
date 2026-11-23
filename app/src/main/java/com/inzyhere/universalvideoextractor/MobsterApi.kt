@@ -84,6 +84,33 @@ data class MobsterPostComment(
 )
 data class MobsterCommentPage(val comments: List<MobsterPostComment>, val nextCursor: String?)
 
+data class MobsterNotification(
+    val id: String,
+    val type: String,
+    val actorUid: String?,
+    val actorUsername: String?,
+    val actorDisplayName: String?,
+    val entityId: String?,
+    val preview: String?,
+    val readAt: String?,
+    val createdAt: String?
+)
+
+data class MobsterNotificationPage(
+    val items: List<MobsterNotification>,
+    val nextCursor: String?,
+    val unreadCountInPage: Int
+)
+
+data class MobsterNotificationPreferences(
+    val pushEnabled: Boolean = true,
+    val newFollower: Boolean = true,
+    val followRequest: Boolean = true,
+    val followAccepted: Boolean = true,
+    val postComment: Boolean = true,
+    val postLike: Boolean = true
+)
+
 data class MobsterPulseMoment(
     val momentId: String,
     val streamId: String,
@@ -641,5 +668,126 @@ object MobsterApi {
 
     suspend fun respondToFollowRequest(username: String, accept: Boolean) {
         request("POST", "/v1/me/follow-requests/${usernamePath(username)}/${if (accept) "accept" else "decline"}")
+    }
+
+    /** Fetch a private, cursor-paginated notification inbox. */
+    suspend fun notifications(
+        cursor: String? = null,
+        limit: Int = 20,
+        expectedUid: String? = null
+    ): MobsterNotificationPage {
+        require(limit in 1..50) { "Notification page size must be between 1 and 50." }
+        val query = buildString {
+            append("?limit=").append(limit)
+            if (!cursor.isNullOrBlank()) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
+        }
+        val data = request("GET", "/v1/me/notifications$query", expectedUid = expectedUid)
+        val array = data.optJSONArray("items") ?: JSONArray()
+        val items = (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            MobsterNotification(
+                id = item.optString("id"),
+                type = item.optString("type"),
+                actorUid = item.optString("actorUid").takeIf(String::isNotBlank),
+                actorUsername = item.optString("actorUsername").takeIf(String::isNotBlank),
+                actorDisplayName = item.optString("actorDisplayName").takeIf(String::isNotBlank),
+                entityId = item.optString("entityId").takeIf(String::isNotBlank),
+                preview = item.optString("preview").takeIf(String::isNotBlank),
+                readAt = item.optString("readAt").takeIf(String::isNotBlank),
+                createdAt = item.optString("createdAt").takeIf(String::isNotBlank)
+            )
+        }
+        return MobsterNotificationPage(
+            items,
+            data.optString("nextCursor").takeIf(String::isNotBlank),
+            data.optInt("unreadCountInPage", 0).coerceAtLeast(0)
+        )
+    }
+
+    suspend fun setNotificationRead(
+        notificationId: String,
+        read: Boolean,
+        expectedUid: String? = null
+    ) {
+        require(notificationId.matches(Regex("[A-Za-z0-9_-]{16,80}"))) {
+            "Invalid notification identifier."
+        }
+        request(
+            "PATCH",
+            "/v1/me/notifications/${URLEncoder.encode(notificationId, "UTF-8")}",
+            JSONObject().put("read", read),
+            expectedUid = expectedUid
+        )
+    }
+
+    suspend fun deleteNotification(notificationId: String, expectedUid: String? = null) {
+        require(notificationId.matches(Regex("[A-Za-z0-9_-]{16,80}"))) {
+            "Invalid notification identifier."
+        }
+        request(
+            "DELETE",
+            "/v1/me/notifications/${URLEncoder.encode(notificationId, "UTF-8")}",
+            expectedUid = expectedUid
+        )
+    }
+
+    suspend fun notificationPreferences(expectedUid: String? = null): MobsterNotificationPreferences {
+        val data = request("GET", "/v1/me/notification-preferences", expectedUid = expectedUid)
+        return MobsterNotificationPreferences(
+            pushEnabled = data.optBoolean("pushEnabled", true),
+            newFollower = data.optBoolean("newFollower", true),
+            followRequest = data.optBoolean("followRequest", true),
+            followAccepted = data.optBoolean("followAccepted", true),
+            postComment = data.optBoolean("postComment", true),
+            postLike = data.optBoolean("postLike", true)
+        )
+    }
+
+    suspend fun updateNotificationPreferences(
+        preferences: MobsterNotificationPreferences,
+        expectedUid: String? = null
+    ): MobsterNotificationPreferences {
+        val body = JSONObject()
+            .put("pushEnabled", preferences.pushEnabled)
+            .put("newFollower", preferences.newFollower)
+            .put("followRequest", preferences.followRequest)
+            .put("followAccepted", preferences.followAccepted)
+            .put("postComment", preferences.postComment)
+            .put("postLike", preferences.postLike)
+        val data = request("PATCH", "/v1/me/notification-preferences", body, expectedUid = expectedUid)
+        return MobsterNotificationPreferences(
+            pushEnabled = data.optBoolean("pushEnabled", preferences.pushEnabled),
+            newFollower = data.optBoolean("newFollower", preferences.newFollower),
+            followRequest = data.optBoolean("followRequest", preferences.followRequest),
+            followAccepted = data.optBoolean("followAccepted", preferences.followAccepted),
+            postComment = data.optBoolean("postComment", preferences.postComment),
+            postLike = data.optBoolean("postLike", preferences.postLike)
+        )
+    }
+
+    /** Register the current FCM token; the backend hashes it to derive the device ID. */
+    suspend fun registerPushDevice(token: String, platform: String = "android", expectedUid: String? = null): String {
+        require(token.length in 100..4096 && !token.any(Char::isWhitespace)) {
+            "The push registration token is invalid."
+        }
+        require(platform in setOf("android", "ios", "web")) { "Unsupported push platform." }
+        val data = request(
+            "POST",
+            "/v1/me/devices",
+            JSONObject().put("token", token).put("platform", platform),
+            expectedUid = expectedUid
+        )
+        return data.optString("deviceId").takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("The push device could not be registered.")
+    }
+
+    /** Remove a device registration using the opaque server-generated device ID. */
+    suspend fun unregisterPushDevice(deviceId: String, expectedUid: String? = null) {
+        require(deviceId.matches(Regex("[a-f0-9]{64}"))) { "Invalid push device identifier." }
+        request(
+            "DELETE",
+            "/v1/me/devices/${URLEncoder.encode(deviceId, "UTF-8")}",
+            expectedUid = expectedUid
+        )
     }
 }
