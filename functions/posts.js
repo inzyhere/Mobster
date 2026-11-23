@@ -5,8 +5,8 @@ const { IdentityError, normalizeUsername } = require("./identity");
 const MAX_TEXT_LENGTH = 2000;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const AUDIO_TYPES = new Set([
-  "audio/aac", "audio/flac", "audio/mp4", "audio/mpeg", "audio/ogg",
-  "audio/opus", "audio/wav", "audio/webm", "audio/x-wav"
+  "audio/aac", "audio/flac", "audio/mp4", "audio/mpeg",
+  "audio/opus", "audio/wav", "audio/x-wav"
 ]);
 const POST_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
 function postLikeId(postId, uid) {
@@ -26,19 +26,96 @@ function hasAudioSignature(contentType, header) {
     case "audio/mpeg":
       return ascii.startsWith("ID3") ||
         (header[0] === 0xff && (header[1] & 0xe0) === 0xe0);
-    case "audio/ogg":
     case "audio/opus":
       return ascii.startsWith("OggS");
     case "audio/wav":
     case "audio/x-wav":
       return ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WAVE";
-    case "audio/webm":
-      return header[0] === 0x1a && header[1] === 0x45 &&
-        header[2] === 0xdf && header[3] === 0xa3;
     default:
       return false;
   }
 }
+
+function readIsoBox(buffer, offset, end) {
+  if (!Buffer.isBuffer(buffer) || offset + 8 > end || end > buffer.length) return null;
+  const shortSize = buffer.readUInt32BE(offset);
+  const type = buffer.toString("ascii", offset + 4, offset + 8);
+  let headerSize = 8;
+  let size;
+  if (shortSize === 1) {
+    if (offset + 16 > end) return null;
+    const extended = buffer.readBigUInt64BE(offset + 8);
+    if (extended > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    size = Number(extended);
+    headerSize = 16;
+  } else {
+    size = shortSize === 0 ? end - offset : shortSize;
+  }
+  if (size < headerSize || offset + size > end) return null;
+  return { type, start: offset + headerSize, end: offset + size, size };
+}
+
+function isAudioOnlyMp4Moov(moov) {
+  const root = readIsoBox(moov, 0, moov.length);
+  if (!root || root.type !== "moov" || root.end !== moov.length) return false;
+  let hasAudioTrack = false;
+  for (let offset = root.start; offset < root.end;) {
+    const child = readIsoBox(moov, offset, root.end);
+    if (!child) return false;
+    if (child.type === "trak") {
+      let media = null;
+      for (let nested = child.start; nested < child.end;) {
+        const part = readIsoBox(moov, nested, child.end);
+        if (!part) return false;
+        if (part.type === "mdia") media = part;
+        nested = part.end;
+      }
+      if (media) {
+        for (let nested = media.start; nested < media.end;) {
+          const part = readIsoBox(moov, nested, media.end);
+          if (!part) return false;
+          if (part.type === "hdlr") {
+            if (part.start + 12 > part.end) return false;
+            const handler = moov.toString("ascii", part.start + 8, part.start + 12);
+            if (handler === "vide") return false;
+            if (handler === "soun") hasAudioTrack = true;
+          }
+          nested = part.end;
+        }
+      }
+    }
+    offset = child.end;
+  }
+  return hasAudioTrack;
+}
+
+async function hasAudioOnlyMp4Tracks(file, objectSize) {
+  let offset = 0;
+  for (let boxes = 0; boxes < 64 && offset + 8 <= objectSize; boxes += 1) {
+    const [header] = await file.download({ start: offset, end: Math.min(objectSize - 1, offset + 15) });
+    const box = readIsoBox(header, 0, header.length);
+    if (!box) return false;
+    const boxSize = box.end;
+    const type = box.type;
+    if (type === "moov") {
+      if (boxSize > 4 * 1024 * 1024) return false;
+      const [moov] = await file.download({ start: offset, end: offset + boxSize - 1 });
+      return isAudioOnlyMp4Moov(moov);
+    }
+    if (boxSize <= 0) return false;
+    offset += boxSize;
+  }
+  return false;
+}
+
+async function hasAudioOnlyOggOpus(file, objectSize) {
+  if (!Number.isSafeInteger(objectSize) || objectSize < 32) return false;
+  const [header] = await file.download({ start: 0, end: Math.min(objectSize - 1, 65_535) });
+  const marker = header.toString("latin1");
+  return marker.startsWith("OggS") && marker.includes("OpusHead") &&
+    !marker.toLowerCase().includes("theora");
+}
+
 const fail = (code, message) => new IdentityError(code, message);
 
 function activeDeletion(data) {
@@ -112,6 +189,12 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
       const [header] = await file.download({ start: 0, end: 15 });
       if (!hasAudioSignature(contentType, header)) {
         throw fail("invalid_post_media", "The uploaded file content does not match a supported audio format.");
+      }
+      if (contentType === "audio/mp4" && !(await hasAudioOnlyMp4Tracks(file, size))) {
+        throw fail("invalid_post_media", "MP4 attachments must contain audio tracks only; video tracks are not allowed.");
+      }
+      if (contentType === "audio/opus" && !(await hasAudioOnlyOggOpus(file, size))) {
+        throw fail("invalid_post_media", "Only audio-only Ogg Opus attachments are supported.");
       }
       mediaMetadata = { size, contentType };
     } catch (error) {
@@ -545,4 +628,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature };
+module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov };
