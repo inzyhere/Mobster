@@ -104,10 +104,40 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 
 **Known production blockers:** the current implementation updates one aggregate parent document and one private aggregate-state document for every participation change. The privacy split prevents small-group sentiment disclosure, but does not solve the single-moment write hotspot; sharded aggregate counters (or another bounded high-fan-out design) are still required before large audiences. The API also validates the stream ID's shape but does not yet independently verify that the referenced provider broadcast is currently live; provider-qualified client IDs alone are not sufficient proof.
 
-## 10. Validation before broad rollout
+## 10. Scale and live-source implementation gates
+
+The current single-document aggregate model is an initial functional slice, not a scale-ready architecture. Do not label it production-scalable or attempt a superficial shard patch.
+
+### Aggregate scaling migration
+
+A high-fan-out implementation must satisfy all of the following before replacing the current model:
+
+- Participation writes must stop updating the same public moment document and the same private aggregate-state document for every viewer action. Adding shard writes while retaining either per-event shared-document update does not remove the hotspot.
+- Assign each participant to a stable shard for the lifetime of their participation. Store that assignment with the private participant record so expression changes and withdrawals decrement the exact shard that received the original contribution.
+- Keep shard documents private. Publishing shard-level counts directly would bypass the global five-viewer privacy floor and could reveal small groups through differencing.
+- Publish a bounded, privacy-filtered snapshot through a coalesced materialization path. Materialization must be idempotent under trigger retries, tolerate out-of-order events, and avoid a trigger-feedback loop. A trigger that recomputes and rewrites the public parent on every shard event is still a public-document write hotspot.
+- Define and document the maximum snapshot staleness, expected write/read amplification, shard count strategy, recovery behavior, and cost envelope. Do not describe eventually consistent snapshots as instantaneous real-time data.
+- Preserve late-joiner recovery, expiry, audience-threshold transitions in both directions, and exact-once participant contribution semantics during migration.
+- Migrate the client subscription contract and security rules together. Do not expose raw shard documents to clients as a shortcut.
+
+The migration should be introduced behind a versioned aggregate contract or an explicit compatibility period. Existing moments must either remain readable through the old contract until expiry or be migrated with a verified, bounded procedure; never mix old and new counters in one aggregate.
+
+### Provider live-state verification
+
+A syntactically valid or provider-qualified stream key is not evidence that a broadcast is currently live. Before accepting create/join requests, the backend needs a trusted live-state decision tied to the canonical provider and stream identifier.
+
+- Reuse the shared discovery/source-resolution provider identity and lifecycle metadata where available; do not make the Android player the authority.
+- Prefer official, unauthenticated public provider status interfaces or Mobster-owned lifecycle records. Do not bypass DRM, sign-in, access controls, anti-bot measures, or private APIs.
+- Distinguish live, upcoming, ended, unavailable, and unverifiable states. Fail closed for new Pulse participation when current-live status cannot be established; return a stable, actionable API error rather than silently treating VOD as live.
+- Cache only for a short, explicitly bounded interval appropriate to each provider's status freshness. Recheck during moment creation and define what happens when a stream ends while a moment is active.
+- Keep provider verification separate from the Pulse expression and aggregation logic so unsupported providers can degrade gracefully without affecting playback.
+
+Creator pause/disable controls also require a trustworthy ownership or channel-management capability. Do not offer external-stream controls merely because a viewer knows the stream ID.
+
+## 11. Validation before broad rollout
 
 Test with small and large audiences, different stream genres, mobile screen sizes, accessibility settings, poor networks, and adversarial participation. Measure whether viewers report feeling more present and connected, whether they understand how to join and add a twist, and whether Pulse distracts from the stream. Do not optimize for raw reaction volume or time spent.
 
-## 11. Explicit exclusions
+## 12. Explicit exclusions
 
 No live-stream like/dislike buttons, generic emoji reaction bar, applause counter, chat replacement, creator analytics dashboard, audience ranking, artificial crowd activity, streaks, or engagement-pressure mechanics.
