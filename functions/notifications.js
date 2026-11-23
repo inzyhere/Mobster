@@ -1,4 +1,5 @@
 const { IdentityError } = require("./identity");
+const { FieldValue } = require("firebase-admin/firestore");
 const fail = (code, message) => new IdentityError(code, message);
 const NOTIFICATION_ID = /^[A-Za-z0-9_-]{16,80}$/;
 
@@ -73,7 +74,7 @@ async function markNotificationRead({ db, uid, notificationId, read }) {
     if (!notification.exists || notification.data().recipientUid !== uid) {
       throw fail("notification_not_found", "Notification not found.");
     }
-    tx.update(ref, { readAt: read ? new Date() : null });
+    tx.update(ref, { readAt: read ? FieldValue.serverTimestamp() : null });
     return { id: notificationId, read };
   });
 }
