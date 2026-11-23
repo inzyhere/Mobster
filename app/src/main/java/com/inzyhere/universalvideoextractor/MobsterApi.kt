@@ -463,13 +463,21 @@ object MobsterApi {
         return MobsterFeedPage(items, data.optString("nextCursor").takeIf(String::isNotBlank))
     }
 
-    suspend fun postComments(postId: String, cursor: String? = null, limit: Int = 20): MobsterCommentPage {
+    suspend fun postComments(
+        postId: String,
+        cursor: String? = null,
+        limit: Int = 20,
+        expectedUid: String? = null
+    ): MobsterCommentPage {
         require(limit in 1..30) { "Comment page size must be between 1 and 30." }
         val query = buildString {
             append("?limit=").append(limit)
             if (!cursor.isNullOrBlank()) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
         }
-        val data = request("GET", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/comments$query")
+        val data = request(
+            "GET", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/comments$query",
+            expectedUid = expectedUid
+        )
         val array = data.optJSONArray("comments") ?: JSONArray()
         val items = (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
@@ -483,19 +491,29 @@ object MobsterApi {
         return MobsterCommentPage(items, data.optString("nextCursor").takeIf(String::isNotBlank))
     }
 
-    suspend fun createPostComment(postId: String, text: String, commentId: String = UUID.randomUUID().toString()): String {
+    suspend fun createPostComment(
+        postId: String,
+        text: String,
+        commentId: String = UUID.randomUUID().toString(),
+        expectedUid: String? = null
+    ): String {
         require(text.isNotBlank() && text.trim().length <= 1000) {
             "Comments must contain 1–1000 characters."
         }
         require(commentId.matches(Regex("[A-Za-z0-9_-]{16,80}"))) { "Invalid comment request ID." }
         val data = request("POST", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/comments",
-            JSONObject().put("text", text.trim()).put("commentId", commentId))
+            JSONObject().put("text", text.trim()).put("commentId", commentId),
+            expectedUid = expectedUid)
         return data.optString("commentId").takeIf(String::isNotBlank)
             ?: throw IllegalStateException("The comment could not be published.")
     }
 
-    suspend fun deletePostComment(postId: String, commentId: String) {
-        request("DELETE", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/comments/${URLEncoder.encode(commentId, "UTF-8")}")
+    suspend fun deletePostComment(postId: String, commentId: String, expectedUid: String? = null) {
+        request(
+            "DELETE",
+            "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/comments/${URLEncoder.encode(commentId, "UTF-8")}",
+            expectedUid = expectedUid
+        )
     }
 
     /** Returns a one-hour, server-authorized URL for private/public audio playback. */
