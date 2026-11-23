@@ -953,9 +953,36 @@ private fun MobsterSocialSection() {
                                 )
                                 if (entry.post.text.isNotBlank()) Text(entry.post.text)
                                 if (entry.post.mediaPath != null) MobsterPostAudioPlayer(entry.post.postId)
-                                Text(entry.post.createdAt.orEmpty(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            val nextLiked = !entry.post.likedByViewer
+                                            try {
+                                                val (confirmedLiked, count) = MobsterApi.setPostLike(
+                                                    entry.post.postId, nextLiked
+                                                )
+                                                followingPosts = followingPosts.map { current ->
+                                                    if (current.post.postId == entry.post.postId) {
+                                                        current.copy(post = current.post.copy(
+                                                            likeCount = count,
+                                                            likedByViewer = confirmedLiked
+                                                        ))
+                                                    } else current
+                                                }
+                                            } catch (error: Exception) {
+                                                status = error.localizedMessage ?: "Could not update reaction."
+                                            }
+                                        }
+                                    }) {
+                                        Text(
+                                            if (entry.post.likedByViewer) "Liked · ${entry.post.likeCount}"
+                                            else "Like · ${entry.post.likeCount}"
+                                        )
+                                    }
+                                    Text(entry.post.createdAt.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
