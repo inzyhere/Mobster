@@ -54,7 +54,7 @@ private fun pulseChoice(code: String): PulseChoice =
     pulseChoices.firstOrNull { it.code == code } ?: PulseChoice(code, code, "•")
 
 /**
- * Shared audience energy layer for Mobster-owned live streams.
+ * Shared audience energy layer for eligible live streams being watched inside Mobster.
  *
  * Aggregate moment documents are read through Firestore's realtime listener;
  * individual participation documents remain server-only. Mount only when the
