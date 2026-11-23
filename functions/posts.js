@@ -13,6 +13,10 @@ function postLikeId(postId, uid) {
   return createHash("sha256").update(postId + "\0" + uid).digest("hex");
 }
 
+function postReportId(uid, postId) {
+  return createHash("sha256").update(uid + "\0" + postId).digest("hex");
+}
+
 function hasAudioSignature(contentType, header) {
   if (!Buffer.isBuffer(header) || header.length < 4) return false;
   const ascii = header.toString("ascii");
@@ -845,7 +849,7 @@ async function reportPost({ db, uid, postId, reason, details = "" }) {
   return db.runTransaction(async tx => {
     await assertActorActive(tx, db, uid);
     const postRef = db.collection("posts").doc(postId);
-    const reportRef = db.collection("postReports").doc(uid + "__" + postId);
+    const reportRef = db.collection("postReports").doc(postReportId(uid, postId));
     const [post, existingReport] = await Promise.all([tx.get(postRef), tx.get(reportRef)]);
     if (!post.exists || post.data().status !== "published" || post.data().authorUid === uid) {
       throw fail("post_not_found", "Post not found.");
@@ -911,4 +915,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
+module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, postReportId, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
