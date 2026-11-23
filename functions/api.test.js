@@ -1003,3 +1003,39 @@ test("post like endpoint requires auth and maps POST/DELETE to idempotent state 
   });
 });
 
+
+
+test("notification inbox routes authenticate, paginate and restrict mutations to owned IDs", async () => {
+  const calls = [];
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-user" }),
+    listNotifications: async args => { calls.push(["list", args]); return { items: [], nextCursor: null, unreadCountInPage: 0 }; },
+    markNotificationRead: async args => { calls.push(["read", args]); return { id: args.notificationId, read: args.read }; },
+    deleteNotification: async args => { calls.push(["delete", args]); return { id: args.notificationId, deleted: true }; }
+  });
+  const denied = await invoke(handler, { path: "/v1/me/notifications" });
+  assert.equal(denied.statusCode, 401);
+  const page = await invoke(handler, {
+    path: "/v1/me/notifications", headers: { authorization: "Bearer valid-token" },
+    query: { limit: "10", cursor: "notification_0000001" }
+  });
+  assert.equal(page.statusCode, 200);
+  assert.deepEqual(calls[0], ["list", { uid: "verified-user", cursor: "notification_0000001", limit: 10 }]);
+  const invalid = await invoke(handler, {
+    method: "PATCH", path: "/v1/me/notifications/notification_0000001",
+    headers: { authorization: "Bearer valid-token" }, body: { read: true, recipientUid: "forged" }
+  });
+  assert.equal(invalid.statusCode, 400);
+  const marked = await invoke(handler, {
+    method: "PATCH", path: "/v1/me/notifications/notification_0000001",
+    headers: { authorization: "Bearer valid-token" }, body: { read: true }
+  });
+  assert.equal(marked.statusCode, 200);
+  assert.deepEqual(calls[1], ["read", { uid: "verified-user", notificationId: "notification_0000001", read: true }]);
+  const removed = await invoke(handler, {
+    method: "DELETE", path: "/v1/me/notifications/notification_0000001",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(removed.statusCode, 200);
+  assert.deepEqual(calls[2], ["delete", { uid: "verified-user", notificationId: "notification_0000001" }]);
+});
