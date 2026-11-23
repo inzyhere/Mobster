@@ -50,7 +50,7 @@ service firebase.storage {
         && request.resource.size > 0
         && request.resource.size <= 25 * 1024 * 1024
         && request.resource.contentType in [
-          'audio/aac', 'audio/flac', 'audio/mp4', 'audio/mpeg',
+          'audio/aac', 'audio/flac', 'audio/mp4', 'audio/x-m4a', 'audio/mpeg',
           'audio/ogg', 'audio/opus', 'audio/wav', 'audio/x-wav'
         ]
         && request.resource.metadata.ownerUid == uid
