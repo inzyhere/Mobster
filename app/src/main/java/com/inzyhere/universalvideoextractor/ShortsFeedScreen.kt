@@ -805,30 +805,19 @@ private fun ShortVideoPage(
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl)) {
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (video.sourceUrl.isNotBlank() || video.license.isNotBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Source: " + video.platform,
-                        modifier = Modifier.clickable(enabled = video.sourceUrl.startsWith("https://")) {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.sourceUrl))) }
-                        },
-                        color = Color.White.copy(alpha = 0.88f),
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (video.license.isNotBlank()) Text(" · ", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    if (video.license.isNotBlank()) Text(
-                        video.license,
-                        modifier = Modifier.clickable(enabled = video.licenseUrl.startsWith("https://")) {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.licenseUrl))) }
-                        },
-                        color = Color.White.copy(alpha = 0.88f),
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            // Keep required license attribution, but never expose the provider/source
+            // name in the user-facing Shorts overlay.
+            if (video.license.isNotBlank()) {
+                Text(
+                    video.license,
+                    modifier = Modifier.clickable(enabled = video.licenseUrl.startsWith("https://")) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(video.licenseUrl))) }
+                    },
+                    color = Color.White.copy(alpha = 0.88f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
