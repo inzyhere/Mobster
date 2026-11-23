@@ -264,7 +264,7 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   const file = bucket.file(expectedPath);
   try {
     await file.getMetadata();
-    const expiresAt = now() + 5 * 60 * 1000;
+    const expiresAt = now() + 60 * 60 * 1000;
     const [url] = await file.getSignedUrl({ action: "read", expires: expiresAt });
     return { url, expiresAt };
   } catch (_) {
