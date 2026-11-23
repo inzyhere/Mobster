@@ -1137,6 +1137,67 @@ paths:
         "404": { description: Post not found }
         "409": { description: Post is not in the expected state }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /v1/me/notifications:
+    get:
+      operationId: listMyNotifications
+      summary: List the authenticated user's notification inbox
+      description: Returns a bounded, recipient-scoped page. Notification records are server-owned and never directly accessible through Firestore client SDKs.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: query
+          name: cursor
+          schema: { type: string, maxLength: 80 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200": { description: Notification page with nextCursor and page-scoped unread count }
+        "400": { description: Invalid cursor or page limit }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "423": { description: Account deletion is in progress }
+  /v1/me/notifications/{notificationId}:
+    patch:
+      operationId: setNotificationReadState
+      summary: Mark an owned notification read or unread
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: notificationId
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 80 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [read]
+              properties:
+                read: { type: boolean }
+      responses:
+        "200": { description: Read state updated }
+        "400": { description: Invalid request }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Notification not found or not owned by caller }
+        "423": { description: Account deletion is in progress }
+    delete:
+      operationId: deleteMyNotification
+      summary: Delete an owned notification
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: notificationId
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 80 }
+      responses:
+        "200": { description: Notification deleted }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Notification not found or not owned by caller }
+        "423": { description: Account deletion is in progress }
 components:
   schemas:
     CommunityPost:
