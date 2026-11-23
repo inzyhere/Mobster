@@ -1805,7 +1805,7 @@ private fun YouTubeAccountSection() {
                 val loadedAccount = YouTubeAccountClient.loadAccount(token)
                 if (!isCurrentYouTubeAccount(expectedUid)) return@launch
                 snapshot = loadedAccount
-                YouTubeAccountClient.saveRecommendationProfile(context, loadedAccount)
+                YouTubeAccountClient.saveRecommendationProfile(context, loadedAccount, expectedUid)
                 YouTubeAccountSession.notifyProfileUpdated()
                 val selectedId = selectedPlaylist?.id
                 if (selectedId != null) {
@@ -1860,7 +1860,7 @@ private fun YouTubeAccountSection() {
         if (token.isNullOrBlank()) {
             accessToken = null
             YouTubeAccountSession.updateAccessToken(null)
-            YouTubeAccountClient.clearRecommendationProfile(context)
+            YouTubeAccountClient.clearRecommendationProfile(context, expectedUid)
             loading = false
             errorMessage = "Google did not return a YouTube access token. Try connecting again."
             return
@@ -2208,7 +2208,7 @@ private fun YouTubeAccountSection() {
                                     .edit().putBoolean("connected", false).apply()
                                 accessToken = null
                                 YouTubeAccountSession.updateAccessToken(null)
-                                YouTubeAccountClient.clearRecommendationProfile(context)
+                                YouTubeAccountClient.clearRecommendationProfile(context, expectedUid)
                                 snapshot = null
                                 selectedPlaylist = null
                                 playlistVideos = emptyList()
