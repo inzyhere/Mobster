@@ -60,7 +60,8 @@ import androidx.media3.exoplayer.ExoPlayer
 @Composable
 fun MeScreen(
     onOpenHistory: () -> Unit,
-    onOpenDownloads: () -> Unit
+    onOpenDownloads: () -> Unit,
+    notificationId: String? = null
 ) {
     val context = LocalContext.current
     var saved by remember { mutableStateOf(FeedEngagement.savedEntries(context)) }
@@ -117,6 +118,9 @@ fun MeScreen(
         saved = FeedEngagement.savedEntries(context)
         liked = FeedEngagement.likedEntries(context)
     }
+    LaunchedEffect(notificationId) {
+        if (!notificationId.isNullOrBlank()) showSettings = true
+    }
 
     when {
         showDiscoverUsers -> {
@@ -140,7 +144,7 @@ fun MeScreen(
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                 ) {
                     item { MobsterAccountSection(displayName) }
-                    item { MobsterNotificationsSection() }
+                    item { MobsterNotificationsSection(initialNotificationId = notificationId) }
                     item { MobsterSocialSection() }
                     item { YouTubeAccountSection() }
                     item { FeedPersonalizationCard() }
