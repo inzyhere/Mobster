@@ -320,8 +320,9 @@ object MobsterApi {
         require(caption.length <= 500) { "Audio captions must be 500 characters or fewer." }
         val user = FirebaseAuth.getInstance().currentUser
             ?: throw IllegalStateException("Sign in to your Mobster account first.")
-        val contentType = context.contentResolver.getType(uri)?.substringBefore(";")?.lowercase()
-            ?: throw IllegalArgumentException("The selected file has no supported audio type.")
+        val contentType = if (uri.scheme == "file") "audio/mp4" else
+            context.contentResolver.getType(uri)?.substringBefore(";")?.lowercase()
+                ?: throw IllegalArgumentException("The selected file has no supported audio type.")
         val allowed = setOf("audio/aac", "audio/flac", "audio/mp4", "audio/mpeg",
             "audio/ogg", "audio/opus", "audio/wav", "audio/webm", "audio/x-wav")
         require(contentType in allowed) { "Only audio files can be attached to Mobster posts." }
