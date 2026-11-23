@@ -812,6 +812,7 @@ private fun MobsterSocialSection() {
                                 val recorder = voiceRecorder
                                 val file = voiceFile
                                 voiceRecorder = null
+                                voiceFile = null
                                 isRecordingVoice = false
                                 val stopped = runCatching { recorder?.stop() }.isSuccess
                                 runCatching { recorder?.release() }
