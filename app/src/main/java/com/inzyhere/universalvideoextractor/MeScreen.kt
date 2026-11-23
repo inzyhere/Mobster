@@ -612,8 +612,10 @@ private fun MobsterSocialSection() {
     var isRecordingVoice by remember { mutableStateOf(false) }
     val startVoiceRecording: () -> Unit = {
         var recorder: MediaRecorder? = null
+        var outputFile: File? = null
         try {
             val file = File(context.cacheDir, "mobster_voice_${UUID.randomUUID()}.m4a")
+            outputFile = file
             recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
             recorder!!.setAudioSource(MediaRecorder.AudioSource.MIC)
             recorder!!.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
@@ -634,6 +636,7 @@ private fun MobsterSocialSection() {
             runCatching { recorder?.reset() }
             runCatching { recorder?.release() }
             voiceRecorder = null
+            outputFile?.delete()
             voiceFile?.delete()
             voiceFile = null
             status = error.localizedMessage ?: "Could not start voice recording."
