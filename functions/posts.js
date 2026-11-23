@@ -854,7 +854,7 @@ async function deletePost({ db, bucket, uid, postId }) {
     await assertActorActive(tx, db, uid);
     const post = await tx.get(ref);
     if (!post.exists || post.data().authorUid !== uid ||
-        !["published", "deleting"].includes(post.data().status)) {
+        !["published", "hidden", "deleting"].includes(post.data().status)) {
       throw fail("post_not_found", "Post not found.");
     }
     mediaPath = post.data().mediaPath || null;
