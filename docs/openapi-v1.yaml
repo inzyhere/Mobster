@@ -1106,6 +1106,37 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { description: Caller is not a current administrator }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /v1/staff/posts/{postId}:
+    patch:
+      operationId: moderatePostVisibility
+      summary: Hide or restore a community post
+      description: Requires content:moderate. The status change and staff audit record are committed in one Firestore transaction. Hidden posts are excluded from published-post reads and audio access.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: postId
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 80 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { type: string, enum: [hide, restore] }
+                note: { type: string, maxLength: 500, default: "" }
+      responses:
+        "200": { description: Post visibility status updated }
+        "400": { description: Invalid action or moderation note }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Caller lacks content:moderate }
+        "404": { description: Post not found }
+        "409": { description: Post is not in the expected state }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
 components:
   schemas:
     CommunityPost:
