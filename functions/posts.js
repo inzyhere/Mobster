@@ -58,7 +58,7 @@ function readIsoBox(buffer, offset, end) {
 function isAudioOnlyMp4Moov(moov) {
   const root = readIsoBox(moov, 0, moov.length);
   if (!root || root.type !== "moov" || root.end !== moov.length) return false;
-  let hasAudioTrack = false;
+  let audioTrackCount = 0;
   for (let offset = root.start; offset < root.end;) {
     const child = readIsoBox(moov, offset, root.end);
     if (!child) return false;
@@ -70,39 +70,51 @@ function isAudioOnlyMp4Moov(moov) {
         if (part.type === "mdia") media = part;
         nested = part.end;
       }
-      if (media) {
-        for (let nested = media.start; nested < media.end;) {
-          const part = readIsoBox(moov, nested, media.end);
-          if (!part) return false;
-          if (part.type === "hdlr") {
-            if (part.start + 12 > part.end) return false;
-            const handler = moov.toString("ascii", part.start + 8, part.start + 12);
-            if (handler === "vide") return false;
-            if (handler === "soun") hasAudioTrack = true;
-          }
-          nested = part.end;
+      if (!media) return false;
+      let handler = null;
+      for (let nested = media.start; nested < media.end;) {
+        const part = readIsoBox(moov, nested, media.end);
+        if (!part) return false;
+        if (part.type === "hdlr") {
+          if (part.start + 12 > part.end || handler !== null) return false;
+          handler = moov.toString("ascii", part.start + 8, part.start + 12);
         }
+        nested = part.end;
       }
+      // Reject every non-audio track, including video, timed images and
+      // unsupported auxiliary tracks. This is stricter than MIME checking.
+      if (handler !== "soun") return false;
+      audioTrackCount += 1;
     }
     offset = child.end;
   }
-  return hasAudioTrack;
+  return audioTrackCount > 0;
 }
 
 async function hasAudioOnlyMp4Tracks(file, objectSize) {
   let offset = 0;
   for (let boxes = 0; boxes < 64 && offset + 8 <= objectSize; boxes += 1) {
     const [header] = await file.download({ start: offset, end: Math.min(objectSize - 1, offset + 15) });
-    const box = readIsoBox(header, 0, header.length);
-    if (!box) return false;
-    const boxSize = box.end;
-    const type = box.type;
+    if (!Buffer.isBuffer(header) || header.length < 8) return false;
+    const shortSize = header.readUInt32BE(0);
+    const type = header.toString("ascii", 4, 8);
+    let boxSize;
+    let headerSize = 8;
+    if (shortSize === 1) {
+      if (header.length < 16) return false;
+      const extended = header.readBigUInt64BE(8);
+      if (extended > BigInt(Number.MAX_SAFE_INTEGER)) return false;
+      boxSize = Number(extended);
+      headerSize = 16;
+    } else {
+      boxSize = shortSize === 0 ? objectSize - offset : shortSize;
+    }
+    if (boxSize < headerSize || offset + boxSize > objectSize) return false;
     if (type === "moov") {
       if (boxSize > 4 * 1024 * 1024) return false;
       const [moov] = await file.download({ start: offset, end: offset + boxSize - 1 });
       return isAudioOnlyMp4Moov(moov);
     }
-    if (boxSize <= 0) return false;
     offset += boxSize;
   }
   return false;
