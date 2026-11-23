@@ -411,13 +411,13 @@ object MobsterApi {
         }
     }
 
-    suspend fun posts(username: String, cursor: String? = null, limit: Int = 20): MobsterPostPage {
+    suspend fun posts(username: String, cursor: String? = null, limit: Int = 20, expectedUid: String? = null): MobsterPostPage {
         require(limit in 1..30) { "Post page size must be between 1 and 30." }
         val query = buildString {
             append("?limit=").append(limit)
             if (!cursor.isNullOrBlank()) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
         }
-        val data = request("GET", "/v1/profiles/${usernamePath(username)}/posts$query")
+        val data = request("GET", "/v1/profiles/${usernamePath(username)}/posts$query", expectedUid = expectedUid)
         val profile = data.optJSONObject("profile") ?: JSONObject()
         val array = data.optJSONArray("posts") ?: JSONArray()
         val items = (0 until array.length()).mapNotNull { index ->
@@ -434,13 +434,13 @@ object MobsterApi {
     }
 
     /** Fetches the signed-in user's privacy-filtered feed from followed creators. */
-    suspend fun followingFeed(cursor: String? = null, limit: Int = 20): MobsterFeedPage {
+    suspend fun followingFeed(cursor: String? = null, limit: Int = 20, expectedUid: String? = null): MobsterFeedPage {
         require(limit in 1..30) { "Feed page size must be between 1 and 30." }
         val query = buildString {
             append("?limit=").append(limit)
             if (!cursor.isNullOrBlank()) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
         }
-        val data = request("GET", "/v1/me/feed$query")
+        val data = request("GET", "/v1/me/feed$query", expectedUid = expectedUid)
         val array = data.optJSONArray("posts") ?: JSONArray()
         val items = (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
@@ -517,27 +517,30 @@ object MobsterApi {
     }
 
     /** Returns a one-hour, server-authorized URL for private/public audio playback. */
-    suspend fun postAudioUrl(postId: String): String {
-        val data = request("GET", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/audio")
+    suspend fun postAudioUrl(postId: String, expectedUid: String? = null): String {
+        val data = request(
+            "GET", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/audio",
+            expectedUid = expectedUid
+        )
         return data.optString("url").takeIf(String::isNotBlank)
             ?: throw IllegalStateException("Post audio is unavailable.")
     }
 
-    suspend fun setPostLike(postId: String, liked: Boolean): Pair<Boolean, Long> {
+    suspend fun setPostLike(postId: String, liked: Boolean, expectedUid: String? = null): Pair<Boolean, Long> {
         val method = if (liked) "POST" else "DELETE"
-        val data = request(method, "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/like")
+        val data = request(method, "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/like", expectedUid = expectedUid)
         return data.optBoolean("liked", liked) to data.optLong("likeCount", 0L)
     }
 
-    suspend fun reportPost(postId: String, reason: String, details: String = "") {
+    suspend fun reportPost(postId: String, reason: String, details: String = "", expectedUid: String? = null) {
         require(reason in setOf("spam", "harassment", "impersonation", "harmful_content", "other"))
         require(details.length <= 500)
         request("POST", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/report",
-            JSONObject().put("reason", reason).put("details", details))
+            JSONObject().put("reason", reason).put("details", details), expectedUid = expectedUid)
     }
 
-    suspend fun deletePost(postId: String) {
-        request("DELETE", "/v1/me/posts/${URLEncoder.encode(postId, "UTF-8")}")
+    suspend fun deletePost(postId: String, expectedUid: String? = null) {
+        request("DELETE", "/v1/me/posts/${URLEncoder.encode(postId, "UTF-8")}", expectedUid = expectedUid)
     }
 
     suspend fun followInbox(): MobsterFollowInbox {
