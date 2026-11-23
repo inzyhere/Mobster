@@ -1,6 +1,6 @@
 # Mobster Intelligence: neuroscience-informed engagement and recommendation
 
-Status: design baseline for implementation and evaluation  
+Status: normative design baseline; local Home/Shorts recommendation and consent-gated model-sync source paths are partially implemented, while community-wide aggregate intelligence remains a later roadmap phase and is not production-validated.  
 Scope: Home, Shorts, Search, subscriptions and notifications  
 Principle: optimize for *satisfied return visits*, not compulsive time spent.
 
