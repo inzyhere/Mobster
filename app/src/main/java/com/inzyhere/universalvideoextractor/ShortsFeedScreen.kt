@@ -100,6 +100,23 @@ private fun formatShortCount(value: Long): String = when {
     else -> value.toString()
 }
 
+/**
+ * Canonical identity for a Shorts item. Providers often return the same clip
+ * with tracking parameters, short links, or alternate YouTube URL forms.
+ */
+private fun shortsDedupKey(video: ShortFeedVideo): String {
+    youtubeVideoId(video.url)?.let { return "youtube:$it" }
+    val parsed = runCatching { android.net.Uri.parse(video.url) }.getOrNull()
+    val host = parsed?.host?.lowercase()?.removePrefix("www.").orEmpty()
+    val path = parsed?.path.orEmpty().trimEnd('/').ifBlank { "/" }.lowercase()
+    if (host.isNotBlank() && path != "/") return "$host$path"
+    val title = video.title.trim().lowercase().replace(Regex("\\s+"), " ")
+    val creator = video.channelId.ifBlank { video.channelUrl }.ifBlank { video.uploader }
+        .trim().lowercase()
+    return if (title.isNotBlank() && creator.isNotBlank()) "title:$creator:$title"
+        else video.url.substringBefore('?').trimEnd('/').lowercase()
+}
+
 private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
     val normalized = url.lowercase()
     val explicitShortRoute = normalized.contains("/shorts/") || normalized.contains("/reel/")
@@ -142,7 +159,7 @@ internal fun ShortsFeedScreen(
         onDispose { playbackCoordinator.release() }
     }
     val scope = rememberCoroutineScope()
-    var videos by remember(initialVideos) { mutableStateOf(initialVideos) }
+    var videos by remember(initialVideos) { mutableStateOf(initialVideos.distinctBy(::shortsDedupKey)) }
     var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty()) }
     // Ignore stale network completions after a refresh or a newer feed request.
     var requestGeneration by remember { mutableIntStateOf(0) }
@@ -216,7 +233,7 @@ internal fun ShortsFeedScreen(
                             }
                         }
                         if (restored.isNotEmpty()) {
-                            videos = (if (append) videos + restored else restored).distinctBy { it.url }
+                            videos = (if (append) videos + restored else restored).distinctBy(::shortsDedupKey)
                             page = nextPage
                             hasMore = cachedJson.optBoolean("has_more", true)
                         }
@@ -320,8 +337,9 @@ internal fun ShortsFeedScreen(
                         }
                     }
                 } else incoming
-                val merged = (if (append) videos + enrichedIncoming else enrichedIncoming).distinctBy { it.url }
-                val addedCount = if (append) merged.size - videos.size else merged.size
+                val merged = (if (append) videos + enrichedIncoming else enrichedIncoming)
+                    .distinctBy(::shortsDedupKey)
+                val addedCount = if (append) (merged.size - videos.size).coerceAtLeast(0) else merged.size
                 val canRotateDiscovery = json.optBoolean("has_more", false)
                 if (addedCount <= 0 && canRotateDiscovery &&
                     (videos.isNotEmpty() || consecutiveEmptyPages < 3)) {
