@@ -109,17 +109,6 @@ import kotlin.math.roundToInt
 import org.json.JSONObject
 
 class VideoPlayerActivity : ComponentActivity() {
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && MobsterPlaybackService.isPlaying) {
-            runCatching {
-                enterPictureInPictureMode(
-                    PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
-                )
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val url = intent.getStringExtra(EXTRA_PLAYER_URL).orEmpty()
@@ -306,12 +295,8 @@ private fun PlayerScreen(
                                     )
                                 }
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(uploader, style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface)
-                                Text(platform, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            Text(uploader, style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     if (description.isNotBlank()) {
@@ -623,7 +608,10 @@ internal fun YouTubeCustomPlayer(
                                 webView?.evaluateJavascript("mobsterPause()", null)
                                 showPlaybackFeedback("pause")
                             } else {
-                                webView?.evaluateJavascript("mobsterPlay()", null)
+                                val ended = totalDurationMs > 0L &&
+                                    currentPositionMs >= (totalDurationMs - 750L).coerceAtLeast(0L)
+                                webView?.evaluateJavascript(if (ended) "mobsterReplay()" else "mobsterPlay()", null)
+                                if (ended) currentPositionMs = 0L
                                 showPlaybackFeedback("play")
                                 onPlaybackStarted()
                             }
@@ -633,8 +621,10 @@ internal fun YouTubeCustomPlayer(
                             if (onDoubleTapLike != null) {
                                 onDoubleTapLike.invoke()
                             } else {
-                                val delta = if (point.x >= size.width / 2f) 10 else -10
+                                val forward = point.x >= size.width / 2f
+                                val delta = if (forward) 10 else -10
                                 webView?.evaluateJavascript("mobsterSeekRelative($delta)", null)
+                                showPlaybackFeedback(if (forward) "seek_forward" else "seek_backward")
                             }
                         }
                     )
@@ -707,7 +697,17 @@ internal fun YouTubeCustomPlayer(
             }
         }
         }
-        if (playbackFeedback.isNotBlank()) {
+        if (playbackFeedback == "seek_forward" || playbackFeedback == "seek_backward") {
+            Text(
+                if (playbackFeedback == "seek_forward") "10s ⏩⏩" else "10s ⏪⏪",
+                modifier = Modifier.align(Alignment.Center)
+                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
+                color = androidx.compose.ui.graphics.Color.White,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        } else if (playbackFeedback.isNotBlank()) {
             Box(
                 Modifier.align(Alignment.Center).size(64.dp)
                     .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f), CircleShape),
@@ -1281,6 +1281,12 @@ fun ResolvedMediaPlayer(
                     fullscreenControlsVisible = false
                 }
             }
+            LaunchedEffect(gestureMessage) {
+                if (gestureMessage.startsWith("10s")) {
+                    delay(700)
+                    if (gestureMessage.startsWith("10s")) gestureMessage = ""
+                }
+            }
             LaunchedEffect(player) {
                 while (true) {
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
@@ -1418,6 +1424,10 @@ fun ResolvedMediaPlayer(
                                         player.pause()
                                         showPlaybackFeedback("pause")
                                     } else {
+                                        if (player.playbackState == Player.STATE_ENDED) {
+                                            player.seekTo(0L)
+                                            currentPosition = 0L
+                                        }
                                         player.play()
                                         showPlaybackFeedback("play")
                                     }
@@ -1432,6 +1442,7 @@ fun ResolvedMediaPlayer(
                                             else (player.currentPosition - 10_000L).coerceAtLeast(0L)
                                         player.seekTo(target)
                                         currentPosition = target
+                                        gestureMessage = if (forward) "10s ⏩⏩" else "10s ⏪⏪"
                                     }
                                 }
                             )
@@ -1548,6 +1559,10 @@ fun ResolvedMediaPlayer(
                                 player.pause()
                                 showPlaybackFeedback("pause")
                             } else {
+                                if (player.playbackState == Player.STATE_ENDED) {
+                                    player.seekTo(0L)
+                                    currentPosition = 0L
+                                }
                                 player.play()
                                 showPlaybackFeedback("play")
                             }
