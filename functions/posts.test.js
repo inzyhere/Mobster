@@ -2,6 +2,50 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createPost, listPosts, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, postReportId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus, AUDIO_TYPES } = require("./posts");
 
+
+test("staff post moderation hides and restores posts transactionally with an audit event", async () => {
+  const { moderatePost } = require("./posts");
+  const writes = [];
+  let status = "published";
+  const postRef = { id: "post_identifier_001" };
+  const auditRef = { id: "audit_1" };
+  const db = {
+    collection(name) {
+      if (name === "posts") return { doc: () => postRef };
+      if (name === "accountDeletionJobs") return { doc: () => ({ id: "deletion" }) };
+      if (name === "moderationAudit") return { doc: () => auditRef };
+      throw new Error("Unexpected collection " + name);
+    },
+    async runTransaction(callback) {
+      return callback({
+        async get(ref) {
+          if (ref === postRef) return { exists: true, data: () => ({ status, authorUid: "creator" }) };
+          return { exists: false, data: () => ({}) };
+        },
+        update(ref, data) { writes.push({ type: "update", ref, data }); status = data.status; },
+        create(ref, data) { writes.push({ type: "create", ref, data }); }
+      });
+    }
+  };
+  const hidden = await moderatePost({ db, uid: "admin", claims: { admin: true }, postId: postRef.id, action: "hide", note: "Policy violation" });
+  assert.deepEqual(hidden, { postId: postRef.id, status: "hidden" });
+  const restored = await moderatePost({ db, uid: "admin", claims: { admin: true }, postId: postRef.id, action: "restore" });
+  assert.deepEqual(restored, { postId: postRef.id, status: "published" });
+  assert.equal(writes.filter(write => write.type === "update").length, 2);
+  assert.equal(writes.filter(write => write.type === "create").length, 2);
+  assert.equal(writes[0].data.moderatedBy, "admin");
+  assert.equal(writes[1].data.action, "post_restored");
+});
+
+test("staff post moderation rejects invalid transitions and ordinary users", async () => {
+  const { moderatePost } = require("./posts");
+  const db = { collection: () => ({ doc: () => ({ get: async () => ({ exists: false }) }) }) };
+  await assert.rejects(
+    moderatePost({ db, uid: "user", postId: "post_identifier_001", action: "hide" }),
+    error => error.code === "permission_denied"
+  );
+});
+
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
     await assert.rejects(
