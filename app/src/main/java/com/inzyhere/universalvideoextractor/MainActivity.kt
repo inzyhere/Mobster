@@ -412,7 +412,8 @@ private fun ExtractorScreen(
     }
 
     fun startDownload() {
-        val jobDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mobster_jobs/${java.util.UUID.randomUUID()}")
+        val downloadRoot = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        val jobDir = File(downloadRoot, "mobster_jobs/${java.util.UUID.randomUUID()}")
         val requestData = Data.Builder()
             .putString(DownloadWorker.KEY_URL, url.trim())
             .putString(DownloadWorker.KEY_FORMAT, selected)
