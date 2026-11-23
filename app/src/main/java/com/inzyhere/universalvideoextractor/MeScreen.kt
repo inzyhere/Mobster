@@ -179,17 +179,41 @@ fun MeScreen(
                         onOpenNotification = { notification ->
                             showLibrary = false
                             showDiscoverUsers = false
-                            showSettings = true
                             if (notification.type in setOf("new_follower", "follow_request", "follow_accepted")) {
+                                showSettings = true
                                 notification.actorUsername?.takeIf(String::isNotBlank)?.let { actor ->
                                     profileLookupTarget = actor
                                     profileLookupSequence += 1
                                 }
-                            } else {
-                                // Post activity opens the social area; the post remains available in
-                                // the authenticated user's own posts and comments section.
+                            } else if (notification.type in setOf("post_comment", "post_like") &&
+                                !notification.entityId.isNullOrBlank()
+                            ) {
+                                // Open the exact post referenced by the notification instead of
+                                // merely dropping the user on the generic settings/social screen.
+                                showSettings = false
+                                val requestUid = signedInUid
+                                val postId = notification.entityId
+                                highlightedPostId = postId
                                 profileLookupTarget = null
                                 profileLookupSequence += 1
+                                scope.launch {
+                                    if (requestUid == null ||
+                                        FirebaseAuth.getInstance().currentUser?.uid != requestUid
+                                    ) return@launch
+                                    runCatching {
+                                        MobsterApi.myPost(postId, expectedUid = requestUid)
+                                    }.onSuccess { post ->
+                                        if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                            myPosts = listOf(post) + myPosts.filterNot { it.postId == post.postId }
+                                        }
+                                    }.onFailure { error ->
+                                        if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                            status = error.localizedMessage ?: "Could not open the post."
+                                        }
+                                    }
+                                }
+                            } else {
+                                showSettings = true
                             }
                         }
                     ) }
@@ -730,6 +754,7 @@ private fun MobsterSocialSection(
     var profileLoaded by remember { mutableStateOf(false) }
     var postDraft by remember { mutableStateOf("") }
     var myPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
+    var highlightedPostId by remember { mutableStateOf<String?>(null) }
     var myPostsCursor by remember { mutableStateOf<String?>(null) }
     var myPostsBusy by remember { mutableStateOf(false) }
     var myPostsRequestToken by remember { mutableStateOf(0) }
@@ -1165,6 +1190,13 @@ private fun MobsterSocialSection(
                             MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(MobsterSpacing.md),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (post.postId == highlightedPostId) {
+                                        Text(
+                                            "Opened from notification",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     Text(post.type.replaceFirstChar { it.uppercase() },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary)
