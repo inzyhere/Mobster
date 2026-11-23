@@ -571,3 +571,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - People search now uses a request generation guard so a late page from an old query cannot overwrite results for a newer query; responses are also discarded if the active Firebase UID changed. Commits: `6a9d1e04eabfe6edc07e465c03d67b80532e405e`, `5770f0622029c48cc7fcc2c6844cb899cb0ca66b`.
 
 - Notification preference switches now serialize writes and disable the controls while a save is in flight. This prevents rapid changes to different categories from racing full-preference PATCH requests and overwriting one another. Commit: `b8ac05e376a7fb38dfe0cf7f2373ba884807f6d8`.
+
+- Added post-response account checks to notification loading, pagination, preference saves, read updates and deletion UI state. A request that began for one account can no longer repopulate the inbox after the Firebase session changes. Commit: `17141ea420fce6ca9ad6b0c8176b47b89acb73cb`.
