@@ -30,8 +30,11 @@ object MobsterBackend {
     suspend fun signIn(context: Context): FirebaseUser {
         val googleToken = obtainGoogleIdToken(context)
         val firebaseCredential = GoogleAuthProvider.getCredential(googleToken.idToken, null)
-        return auth.signInWithCredential(firebaseCredential).await().user
+        val user = auth.signInWithCredential(firebaseCredential).await().user
             ?: throw IllegalStateException("Firebase did not return a Mobster account.")
+        // Push registration is best-effort; sign-in must work without notification permission.
+        runCatching { MobsterPushRegistration.registerCurrentToken(context) }
+        return user
     }
 
     /**
@@ -97,6 +100,8 @@ object MobsterBackend {
     }
 
     suspend fun signOut(context: Context) {
+        // Remove server-side push registrations before invalidating this account's session.
+        runCatching { MobsterPushRegistration.unregisterAll(context) }
         auth.signOut()
         runCatching {
             CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
