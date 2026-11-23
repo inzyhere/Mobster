@@ -789,7 +789,7 @@ test("post comment routes authenticate, validate payloads and delegate scoped op
   });
   assert.equal(created.statusCode, 201);
   assert.deepEqual(calls[1], ["create", {
-    uid: "trusted-viewer", postId: "post_identifier_001", text: "Hello"
+    uid: "trusted-viewer", postId: "post_identifier_001", text: "Hello", commentId: undefined
   }]);
 
   const deleted = await invoke(handler, {
