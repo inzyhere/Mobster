@@ -913,3 +913,9 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Live search metadata now uses a 10-second cache lifetime instead of the generic 20-second fallback. This reduces the chance of presenting a stream as currently live after it has ended while retaining a short repeat-search speed benefit.
 - Added a deterministic unit test proving live cache entries expire before regular video-search entries.
 - Status: source and test committed; Python test suite has not yet been executed in this session.
+
+
+## Downloaded-player background lifecycle (2026-11-24)
+
+- The internal saved-media player now observes the Activity lifecycle and pauses playback on `ON_STOP`; its observer is removed and ExoPlayer released on disposal. This prevents local downloaded audio/video from continuing unexpectedly after the app is backgrounded.
+- Status: source change committed; physical background/foreground playback regression pending.
