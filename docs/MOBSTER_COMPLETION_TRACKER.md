@@ -295,3 +295,5 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Commits: b026eb6bb5d722b7edfbe15a54932b47bbffabeb, 41dbf398e1ad290ce8f7f702b1d4443d4494ca35, b123565fd82ce7183cc6bc7cc4323c54d631ed91, a557fd6ce2d390c8c6d4072d14214868607d0c68, 277d77e6a53000a343bff526ba0527ffe83b83ce, b197f597ec16f650e390d1080221f2f643f98de8.
 - Identity response verification: a focused harness against the current identity service passed for private-profile minimal projection, hidden bio, pending follow request and approved-follow state. The harness does not replace the committed Node test suite.
 - Additional pagination refresh commit: `76b9d8db5ea39f7d0785b436d31ad7173998a98c`.
+- Profile lookup account-isolation follow-up: in-flight username lookups are invalidated when the signed-in UID changes; stale profile results/errors cannot repopulate a previous viewer's private preview or leave the new account's search UI stuck in a busy state.
+- Commit: f1b76b9437b48746959d5965740419d3ca2fa293.
