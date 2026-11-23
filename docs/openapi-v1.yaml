@@ -1025,6 +1025,44 @@ paths:
         "404": { description: Report not found }
         "409": { description: Report has already been processed }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /v1/staff/members:
+    get:
+      operationId: listStaffMembers
+      summary: List staff memberships for authorized staff
+      description: Requires the explicit staff:read permission. Returns a bounded page of staff roles and grants.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: query
+          name: cursor
+          schema: { type: string, maxLength: 150 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200": { description: Paginated staff membership projection }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Caller lacks staff:read }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /v1/staff/audit:
+    get:
+      operationId: listStaffMembershipAudit
+      summary: List staff membership audit events
+      description: Requires the separate staff:audit:read permission. Returns a bounded page of projected audit events.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: query
+          name: cursor
+          schema: { type: string, maxLength: 150 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200": { description: Paginated staff audit projection }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Caller lacks staff:audit:read }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
 components:
   schemas:
     CommunityPost:
