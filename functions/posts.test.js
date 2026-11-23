@@ -429,15 +429,33 @@ test("uploaded MP4 range inspection verifies audio-only tracks in the actual obj
   assert.equal(await inspect(makeMoov("vide")), false);
 });
 
-test("Ogg Opus validation rejects Theora video streams", async () => {
-  const bytes = Buffer.alloc(96);
-  Buffer.from("OggS").copy(bytes, 0);
-  Buffer.from("OpusHead").copy(bytes, 28);
-  const inspect = header => hasAudioOnlyOggOpus({
-    download: async ({ start, end }) => [header.subarray(start, end + 1)]
-  }, header.length);
-  assert.equal(await inspect(bytes), true);
-  Buffer.from("theora").copy(bytes, 48);
-  assert.equal(await inspect(bytes), false);
+test("Ogg Opus validation rejects Theora and multiplexed streams", async () => {
+  const page = (serial, sequence, packet, flags = 0x06) => {
+    const header = Buffer.alloc(28);
+    header.write("OggS", 0, "ascii");
+    header[4] = 0;
+    header[5] = flags;
+    header.writeUInt32LE(serial, 14);
+    header.writeUInt32LE(sequence, 18);
+    header[26] = 1;
+    header[27] = packet.length;
+    return Buffer.concat([header, packet]);
+  };
+  const opusHead = Buffer.alloc(19);
+  Buffer.from("OpusHead").copy(opusHead);
+  opusHead[8] = 1;
+  opusHead[9] = 2;
+  const valid = page(7, 0, opusHead);
+  const theora = page(8, 0, Buffer.from("theora-video-codec"));
+  const inspect = content => hasAudioOnlyOggOpus({
+    download: async () => [content]
+  }, content.length);
+
+  assert.equal(isSingleStreamOggOpus(valid), true);
+  assert.equal(await inspect(valid), true);
+  assert.equal(isSingleStreamOggOpus(theora), false);
+  assert.equal(await inspect(theora), false);
+  assert.equal(isSingleStreamOggOpus(Buffer.concat([valid, page(9, 0, Buffer.from("theora"))])), false);
+  assert.equal(isSingleStreamOggOpus(Buffer.concat([valid, page(7, 2, Buffer.from("bad"), 0x04)])), false);
 });
 
