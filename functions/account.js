@@ -89,7 +89,9 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       deleteMatchingDocuments(db, "followRequests", "targetUid", uid),
       deleteMatchingDocuments(db, "blockEdges", "blockerUid", uid),
       deleteMatchingDocuments(db, "blockEdges", "blockedUid", uid),
-      deleteMatchingDocuments(db, "posts", "authorUid", uid)
+      deleteMatchingDocuments(db, "posts", "authorUid", uid),
+      deleteMatchingDocuments(db, "postLikes", "actorUid", uid),
+      deleteMatchingDocuments(db, "postLikes", "authorUid", uid)
     ]);
 
     // Preserve moderation evidence while removing personal account identifiers.
