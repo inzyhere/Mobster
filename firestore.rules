@@ -91,7 +91,8 @@ service cloud.firestore {
     // Social graph and moderation records are server-owned; clients use /v1 APIs.
     match /notifications/{notificationId} { allow read, write: if false; }
     match /pushDevices/{deviceId} { allow read, write: if false; }
-    match /notificationPreferences/{uid} { allow read, write: if false; }\n    match /followEdges/{edgeId} { allow read, write: if false; }
+    match /notificationPreferences/{uid} { allow read, write: if false; }
+    match /followEdges/{edgeId} { allow read, write: if false; }
     match /followRequests/{requestId} { allow read, write: if false; }
     match /blockEdges/{blockId} { allow read, write: if false; }
     match /userReports/{reportId} { allow read, write: if false; }
