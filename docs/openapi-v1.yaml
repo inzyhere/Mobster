@@ -712,7 +712,7 @@ paths:
       description: >
         Text posts contain no media. Voice and audio posts require a completed
         upload to the caller's own userPosts/{uid}/{postId}/media object. The
-        server validates object ownership, size, MIME type and file signature.
+        server validates object ownership, size, MIME type, file signature and audio-only container tracks; generic Ogg/WebM uploads are not accepted.
         Image and video attachments are not supported.
       security:
         - firebaseBearer: []
