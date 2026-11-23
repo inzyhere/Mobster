@@ -179,7 +179,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||
       /^\/v1\/profiles\/[^/]+\/posts$/.test(path) ||
       /^\/v1\/me\/posts\/[^/]+$/.test(path) ||
-      /^\/v1\/posts\/[^/]+\/report$/.test(path) ||\n      /^\/v1\/posts\/[^/]+\/audio$/.test(path);
+      /^\/v1\/posts\/[^/]+\/(report|audio)$/.test(path);
+    if (socialRoute) {
     if (socialRoute) {
       const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
       if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
