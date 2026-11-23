@@ -554,7 +554,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val accountScope = rememberCoroutineScope()
     var quality by remember { mutableStateOf(prefs.getString("default_quality", "Best available") ?: "Best available") }
-    var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Mobster") ?: "Downloads/Vidzap") }
+    var location by remember { mutableStateOf(prefs.getString("download_location", "Downloads/Mobster") ?: "Downloads/Mobster") }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getBoolean("downloads_wifi_only", false)) }
     var downloadRecommendations by remember {
         mutableStateOf(
@@ -741,9 +741,9 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                     TextButton(onClick = { folderPicker.launch(null) }) { Text("Choose folder") }
                     if (customFolderName.isNotBlank()) {
                         TextButton(onClick = {
-                            prefs.edit().remove("download_tree_uri").putString("download_location", "Downloads/Vidzap").apply()
+                            prefs.edit().remove("download_tree_uri").putString("download_location", "Downloads/Mobster").apply()
                             customFolderName = ""
-                            location = "Downloads/Vidzap"
+                            location = "Downloads/Mobster"
                         }) { Text("Reset") }
                     }
                 }
