@@ -64,7 +64,8 @@ test("push delivery sends localized event copy and removes invalid device tokens
   const result = await deliverNotificationPush({ db, messaging, notificationId: "nid", notification: db.rows.get("notifications/nid") });
   assert.deepEqual(result, { status: "sent", successCount: 1, failureCount: 1 });
   assert.equal(payload.notification.title, "New comment");
-  assert.equal(payload.notification.body, "Nice work");
+  assert.equal(payload.notification.body, "Bob commented on your post.");
+  assert.equal(payload.notification.body.includes("Nice work"), false);
   assert.equal(payload.data.entityId, "post-1");
   assert.equal(db.rows.get("notifications/nid").pushStatus, "sent");
   assert.equal(db.rows.has("pushDevices/device-1"), false);
