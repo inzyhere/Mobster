@@ -123,12 +123,71 @@ async function hasAudioOnlyMp4Tracks(file, objectSize) {
   return false;
 }
 
+function isSingleStreamOggOpus(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 32) return false;
+  let offset = 0;
+  let serial = null;
+  let expectedSequence = 0;
+  let firstPacket = Buffer.alloc(0);
+  let firstPacketComplete = false;
+  let sawBos = false;
+  let sawEos = false;
+  let pages = 0;
+
+  while (offset < buffer.length) {
+    if (offset + 27 > buffer.length || buffer.toString("ascii", offset, offset + 4) !== "OggS" ||
+        buffer[offset + 4] !== 0) return false;
+    const headerType = buffer[offset + 5];
+    if ((headerType & ~0x07) !== 0) return false;
+    const pageSerial = buffer.readUInt32LE(offset + 14);
+    const sequence = buffer.readUInt32LE(offset + 18);
+    const segmentCount = buffer[offset + 26];
+    const tableStart = offset + 27;
+    const payloadStart = tableStart + segmentCount;
+    if (payloadStart > buffer.length) return false;
+    let payloadLength = 0;
+    for (let i = 0; i < segmentCount; i += 1) payloadLength += buffer[tableStart + i];
+    const pageEnd = payloadStart + payloadLength;
+    if (pageEnd > buffer.length) return false;
+
+    const bos = (headerType & 0x02) !== 0;
+    const eos = (headerType & 0x04) !== 0;
+    if (serial === null) {
+      if (!bos || sequence !== 0) return false;
+      serial = pageSerial;
+      sawBos = true;
+    } else if (pageSerial !== serial || bos) {
+      // Reject multiplexed and chained streams; posts carry one Opus stream.
+      return false;
+    }
+    if (sequence !== expectedSequence || sawEos) return false;
+    expectedSequence += 1;
+
+    let payloadOffset = payloadStart;
+    for (let i = 0; i < segmentCount; i += 1) {
+      const length = buffer[tableStart + i];
+      if (!firstPacketComplete) {
+        firstPacket = Buffer.concat([firstPacket, buffer.subarray(payloadOffset, payloadOffset + length)]);
+        if (length < 255) {
+          firstPacketComplete = true;
+          if (firstPacket.length < 19 || firstPacket.toString("ascii", 0, 8) !== "OpusHead" ||
+              firstPacket[8] !== 1) return false;
+        }
+      }
+      payloadOffset += length;
+    }
+    if (eos) sawEos = true;
+    offset = pageEnd;
+    pages += 1;
+    if (pages > 100_000) return false;
+  }
+  return sawBos && firstPacketComplete && sawEos && offset === buffer.length;
+}
+
 async function hasAudioOnlyOggOpus(file, objectSize) {
-  if (!Number.isSafeInteger(objectSize) || objectSize < 32) return false;
-  const [header] = await file.download({ start: 0, end: Math.min(objectSize - 1, 65_535) });
-  const marker = header.toString("latin1");
-  return marker.startsWith("OggS") && marker.includes("OpusHead") &&
-    !marker.toLowerCase().includes("theora");
+  if (!Number.isSafeInteger(objectSize) || objectSize < 32 || objectSize > MAX_AUDIO_BYTES) return false;
+  const [content] = await file.download();
+  return content.length === objectSize && isSingleStreamOggOpus(content);
 }
 
 const fail = (code, message) => new IdentityError(code, message);
@@ -643,4 +702,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus };
+module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
