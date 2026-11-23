@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, AUDIO_TYPES } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
@@ -382,5 +382,24 @@ test("post deletion stays hidden and can be retried after reaction cleanup failu
   });
   assert.deepEqual(retried, { deleted: true, postId: "post_identifier_001" });
   assert.equal(rows["posts/post_identifier_001"], undefined);
+});
+
+test("MP4 post validation accepts audio-only tracks and rejects video or mixed tracks", () => {
+  const box = (type, payload) => {
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(payload.length + 8, 0);
+    header.write(type, 4, 4, "ascii");
+    return Buffer.concat([header, payload]);
+  };
+  const track = handler => {
+    const hdlrPayload = Buffer.concat([Buffer.alloc(8), Buffer.from(handler)]);
+    return box("trak", box("mdia", box("hdlr", hdlrPayload)));
+  };
+  const moov = (...tracks) => box("moov", Buffer.concat(tracks));
+  assert.equal(isAudioOnlyMp4Moov(moov(track("soun"))), true);
+  assert.equal(isAudioOnlyMp4Moov(moov(track("vide"))), false);
+  assert.equal(isAudioOnlyMp4Moov(moov(track("soun"), track("vide"))), false);
+  assert.equal(AUDIO_TYPES.has("audio/ogg"), false);
+  assert.equal(AUDIO_TYPES.has("audio/webm"), false);
 });
 
