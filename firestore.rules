@@ -96,6 +96,7 @@ service cloud.firestore {
     // Posts are written only by the authenticated API after validating type,
     // ownership, account state and any uploaded audio object metadata.
     match /posts/{postId} { allow read, write: if false; }
+    match /postLikes/{likeId} { allow read, write: if false; }
     match /postReports/{reportId} { allow read, write: if false; }
 
     // Default deny for every collection not explicitly covered above.
