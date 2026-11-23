@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, AUDIO_TYPES } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, AUDIO_TYPES } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
@@ -406,5 +406,38 @@ test("MP4 post validation accepts audio-only tracks and rejects video or mixed t
   assert.equal(isAudioOnlyMp4Moov(moov(duplicateMedia)), false);
   assert.equal(AUDIO_TYPES.has("audio/ogg"), false);
   assert.equal(AUDIO_TYPES.has("audio/webm"), false);
+});
+
+test("uploaded MP4 range inspection verifies audio-only tracks in the actual object", async () => {
+  const box = (type, payload) => {
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(payload.length + 8, 0);
+    header.write(type, 4, 4, "ascii");
+    return Buffer.concat([header, payload]);
+  };
+  const makeMoov = handler => box("moov", box("trak",
+    box("mdia", box("hdlr", Buffer.concat([Buffer.alloc(8), Buffer.from(handler)])))));
+  const ftyp = box("ftyp", Buffer.from("M4A 0000"));
+  const mdat = box("mdat", Buffer.from([1, 2, 3, 4]));
+  const inspect = async moov => {
+    const bytes = Buffer.concat([ftyp, mdat, moov]);
+    return hasAudioOnlyMp4Tracks({
+      download: async ({ start, end }) => [bytes.subarray(start, end + 1)]
+    }, bytes.length);
+  };
+  assert.equal(await inspect(makeMoov("soun")), true);
+  assert.equal(await inspect(makeMoov("vide")), false);
+});
+
+test("Ogg Opus validation rejects Theora video streams", async () => {
+  const bytes = Buffer.alloc(96);
+  Buffer.from("OggS").copy(bytes, 0);
+  Buffer.from("OpusHead").copy(bytes, 28);
+  const inspect = header => hasAudioOnlyOggOpus({
+    download: async ({ start, end }) => [header.subarray(start, end + 1)]
+  }, header.length);
+  assert.equal(await inspect(bytes), true);
+  Buffer.from("theora").copy(bytes, 48);
+  assert.equal(await inspect(bytes), false);
 });
 
