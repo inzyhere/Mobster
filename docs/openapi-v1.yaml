@@ -1304,6 +1304,113 @@ paths:
         "400": { description: Invalid query, cursor or page limit }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "423": { description: Account deletion is in progress }
+  /v1/live/{streamId}/pulse:
+    parameters:
+      - in: path
+        name: streamId
+        required: true
+        schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,160}$" }
+    get:
+      operationId: listActivePulseMoments
+      summary: List active Pulse moments for a verified live stream
+      description: Returns only active, unexpired moments and the caller's own participation bit. Participant identities and private participation records are never exposed.
+      security:
+        - firebaseBearer: []
+      responses:
+        "200": { description: Active Pulse moments }
+        "400": { description: Invalid stream identifier }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "423": { description: Account deletion is in progress }
+    post:
+      operationId: createPulseMoment
+      summary: Start a Pulse moment on a verified live stream
+      description: The server verifies the provider stream identity and current live status. Pulse is available only while the stream is confirmed live; upcoming, ended, unavailable or unverifiable streams are rejected.
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expression, provider, providerStreamId]
+              properties:
+                expression:
+                  type: string
+                  enum: [excited, amused, surprised, curious, confused, appreciative, disagreeing, frustrated]
+                provider: { type: string, minLength: 1, maxLength: 80 }
+                providerStreamId: { type: string, minLength: 1, maxLength: 2048 }
+      responses:
+        "201": { description: Pulse moment created }
+        "400": { description: Invalid expression or provider stream identity }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "409": { description: Stream is not live or its status cannot be verified }
+        "423": { description: Account deletion is in progress }
+        "429": { description: Per-account live verification budget or Pulse rate limit exceeded }
+        "503": { description: Pulse service unavailable }
+  /v1/live/{streamId}/pulse/{momentId}/join:
+    parameters:
+      - in: path
+        name: streamId
+        required: true
+        schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,160}$" }
+      - in: path
+        name: momentId
+        required: true
+        schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,160}$" }
+    post:
+      operationId: joinPulseMoment
+      summary: Join or change the caller's expression in an active Pulse moment
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expression, provider, providerStreamId]
+              properties:
+                expression:
+                  type: string
+                  enum: [excited, amused, surprised, curious, confused, appreciative, disagreeing, frustrated]
+                provider: { type: string, minLength: 1, maxLength: 80 }
+                providerStreamId: { type: string, minLength: 1, maxLength: 2048 }
+      responses:
+        "200": { description: Joined or updated Pulse participation }
+        "400": { description: Invalid expression or stream identity }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Pulse moment not found }
+        "409": { description: Stream is no longer verified as live }
+        "410": { description: Pulse moment expired }
+        "423": { description: Account deletion is in progress }
+        "429": { description: Rate limit or verification budget exceeded }
+        "503": { description: Pulse service unavailable }
+  /v1/live/{streamId}/pulse/{momentId}/participation:
+    parameters:
+      - in: path
+        name: streamId
+        required: true
+        schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,160}$" }
+      - in: path
+        name: momentId
+        required: true
+        schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,160}$" }
+    delete:
+      operationId: leavePulseMoment
+      summary: Leave a Pulse moment and remove the caller's private participation record
+      description: Does not accept a request body. Leaving an expired or inactive moment still removes the caller's private participation record.
+      security:
+        - firebaseBearer: []
+      responses:
+        "200": { description: Participation removed }
+        "400": { description: Invalid stream or moment identifier }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Pulse moment not found }
+        "429": { description: Pulse rate limit exceeded }
+        "423": { description: Account deletion is in progress }
 components:
   schemas:
     CommunityPost:
