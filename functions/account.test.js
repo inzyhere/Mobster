@@ -76,7 +76,7 @@ function fakeDb(seed = {}) {
               for (const [key, value] of Object.entries(patch)) {
                 if ((key === "reporterUid" && patch.reporterAccountDeleted === true) ||
                     (key === "reportedUid" && patch.reportedAccountDeleted === true) ||
-                    (key === "actorUid" && patch.actorAccountDeleted === true) ||
+                    (["actorUid", "actorUsername", "actorDisplayName", "preview"].includes(key) && patch.actorAccountDeleted === true) ||
                     (key === "targetUid" && patch.targetAccountDeleted === true)) {
                   delete current[key];
                 } else current[key] = value;
