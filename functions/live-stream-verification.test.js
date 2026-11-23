@@ -83,3 +83,27 @@ test("bounds cache cardinality when callers submit many unique stream IDs", asyn
   assert.equal((await verifier.verify({ provider: "example", providerStreamId: "one" })).status, "live");
   assert.equal(calls, 4);
 });
+
+test("coalesces concurrent status checks for the same provider broadcast", async () => {
+  let calls = 0;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const verifier = createLiveStreamVerifier({
+    adapters: { example: { verify: async () => {
+      calls += 1;
+      await gate;
+      return { status: "live" };
+    } } }
+  });
+  const input = { provider: "example", providerStreamId: "same-broadcast" };
+  const first = verifier.verify(input);
+  const second = verifier.verify(input);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.status, "live");
+  assert.equal(b.status, "live");
+  assert.equal(calls, 1);
+});
