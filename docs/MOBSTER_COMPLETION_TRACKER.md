@@ -412,7 +412,7 @@ This is the persistent implementation record for the **entire GitHub repository*
 
 | Branch | Head | Tracked files | Current role / handling |
 |---|---|---:|---|
-| `feature/mobster-discovery-feed` | `79f09e83ec49f43e80553e2cc728745e6c56f36f` | 158 | Current Mobster integration branch; primary implementation and continuity ledger |
+| `feature/mobster-discovery-feed` | `039afc9599b0cfe0beb77354e003cebf38dd0930` | 161 | Current Mobster integration branch; primary implementation and continuity ledger |
 | `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | Earlier playback/Shorts stability line; compare for fixes not yet integrated |
 | `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | Legacy Vidzap-era baseline; does not yet contain the current Mobster implementation |
 | `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | Earlier browser/search experiment; compare for unique useful work |
@@ -620,3 +620,15 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - The user's SDK has Platform 37 at platforms/android-37.0/android.jar and Build Tools 36.0.0 with apksigner; the user created the android-37 symlink for the existing script check.
 - Source changes and static presence checks completed; the corrected build has not yet been rerun, so APK success is not claimed. On Termux, install the native resource compiler if absent with: pkg install aapt2, then rerun the build script.
 - Commits: nullable Pulse and provider extras 01ae55d92f109989ee3cdd84533980251ca91d76; notifications import fb3484d34d2495a86d02f1975caac30d7ca87243; background import 735055f24fc1c2d8645e93b5f148dd3c399293f5; Pulse provider plumbing 3c72c3006417b3264f8d58dc705612dcb559c652; Termux-native AAPT2 override 9dd9a0307bc2f72cdd8ff76fae808e43f24f8f2c.
+
+
+## Repository reconciliation audit (2026-11-24)
+
+- Added `docs/REPOSITORY_RECONCILIATION_AUDIT.md` with the six-branch inventory, exact branch heads and tracked-file/document counts, PR #4 state, recent Actions evidence, documentation drift, implementation-versus-validation boundaries, and a safe reconciliation work order.
+- Corrected the active-branch inventory row above: the current `feature/mobster-discovery-feed` head is `039afc9599b0cfe0beb77354e003cebf38dd0930` and its recursive tree contains 161 tracked files (25 under `docs/`). The older `79f09e83...` / 158-file value was stale.
+- Confirmed PR #4 is open, draft, targets `main`, and GitHub reports it as not mergeable. No branch was merged, deleted, reset, or rewritten.
+- Audited 200 recent workflow runs: the newest 100 contained 91 failures and 9 cancellations; the preceding 100 contained 95 failures and 5 cancellations. No successes appeared in those 200. The newest inspected run had no runner and no steps, so its cause is not proven to be a source/build failure. This is not a claim that all 5,477 total runs failed.
+- Home full-length feed redesign remains a proposal with an explicit implementation hold in its UX document. Visual-system documentation is a contract, not proof of screen migration.
+- This audit did not run tests, builds, emulator checks, APK builds, CI workflows, or deployment.
+- Reconciliation remains in progress. Branch archaeology, screen-by-screen Android integration, product acceptance criteria, and staged validation are still required.
+- Audit report commit: `6ba1d0c7c23299a3ed6321fdcef942c0e2d64823`.
