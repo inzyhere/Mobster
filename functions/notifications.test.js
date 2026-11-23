@@ -75,7 +75,9 @@ test("notification read and delete operations enforce ownership", async () => {
     notification_000002: { recipientUid: "bob", type: "follow", createdAt: new Date() }
   });
   assert.deepEqual(await markNotificationRead({ db, uid: "alice", notificationId: "notification_000001", read: true }), { id: "notification_000001", read: true });
-  assert.ok(db.rows.get("notification_000001").readAt instanceof Date);
+  assert.ok(db.rows.get("notification_000001").readAt);
+  assert.deepEqual(await markNotificationRead({ db, uid: "alice", notificationId: "notification_000001", read: false }), { id: "notification_000001", read: false });
+  assert.equal(db.rows.get("notification_000001").readAt, null);
   await assert.rejects(markNotificationRead({ db, uid: "alice", notificationId: "notification_000002", read: false }),
     error => error.code === "notification_not_found");
   assert.deepEqual(await deleteNotification({ db, uid: "alice", notificationId: "notification_000001" }), { id: "notification_000001", deleted: true });
