@@ -3,6 +3,14 @@ package com.inzyhere.universalvideoextractor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import java.io.File
+import java.util.UUID
+import androidx.core.content.ContextCompat
 import android.graphics.BitmapFactory
 import android.content.Context
 import android.content.ContextWrapper
@@ -598,6 +606,44 @@ private fun MobsterSocialSection() {
     var postDraft by remember { mutableStateOf("") }
     var myPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
     var postBusy by remember { mutableStateOf(false) }
+    var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var voiceFile by remember { mutableStateOf<File?>(null) }
+    var isRecordingVoice by remember { mutableStateOf(false) }
+    val startVoiceRecording: () -> Unit = {
+        try {
+            val file = File(context.cacheDir, "mobster_voice_\${UUID.randomUUID()}.m4a")
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioSamplingRate(44_100)
+            recorder.setAudioEncodingBitRate(96_000)
+            recorder.setMaxFileSize(25L * 1024L * 1024L)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            voiceFile = file
+            voiceRecorder = recorder
+            isRecordingVoice = true
+            status = "Recording voice… tap Stop when finished."
+        } catch (error: Exception) {
+            isRecordingVoice = false
+            runCatching { voiceRecorder?.release() }
+            voiceRecorder = null
+            status = error.localizedMessage ?: "Could not start voice recording."
+        }
+    }
+    val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoiceRecording() else status = "Microphone permission is required to record a voice post."
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { voiceRecorder?.stop() }
+            runCatching { voiceRecorder?.release() }
+            voiceFile?.delete()
+        }
+    }
+
     val audioPostPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             postBusy = true
@@ -747,9 +793,49 @@ private fun MobsterSocialSection() {
                     ) { Text(if (postBusy) "Publishing…" else "Publish text post") }
                     OutlinedButton(
                         onClick = { audioPostPicker.launch("audio/*") },
-                        enabled = !postBusy,
+                        enabled = !postBusy && !isRecordingVoice,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Upload audio post") }
+                    Button(
+                        onClick = {
+                            if (!isRecordingVoice) {
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    startVoiceRecording()
+                                } else {
+                                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            } else {
+                                val recorder = voiceRecorder
+                                val file = voiceFile
+                                voiceRecorder = null
+                                isRecordingVoice = false
+                                val stopped = runCatching { recorder?.stop() }.isSuccess
+                                runCatching { recorder?.release() }
+                                if (stopped && file != null && file.isFile && file.length() > 0L) {
+                                    scope.launch {
+                                        postBusy = true
+                                        try {
+                                            MobsterApi.publishAudioPost(context, Uri.fromFile(file), voiceRecording = true)
+                                            myPosts = MobsterApi.posts(username).posts
+                                            status = "Voice post published."
+                                        } catch (error: Exception) {
+                                            status = error.localizedMessage ?: "Could not publish voice post."
+                                        } finally {
+                                            file.delete()
+                                            voiceFile = null
+                                            postBusy = false
+                                        }
+                                    }
+                                } else {
+                                    file?.delete()
+                                    voiceFile = null
+                                    status = "Recording was too short or could not be saved."
+                                }
+                            }
+                        },
+                        enabled = !postBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (isRecordingVoice) "Stop & publish voice recording" else "Record voice post") }
                     if (myPosts.isEmpty()) {
                         Text("No posts yet.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
