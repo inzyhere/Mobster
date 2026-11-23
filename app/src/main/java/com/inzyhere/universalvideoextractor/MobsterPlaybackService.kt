@@ -735,8 +735,10 @@ class MobsterPlaybackService : MediaSessionService() {
                 service.player.pause()
                 service.persistPlaybackPosition()
                 service.preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
-                // Tear down the media session too: external controls cannot
-                // restart video while Mobster is backgrounded.
+                // Remove external transport controls too, so a headset or
+                // notification cannot restart video while Mobster is backgrounded.
+                service.mediaSession?.release()
+                service.mediaSession = null
                 service.stopSelf()
             }
         }
