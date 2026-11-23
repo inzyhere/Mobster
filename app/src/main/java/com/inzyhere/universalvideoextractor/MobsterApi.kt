@@ -22,7 +22,8 @@ data class MobsterPublicProfile(
     val displayName: String,
     val bio: String,
     val photoPath: String,
-    val relationship: String
+    val relationship: String,
+    val visibility: String
 )
 
 data class MobsterFollowRequest(
@@ -152,7 +153,8 @@ object MobsterApi {
             displayName = data.optString("displayName"),
             bio = data.optString("bio"),
             photoPath = data.optString("photoPath"),
-            relationship = data.optString("relationship", "none")
+            relationship = data.optString("relationship", "none"),
+            visibility = data.optString("visibility", "private")
         )
     }
 
