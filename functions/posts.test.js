@@ -27,7 +27,7 @@ test("staff post moderation hides and restores posts transactionally with an aud
       });
     }
   };
-  const hidden = await moderatePost({ db, uid: "admin", claims: { admin: true }, postId: postRef.id, action: "hide", note: "Policy violation" });
+  const hidden = await moderatePost({ db, auth: { getUser: async uid => ({ uid, disabled: false, customClaims: { admin: true } }) }, uid: "admin", claims: { admin: true }, postId: postRef.id, action: "hide", note: "Policy violation" });
   assert.deepEqual(hidden, { postId: postRef.id, status: "hidden" });
   const restored = await moderatePost({ db, uid: "admin", claims: { admin: true }, postId: postRef.id, action: "restore" });
   assert.deepEqual(restored, { postId: postRef.id, status: "published" });
