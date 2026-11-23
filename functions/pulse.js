@@ -59,6 +59,7 @@ function createPulseService({ db, clock = () => Date.now() }) {
 
     const now = clock();
     const momentRef = db.collection("livePulseMoments").doc();
+    const stateRef = db.collection("livePulseMomentState").doc(momentRef.id);
     const participantRef = momentRef.collection("participants").doc(uid);
     const rateLimitId = createHash("sha256").update(`${streamId}:${uid}`).digest("hex");
     const rateLimitRef = db.collection("livePulseRateLimits").doc(rateLimitId);
@@ -70,6 +71,11 @@ function createPulseService({ db, clock = () => Date.now() }) {
       if (rateLimit.exists && now - rateLimit.data().lastStartedAt.toMillis() < MIN_MOMENT_START_INTERVAL_MS) {
         throw new PulseError("rate_limited", "Give your last Pulse a moment before starting another.");
       }
+      tx.create(stateRef, {
+        participantCount: 1,
+        expressionCounts: { [expression]: 1 },
+        expiresAt: hardExpiresAt
+      });
       tx.create(momentRef, {
         streamId,
         status: "active",
@@ -77,8 +83,9 @@ function createPulseService({ db, clock = () => Date.now() }) {
         updatedAt: Timestamp.fromMillis(now),
         expiresAt,
         hardExpiresAt,
-        participantCount: 1,
-        expressionCounts: { [expression]: 1 }
+        participantCount: 0,
+        expressionCounts: {},
+        audienceVisible: false
       });
       tx.create(participantRef, {
         expression,
@@ -93,7 +100,7 @@ function createPulseService({ db, clock = () => Date.now() }) {
     });
 
     return activeMomentPayload(momentRef.id, {
-      streamId, expressionCounts: { [expression]: 1 }, participantCount: 1,
+      streamId, expressionCounts: {}, participantCount: 0,
       startedAt: Timestamp.fromMillis(now), expiresAt
     });
   }
@@ -109,12 +116,13 @@ function createPulseService({ db, clock = () => Date.now() }) {
     }
 
     const momentRef = db.collection("livePulseMoments").doc(momentId);
+    const stateRef = db.collection("livePulseMomentState").doc(momentId);
     const participantRef = momentRef.collection("participants").doc(uid);
     const now = clock();
 
     return db.runTransaction(async tx => {
-      const [momentSnap, participantSnap] = await Promise.all([
-        tx.get(momentRef), tx.get(participantRef)
+      const [momentSnap, participantSnap, stateSnap] = await Promise.all([
+        tx.get(momentRef), tx.get(participantRef), tx.get(stateRef)
       ]);
       if (!momentSnap.exists) throw new PulseError("moment_not_found", "This Pulse moment is no longer available.");
       const moment = momentSnap.data();
@@ -128,7 +136,8 @@ function createPulseService({ db, clock = () => Date.now() }) {
         throw new PulseError("rate_limited", "Wait a moment before changing your Pulse.");
       }
 
-      const counts = { ...(moment.expressionCounts || {}) };
+      const state = stateSnap.exists ? stateSnap.data() : moment;
+      const counts = { ...(state.expressionCounts || {}) };
       if (previous?.expression && counts[previous.expression] > 0) {
         counts[previous.expression] -= 1;
         if (counts[previous.expression] === 0) delete counts[previous.expression];
@@ -137,8 +146,14 @@ function createPulseService({ db, clock = () => Date.now() }) {
 
       const hardExpiry = moment.hardExpiresAt?.toMillis?.() || now + MAX_MOMENT_LIFETIME_MS;
       const nextExpiry = Math.min(now + MOMENT_TTL_MS, hardExpiry);
-      const participantCount = Number(moment.participantCount || 0) + (previous ? 0 : 1);
+      const participantCount = Number(state.participantCount || 0) + (previous ? 0 : 1);
+      const audienceVisible = participantCount >= 5;
 
+      tx.set(stateRef, {
+        expressionCounts: counts,
+        participantCount,
+        expiresAt: Timestamp.fromMillis(hardExpiry)
+      });
       tx.set(participantRef, {
         expression,
         createdAt: previous?.createdAt || Timestamp.fromMillis(now),
@@ -146,14 +161,18 @@ function createPulseService({ db, clock = () => Date.now() }) {
         expiresAt: Timestamp.fromMillis(hardExpiry)
       });
       tx.update(momentRef, {
-        expressionCounts: counts,
-        participantCount,
+        expressionCounts: audienceVisible ? counts : {},
+        participantCount: audienceVisible ? participantCount : 0,
+        audienceVisible,
         updatedAt: Timestamp.fromMillis(now),
         expiresAt: Timestamp.fromMillis(nextExpiry)
       });
 
       return activeMomentPayload(momentId, {
-        ...moment, expressionCounts: counts, participantCount,
+        ...moment,
+        expressionCounts: audienceVisible ? counts : {},
+        participantCount: audienceVisible ? participantCount : 0,
+        audienceVisible,
         expiresAt: Timestamp.fromMillis(nextExpiry)
       });
     });
@@ -169,11 +188,12 @@ function createPulseService({ db, clock = () => Date.now() }) {
     }
 
     const momentRef = db.collection("livePulseMoments").doc(momentId);
+    const stateRef = db.collection("livePulseMomentState").doc(momentId);
     const participantRef = momentRef.collection("participants").doc(uid);
     const now = clock();
     await db.runTransaction(async tx => {
-      const [momentSnap, participantSnap] = await Promise.all([
-        tx.get(momentRef), tx.get(participantRef)
+      const [momentSnap, participantSnap, stateSnap] = await Promise.all([
+        tx.get(momentRef), tx.get(participantRef), tx.get(stateRef)
       ]);
       if (!momentSnap.exists || !participantSnap.exists) return;
       const moment = momentSnap.data();
@@ -189,16 +209,24 @@ function createPulseService({ db, clock = () => Date.now() }) {
         return;
       }
 
-      const counts = { ...(moment.expressionCounts || {}) };
+      const state = stateSnap.exists ? stateSnap.data() : moment;
+      const counts = { ...(state.expressionCounts || {}) };
       if (counts[participant.expression] > 0) {
         counts[participant.expression] -= 1;
         if (counts[participant.expression] === 0) delete counts[participant.expression];
       }
-      const participantCount = Math.max(0, Number(moment.participantCount || 0) - 1);
+      const participantCount = Math.max(0, Number(state.participantCount || 0) - 1);
+      const audienceVisible = participantCount >= 5;
       tx.delete(participantRef);
-      tx.update(momentRef, {
+      tx.set(stateRef, {
         expressionCounts: counts,
         participantCount,
+        expiresAt: state.expiresAt || moment.hardExpiresAt
+      });
+      tx.update(momentRef, {
+        expressionCounts: audienceVisible ? counts : {},
+        participantCount: audienceVisible ? participantCount : 0,
+        audienceVisible,
         updatedAt: FieldValue.serverTimestamp()
       });
     });
