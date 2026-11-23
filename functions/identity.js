@@ -273,6 +273,7 @@ async function getPublicProfileByUsername({ db, requestedUsername, viewerUid }) 
     return {
       username: profile.username,
       displayName: typeof profile.displayName === "string" ? profile.displayName : "",
+      visibility: profile.visibility === "public" ? "public" : "private",
       // Private profiles remain discoverable for follow requests, but their bio
       // is not exposed until the owner changes visibility to public.
       bio: profile.visibility === "public" && typeof profile.bio === "string" ? profile.bio : "",
