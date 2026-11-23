@@ -948,3 +948,9 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Smart download recommendation workers now capture the originating Firebase UID in WorkManager input, use that account's engagement and cooldown preferences, use per-account unique work names, and abort if the active account changes before notification delivery.
 - Source audit confirmed account-scoped preference access in FeedEngagement, WatchHistoryStore, Home discovery cache, Shorts cache/creator follows, YouTube recommendation profile, and Me profile/YouTube state.
 - Status: static source checks passed; Android compilation and real sign-in/sign-out/account-switch end-to-end regression remain unrun.
+
+
+## Process-lifetime YouTube token isolation (2026-11-24)
+
+- `YouTubeAccountSession` now observes Firebase authentication changes and clears its in-memory YouTube access token whenever the active Mobster UID changes. This prevents a token from the previous Mobster account being reused by Home/Shorts YouTube actions after an account switch, even if the Me settings screen is not mounted.
+- Status: source committed; auth-switch token lifecycle still requires end-to-end Android verification.
