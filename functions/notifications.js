@@ -51,7 +51,7 @@ async function listNotifications({ db, uid, cursor = null, limit = 20 }) {
   return {
     items,
     nextCursor: hasMore && docs.length ? docs[docs.length - 1].id : null,
-    unreadCount: snapshot.docs.filter(doc => !doc.data().readAt).length
+    unreadCountInPage: docs.filter(doc => !doc.data().readAt).length
   };
 }
 
@@ -67,7 +67,7 @@ async function markNotificationRead({ db, uid, notificationId, read }) {
       tx.get(ref),
       tx.get(db.collection("accountDeletionJobs").doc(uid))
     ]);
-    if (deletion.exists && deletion.data().status !== "retryable") {
+    if (deletion.exists && (deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true)) {
       throw fail("account_deletion_in_progress", "This account is being deleted.");
     }
     if (!notification.exists || notification.data().recipientUid !== uid) {
