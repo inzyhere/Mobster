@@ -13,6 +13,7 @@ const { listNotifications, markNotificationRead, deleteNotification } = require(
 const { registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences } = require("./notification-settings");
 const { deliverNotificationPush } = require("./push-delivery");
 const { searchDiscoverableUsers } = require("./discovery");
+const { createPulseService } = require("./pulse");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -23,6 +24,7 @@ const { FieldValue } = require("firebase-admin/firestore");
 initializeApp();
 const db = getFirestore();
 const bucket = getStorage().bucket();
+const pulseService = createPulseService({ db });
 
 const allowedWebOrigins = String(process.env.MOBSTER_ALLOWED_WEB_ORIGINS || "")
   .split(",")
@@ -119,6 +121,10 @@ exports.mobsterApiV1 = onRequest(
     getNotificationPreferences: (args) => getNotificationPreferences({ db, ...args }),
     updateNotificationPreferences: (args) => updateNotificationPreferences({ db, ...args }),
     searchDiscoverableUsers: (args) => searchDiscoverableUsers({ db, ...args }),
+    createPulseMoment: (args) => pulseService.createPulseMoment(args),
+    joinPulseMoment: (args) => pulseService.joinPulseMoment(args),
+    leavePulseMoment: (args) => pulseService.leavePulseMoment(args),
+    listActivePulseMoments: (args) => pulseService.listActivePulseMoments(args),
     allowedOrigins: allowedWebOrigins
   })
 );
