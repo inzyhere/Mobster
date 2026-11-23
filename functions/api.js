@@ -136,7 +136,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
 
     const livePulseMatch = path.match(/^\/v1\/live\/([^/]+)\/pulse(?:\/([^/]+)\/(join|participation))?$/);
     if (livePulseMatch) {
-      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\\s+([^\\s]+)$/i);
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
       if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
       let claims;
       try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
