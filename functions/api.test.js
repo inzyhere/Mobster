@@ -62,6 +62,26 @@ test("identity endpoint rejects invalid tokens", async () => {
   assert.equal(result.statusCode, 401);
 });
 
+test("owner post confirmation route requires authentication and returns owned post data", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-owner" }),
+    getMyPost: async args => {
+      received = args;
+      return { postId: args.postId, type: "text", text: "confirmed" };
+    }
+  });
+  const result = await invoke(handler, {
+    method: "GET", path: "/v1/me/posts/post_identifier_001",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(received, { uid: "verified-owner", postId: "post_identifier_001" });
+  assert.deepEqual(result.json.data, {
+    postId: "post_identifier_001", type: "text", text: "confirmed"
+  });
+});
+
 test("username claim requires authentication", async () => {
   const handler = createApiHandler({
     verifyIdToken: async () => ({ uid: "unexpected" }),
