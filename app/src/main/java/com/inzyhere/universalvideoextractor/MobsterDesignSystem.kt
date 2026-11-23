@@ -221,3 +221,28 @@ internal fun MobsterBottomBar(
         }
     }
 }
+
+
+/**
+ * Selective glass treatment for identity and social context panels.
+ * Keep the content itself opaque and readable; glass is a supporting surface.
+ */
+@Composable
+internal fun MobsterGlassSurface(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(MobsterCorners.panel),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(
+            0.8.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+        ),
+        content = content
+    )
+}
