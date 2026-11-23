@@ -720,3 +720,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 
 - Additional API session guard: after Firebase asynchronously refreshes the ID token, the common request helper rechecks that the current Firebase UID still matches `expectedUid` before opening the HTTP connection. This closes the account-switch window between the initial identity check and token acquisition. Commit: `a9c48b4b2faffa5ad3a43f5c918b66eb84af261b`.
+
+
+## Termux Kotlin compile errors from user build log (2026-11-24)
+
+- Inspected the attached Termux build log. Gradle reached `:app:compileDebugKotlin`; the compiler reported missing Material 3 `TextButton` and `AlertDialog` symbols in `VideoDiscoverySection.kt`, with cascading composable-context errors, plus an incorrectly bound trailing lambda in `VideoPlayerActivity.kt`.
+- Added the Material 3 imports for `AlertDialog` and `TextButton`.
+- Changed the resolved player description callback to the explicit `onMetadata = { description = it }` parameter instead of binding the lambda to the final no-argument callback.
+- Commits: 9620369d79136547bc8e661d648af20ccbd4f6f8, 16828140718015b4aa792dd71a7fd9f427ae3074.
+- These are targeted source fixes based on the uploaded compiler output. A subsequent Termux build is still required to reveal any additional compiler or packaging errors; APK success is not claimed.
