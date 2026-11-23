@@ -42,7 +42,8 @@ service firebase.storage {
         && request.resource.metadata.postId == postId;
 
       allow update: if false;
-      allow delete: if !accountDeletionInProgress(uid) && signedInAs(uid);
+      allow delete: if !accountDeletionInProgress(uid) && signedInAs(uid)
+        && !firestore.exists(/databases/(default)/documents/posts/$(postId));
     }
 
     match /profilePictures/{uid}/{fileName} {
