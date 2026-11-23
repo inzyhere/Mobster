@@ -1595,6 +1595,7 @@ private fun FeedVideoOverflowMenu(
         if (!url.startsWith("https://") && !url.startsWith("http://")) return
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
+    var detailsExpanded by remember(video.url) { mutableStateOf(false) }
     Box(modifier) {
         IconButton(
             onClick = { onExpandedChange(true) },
@@ -1616,6 +1617,10 @@ private fun FeedVideoOverflowMenu(
                     onClick = { onExpandedChange(false); openMetadataUrl(video.licenseUrl) }
                 )
             }
+            DropdownMenuItem(
+                text = { Text("Video details") },
+                onClick = { onExpandedChange(false); detailsExpanded = true }
+            )
             if (video.uploader.isNotBlank()) {
                 DropdownMenuItem(
                     text = { Text("Creator · ${video.uploader}") },
@@ -1666,6 +1671,34 @@ private fun FeedVideoOverflowMenu(
                 text = { Text("Copy link") },
                 leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
                 onClick = { onExpandedChange(false); onCopy() }
+            )
+        }
+        if (detailsExpanded) {
+            AlertDialog(
+                onDismissRequest = { detailsExpanded = false },
+                title = { Text("Video details") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                        Text(video.title, style = MaterialTheme.typography.titleMedium)
+                        if (video.uploader.isNotBlank()) Text("Creator · ${video.uploader}")
+                        Text("Platform · ${video.platform}")
+                        if (video.sourceUrl.isNotBlank()) TextButton(onClick = { openMetadataUrl(video.sourceUrl) }) {
+                            Text("Open source")
+                        }
+                        if (video.license.isNotBlank()) {
+                            Text("License · ${video.license}")
+                            if (video.licenseUrl.isNotBlank()) TextButton(onClick = { openMetadataUrl(video.licenseUrl) }) {
+                                Text("Open license")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { detailsExpanded = false }) { Text("Close") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { detailsExpanded = false; onOpen() }) { Text("Open original") }
+                }
             )
         }
     }
