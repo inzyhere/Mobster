@@ -251,3 +251,6 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Commit: cfba8193fb4456bc1fefdb8c30e6c6577b0e55b6.
 - Added range-backed MP4 object inspection and Ogg Opus/Theora fixtures, not just in-memory signature checks. The MP4 test exercises a realistic top-level ftyp/mdat/moov layout; the Ogg test verifies rejection when a Theora stream marker is present.
 - Commits: 32e9951899f3a340e6536b6edebbed2910ef9a0f, 0da8426031d0a65e4acd30933571a124f447ab6e, 6a26f7cfb7876f4c2d583972ab343a19394e9e5d.
+
+- Android source audit found the social publishing composable referenced `context` for voice recording and audio upload without obtaining `LocalContext.current` in that composable's scope. Added the missing context binding. This is a source-level fix only; Kotlin compilation remains unverified.
+- Commit: 5d695edd5bd080f7fe240198a26e9e4cba15b92f.
