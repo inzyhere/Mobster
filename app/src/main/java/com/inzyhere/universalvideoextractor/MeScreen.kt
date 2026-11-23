@@ -624,6 +624,8 @@ private fun MobsterSocialSection() {
     var postBusy by remember { mutableStateOf(false) }
     var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var voiceFile by remember { mutableStateOf<File?>(null) }
+    var voiceRecordingOwnerUid by remember { mutableStateOf<String?>(null) }
+    var audioPickerOwnerUid by remember { mutableStateOf<String?>(null) }
     var isRecordingVoice by remember { mutableStateOf(false) }
     val startVoiceRecording: () -> Unit = {
         var recorder: MediaRecorder? = null
@@ -643,6 +645,7 @@ private fun MobsterSocialSection() {
             recorder!!.start()
             voiceFile = file
             voiceRecorder = recorder
+            voiceRecordingOwnerUid = user?.uid
             isRecordingVoice = true
             status = "Recording voice… tap Stop when finished."
         } catch (error: Exception) {
@@ -651,6 +654,7 @@ private fun MobsterSocialSection() {
             runCatching { recorder?.reset() }
             runCatching { recorder?.release() }
             voiceRecorder = null
+            voiceRecordingOwnerUid = null
             outputFile?.delete()
             voiceFile?.delete()
             voiceFile = null
@@ -768,6 +772,18 @@ private fun MobsterSocialSection() {
 
     LaunchedEffect(user?.uid) {
         val requestUid = user?.uid
+        if (voiceRecorder != null) {
+            runCatching { voiceRecorder?.stop() }
+            runCatching { voiceRecorder?.release() }
+        }
+        voiceRecorder = null
+        voiceFile?.delete()
+        voiceFile = null
+        voiceRecordingOwnerUid = null
+        audioPickerOwnerUid = null
+        isRecordingVoice = false
+        postDraft = ""
+        postBusy = false
         username = ""
         displayName = ""
         bio = ""
