@@ -7,11 +7,12 @@ function createYouTubeLiveStatusAdapter({
 } = {}) {
   return {
     async verify({ providerStreamId }) {
-      if (!apiKey || typeof fetchImpl !== "function") return { status: "unverifiable" };
+      const credential = typeof apiKey === "function" ? apiKey() : apiKey;
+      if (!credential || typeof fetchImpl !== "function") return { status: "unverifiable" };
       const url = new URL(YOUTUBE_API_BASE);
       url.searchParams.set("part", "snippet,liveStreamingDetails");
       url.searchParams.set("id", providerStreamId);
-      url.searchParams.set("key", apiKey);
+      url.searchParams.set("key", credential);
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
       try {
