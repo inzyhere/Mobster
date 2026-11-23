@@ -1847,6 +1847,8 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
     var comments by remember(postId) { mutableStateOf<List<MobsterPostComment>>(emptyList()) }
     var cursor by remember(postId) { mutableStateOf<String?>(null) }
     var draft by remember(postId) { mutableStateOf("") }
+    var pendingCommentId by remember(postId) { mutableStateOf<String?>(null) }
+    var pendingCommentText by remember(postId) { mutableStateOf<String?>(null) }
     var count by remember(postId) { mutableStateOf(initialCount.coerceAtLeast(0L)) }
     var loading by remember(postId) { mutableStateOf(false) }
     var sending by remember(postId) { mutableStateOf(false) }
@@ -1881,7 +1883,13 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
         if (expanded) {
             OutlinedTextField(
                 value = draft,
-                onValueChange = { draft = it.take(1000) },
+                onValueChange = {
+                    if (pendingCommentText != null && it.trim() != pendingCommentText) {
+                        pendingCommentId = null
+                        pendingCommentText = null
+                    }
+                    draft = it.take(1000)
+                },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Write a comment…") },
                 minLines = 1,
@@ -1893,7 +1901,14 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
                         sending = true
                         error = null
                         try {
-                            MobsterApi.createPostComment(postId, draft)
+                            val submittedText = draft.trim()
+                            val requestId = pendingCommentId ?: UUID.randomUUID().toString().also {
+                                pendingCommentId = it
+                                pendingCommentText = submittedText
+                            }
+                            MobsterApi.createPostComment(postId, submittedText, requestId)
+                            pendingCommentId = null
+                            pendingCommentText = null
                             draft = ""
                             count += 1L
                             loading = true
