@@ -178,7 +178,9 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       /^\/v1\/me\/blocks\/[^/]+$/.test(path) ||
       /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||
       /^\/v1\/profiles\/[^/]+\/posts$/.test(path) ||
-      /^\/v1\/me\/posts\/[^/]+$/.test(path) ||\n      /^\/v1\/posts\/[^/]+\/report$/.test(path);
+      /^\/v1\/me\/posts\/[^/]+$/.test(path) ||
+      /^\/v1\/posts\/[^/]+\/report$/.test(path);
+    if (socialRoute) {
     if (socialRoute) {
       const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
       if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
@@ -191,7 +193,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       if (accessBlocked) return accessBlocked;
       const decodeName = (raw) => { try { return decodeURIComponent(raw); } catch (_) { throw new IdentityError("invalid_username", "Invalid username."); } };
       try {
-        let reportPostMatch = path.match(/^\\/v1\\/posts\\/([^/]+)\\/report$/);
+        let reportPostMatch = path.match(/^\/v1\/posts\/([^/]+)\/report$/);
         if (reportPostMatch) {
           if (req.method !== "POST") { res.set("Allow", "POST, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
           const body = req.body;
