@@ -175,7 +175,23 @@ fun MeScreen(
                     item { MobsterNotificationsSection(
                         initialNotificationId = notificationId,
                         launchSequence = notificationLaunchSequence,
-                        expectedUid = signedInUid
+                        expectedUid = signedInUid,
+                        onOpenNotification = { notification ->
+                            showLibrary = false
+                            showDiscoverUsers = false
+                            showSettings = true
+                            if (notification.type in setOf("new_follower", "follow_request", "follow_accepted")) {
+                                notification.actorUsername?.takeIf(String::isNotBlank)?.let { actor ->
+                                    profileLookupTarget = actor
+                                    profileLookupSequence += 1
+                                }
+                            } else {
+                                // Post activity opens the social area; the post remains available in
+                                // the authenticated user's own posts and comments section.
+                                profileLookupTarget = null
+                                profileLookupSequence += 1
+                            }
+                        }
                     ) }
                     item { MobsterAccountSection(displayName) }
                     item { MobsterSocialSection(
