@@ -969,7 +969,7 @@ test("followed-user audio filter is applied to each Firestore author batch", asy
   const db = {
     collection(name) {
       return {
-        doc(id) { return { id, async get() {
+        doc(id) { return { id, collection: name, async get() {
           if (name === "publicProfiles" && id === "author") {
             return { exists: true, data: () => ({ username: "author_1", discoverable: true, visibility: "public" }) };
           }
@@ -985,7 +985,9 @@ test("followed-user audio filter is applied to each Firestore author batch", asy
         }
       };
     },
-    async getAll(...refs) { return refs.map(() => ({ exists: false, data: () => undefined })); }
+    async getAll(...refs) { return refs.map(ref => ref.collection === "publicProfiles" && ref.id === "author"
+      ? ({ exists: true, data: () => ({ username: "author_1", discoverable: true, visibility: "public" }) })
+      : ({ exists: false, data: () => undefined })); }
   };
   const result = await listFollowingPosts({ db, uid: "viewer", type: "audio" });
   assert.deepEqual(result, { posts: [], nextCursor: null });
