@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, deletePost, MAX_AUDIO_BYTES } = require("./posts");
+const { createPost, listPosts, deletePost, MAX_AUDIO_BYTES, hasAudioSignature } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
@@ -144,3 +144,24 @@ test("private post audio requires a follow edge and either-direction blocks deny
     error => error.code === "post_not_found"
   );
 });
+
+test("audio MIME declarations must match the uploaded file signature", () => {
+  const cases = [
+    ["audio/aac", Buffer.from([0xff, 0xf1, 0x50, 0x80])],
+    ["audio/flac", Buffer.from("fLaC")],
+    ["audio/mp4", Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70])],
+    ["audio/mpeg", Buffer.from("ID3")],
+    ["audio/ogg", Buffer.from("OggS")],
+    ["audio/opus", Buffer.from("OggS")],
+    ["audio/wav", Buffer.from("RIFF0000WAVE")],
+    ["audio/x-wav", Buffer.from("RIFF0000WAVE")],
+    ["audio/webm", Buffer.from([0x1a, 0x45, 0xdf, 0xa3])]
+  ];
+  for (const [contentType, header] of cases) {
+    assert.equal(hasAudioSignature(contentType, header), true, contentType);
+  }
+  assert.equal(hasAudioSignature("audio/mpeg", Buffer.from("not audio")), false);
+  assert.equal(hasAudioSignature("audio/mp4", Buffer.from("OggS")), false);
+  assert.equal(hasAudioSignature("image/png", Buffer.from([0x89, 0x50, 0x4e, 0x47])), false);
+});
+
