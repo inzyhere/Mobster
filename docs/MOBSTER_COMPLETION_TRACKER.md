@@ -545,3 +545,9 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - Push handoff now carries a monotonically increasing launch sequence so tapping the same notification again after leaving the inbox triggers navigation/reload rather than being swallowed by unchanged Compose state. Notification navigation also clears competing Me-screen subviews and places the inbox first in Account & settings. Commits: `5d53234ee365c4e187bf0ddcce854a8e84fa7683`, `3f8126b103420f5bd7a0dfbde9f2d306e38ca5b3`, `715898d491e2ef784001039c337c35882588c34c`, `7cb16a8c44b63fe1a46dc19f6512b9fd7c17ba3d`.
 - Follow-up source review caught and corrected one stale UID-based deduplication reference after the discovery projection was minimized; paging now deduplicates by username. Commit: `6a89e6a093ce65dacaddec26615901cc1b144cb9`.
+
+
+## Notification deletion lifecycle guard (2026-11-24)
+
+- Aligned notification deletion with the account-deletion gate used by inbox listing and read-state updates: a `retryable` deletion job with `recoveryFailed: true` is still treated as an active deletion lock. Previously, the delete path checked only the status and could permit a notification mutation while recovery had failed.
+- Added source-level regression coverage for both failed-recovery denial and genuinely retryable deletion allowance. Tests were authored but not run under the current no-validation instruction.
