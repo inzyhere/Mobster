@@ -7,11 +7,14 @@ import com.google.firebase.auth.FirebaseAuth
 
 /** Bounded, on-device engagement store used for feed ranking and download suggestions. */
 /** Per-install account boundary for local state that must never cross Mobster accounts. */
-internal fun mobsterAccountPreferences(context: Context, namespace: String) =
-    context.getSharedPreferences(
-        "${namespace}_${FirebaseAuth.getInstance().currentUser?.uid ?: "anonymous"}",
-        Context.MODE_PRIVATE
-    )
+internal fun mobsterAccountPreferences(
+    context: Context,
+    namespace: String,
+    accountUid: String? = FirebaseAuth.getInstance().currentUser?.uid
+) = context.getSharedPreferences(
+    "${namespace}_${accountUid?.takeIf { it.isNotBlank() } ?: "anonymous"}",
+    Context.MODE_PRIVATE
+)
 object FeedEngagement {
     private const val PREFS = "mobster_engagement"
     private const val EVENTS = "events"
