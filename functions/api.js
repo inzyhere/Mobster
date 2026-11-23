@@ -17,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -173,7 +173,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       }
     }
 
-    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/blocks" || path === "/v1/me/posts" ||
+    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/feed" || path === "/v1/me/blocks" || path === "/v1/me/posts" ||
       /^\/v1\/profiles\/[^/]+\/(follow|report)$/.test(path) ||
       /^\/v1\/me\/blocks\/[^/]+$/.test(path) ||
       /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||
@@ -248,6 +248,16 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 30) return json(res, 400, { error: { code: "invalid_request", message: "Post page limit must be between 1 and 30." } });
           return json(res, 200, { data: await listPosts({
             uid: claims.uid, requestedUsername: decodeName(postMatch[1]), cursor, limit: limitValue
+          }) });
+        }
+        if (path === "/v1/me/feed") {
+          if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (!listFollowingPosts) return json(res, 503, { error: { code: "unavailable", message: "The community feed is unavailable." } });
+          const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
+          const limitValue = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
+          if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 30) return json(res, 400, { error: { code: "invalid_request", message: "Feed page limit must be between 1 and 30." } });
+          return json(res, 200, { data: await listFollowingPosts({
+            uid: claims.uid, cursor, limit: limitValue
           }) });
         }
         if (path === "/v1/me/following") {
