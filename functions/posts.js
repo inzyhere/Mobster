@@ -807,6 +807,14 @@ async function deletePost({ db, bucket, uid, postId }) {
     if (likes.size < 400) break;
     likes = await db.collection("postLikes").where("postId", "==", postId).limit(400).get();
   }
+  let comments = await db.collection("postComments").where("postId", "==", postId).limit(400).get();
+  while (!comments.empty) {
+    const batch = db.batch();
+    comments.docs.forEach(doc => batch.delete(doc.ref));
+    await batch.commit();
+    if (comments.size < 400) break;
+    comments = await db.collection("postComments").where("postId", "==", postId).limit(400).get();
+  }
   if (mediaPath && bucket) {
     await bucket.file(mediaPath).delete({ ignoreNotFound: true });
   }
