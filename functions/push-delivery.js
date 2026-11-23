@@ -34,9 +34,20 @@ async function deliverNotificationPush({ db, messaging, notificationId, notifica
   const notificationRef = db.collection("notifications").doc(notificationId);
   const leaseUntil = new Date(Date.now() + 90_000);
   const claimed = await db.runTransaction(async tx => {
-    const current = await tx.get(notificationRef);
+    const [current, deletion] = await Promise.all([
+      tx.get(notificationRef),
+      tx.get(db.collection("accountDeletionJobs").doc(notification.recipientUid))
+    ]);
     if (!current.exists) return false;
     const data = current.data() || {};
+    if (deletion.exists && (deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true)) {
+      tx.update(notificationRef, {
+        pushStatus: "skipped",
+        pushSkipReason: "account_deletion_in_progress",
+        pushUpdatedAt: FieldValue.serverTimestamp()
+      });
+      return false;
+    }
     if (data.pushStatus === "sent" || data.pushStatus === "skipped") return false;
     if (data.pushStatus === "sending" && data.pushLeaseUntil &&
         data.pushLeaseUntil.toMillis?.() > Date.now()) {
