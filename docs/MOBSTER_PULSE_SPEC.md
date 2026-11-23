@@ -1,6 +1,6 @@
 # Mobster Pulse — product and implementation specification
 
-**Status:** Approved product direction; implementation planning baseline  
+**Status:** Approved product direction; first implementation slice committed, pending validation  
 **Scope:** Mobster's own live-stream viewing experience only  
 **Branch:** `feature/mobster-discovery-feed`
 
@@ -83,7 +83,20 @@ Pulse should feel like audience energy woven into the livestream, not a decorati
 - Define graceful degradation for weak networks, backgrounded apps, stream end, and disabled Pulse.
 - Avoid storing sensitive inferences about a person's emotional state. Retain only the minimum short-lived operational data needed to deliver and protect the feature.
 
-## 9. Validation before broad rollout
+## 9. Implementation progress
+
+The first implementation slice is present on `feature/mobster-discovery-feed`:
+
+- Server-authoritative moment creation, joining with an expressive twist, expression updates, withdrawal, and active-moment listing.
+- Authenticated API routes under `/v1/live/{streamId}/pulse`.
+- Aggregate-only parent documents are readable by authenticated viewers for Firestore realtime subscriptions; participant documents and rate-limit records remain server-only.
+- Short-lived moments, bounded maximum lifetime, per-viewer creation/change throttles, and Firestore TTL policies for transient records.
+- Android Pulse overlay with live aggregate updates, peripheral audience-energy visuals, expression selection, joining, and withdrawal.
+- Live discovery results pass a provider-qualified stream key into the player; ordinary VOD playback does not mount Pulse.
+
+**Not yet verified:** automated Functions tests, Firestore rules/index deployment, Android compilation, device behavior, and production fan-out under load. The expression vocabulary remains provisional. No production deployment has been performed.
+
+## 10. Validation before broad rollout
 
 Test with small and large audiences, different stream genres, mobile screen sizes, accessibility settings, poor networks, and adversarial participation. Measure whether viewers report feeling more present and connected, whether they understand how to join and add a twist, and whether Pulse distracts from the stream. Do not optimize for raw reaction volume or time spent.
 
