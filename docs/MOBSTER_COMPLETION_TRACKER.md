@@ -317,3 +317,5 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Verification: JavaScript source/test files pass syntax parsing; `MeScreen.kt` has balanced delimiters and no duplicate imports. No Android compile, full Node test suite, Firebase emulator run, device test or APK build was performed.
 - Owner-post recovery deletion guard: the owner-only publish-confirmation lookup now has a regression assertion that an active account-deletion lease blocks recovery. A focused current-source harness passed owner, non-owner and active-deletion cases.
 - Commit: 8dc150a55e4071c1cf2d74d8e75e8200cdd76f0b.
+- Avatar privacy cleanup: the bounded in-memory profile-image cache is now evicted when the signed-in Firebase UID changes, so private-profile thumbnails from the previous viewer are not retained for later account sessions.
+- Commit: 63752eb133b8661e61045f95bf1430520d71aa1c.
