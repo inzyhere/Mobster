@@ -598,6 +598,7 @@ private fun MobsterSocialSection() {
     var foundPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
     var foundPostsCursor by remember { mutableStateOf<String?>(null) }
     var foundPostsBusy by remember { mutableStateOf(false) }
+    var foundPostsRequestToken by remember { mutableStateOf(0) }
     var inbox by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
     var blockedUsers by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
     var followState by remember { mutableStateOf("not_following") }
@@ -686,27 +687,31 @@ private fun MobsterSocialSection() {
 
     val loadFoundPosts: (String, Boolean) -> Unit = { profileUsername, refresh ->
         val requestUid = user?.uid
-        if (requestUid != null && !foundPostsBusy) scope.launch {
-            foundPostsBusy = true
-            try {
-                val page = MobsterApi.posts(profileUsername, if (refresh) null else foundPostsCursor)
-                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
-                    found?.username == profileUsername) {
-                    foundPosts = if (refresh) page.posts else foundPosts + page.posts
-                    foundPostsCursor = page.nextCursor
-                }
-            } catch (error: Exception) {
-                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
-                    found?.username == profileUsername) {
-                    if (refresh) {
-                        foundPosts = emptyList()
-                        foundPostsCursor = null
+        if (requestUid != null) {
+            foundPostsRequestToken += 1
+            val requestToken = foundPostsRequestToken
+            scope.launch {
+                foundPostsBusy = true
+                try {
+                    val page = MobsterApi.posts(profileUsername, if (refresh) null else foundPostsCursor)
+                    if (requestToken == foundPostsRequestToken &&
+                        FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
+                        found?.username == profileUsername) {
+                        foundPosts = if (refresh) page.posts else foundPosts + page.posts
+                        foundPostsCursor = page.nextCursor
                     }
-                    status = error.localizedMessage ?: "Could not load profile posts."
-                }
-            } finally {
-                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
-                    foundPostsBusy = false
+                } catch (error: Exception) {
+                    if (requestToken == foundPostsRequestToken &&
+                        FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
+                        found?.username == profileUsername) {
+                        if (refresh) {
+                            foundPosts = emptyList()
+                            foundPostsCursor = null
+                        }
+                        status = error.localizedMessage ?: "Could not load profile posts."
+                    }
+                } finally {
+                    if (requestToken == foundPostsRequestToken) foundPostsBusy = false
                 }
             }
         }
