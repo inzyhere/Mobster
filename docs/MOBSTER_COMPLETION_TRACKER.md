@@ -598,3 +598,13 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Updated the README build instructions to distinguish the manual review APK from the later full-validation workflow and to document ARM64/Android 10+ installation requirements. Commit: `feee4d73e42aee69e3cc52bf93f8515418f8d4d9`.
 
 - Additional static build-input review confirmed that the manifest-declared app components resolve to Kotlin declarations across the source tree (including the torrent service classes declared in their service files), the launcher icon resource exists, and the Firebase package identity matches the Android application ID. This is source inspection only; no compiler or Gradle invocation was made.
+
+
+## Switch review APK build to local Termux (2026-11-24)
+
+- User confirmed GitHub Actions artifact storage is exhausted and Termux already has the Android build toolchain. The review APK path is now local-only; do not use GitHub Actions artifacts for this milestone.
+- Added `scripts/build-android-termux.sh`. It checks Java 17+, host Python 3.8–3.13, Android SDK Platform 37 and `apksigner`; downloads the pinned ARM64 QuickJS library if missing and validates its ELF architecture; invokes only `:app:assembleDebug`; verifies APK signature; prints SHA-256; and copies the APK into Android Downloads when Termux shared-storage access exists.
+- Updated README with the Termux build procedure and local output paths.
+- Deleted the GitHub Actions review-APK artifact workflow. The earlier section above describing that workflow is historical and superseded by this local Termux process. Existing full validation workflows remain separate and were not run.
+- Commits: Termux build script `d07f5046d656b30b22eb66a8111f0cb1570c4131`; README update `fc658f052451a8f3cd2bb2b42b14c78e26c351fe`; remove artifact workflow `bfd76c746c3664434486c6813f8c34b5d45269c6`.
+- No build has been executed from this session. The script must be run in the user's configured Termux environment; no local Termux shell is available through this GitHub connection.
