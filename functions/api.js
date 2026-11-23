@@ -19,7 +19,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -376,7 +376,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       }
     }
 
-    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/feed" || path === "/v1/me/blocks" || path === "/v1/me/posts" || path === "/v1/me/notifications" || /^\/v1\/me\/notifications\/[^/]+$/.test(path) ||
+    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/feed" || path === "/v1/me/blocks" || path === "/v1/me/posts" || path === "/v1/me/notifications" || /^\/v1\/me\/notifications\/[^/]+$/.test(path) || path === "/v1/me/devices" || /^\/v1\/me\/devices\/[^/]+$/.test(path) || path === "/v1/me/notification-preferences" ||
       /^\/v1\/profiles\/[^/]+\/(follow|report)$/.test(path) ||
       /^\/v1\/me\/blocks\/[^/]+$/.test(path) ||
       /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||
@@ -530,6 +530,45 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           return json(res, 200, { data: await listBlockedUsers({ uid: claims.uid }) });
         }
 
+
+        if (path === "/v1/me/devices") {
+          if (req.method !== "POST") {
+            res.set("Allow", "POST, OPTIONS");
+            return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+          }
+          const body = req.body;
+          if (!body || typeof body !== "object" || Array.isArray(body) ||
+              Object.keys(body).some(key => !["token", "platform"].includes(key)) ||
+              typeof body.token !== "string" || typeof body.platform !== "string") {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a push token and platform only." } });
+          }
+          if (!registerDevice) return json(res, 503, { error: { code: "unavailable", message: "Device registration is unavailable." } });
+          return json(res, 201, { data: await registerDevice({ uid: claims.uid, token: body.token, platform: body.platform }) });
+        }
+        const deviceMatch = path.match(/^\/v1\/me\/devices\/([^/]+)$/);
+        if (deviceMatch) {
+          if (req.method !== "DELETE") {
+            res.set("Allow", "DELETE, OPTIONS");
+            return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+          }
+          if (req.body && typeof req.body === "object" && Object.keys(req.body).length) {
+            return json(res, 400, { error: { code: "invalid_request", message: "Device removal does not accept a body." } });
+          }
+          if (!unregisterDevice) return json(res, 503, { error: { code: "unavailable", message: "Device registration is unavailable." } });
+          return json(res, 200, { data: await unregisterDevice({ uid: claims.uid, deviceId: decodeName(deviceMatch[1]) }) });
+        }
+        if (path === "/v1/me/notification-preferences") {
+          if (req.method === "GET") {
+            if (!getNotificationPreferences) return json(res, 503, { error: { code: "unavailable", message: "Notification preferences are unavailable." } });
+            return json(res, 200, { data: await getNotificationPreferences({ uid: claims.uid }) });
+          }
+          if (req.method === "PATCH") {
+            if (!updateNotificationPreferences) return json(res, 503, { error: { code: "unavailable", message: "Notification preferences are unavailable." } });
+            return json(res, 200, { data: await updateNotificationPreferences({ uid: claims.uid, patch: req.body }) });
+          }
+          res.set("Allow", "GET, PATCH, OPTIONS");
+          return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+        }
         const notificationIdMatch = path.match(/^\/v1\/me\/notifications\/([^/]+)$/);
         if (path === "/v1/me/notifications") {
           if (req.method !== "GET") {
@@ -606,7 +645,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         if (error instanceof IdentityError) {
           const status = { profile_not_found:404, follow_request_not_found:404, interaction_unavailable:404,
             account_deletion_in_progress:423, cannot_follow_self:400, cannot_block_self:400, cannot_report_self:400, invalid_username:400,
-            reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400, invalid_post_type:400, invalid_post_id:400, invalid_post_text:400, invalid_post_media:400, invalid_post_like:400, post_audio_unavailable:404, post_already_exists:409, post_not_found:404, invalid_cursor:400, invalid_limit:400, invalid_notification_state:400, notification_not_found:404 }[error.code] || 400;
+            reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400, invalid_post_type:400, invalid_post_id:400, invalid_post_text:400, invalid_post_media:400, invalid_post_like:400, post_audio_unavailable:404, post_already_exists:409, post_not_found:404, invalid_cursor:400, invalid_limit:400, invalid_notification_state:400, notification_not_found:404, invalid_device_token:400, invalid_device_platform:400, device_not_found:404, invalid_notification_preferences:400 }[error.code] || 400;
           return json(res, status, { error: { code: error.code, message: error.message || "The social action could not be completed." } });
         }
         return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
