@@ -954,3 +954,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - `YouTubeAccountSession` now observes Firebase authentication changes and clears its in-memory YouTube access token whenever the active Mobster UID changes. This prevents a token from the previous Mobster account being reused by Home/Shorts YouTube actions after an account switch, even if the Me settings screen is not mounted.
 - Status: source committed; auth-switch token lifecycle still requires end-to-end Android verification.
+
+
+## YouTube account-switch async-operation guards (2026-11-24)
+
+- YouTube playlist reads and mutations now capture the initiating Mobster UID and verify it after each network await before applying returned playlist/account data to Compose state. This covers playlist selection, add/remove video, create/delete playlist, and account refresh.
+- Stale success/failure callbacks from Google authorization and access revocation are ignored after a Mobster account switch. Loading/error state updates are also gated so an old request cannot overwrite the new account's screen state.
+- Switching accounts clears transient playlist drafts/dialog state as well as the cached channel, playlist and token state.
+- Status: static source assertions passed. Android compilation, mocked network-race tests, and real Google/Mobster account-switch testing remain unrun.
