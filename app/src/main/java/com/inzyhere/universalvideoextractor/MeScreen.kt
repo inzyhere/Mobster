@@ -1776,6 +1776,14 @@ private fun YouTubeAccountSection() {
     val context = LocalContext.current
     val activity = context.findActivity()
     val scope = rememberCoroutineScope()
+    val auth = remember { FirebaseAuth.getInstance() }
+    var signedInUid by remember { mutableStateOf(auth.currentUser?.uid) }
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { signedInUid = it.currentUser?.uid }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+    var authorizationUid by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var accessToken by remember { mutableStateOf<String?>(null) }
     var snapshot by remember { mutableStateOf<YouTubeAccountSnapshot?>(null) }
@@ -1787,12 +1795,13 @@ private fun YouTubeAccountSection() {
     var playlistToDelete by remember { mutableStateOf<YouTubePlaylistSummary?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    fun refreshAccount(token: String) {
+    fun refreshAccount(token: String, expectedUid: String = signedInUid.orEmpty()) {
         scope.launch {
             loading = true
             errorMessage = null
             try {
                 val loadedAccount = YouTubeAccountClient.loadAccount(token)
+                if (FirebaseAuth.getInstance().currentUser?.uid.orEmpty() != expectedUid) return@launch
                 snapshot = loadedAccount
                 YouTubeAccountClient.saveRecommendationProfile(context, loadedAccount)
                 YouTubeAccountSession.notifyProfileUpdated()
@@ -1829,7 +1838,8 @@ private fun YouTubeAccountSection() {
         }
     }
 
-    fun acceptYouTubeAuthorization(token: String?, grantedScopes: List<String>) {
+    fun acceptYouTubeAuthorization(token: String?, grantedScopes: List<String>, expectedUid: String = signedInUid.orEmpty()) {
+        if (FirebaseAuth.getInstance().currentUser?.uid.orEmpty() != expectedUid) return
         val requiredScopes = setOf(
             YouTubeAccountClient.READ_ONLY_SCOPE,
             YouTubeAccountClient.YOUTUBE_WRITE_SCOPE
@@ -1858,15 +1868,22 @@ private fun YouTubeAccountSection() {
         }
         // Persist only the authorization state. Access tokens stay in memory;
         // Google Play services can silently issue a fresh token on the next launch.
-        context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
+        mobsterAccountPreferences(context, "mobster_youtube_recommendations")
             .edit().putBoolean("connected", true).apply()
         accessToken = token
         YouTubeAccountSession.updateAccessToken(token)
-        refreshAccount(token)
+        refreshAccount(token, expectedUid)
     }
 
-    LaunchedEffect(Unit) {
-        val prefs = context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
+    LaunchedEffect(signedInUid) {
+        val expectedUid = signedInUid.orEmpty()
+        accessToken = null
+        YouTubeAccountSession.updateAccessToken(null)
+        snapshot = null
+        selectedPlaylist = null
+        playlistVideos = emptyList()
+        authorizationUid = expectedUid
+        val prefs = mobsterAccountPreferences(context, "mobster_youtube_recommendations")
         if (prefs.getBoolean("connected", false)) {
             loading = true
             val request = AuthorizationRequest.builder()
@@ -1883,7 +1900,7 @@ private fun YouTubeAccountSection() {
                             loading = false
                             errorMessage = "Your YouTube permission needs attention. Tap Reconnect to continue."
                         } else {
-                            acceptYouTubeAuthorization(authorization.accessToken, authorization.grantedScopes)
+                            acceptYouTubeAuthorization(authorization.accessToken, authorization.grantedScopes, expectedUid)
                         }
                     }
                     .addOnFailureListener { error ->
@@ -1902,7 +1919,7 @@ private fun YouTubeAccountSection() {
         try {
             val authorization = Identity.getAuthorizationClient(context)
                 .getAuthorizationResultFromIntent(requireNotNull(result.data) { "Google authorization returned no result." })
-            acceptYouTubeAuthorization(authorization.accessToken, authorization.grantedScopes)
+            acceptYouTubeAuthorization(authorization.accessToken, authorization.grantedScopes, authorizationUid ?: signedInUid.orEmpty())
         } catch (error: Exception) {
             loading = false
             errorMessage = error.localizedMessage ?: "YouTube authorization was not completed."
@@ -1910,6 +1927,8 @@ private fun YouTubeAccountSection() {
     }
 
     fun connectYouTube() {
+        authorizationUid = signedInUid.orEmpty()
+        val expectedUid = authorizationUid.orEmpty()
         val host = activity
         if (host == null) {
             errorMessage = "YouTube authorization is unavailable from this screen."
@@ -1941,7 +1960,7 @@ private fun YouTubeAccountSection() {
                         loading = false
                         errorMessage = "Google did not return a YouTube access token."
                     } else {
-                        acceptYouTubeAuthorization(token, authorization.grantedScopes)
+                        acceptYouTubeAuthorization(token, authorization.grantedScopes, expectedUid)
                     }
                 }
             }
@@ -2146,7 +2165,7 @@ private fun YouTubeAccountSection() {
                             .build()
                         Identity.getAuthorizationClient(context).revokeAccess(revokeRequest)
                             .addOnSuccessListener {
-                                context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
+                                mobsterAccountPreferences(context, "mobster_youtube_recommendations")
                                     .edit().putBoolean("connected", false).apply()
                                 accessToken = null
                                 YouTubeAccountSession.updateAccessToken(null)
