@@ -873,12 +873,7 @@ async function reportPost({ db, uid, postId, reason, details = "" }) {
     await assertActorActive(tx, db, uid);
     const postRef = db.collection("posts").doc(postId);
     const reportRef = db.collection("postReports").doc(postReportId(uid, postId));
-    const [post, existingReport, viewerDeletion] = await Promise.all([
-      tx.get(postRef), tx.get(reportRef), tx.get(db.collection("accountDeletionJobs").doc(uid))
-    ]);
-    if (viewerDeletion.exists && activeDeletion(viewerDeletion.data())) {
-      throw fail("account_deletion_in_progress", "This account is being deleted.");
-    }
+    const [post, existingReport] = await Promise.all([tx.get(postRef), tx.get(reportRef)]);
     if (!post.exists || post.data().status !== "published" || post.data().authorUid === uid) {
       throw fail("post_not_found", "Post not found.");
     }
