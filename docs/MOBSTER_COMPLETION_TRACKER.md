@@ -926,3 +926,9 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - `FeedEngagement` now stores watch events, recommendation signals, likes, dislikes, saved items, adaptive ranker state and related local caches in a Firebase-UID-specific SharedPreferences namespace. Signed-out activity uses a separate anonymous namespace. The old unscoped preference bucket is deliberately not migrated into any account, because its historical owner cannot be established safely.
 - This closes a local cross-account data/personalization leak. Existing unscoped local engagement history may no longer appear after this change; server-backed account data remains independent.
 - Status: source committed; account-switch/sign-out/sign-in isolation regression and Android compilation still required.
+
+
+## Account-scoped watch history (2026-11-24)
+
+- `WatchHistoryStore` now uses the same Firebase-UID isolation boundary as local engagement state. Each signed-in account has its own watch-history entries and clear/remove operations; signed-out history is stored separately. The old unscoped watch-history bucket is not assigned to an account because its owner cannot be determined.
+- Status: source committed; account-switch/sign-out/sign-in history regression and Android compilation still required.
