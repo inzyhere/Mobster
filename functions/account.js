@@ -102,6 +102,15 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       reportedAccountDeleted: true
     }));
 
+    await deleteMatchingDocuments(db, "postReports", "reporterUid", uid, () => ({
+      reporterUid: FieldValue.delete(),
+      reporterAccountDeleted: true
+    }));
+    await deleteMatchingDocuments(db, "postReports", "reportedUid", uid, () => ({
+      reportedUid: FieldValue.delete(),
+      reportedAccountDeleted: true
+    }));
+
     // Remove any staff membership and anonymize retained staff audit references.
     await db.collection("staffMemberships").doc(uid).delete();
     await deleteMatchingDocuments(db, "staffMembershipAudit", "actorUid", uid, () => ({
