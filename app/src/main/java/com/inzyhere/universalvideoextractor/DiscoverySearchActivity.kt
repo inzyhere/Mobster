@@ -199,6 +199,16 @@ private fun DiscoverySearchScreen(
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
+            // A provider-qualified stable key lets Mobster viewers watching the
+            // same live broadcast share one Pulse audience. VOD stays untouched.
+            if (item.isLive && item.id.isNotBlank()) {
+                val pulseStreamId = "${item.platform}_${item.id}"
+                    .replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    .take(160)
+                if (pulseStreamId.isNotBlank()) {
+                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_STREAM_ID, pulseStreamId)
+                }
+            }
         })
     }
 
