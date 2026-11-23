@@ -766,3 +766,9 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Static source inspection confirms the search screen defaults to `popular videos`, runs the initial query on entry, and exposes All, Videos, Music, Shorts and Live filters. This is source inspection only; category result quality and real playback remain device tests.
 - Static source inspection confirms notification inbox has read/delete operations and account-bound expected UID guards; Pulse and BitTorrent engine sources are present. Presence is not proof of successful device operation.
 - Do not build the next review APK yet. User explicitly wants the approved UI and all seven acceptance sections implemented/verified before the next review APK. Rebuild only after implementation readiness and pre-build checks are met.
+
+- Additional selective-glass applications:
+  - Authored social post cards and Following feed post cards use the shared glass surface.
+  - Mobster account sign-in/account-management panel uses the shared glass surface.
+  - Commit `54ba8acd0419639c8e05c9d58f5223a3f81a4b5c` (social post cards) and `682789d0350f1818346b6d2a0c07c39ea8a8235c` (account panel).
+- The navigation surface is a restrained Android-native Liquid Glass-inspired treatment (translucency, outline, tonal depth and floating elevation). It is not claimed to reproduce Apple's exact refraction/backdrop sampling. Keep performance and text contrast ahead of visual imitation.
