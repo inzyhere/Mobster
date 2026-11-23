@@ -573,3 +573,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Notification preference switches now serialize writes and disable the controls while a save is in flight. This prevents rapid changes to different categories from racing full-preference PATCH requests and overwriting one another. Commit: `b8ac05e376a7fb38dfe0cf7f2373ba884807f6d8`.
 
 - Added post-response account checks to notification loading, pagination, preference saves, read updates and deletion UI state. A request that began for one account can no longer repopulate the inbox after the Firebase session changes. Commit: `17141ea420fce6ca9ad6b0c8176b47b89acb73cb`.
+
+- People search now exposes a **Search more** action when an entire backend page is filtered by privacy/block/deletion rules but a continuation cursor exists. Previously that empty page could look terminal even though later matching accounts remained. Commit: `816c19bfa7f6c74fd98b6202a7e482e2ac89df8e`.
