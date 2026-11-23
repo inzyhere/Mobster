@@ -118,24 +118,27 @@ Download only content you own or have permission to save, and follow the source 
 | Python runtime | Python 3.11 via Chaquopy |
 | Extractor | yt-dlp 2026.10.26 |
 
-## Build an Android review APK
+## Build an Android review APK locally in Termux
 
-A dedicated manual workflow creates the ARM64 debug APK without running the deferred backend/unit/emulator test suites or deploying the Firebase backend.
+The review APK is built on your Android device. This path does not use GitHub Actions runners or artifact storage and does not run backend, Python unit, browser-extension or emulator test suites.
 
-1. Open the repository's **Actions** tab.
-2. Select **Build Mobster Android Review APK**.
-3. Choose **Run workflow** and confirm `confirm_review_build`.
-4. Wait for the build and APK-signature verification steps to finish successfully.
-5. Open the run and download the **`Mobster-Android-Review-ARM64`** artifact.
-6. Extract the artifact ZIP and install `app-debug.apk` on an ARM64 Android device running Android 10 (API 29) or newer.
+1. Clone the repository into Termux's private home directory (not shared Android storage) and switch to `feature/mobster-discovery-feed`.
+2. Make sure Java 17+, Gradle, Python 3.8–3.13, Android SDK Platform 37 and Android SDK Build Tools (including `apksigner`) are installed. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` to the SDK directory.
+3. From the repository root, run:
 
-This review APK is **debug-signed**, ARM64-only and intended for hands-on product review. It is not a production/Play Store release and does not use a dedicated release signing key. Artifacts are retained by GitHub Actions for 14 days. A failed workflow does not produce a usable APK.
+   ```bash
+   bash scripts/build-android-termux.sh
+   ```
 
-The separate **Validate Mobster and optionally build Android APK** workflow is reserved for the later full validation stage; its manual APK option runs the backend, Python and browser-extension validation steps first. Production Firebase deployment is a separate, explicitly gated workflow.
+4. The script checks the toolchain, downloads the pinned ARM64 QuickJS runtime if it is absent, runs `:app:assembleDebug`, verifies the APK signature and copies the APK to Android's Download folder when Termux storage access is available.
 
-- [Build Mobster Android Review APK](https://github.com/inzyhere/UniversalVideoExtractor/actions/workflows/review-apk.yml)
-- [Full Android validation workflow](https://github.com/inzyhere/UniversalVideoExtractor/actions/workflows/android.yml)
+Expected output: `app/build/outputs/apk/debug/app-debug.apk` and, when shared storage is accessible, `/storage/emulated/0/Download/Mobster-Android-Review-ARM64-debug.apk`.
 
+The build is ARM64-only, debug-signed and intended for hands-on review on Android 10 (API 29) or newer. It is not a Play Store release. First-time builds need network access to resolve Gradle/Maven and Chaquopy dependencies. Keep the checkout and Gradle cache in Termux's private filesystem for better performance and fewer shared-storage permission issues.
+
+If Google sign-in is tested, the SHA-1 printed by `apksigner` must be registered on the matching Firebase/Google Android OAuth client. Do not change the application ID to solve signing issues.
+
+The separate full-validation workflow remains available for a later validation milestone; production Firebase deployment remains separately gated.
 ## Technology
 
 - Kotlin
