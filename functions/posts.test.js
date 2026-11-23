@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, listFollowingPosts, createPostComment, deletePostComment, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, AUDIO_TYPES } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, createPostComment, deletePostComment, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus, AUDIO_TYPES } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
