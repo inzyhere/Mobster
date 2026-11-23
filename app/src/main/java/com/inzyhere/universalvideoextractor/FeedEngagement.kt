@@ -10,6 +10,14 @@ object FeedEngagement {
     private const val PREFS = "mobster_engagement"
     private const val EVENTS = "events"
 
+    // Local engagement is account data: never let one signed-in user inherit
+    // another user's watch history, likes, saves, or personalization signals.
+    // Keep anonymous activity in its own isolated namespace as well.
+    private fun engagementPrefs(context: Context) = context.getSharedPreferences(
+        "${PREFS}_${FirebaseAuth.getInstance().currentUser?.uid ?: "anonymous"}",
+        Context.MODE_PRIVATE
+    )
+
     fun record(
         context: Context,
         type: String,
@@ -24,7 +32,7 @@ object FeedEngagement {
         position: Int = -1,
         thumbnail: String = ""
     ) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         val rows = runCatching { JSONArray(prefs.getString(EVENTS, "[]")) }.getOrElse { JSONArray() }
         // Strictly increasing event timestamps make per-surface watermarks safe
         // even when two taps land in the same millisecond or the wall clock shifts.
@@ -72,7 +80,7 @@ object FeedEngagement {
 
     fun wasWatched(context: Context, url: String): Boolean {
         val rows = runCatching {
-            JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(EVENTS, "[]"))
+            JSONArray(engagementPrefs(context).getString(EVENTS, "[]"))
         }.getOrElse { JSONArray() }
         for (i in 0 until rows.length()) {
             val event = rows.optJSONObject(i) ?: continue
@@ -85,20 +93,20 @@ object FeedEngagement {
 
     fun shouldRefreshFollowedCreators(context: Context): Boolean {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         val key = "followed_creators_checked_" + uid
         return System.currentTimeMillis() - prefs.getLong(key, 0L) >= 15L * 60L * 1000L
     }
 
     fun markFollowedCreatorsRefreshAttempt(context: Context) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        engagementPrefs(context).edit()
             .putLong("followed_creators_checked_" + uid, System.currentTimeMillis()).apply()
     }
 
     fun saveFollowedCreators(context: Context, names: List<String>) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         prefs.edit()
             .putString("followed_creators_" + uid, JSONArray(names.distinct().take(400)).toString())
             .putLong("followed_creators_checked_" + uid, System.currentTimeMillis())
@@ -123,7 +131,7 @@ object FeedEngagement {
 
     fun profile(context: Context): JSONObject {
         val rows = runCatching {
-            JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(EVENTS, "[]"))
+            JSONArray(engagementPrefs(context).getString(EVENTS, "[]"))
         }.getOrElse { JSONArray() }
         val watched = JSONArray()
         val searched = JSONArray()
@@ -213,11 +221,11 @@ object FeedEngagement {
                     "satisfied", "not_satisfied", "undo_satisfaction", "share_intent"
                 )) feedbackEvents.put(JSONObject(event.toString()))
         }
-        val personalizationStrength = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val personalizationStrength = engagementPrefs(context)
             .getInt("personalization_strength", 65).coerceIn(0, 100) / 100.0
         val followedCreators = FirebaseAuth.getInstance().currentUser?.uid?.let { uid ->
             runCatching {
-                JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                JSONArray(engagementPrefs(context)
                     .getString("followed_creators_" + uid, "[]"))
             }.getOrElse { JSONArray() }
         } ?: JSONArray()
@@ -252,13 +260,13 @@ object FeedEngagement {
     private const val ADAPTIVE_MODEL = "mobster_adaptive_ranker"
 
     private fun adaptiveModel(context: Context): JSONObject? = runCatching {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        engagementPrefs(context)
             .getString(ADAPTIVE_MODEL, null)?.let(::JSONObject)
     }.getOrNull()
 
     fun cloudLearningSyncEnabled(context: Context): Boolean {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         return prefs.getBoolean("cloud_learning_sync_enabled", false) &&
             prefs.getString("cloud_learning_sync_uid", null) == uid
     }
@@ -267,7 +275,7 @@ object FeedEngagement {
         context: Context, enabled: Boolean, uid: String? = null,
         blockLocallyOnDisable: Boolean = true
     ) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         val editor = prefs.edit().putBoolean("cloud_learning_sync_enabled", enabled)
         if (!uid.isNullOrBlank()) {
             editor.putString("cloud_consent_checked_uid", uid)
@@ -298,7 +306,7 @@ object FeedEngagement {
 
     fun setCloudRevocationPending(context: Context, pending: Boolean, uid: String? = null) {
         if (uid.isNullOrBlank()) return
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         val editor = prefs.edit().putBoolean("cloud_revocation_pending_$uid", pending)
         if (prefs.getString("cloud_revocation_pending_uid", null) == uid) {
             editor.remove("cloud_revocation_pending_uid")
@@ -308,14 +316,14 @@ object FeedEngagement {
 
     fun hasPendingCloudRevocation(context: Context): Boolean {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         return prefs.getBoolean("cloud_revocation_pending_$uid", false) ||
             prefs.getString("cloud_revocation_pending_uid", null) == uid
     }
 
     fun cloudLearningSyncLocallyBlocked(context: Context): Boolean {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         return prefs.getBoolean("cloud_learning_sync_blocked_$uid", false) ||
             prefs.getString("cloud_learning_sync_blocked_uid", null) == uid
     }
@@ -323,7 +331,7 @@ object FeedEngagement {
     fun shouldRefreshCloudSyncConsent(context: Context): Boolean {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
         if (cloudLearningSyncLocallyBlocked(context)) return false
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         val checkedUid = prefs.getString("cloud_consent_checked_uid", null)
         val lastCheck = prefs.getLong("cloud_consent_check_at", 0L)
         val now = System.currentTimeMillis()
@@ -334,14 +342,14 @@ object FeedEngagement {
     }
 
     fun markCloudConsentCheckAttempt(context: Context, uid: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        engagementPrefs(context).edit()
             .putString("cloud_consent_attempt_uid", uid)
             .putLong("cloud_consent_attempt_at", System.currentTimeMillis()).apply()
     }
 
     fun markCloudConsentChecked(context: Context, uid: String) {
         val now = System.currentTimeMillis()
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        engagementPrefs(context).edit()
             .putString("cloud_consent_checked_uid", uid)
             .putLong("cloud_consent_check_at", now)
             .putString("cloud_consent_attempt_uid", uid)
@@ -349,18 +357,18 @@ object FeedEngagement {
     }
 
     fun shouldAttemptCloudModelSync(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         val lastAttempt = prefs.getLong("cloud_model_sync_attempt_at", 0L)
         return System.currentTimeMillis() - lastAttempt >= 15L * 60L * 1000L
     }
 
     fun markCloudModelSyncAttempt(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        engagementPrefs(context).edit()
             .putLong("cloud_model_sync_attempt_at", System.currentTimeMillis()).apply()
     }
 
     fun markCloudModelSyncSuccess(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        engagementPrefs(context).edit()
             .putLong("cloud_model_sync_success_at", System.currentTimeMillis()).apply()
     }
 
@@ -477,12 +485,12 @@ object FeedEngagement {
             .put("trained_at", candidate.optString("trained_at").take(40))
             .put("weights", safeWeights)
             .put("training", safeTraining)
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        return engagementPrefs(context).edit()
             .putString(ADAPTIVE_MODEL, safeModel.toString()).commit()
     }
 
     private fun prefsModel(context: Context): JSONObject? = runCatching {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        engagementPrefs(context)
             .getString(REFERENCE_MODEL, null)?.let(::JSONObject)
     }.getOrNull()
 
@@ -514,20 +522,20 @@ object FeedEngagement {
             objectWeights != null && objectWeights.length() > 0
         }
         if (!hasSurfaceWeights) return false
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        engagementPrefs(context).edit()
             .putString(REFERENCE_MODEL, model.toString()).apply()
         return true
     }
 
     private fun stateStore(context: Context): JSONObject = runCatching {
-        JSONObject(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(STATES, "{}") ?: "{}")
+        JSONObject(engagementPrefs(context).getString(STATES, "{}") ?: "{}")
     }.getOrElse { JSONObject() }
 
     private fun writeState(context: Context, url: String, title: String, creator: String,
                            platform: String, liked: Boolean, disliked: Boolean, saved: Boolean,
                            thumbnail: String = "") {
         if (url.isBlank()) return
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         val all = stateStore(context)
         val previous = all.optJSONObject(url) ?: JSONObject()
         previous.put("url", url).put("title", title).put("creator", creator)
@@ -559,7 +567,7 @@ object FeedEngagement {
         position: Int = -1, thumbnail: String = "", positive: Boolean
     ): String {
         if (url.isBlank()) return ""
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = engagementPrefs(context)
         val all = stateStore(context)
         val old = all.optJSONObject(url) ?: JSONObject()
         val next = if (positive) "positive" else "negative"
@@ -627,7 +635,7 @@ object FeedEngagement {
     private fun stateEntries(context: Context, field: String): List<WatchHistoryEntry> {
         val all = stateStore(context)
         val eventRows = runCatching {
-            JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(EVENTS, "[]"))
+            JSONArray(engagementPrefs(context).getString(EVENTS, "[]"))
         }.getOrElse { JSONArray() }
         val eventThumbnails = mutableMapOf<String, String>()
         for (index in eventRows.length() - 1 downTo 0) {
