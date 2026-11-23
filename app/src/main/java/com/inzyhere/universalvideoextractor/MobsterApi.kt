@@ -164,6 +164,20 @@ object MobsterApi {
     private fun pulseStreamPath(streamId: String): String =
         URLEncoder.encode(streamId, "UTF-8").replace("+", "%20")
 
+    suspend fun activePulseParticipation(streamId: String): Set<String> {
+        val data = request("GET", "/v1/live/${pulseStreamPath(streamId)}/pulse")
+        val moments = data.optJSONArray("moments") ?: return emptySet()
+        return buildSet {
+            for (index in 0 until moments.length()) {
+                val moment = moments.optJSONObject(index) ?: continue
+                if (moment.optBoolean("viewerParticipating")) {
+                    val momentId = moment.optString("momentId")
+                    if (momentId.isNotBlank()) add(momentId)
+                }
+            }
+        }
+    }
+
     suspend fun startPulse(streamId: String, expression: String): MobsterPulseMoment {
         val data = request("POST", "/v1/live/${pulseStreamPath(streamId)}/pulse",
             JSONObject().put("expression", expression))
