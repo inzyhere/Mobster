@@ -73,6 +73,8 @@ fun MeScreen(
     var nameDraft by remember { mutableStateOf(displayName) }
     var showSettings by remember { mutableStateOf(false) }
     var showDiscoverUsers by remember { mutableStateOf(false) }
+    var profileLookupTarget by remember { mutableStateOf<String?>(null) }
+    var profileLookupSequence by remember { mutableIntStateOf(0) }
     var showLibrary by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
@@ -129,7 +131,14 @@ fun MeScreen(
 
     when {
         showDiscoverUsers -> {
-            MobsterDiscoverUsersScreen(onBack = { showDiscoverUsers = false })
+            MobsterDiscoverUsersScreen(
+                onBack = { showDiscoverUsers = false },
+                onOpenProfile = { username ->
+                    profileLookupTarget = username
+                    profileLookupSequence += 1
+                    showDiscoverUsers = false
+                }
+            )
         }
         showSettings -> {
             Column(Modifier.fillMaxSize()) {
@@ -153,7 +162,10 @@ fun MeScreen(
                         launchSequence = notificationLaunchSequence
                     ) }
                     item { MobsterAccountSection(displayName) }
-                    item { MobsterSocialSection() }
+                    item { MobsterSocialSection(
+                        initialLookup = profileLookupTarget,
+                        lookupSequence = profileLookupSequence
+                    ) }
                     item { YouTubeAccountSection() }
                     item { FeedPersonalizationCard() }
                 }
@@ -641,7 +653,10 @@ private fun MobsterAccountSection(displayName: String) {
 
 
 @Composable
-private fun MobsterSocialSection() {
+private fun MobsterSocialSection(
+    initialLookup: String? = null,
+    lookupSequence: Int = 0
+) {
     val context = LocalContext.current
     val auth = remember { FirebaseAuth.getInstance() }
     var user by remember { mutableStateOf(auth.currentUser) }
@@ -833,6 +848,38 @@ private fun MobsterSocialSection() {
                     followingFeedBusy = false
                 }
             }
+        }
+    }
+
+    LaunchedEffect(initialLookup, lookupSequence, user?.uid) {
+        val requestedUsername = initialLookup?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+        val requestUid = user?.uid ?: return@LaunchedEffect
+        profileLookupToken += 1
+        val requestToken = profileLookupToken
+        lookup = requestedUsername
+        busy = true
+        status = null
+        found = null
+        foundPosts = emptyList()
+        foundPostsCursor = null
+        foundPostsRequestToken += 1
+        foundPostsBusy = false
+        try {
+            val profile = MobsterApi.findProfile(requestedUsername, expectedUid = requestUid)
+            if (requestToken != profileLookupToken ||
+                FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@LaunchedEffect
+            found = profile
+            followState = profile.relationship
+            if (profile.visibility == "public" || profile.relationship == "following") {
+                loadFoundPosts(profile.username, true)
+            }
+        } catch (failure: Exception) {
+            if (requestToken == profileLookupToken &&
+                FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                status = failure.localizedMessage ?: "Profile not found."
+            }
+        } finally {
+            if (requestToken == profileLookupToken) busy = false
         }
     }
 
@@ -1237,7 +1284,7 @@ private fun MobsterSocialSection() {
                             foundPostsRequestToken += 1
                             foundPostsBusy = false
                             try {
-                                val profile = MobsterApi.findProfile(lookup)
+                                val profile = MobsterApi.findProfile(lookup, expectedUid = requestUid)
                                 if (requestToken != profileLookupToken ||
                                     FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                 found = profile
@@ -2480,7 +2527,10 @@ private fun MobsterPostAudioPlayer(postId: String, viewerUid: String?) {
 
 
 @Composable
-private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
+private fun MobsterDiscoverUsersScreen(
+    onBack: () -> Unit,
+    onOpenProfile: (String) -> Unit
+) {
     val auth = remember { FirebaseAuth.getInstance() }
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
@@ -2597,7 +2647,8 @@ private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         Row(
-                            Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                            Modifier.fillMaxWidth().clickable { onOpenProfile(person.username) }
+                                .padding(MobsterSpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                         ) {
