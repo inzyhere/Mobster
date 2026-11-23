@@ -681,7 +681,7 @@ private fun MobsterSocialSection() {
             scope.launch {
                 myPostsBusy = true
                 try {
-                    val page = MobsterApi.posts(requestedUsername, if (refresh) null else myPostsCursor)
+                    val page = MobsterApi.posts(requestedUsername, if (refresh) null else myPostsCursor, expectedUid = requestUid)
                     if (requestToken == myPostsRequestToken &&
                         FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
                         username == requestedUsername) {
@@ -708,7 +708,7 @@ private fun MobsterSocialSection() {
             scope.launch {
                 foundPostsBusy = true
                 try {
-                    val page = MobsterApi.posts(profileUsername, if (refresh) null else foundPostsCursor)
+                    val page = MobsterApi.posts(profileUsername, if (refresh) null else foundPostsCursor, expectedUid = requestUid)
                     if (requestToken == foundPostsRequestToken &&
                         FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
                         found?.username == profileUsername) {
@@ -760,7 +760,7 @@ private fun MobsterSocialSection() {
         if (requestUid != null && !followingFeedBusy) scope.launch {
             followingFeedBusy = true
             try {
-                val page = MobsterApi.followingFeed(if (refresh) null else followingCursor)
+                val page = MobsterApi.followingFeed(if (refresh) null else followingCursor, expectedUid = requestUid)
                 if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                     followingPosts = if (refresh) page.posts else followingPosts + page.posts
                     followingCursor = page.nextCursor
@@ -1029,7 +1029,7 @@ private fun MobsterSocialSection() {
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary)
                                     if (post.text.isNotBlank()) Text(post.text)
-                                    if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId)
+                                    if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId, viewerUid = user?.uid)
                                     MobsterPostComments(post.postId, post.commentCount, viewerUid = user?.uid)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(post.createdAt.orEmpty(), modifier = Modifier.weight(1f),
@@ -1037,7 +1037,7 @@ private fun MobsterSocialSection() {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         TextButton(onClick = {
                                             scope.launch {
-                                                runCatching { MobsterApi.deletePost(post.postId) }
+                                                runCatching { MobsterApi.deletePost(post.postId, expectedUid = user?.uid) }
                                                     .onSuccess {
                                                         myPosts = myPosts.filterNot { it.postId == post.postId }
                                                         status = "Post deleted."
@@ -1105,7 +1105,7 @@ private fun MobsterSocialSection() {
                                     )
                                 }
                                 if (entry.post.text.isNotBlank()) Text(entry.post.text)
-                                if (entry.post.mediaPath != null) MobsterPostAudioPlayer(entry.post.postId)
+                                if (entry.post.mediaPath != null) MobsterPostAudioPlayer(entry.post.postId, viewerUid = user?.uid)
                                 MobsterPostComments(entry.post.postId, entry.post.commentCount, viewerUid = user?.uid)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     TextButton(onClick = {
@@ -1115,7 +1115,7 @@ private fun MobsterSocialSection() {
                                             val nextLiked = !entry.post.likedByViewer
                                             try {
                                                 val (confirmedLiked, count) = MobsterApi.setPostLike(
-                                                    entry.post.postId, nextLiked
+                                                    entry.post.postId, nextLiked, expectedUid = requestUid
                                                 )
                                                 if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                                                     followingPosts = followingPosts.map { current ->
@@ -1221,7 +1221,7 @@ private fun MobsterSocialSection() {
                                     foundPosts.forEach { post ->
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             if (post.text.isNotBlank()) Text(post.text)
-                                            if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId)
+                                            if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId, viewerUid = user?.uid)
                                             MobsterPostComments(post.postId, post.commentCount, viewerUid = user?.uid)
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 TextButton(onClick = {
@@ -1230,7 +1230,7 @@ private fun MobsterSocialSection() {
                                                         if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                                         val nextLiked = !post.likedByViewer
                                                         try {
-                                                            val (confirmedLiked, count) = MobsterApi.setPostLike(post.postId, nextLiked)
+                                                            val (confirmedLiked, count) = MobsterApi.setPostLike(post.postId, nextLiked, expectedUid = requestUid)
                                                             if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                                                                 foundPosts = foundPosts.map { current ->
                                                                     if (current.postId == post.postId) current.copy(
@@ -1252,7 +1252,7 @@ private fun MobsterSocialSection() {
                                                     scope.launch {
                                                         if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                                         try {
-                                                            MobsterApi.reportPost(post.postId, reportReason, reportDetails)
+                                                            MobsterApi.reportPost(post.postId, reportReason, reportDetails, expectedUid = requestUid)
                                                             if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                                                                 status = "Post report submitted."
                                                             }
@@ -2320,14 +2320,14 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L, viewerU
 }
 
 @Composable
-private fun MobsterPostAudioPlayer(postId: String) {
+private fun MobsterPostAudioPlayer(postId: String, viewerUid: String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var player by remember(postId) { mutableStateOf<ExoPlayer?>(null) }
-    var loading by remember(postId) { mutableStateOf(false) }
-    var ready by remember(postId) { mutableStateOf(false) }
-    var playing by remember(postId) { mutableStateOf(false) }
-    var failed by remember(postId) { mutableStateOf(false) }
+    var player by remember(postId, viewerUid) { mutableStateOf<ExoPlayer?>(null) }
+    var loading by remember(postId, viewerUid) { mutableStateOf(false) }
+    var ready by remember(postId, viewerUid) { mutableStateOf(false) }
+    var playing by remember(postId, viewerUid) { mutableStateOf(false) }
+    var failed by remember(postId, viewerUid) { mutableStateOf(false) }
 
     DisposableEffect(player) {
         val active = player
@@ -2374,7 +2374,9 @@ private fun MobsterPostAudioPlayer(postId: String) {
                     scope.launch {
                         loading = true
                         try {
-                            val url = MobsterApi.postAudioUrl(postId)
+                            val requestUid = viewerUid ?: throw IllegalStateException("Sign in to listen to this post.")
+                            val url = MobsterApi.postAudioUrl(postId, expectedUid = requestUid)
+                            if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                             val created = ExoPlayer.Builder(context).build()
                             player = created
                             created.setMediaItem(MediaItem.fromUri(url))
