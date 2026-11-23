@@ -438,11 +438,16 @@ async function deletePost({ db, bucket, uid, postId }) {
   await db.runTransaction(async tx => {
     await assertActorActive(tx, db, uid);
     const post = await tx.get(ref);
-    if (!post.exists || post.data().authorUid !== uid) {
+    if (!post.exists || post.data().authorUid !== uid ||
+        !["published", "deleting"].includes(post.data().status)) {
       throw fail("post_not_found", "Post not found.");
     }
     mediaPath = post.data().mediaPath || null;
-    tx.delete(ref);
+    // Hide the post and revoke audio access before cleanup. If any later step
+    // fails, the owner can safely retry this same delete request.
+    if (post.data().status !== "deleting") {
+      tx.update(ref, { status: "deleting", updatedAt: FieldValue.serverTimestamp() });
+    }
   });
   let likes = await db.collection("postLikes").where("postId", "==", postId).limit(400).get();
   while (!likes.empty) {
@@ -453,12 +458,9 @@ async function deletePost({ db, bucket, uid, postId }) {
     likes = await db.collection("postLikes").where("postId", "==", postId).limit(400).get();
   }
   if (mediaPath && bucket) {
-    await bucket.file(mediaPath).delete({ ignoreNotFound: true }).catch(error => {
-      // The document is already deleted; a retryable orphan cleanup is safer
-      // than restoring a post whose media may already be gone.
-      console.error("Mobster post media cleanup failed.", { postId, code: error && error.code });
-    });
+    await bucket.file(mediaPath).delete({ ignoreNotFound: true });
   }
+  await ref.delete();
   return { deleted: true, postId };
 }
 
