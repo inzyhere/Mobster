@@ -1316,12 +1316,10 @@ paths:
                         type: array
                         items:
                           type: object
-                          required: [uid, username, displayName, visibility, relationship]
+                          required: [username, displayName, visibility, relationship]
                           properties:
-                            uid: { type: string, description: Opaque account identifier; never use as a public contact field }
                             username: { type: string }
                             displayName: { type: string }
-                            photoPath: { type: [string, "null"], description: Owner-scoped profile-picture object path; access remains governed by Storage rules }
                             visibility: { type: string, enum: [public, private] }
                             relationship: { type: string, enum: [none, following, requested] }
                       nextCursor: { type: [string, "null"] }
