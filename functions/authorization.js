@@ -64,6 +64,10 @@ async function requirePermission({ db, auth, uid, claims = {}, permission }) {
   if (typeof permission !== "string" || !PERMISSION_PATTERN.test(permission)) {
     throw new AuthorizationError("invalid_permission", "A valid permission is required.");
   }
+  const deletion = await db.collection("accountDeletionJobs").doc(uid).get();
+  if (deletionIsActive(deletion)) {
+    throw new AuthorizationError("account_deletion_in_progress", "This account is being deleted.");
+  }
   if (claims?.admin === true) {
     if (!auth || typeof auth.getUser !== "function") {
       throw new AuthorizationError("permission_denied", "Current administrator authority could not be verified.");
