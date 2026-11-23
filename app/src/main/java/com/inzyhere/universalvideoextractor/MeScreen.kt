@@ -606,6 +606,9 @@ private fun MobsterSocialSection() {
     var profileLoaded by remember { mutableStateOf(false) }
     var postDraft by remember { mutableStateOf("") }
     var myPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
+    var followingPosts by remember { mutableStateOf<List<MobsterFeedPost>>(emptyList()) }
+    var followingCursor by remember { mutableStateOf<String?>(null) }
+    var followingFeedBusy by remember { mutableStateOf(false) }
     var postBusy by remember { mutableStateOf(false) }
     var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var voiceFile by remember { mutableStateOf<File?>(null) }
@@ -669,6 +672,21 @@ private fun MobsterSocialSection() {
         }
     }
 
+    val loadFollowingFeed: (Boolean) -> Unit = { refresh ->
+        if (!followingFeedBusy) scope.launch {
+            followingFeedBusy = true
+            try {
+                val page = MobsterApi.followingFeed(if (refresh) null else followingCursor)
+                followingPosts = if (refresh) page.posts else followingPosts + page.posts
+                followingCursor = page.nextCursor
+            } catch (error: Exception) {
+                status = error.localizedMessage ?: "Could not load the community feed."
+            } finally {
+                followingFeedBusy = false
+            }
+        }
+    }
+
     LaunchedEffect(user?.uid) {
         if (user == null) {
             username = ""
@@ -678,6 +696,8 @@ private fun MobsterSocialSection() {
             inbox = emptyList()
             blockedUsers = emptyList()
             myPosts = emptyList()
+            followingPosts = emptyList()
+            followingCursor = null
             return@LaunchedEffect
         }
         profileLoaded = false
@@ -694,6 +714,7 @@ private fun MobsterSocialSection() {
                 .onSuccess { myPosts = it.posts }
                 .onFailure { status = it.localizedMessage ?: "Could not load your posts." }
         }
+        loadFollowingFeed(true)
         runCatching { MobsterApi.followInbox() }.onSuccess { inbox = it.requests }
         runCatching { MobsterApi.blockedUsers() }.onSuccess { blockedUsers = it }
     }
@@ -882,6 +903,59 @@ private fun MobsterSocialSection() {
                                     }
                                 }
                             }
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Following feed", style = MaterialTheme.typography.titleMedium)
+                            Text("Recent posts from creators you follow",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(
+                            onClick = { loadFollowingFeed(true) },
+                            enabled = !followingFeedBusy
+                        ) { Text("Refresh") }
+                    }
+                    if (followingPosts.isEmpty() && !followingFeedBusy) {
+                        Text("No posts from followed creators yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    followingPosts.forEach { entry ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(MobsterCorners.card),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Column(
+                                Modifier.padding(MobsterSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    entry.authorDisplayName.ifBlank { "@${entry.authorUsername}" },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (entry.post.text.isNotBlank()) Text(entry.post.text)
+                                if (entry.post.mediaPath != null) MobsterPostAudioPlayer(entry.post.postId)
+                                Text(entry.post.createdAt.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    if (followingFeedBusy || followingCursor != null) {
+                        OutlinedButton(
+                            onClick = { loadFollowingFeed(false) },
+                            enabled = !followingFeedBusy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (followingFeedBusy) "Loading feed…" else "Load more posts")
                         }
                     }
                     HorizontalDivider()
