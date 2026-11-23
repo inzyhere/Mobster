@@ -1698,62 +1698,79 @@ private fun decodeMobsterProfilePicture(bytes: ByteArray): androidx.compose.ui.g
 @Composable
 private fun MobsterPostAudioPlayer(postId: String) {
     val context = LocalContext.current
-    val player = remember(postId) { ExoPlayer.Builder(context).build() }
-    var loading by remember(postId) { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    var player by remember(postId) { mutableStateOf<ExoPlayer?>(null) }
+    var loading by remember(postId) { mutableStateOf(false) }
     var ready by remember(postId) { mutableStateOf(false) }
     var playing by remember(postId) { mutableStateOf(false) }
     var failed by remember(postId) { mutableStateOf(false) }
 
     DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                ready = playbackState == Player.STATE_READY
-                loading = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_ENDED) playing = false
+        val active = player
+        if (active == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    ready = playbackState == Player.STATE_READY
+                    loading = playbackState == Player.STATE_BUFFERING
+                    if (playbackState == Player.STATE_ENDED) playing = false
+                }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    playing = isPlaying
+                }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    failed = true
+                    loading = false
+                }
             }
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playing = isPlaying
+            active.addListener(listener)
+            onDispose {
+                active.removeListener(listener)
+                active.release()
             }
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                failed = true
-                loading = false
-            }
-        }
-        player.addListener(listener)
-        onDispose {
-            player.removeListener(listener)
-            player.release()
-        }
-    }
-
-    LaunchedEffect(postId, player) {
-        loading = true
-        failed = false
-        try {
-            val url = MobsterApi.postAudioUrl(postId)
-            player.setMediaItem(MediaItem.fromUri(url))
-            player.prepare()
-            player.playWhenReady = false
-        } catch (_: Exception) {
-            loading = false
-            failed = true
         }
     }
 
     Row(verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
         Button(
-            onClick = { if (player.isPlaying) player.pause() else player.play() },
-            enabled = ready && !failed
+            onClick = {
+                val active = player
+                if (active != null) {
+                    if (active.isPlaying) active.pause()
+                    else {
+                        if (active.playbackState == Player.STATE_ENDED) active.seekTo(0)
+                        active.play()
+                    }
+                } else if (!loading && !failed) {
+                    scope.launch {
+                        loading = true
+                        try {
+                            val url = MobsterApi.postAudioUrl(postId)
+                            val created = ExoPlayer.Builder(context).build()
+                            player = created
+                            created.setMediaItem(MediaItem.fromUri(url))
+                            created.prepare()
+                            created.playWhenReady = true
+                        } catch (_: Exception) {
+                            loading = false
+                            failed = true
+                        }
+                    }
+                }
+            },
+            enabled = !failed && (!loading || player != null)
         ) {
-            Text(if (playing) "Pause audio" else "Play audio")
+            Text(if (playing) "Pause audio" else if (loading) "Loading…" else "Play audio")
         }
         Text(
             when {
                 failed -> "Audio unavailable"
                 loading -> "Loading audio…"
                 ready -> "Audio ready"
-                else -> "Preparing audio…"
+                player != null -> "Preparing audio…"
+                else -> "Tap to listen"
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
