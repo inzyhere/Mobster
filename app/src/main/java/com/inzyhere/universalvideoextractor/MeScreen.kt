@@ -70,6 +70,7 @@ fun MeScreen(
     var showEditName by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf(displayName) }
     var showSettings by remember { mutableStateOf(false) }
+    var showDiscoverUsers by remember { mutableStateOf(false) }
     var showLibrary by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
@@ -118,6 +119,9 @@ fun MeScreen(
     }
 
     when {
+        showDiscoverUsers -> {
+            MobsterDiscoverUsersScreen(onBack = { showDiscoverUsers = false })
+        }
         showSettings -> {
             Column(Modifier.fillMaxSize()) {
                 Row(
@@ -355,6 +359,10 @@ fun MeScreen(
                         "Pick up where you left off", onOpenHistory)
                     MeQuickAction(Icons.Outlined.Download, "Downloads",
                         "Offline videos and transfers", onOpenDownloads)
+                    if (signedInUid != null) {
+                        MeQuickAction(Icons.Outlined.PersonSearch, "Find people",
+                            "Discover public and opt-in private profiles") { showDiscoverUsers = true }
+                    }
                     MeQuickAction(Icons.Outlined.Settings, "Account & settings",
                         "Profile, connections and preferences") { showSettings = true }
                 }
@@ -2455,5 +2463,184 @@ private fun MobsterPostAudioPlayer(postId: String, viewerUid: String?) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+
+@Composable
+private fun MobsterDiscoverUsersScreen(onBack: () -> Unit) {
+    val auth = remember { FirebaseAuth.getInstance() }
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var users by remember { mutableStateOf<List<MobsterDiscoverableUser>>(emptyList()) }
+    var nextCursor by remember { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var hasSearched by remember { mutableStateOf(false) }
+    val uid = auth.currentUser?.uid
+
+    fun runSearch(cursor: String? = null) {
+        if (uid == null) {
+            error = "Sign in to discover people."
+            return
+        }
+        val clean = query.trim().removePrefix("@")
+        if (!clean.matches(Regex("[A-Za-z0-9_]{2,20}"))) {
+            error = "Enter at least two letters, numbers or underscores."
+            return
+        }
+        scope.launch {
+            if (cursor == null) searching = true else loadingMore = true
+            error = null
+            try {
+                val page = MobsterApi.discoverUsers(clean, cursor, expectedUid = uid)
+                users = if (cursor == null) page.users else (users + page.users).distinctBy { it.uid }
+                nextCursor = page.nextCursor
+                hasSearched = true
+            } catch (failure: Exception) {
+                error = failure.localizedMessage ?: "People search is unavailable right now."
+            } finally {
+                searching = false
+                loadingMore = false
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
+            }
+            Text("Find people", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it.take(21); error = null },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                label = { Text("Username") },
+                placeholder = { Text("Search by username") },
+                leadingIcon = { Icon(Icons.Outlined.AlternateEmail, contentDescription = null) }
+            )
+            Button(onClick = { runSearch() }, enabled = !searching && query.trim().length >= 2) {
+                if (searching) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.Search, contentDescription = "Search")
+                }
+            }
+        }
+        Text(
+            "Only accounts that chose to be discoverable appear. Search uses usernames, not contacts or email addresses.",
+            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (error != null) {
+            Text(error!!, Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        if (hasSearched && users.isEmpty() && !searching) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No discoverable accounts found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else if (!hasSearched) {
+            Box(Modifier.fillMaxSize().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
+                Text("Search a username to find people on Mobster.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+            ) {
+                items(users, key = { it.uid }) { person ->
+                    var actionBusy by remember(person.uid) { mutableStateOf(false) }
+                    var relationship by remember(person.uid, person.relationship) {
+                        mutableStateOf(person.relationship)
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(MobsterCorners.control),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                        ) {
+                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.size(42.dp)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        (person.displayName.ifBlank { person.username }).firstOrNull()?.uppercase() ?: "?",
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(person.displayName.ifBlank { person.username },
+                                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("@${person.username}" + if (person.visibility == "private") " · Private" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            val actionLabel = when (relationship) {
+                                "following" -> "Following"
+                                "requested" -> "Requested"
+                                else -> "Follow"
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (!actionBusy) scope.launch {
+                                        actionBusy = true
+                                        try {
+                                            val shouldFollow = relationship == "none"
+                                            relationship = MobsterApi.follow(person.username, shouldFollow)
+                                            val index = users.indexOfFirst { it.uid == person.uid }
+                                            if (index >= 0) users = users.toMutableList().also {
+                                                it[index] = it[index].copy(relationship = relationship)
+                                            }
+                                        } catch (failure: Exception) {
+                                            error = failure.localizedMessage ?: "The follow action failed."
+                                        } finally {
+                                            actionBusy = false
+                                        }
+                                    }
+                                },
+                                enabled = !actionBusy,
+                                contentPadding = PaddingValues(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs)
+                            ) {
+                                if (actionBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                else Text(actionLabel)
+                            }
+                        }
+                    }
+                }
+                if (nextCursor != null) {
+                    item {
+                        OutlinedButton(
+                            onClick = { runSearch(nextCursor) },
+                            enabled = !loadingMore,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (loadingMore) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            else Text("Load more")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
