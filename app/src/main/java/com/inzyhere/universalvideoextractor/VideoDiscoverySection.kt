@@ -891,13 +891,13 @@ fun VideoDiscoverySection(
         modifier = Modifier.fillMaxSize(),
         state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = MobsterSpacing.md, top = MobsterSpacing.sm, end = MobsterSpacing.md, bottom = MobsterSpacing.xl
+            start = 0.dp, top = 0.dp, end = 0.dp, bottom = MobsterSpacing.xl
         ),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
         item {
             Row(
-                Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
+                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -927,7 +927,7 @@ fun VideoDiscoverySection(
             }
         }
         item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 feedCategories.forEach { category ->
                     Surface(
                         onClick = {
@@ -1227,65 +1227,35 @@ private fun FeedVideoCard(
     onCopy: () -> Unit
 ) {
     val context = LocalContext.current
-    val accountToken by YouTubeAccountSession.accessToken.collectAsState()
-    val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
-    val actionScope = rememberCoroutineScope()
-    val creatorKey = homeCreatorKey(video)
-    var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
     var liked by remember(video.url) {
         mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
-    var creatorFollowed by remember(creatorKey) {
-        mutableStateOf(
-            if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
-                YouTubeAccountClient.isSubscribed(context, video.channelId)
-            else isHomeCreatorFollowed(context, creatorKey)
-        )
-    }
-    LaunchedEffect(accountToken, accountProfileRevision, creatorKey, video.url) {
-        if (video.platform.contains("youtube", true)) {
-            if (accountToken != null) {
-                if (video.channelId.isNotBlank()) {
-                    creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
-                }
-                liked = FeedEngagement.isLiked(context, video.url) ||
-                    YouTubeAccountClient.isVideoLiked(context, video.url)
-            } else if (!YouTubeAccountClient.isAccountConnected(context)) {
-                creatorFollowed = false
-                liked = FeedEngagement.isLiked(context, video.url)
-            }
-        }
-    }
+    var moreExpanded by remember(video.url) { mutableStateOf(false) }
+
     fun setLiked(next: Boolean) {
         if (liked == next) return
         liked = next
         if (next) disliked = false
         onLike()
-        if (video.platform.contains("youtube", true)) {
-            val token = accountToken
-            if (token != null) {
-                val rating = if (next) "like" else "none"
-                actionScope.launch {
-                    runCatching { YouTubeAccountClient.rateVideo(token, video.url, rating) }
-                        .onSuccess {
-                            YouTubeAccountClient.updateLikedVideoCache(context, video.url, rating == "like")
-                        }
-                        .onFailure {
-                            Toast.makeText(context, it.localizedMessage ?: "YouTube like action failed.", Toast.LENGTH_LONG).show()
-                        }
-                }
-            } else if (next) {
-                Toast.makeText(context, "This like is saved in Mobster. Connect YouTube in Me to like on YouTube too.", Toast.LENGTH_LONG).show()
-            }
-        }
     }
-    var moreExpanded by remember(video.url) { mutableStateOf(false) }
+
+    fun toggleDislike() {
+        disliked = !disliked
+        if (disliked) liked = false
+        onDislike()
+    }
+
+    fun toggleSaved() {
+        saved = !saved
+        onSave()
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(MobsterCorners.card),
-        color = MaterialTheme.colorScheme.surface
+        shape = RoundedCornerShape(0.dp),
+        color = MaterialTheme.colorScheme.background
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
@@ -1302,7 +1272,6 @@ private fun FeedVideoCard(
                     ))
                 }
                 val downloadAction = {
-                    // Close the fullscreen Dialog before presenting the feed-owned download sheet.
                     onFullscreenChange(false)
                     onDownload()
                 }
@@ -1310,16 +1279,13 @@ private fun FeedVideoCard(
                     "youtube", "youtube.com", "youtu.be" -> "youtube"
                     else -> video.platform.trim().lowercase()
                 }
-                val pulseStreamId = if (video.isLive) {
-                    mobsterPulseStreamId(pulseProvider, video.id)
-                } else null
+                val pulseStreamId = if (video.isLive) mobsterPulseStreamId(pulseProvider, video.id) else null
+
                 Box(Modifier.fillMaxWidth()) {
                     if (officialYouTubeId != null) {
-                        // YouTube playback stays inside its official embedded player;
-                        // do not extract or proxy audiovisual bytes for the Home feed.
                         YouTubeCustomPlayer(
                             videoId = officialYouTubeId,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                             onPlaybackStarted = playbackStarted,
                             isFullscreen = isFullscreen,
                             onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
@@ -1333,7 +1299,7 @@ private fun FeedVideoCard(
                             pageUrl = video.url,
                             mediaTitle = video.title,
                             requestHeadersJson = headers,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                             thumbnailUrl = video.thumbnail,
                             autoplayMuted = false,
                             uploader = video.uploader,
@@ -1354,238 +1320,251 @@ private fun FeedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        (if (video.isLive) "LIVE · " else "") + "Playing in Home · ${video.platform}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (video.isLive) androidx.compose.ui.graphics.Color(0xFFD32F2F)
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                    FeedVideoOverflowMenu(
+                        expanded = moreExpanded,
+                        onExpandedChange = { moreExpanded = it },
+                        video = video,
+                        liked = liked,
+                        disliked = disliked,
+                        saved = saved,
+                        onToggleLike = { setLiked(!liked) },
+                        onToggleDislike = ::toggleDislike,
+                        onToggleSave = ::toggleSaved,
+                        onDownload = downloadAction,
+                        onShare = { shareFeedVideo(context, video) },
+                        onOpen = onOpen,
+                        onCopy = onCopy,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
                     )
-                    Text("Close", Modifier.clickable(onClick = onClosePlayer).padding(8.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Column(
+                        Modifier.align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
+                    ) {
+                        Text(
+                            video.title,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                        ) {
+                            if (!video.isLive) {
+                                IconButton(onClick = { setLiked(!liked) }) {
+                                    Icon(
+                                        if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = if (liked) "Unlike" else "Like",
+                                        tint = if (liked) Color(0xFFFF315D) else Color.White
+                                    )
+                                }
+                            }
+                            IconButton(onClick = downloadAction) {
+                                Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
+                            }
+                            IconButton(onClick = { shareFeedVideo(context, video) }) {
+                                Icon(Icons.Outlined.Share, contentDescription = "Share", tint = Color.White)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = onClosePlayer) {
+                                Text("Close", color = Color.White)
+                            }
+                        }
+                    }
                 }
             } else {
-            Box {
-                AsyncImage(
-                    model = video.thumbnail.ifBlank { null },
-                    contentDescription = video.title,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f)
-                        .clip(RoundedCornerShape(MobsterCorners.card))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .pointerInput(video.url, liked) {
-                            detectTapGestures(onTap = { onPlay() }, onDoubleTap = { if (!video.isLive) setLiked(true) })
-                        },
-                    contentScale = ContentScale.Crop
-                )
-                if (video.thumbnail.isBlank()) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .pointerInput(video.url, liked) {
-                            detectTapGestures(onTap = { onPlay() }, onDoubleTap = { setLiked(true) })
-                        }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Play video",
-                            modifier = Modifier.size(54.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                val streamBadge = when {
-                    video.isLive -> "LIVE"
-                    video.liveStatus == "is_upcoming" -> "UPCOMING"
-                    video.liveStatus == "was_live" -> "ENDED"
-                    else -> ""
-                }
-                if (streamBadge.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (video.isLive) androidx.compose.ui.graphics.Color(0xFFD32F2F)
-                            else androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.78f)
-                    ) {
-                        Text(
-                            streamBadge,
-                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            color = androidx.compose.ui.graphics.Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                if (video.duration > 0) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.78f)
-                    ) {
-                        Text(
-                            "${video.duration / 60}:${(video.duration % 60).toString().padStart(2, '0')}",
-                            Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                            color = androidx.compose.ui.graphics.Color.White,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onPlay,
-                    modifier = Modifier.align(Alignment.Center).size(52.dp)
-                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.48f),
-                            RoundedCornerShape(50))
-                ) {
-                    Icon(Icons.Outlined.PlayArrow, contentDescription = "Play",
-                        tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(32.dp))
-                }
-            }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(start = MobsterSpacing.md, end = MobsterSpacing.xs, top = MobsterSpacing.sm, bottom = MobsterSpacing.sm),
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(video.title, style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (video.sourceUrl.isNotBlank() || video.license.isNotBlank()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "Source: " + video.platform,
-                                modifier = Modifier.clickable(enabled = video.sourceUrl.startsWith("https://")) {
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.sourceUrl))) }
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (video.license.isNotBlank()) Text(" · ", style = MaterialTheme.typography.labelSmall)
-                            if (video.license.isNotBlank()) Text(
-                                video.license,
-                                modifier = Modifier.clickable(enabled = video.licenseUrl.startsWith("https://")) {
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.licenseUrl))) }
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                        if (video.creatorAvatar.isNotBlank()) {
-                            AsyncImage(model = video.creatorAvatar, contentDescription = "Creator avatar",
-                                modifier = Modifier.size(34.dp).clip(CircleShape),
-                                contentScale = ContentScale.Crop)
-                        } else {
-                            Surface(modifier = Modifier.size(34.dp), shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(video.uploader.firstOrNull()?.uppercase() ?: "•",
-                                        style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(video.uploader.ifBlank { "Creator unavailable" },
-                                modifier = Modifier.clickable(enabled = video.channelUrl.startsWith("https://") ||
-                                    video.channelUrl.startsWith("http://")) {
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.channelUrl))) }
-                                },
-                                style = MaterialTheme.typography.labelMedium, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                        }
-                        Surface(
-                            onClick = {
-                                if (video.platform.contains("youtube", true)) {
-                                    val token = accountToken
-                                    if (token.isNullOrBlank()) {
-                                        Toast.makeText(context, "Connect YouTube in Me to subscribe to this channel.", Toast.LENGTH_LONG).show()
-                                    } else if (!creatorActionBusy) {
-                                        val next = !creatorFollowed
-                                        actionScope.launch {
-                                            creatorActionBusy = true
-                                            try {
-                                                YouTubeAccountClient.setSubscription(token, video.channelId, next)
-                                                YouTubeAccountClient.updateSubscriptionCache(context, video.channelId, next, video.uploader)
-                                                creatorFollowed = next
-                                                Toast.makeText(context, if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube", Toast.LENGTH_SHORT).show()
-                                            } catch (error: Exception) {
-                                                Toast.makeText(context, error.localizedMessage ?: "YouTube subscription failed.", Toast.LENGTH_LONG).show()
-                                            } finally {
-                                                creatorActionBusy = false
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    creatorFollowed = !creatorFollowed
-                                    setHomeCreatorFollowed(context, creatorKey, creatorFollowed)
-                                }
+                Box(Modifier.fillMaxWidth()) {
+                    AsyncImage(
+                        model = video.thumbnail.ifBlank { null },
+                        contentDescription = video.title,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .pointerInput(video.url, liked) {
+                                detectTapGestures(
+                                    onTap = { onPlay() },
+                                    onDoubleTap = { if (!video.isLive) setLiked(true) }
+                                )
                             },
-                            enabled = video.uploader.isNotBlank() && !creatorActionBusy,
-                            shape = RoundedCornerShape(50),
-                            color = if (creatorFollowed) MaterialTheme.colorScheme.surfaceVariant
-                                else MaterialTheme.colorScheme.primary
+                        contentScale = ContentScale.Crop
+                    )
+                    if (video.thumbnail.isBlank()) {
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .pointerInput(video.url, liked) {
+                                    detectTapGestures(onTap = { onPlay() })
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(if (creatorActionBusy) "…" else if (creatorFollowed) "Following" else if (video.platform.contains("youtube", true)) "Subscribe" else "Follow",
-                                Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (creatorFollowed) MaterialTheme.colorScheme.onSurfaceVariant
-                                    else MaterialTheme.colorScheme.onPrimary)
+                            Icon(
+                                Icons.Outlined.PlayArrow,
+                                contentDescription = "Play video",
+                                modifier = Modifier.size(54.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
+                    val streamBadge = when {
+                        video.isLive -> "LIVE"
+                        video.liveStatus == "is_upcoming" -> "UPCOMING"
+                        video.liveStatus == "was_live" -> "ENDED"
+                        else -> ""
+                    }
+                    if (streamBadge.isNotBlank()) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (video.isLive) Color(0xFFD32F2F) else Color.Black.copy(alpha = 0.78f)
+                        ) {
+                            Text(
+                                streamBadge,
+                                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (video.duration > 0) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.Black.copy(alpha = 0.78f)
+                        ) {
+                            Text(
+                                "${video.duration / 60}:${(video.duration % 60).toString().padStart(2, '0')}",
+                                Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onPlay,
+                        modifier = Modifier.align(Alignment.Center).size(52.dp)
+                            .background(Color.Black.copy(alpha = 0.48f), RoundedCornerShape(50))
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Play",
+                            tint = Color.White, modifier = Modifier.size(32.dp))
+                    }
+                    FeedVideoOverflowMenu(
+                        expanded = moreExpanded,
+                        onExpandedChange = { moreExpanded = it },
+                        video = video,
+                        liked = liked,
+                        disliked = disliked,
+                        saved = saved,
+                        onToggleLike = { setLiked(!liked) },
+                        onToggleDislike = ::toggleDislike,
+                        onToggleSave = ::toggleSaved,
+                        onDownload = onDownload,
+                        onShare = { shareFeedVideo(context, video) },
+                        onOpen = onOpen,
+                        onCopy = onCopy,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                    )
+                    Column(
+                        Modifier.align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(start = MobsterSpacing.md, end = 72.dp, bottom = MobsterSpacing.sm)
+                    ) {
+                        Text(
+                            video.title,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            video.platform,
+                            color = Color.White.copy(alpha = 0.82f),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xxs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FeedActionButton(
-                    if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    "Like", liked, Color(0xFFFF315D), modifier = Modifier.width(56.dp)
-                ) { setLiked(!liked) }
-                FeedActionButton(
-                    Icons.Outlined.Download, "Download", modifier = Modifier.width(56.dp)
-                ) { onDownload() }
-                FeedActionButton(
-                    Icons.Outlined.Share, "Share", modifier = Modifier.width(56.dp)
-                ) { shareFeedVideo(context, video) }
-                Spacer(Modifier.weight(1f))
-                Box {
-                    IconButton(onClick = { moreExpanded = true }, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Dislike") },
-                            leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
-                            onClick = {
-                                moreExpanded = false
-                                disliked = !disliked
-                                if (disliked) liked = false
-                                onDislike()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (saved) "Remove from saved" else "Save") },
-                            leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
-                            onClick = { moreExpanded = false; saved = !saved; onSave() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Open original") },
-                            leadingIcon = { Icon(Icons.Outlined.OpenInNew, contentDescription = null) },
-                            onClick = { moreExpanded = false; onOpen() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Copy link") },
-                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
-                            onClick = { moreExpanded = false; onCopy() }
-                        )
-                    }
-                }
+        }
+    }
+}
+
+@Composable
+private fun FeedVideoOverflowMenu(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    video: FeedVideo,
+    liked: Boolean,
+    disliked: Boolean,
+    saved: Boolean,
+    onToggleLike: () -> Unit,
+    onToggleDislike: () -> Unit,
+    onToggleSave: () -> Unit,
+    onDownload: () -> Unit,
+    onShare: () -> Unit,
+    onOpen: () -> Unit,
+    onCopy: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier) {
+        IconButton(onClick = { onExpandedChange(true) }, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
+            Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions", tint = Color.White)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            DropdownMenuItem(
+                text = { Text("Source · ${video.platform}") },
+                enabled = false,
+                onClick = {}
+            )
+            if (video.license.isNotBlank()) {
+                DropdownMenuItem(
+                    text = { Text("License · ${video.license}") },
+                    enabled = false,
+                    onClick = {}
+                )
             }
+            if (!video.isLive) {
+                DropdownMenuItem(
+                    text = { Text(if (liked) "Remove like" else "Like") },
+                    leadingIcon = { Icon(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = null) },
+                    onClick = { onExpandedChange(false); onToggleLike() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (disliked) "Remove dislike" else "Dislike") },
+                    leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
+                    onClick = { onExpandedChange(false); onToggleDislike() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (saved) "Remove from saved" else "Save") },
+                    leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
+                    onClick = { onExpandedChange(false); onToggleSave() }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Download") },
+                leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                onClick = { onExpandedChange(false); onDownload() }
+            )
+            DropdownMenuItem(
+                text = { Text("Share") },
+                leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                onClick = { onExpandedChange(false); onShare() }
+            )
+            DropdownMenuItem(
+                text = { Text("Open original") },
+                leadingIcon = { Icon(Icons.Outlined.OpenInNew, contentDescription = null) },
+                onClick = { onExpandedChange(false); onOpen() }
+            )
+            DropdownMenuItem(
+                text = { Text("Copy link") },
+                leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                onClick = { onExpandedChange(false); onCopy() }
+            )
         }
     }
 }
