@@ -71,7 +71,7 @@ fun MobsterPulseOverlay(
     var moments by remember(streamId) { mutableStateOf(emptyList<MobsterPulseMoment>()) }
     var clockNowMillis by remember(streamId) { mutableStateOf(System.currentTimeMillis()) }
     val visibleMoments = moments.filter { moment ->
-        val expiryMillis = runCatching { moment.expiresAt?.let(Instant::parse)?.toEpochMilli() }.getOrNull()
+        val expiryMillis = runCatching { moment.expiresAt?.let { Instant.parse(it).toEpochMilli() } }.getOrNull()
         expiryMillis != null && expiryMillis > clockNowMillis
     }
     var startPickerVisible by remember(streamId) { mutableStateOf(false) }
