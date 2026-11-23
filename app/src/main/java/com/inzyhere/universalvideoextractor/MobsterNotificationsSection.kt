@@ -41,7 +41,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun MobsterNotificationsSection(initialNotificationId: String? = null) {
+internal fun MobsterNotificationsSection(
+    initialNotificationId: String? = null,
+    launchSequence: Int = 0
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val items = remember { mutableStateListOf<MobsterNotification>() }
@@ -85,7 +88,7 @@ internal fun MobsterNotificationsSection(initialNotificationId: String? = null) 
         }
     }
 
-    LaunchedEffect(initialNotificationId) {
+    LaunchedEffect(initialNotificationId, launchSequence) {
         if (!initialNotificationId.isNullOrBlank()) loadFirstPage()
     }
 
