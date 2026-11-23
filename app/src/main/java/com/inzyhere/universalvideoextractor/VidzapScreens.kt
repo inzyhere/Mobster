@@ -1,6 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.util.Size
 import android.widget.Toast
 import android.content.Intent
 import android.content.ComponentName
@@ -29,6 +31,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import coil.compose.AsyncImage
+
+private data class SavedMediaItem(
+    val uri: Uri,
+    val name: String,
+    val thumbnail: Bitmap?,
+    val mimeType: String?
+)
 
 @Composable
 fun DownloadsScreen() {
@@ -115,13 +125,14 @@ fun DownloadsScreen() {
         wifiOnlyEnabled && !isWifi -> "Wi-Fi-only is enabled, so downloads are waiting for Wi-Fi. Turn it off to use 5G."
         else -> "Internet is available. Queued downloads are waiting for a free WorkManager worker."
     }
-    val items by produceState(initialValue = emptyList<Pair<Uri, String>>(), refresh) {
+    val items by produceState(initialValue = emptyList<SavedMediaItem>(), refresh) {
         value = withContext(Dispatchers.IO) {
             val found = mutableListOf<Pair<Uri, String>>()
             val projection = arrayOf(
                 android.provider.MediaStore.MediaColumns._ID,
                 android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
-                android.provider.MediaStore.MediaColumns.RELATIVE_PATH
+                android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                android.provider.MediaStore.MediaColumns.MIME_TYPE
             )
             try {
                 context.contentResolver.query(
@@ -132,6 +143,7 @@ fun DownloadsScreen() {
                     val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns._ID)
                     val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
                     val pathCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
+                    val mimeCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.MIME_TYPE)
                     while (cursor.moveToNext()) {
                         val path = cursor.getString(pathCol) ?: ""
                         if (path.contains("Vidzap", ignoreCase = true)) {
@@ -139,7 +151,11 @@ fun DownloadsScreen() {
                                 android.provider.MediaStore.Files.getContentUri("external"),
                                 cursor.getLong(idCol).toString()
                             )
-                            found.add(uri to cursor.getString(nameCol))
+                            val mime = cursor.getString(mimeCol)
+                            val thumbnail = if (mime?.startsWith("video/", true) == true) {
+                                runCatching { context.contentResolver.loadThumbnail(uri, Size(480, 270), null) }.getOrNull()
+                            } else null
+                            found.add(SavedMediaItem(uri, cursor.getString(nameCol), thumbnail, mime))
                         }
                     }
                 }
@@ -150,7 +166,13 @@ fun DownloadsScreen() {
                 try {
                     DocumentFile.fromTreeUri(context, Uri.parse(customTree))?.listFiles()
                         ?.filter { it.isFile }
-                        ?.forEach { file -> found.add(file.uri to (file.name ?: "Downloaded file")) }
+                        ?.forEach { file ->
+                            val mime = file.type
+                            val thumbnail = if (mime?.startsWith("video/", true) == true) {
+                                runCatching { context.contentResolver.loadThumbnail(file.uri, Size(480, 270), null) }.getOrNull()
+                            } else null
+                            found.add(SavedMediaItem(file.uri, file.name ?: "Downloaded file", thumbnail, mime))
+                        }
                 } catch (_: Exception) { }
             }
             found
@@ -398,26 +420,52 @@ fun DownloadsScreen() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            items.forEach { (uri, name) ->
-                Surface(
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        runCatching { context.startActivity(intent) }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(MobsterCorners.control),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                maxItemsInEachRow = 2,
+                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+            ) {
+                items.forEach { item ->
+                    Surface(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(item.uri, item.mimeType ?: context.contentResolver.getType(item.uri) ?: "*/*")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            runCatching { context.startActivity(intent) }
+                        },
+                        modifier = Modifier.fillMaxWidth(.48f),
+                        shape = RoundedCornerShape(MobsterCorners.control),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
-                        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                        Text("Open", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary)
+                        Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                            if (item.thumbnail != null) {
+                                AsyncImage(
+                                    model = item.thumbnail,
+                                    contentDescription = item.name,
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                )
+                            } else {
+                                Box(
+                                    Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = androidx.compose.ui.Alignment.Center
+                                ) {
+                                    Text(if (item.mimeType?.startsWith("audio/") == true) "♫" else "▶",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Text(
+                                item.name,
+                                Modifier.padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
