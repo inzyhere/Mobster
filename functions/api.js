@@ -173,9 +173,10 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         if (momentId && livePulseMatch[3] === "join" && req.method === "POST") {
           const body = req.body;
           if (!body || typeof body !== "object" || Array.isArray(body) ||
-              Object.keys(body).some(key => key !== "expression") ||
-              typeof body.expression !== "string") {
-            return json(res, 400, { error: { code: "invalid_request", message: "Provide a Pulse expression only." } });
+              Object.keys(body).some(key => !["expression", "provider", "providerStreamId"].includes(key)) ||
+              typeof body.expression !== "string" || typeof body.provider !== "string" ||
+              typeof body.providerStreamId !== "string") {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a Pulse expression and provider stream identity." } });
           }
           if (!joinPulseMoment) return json(res, 503, { error: { code: "unavailable", message: "Pulse is unavailable." } });
           return json(res, 200, { data: await joinPulseMoment({ uid: claims.uid, streamId, momentId, provider: body.provider, providerStreamId: body.providerStreamId, expression: body.expression }) });
