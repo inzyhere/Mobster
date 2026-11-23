@@ -125,6 +125,18 @@ object MobsterApi {
 
     suspend fun myProfile(): JSONObject = request("GET", "/v1/me/profile")
 
+    /** Confirms a post that may have been committed even if its publish response was lost. */
+    suspend fun myPost(postId: String): MobsterPost {
+        val data = request("GET", "/v1/me/posts/${URLEncoder.encode(postId, "UTF-8")}")
+        return MobsterPost(
+            data.optString("postId"), data.optString("type"), data.optString("text"),
+            data.optString("mediaPath").takeIf(String::isNotBlank),
+            data.optString("mediaContentType").takeIf(String::isNotBlank),
+            data.optLong("mediaSize").takeIf { data.has("mediaSize") && !data.isNull("mediaSize") },
+            null
+        )
+    }
+
     suspend fun setProfilePicture(objectPath: String): JSONObject =
         request("PUT", "/v1/me/profile-picture", JSONObject().put("objectPath", objectPath))
 
@@ -331,8 +343,14 @@ object MobsterApi {
     suspend fun publishTextPost(text: String): MobsterPost {
         require(text.isNotBlank() && text.length <= 2000) { "Text posts must contain 1–2000 characters." }
         val postId = UUID.randomUUID().toString()
-        val data = request("POST", "/v1/me/posts", JSONObject()
-            .put("type", "text").put("text", text.trim()).put("postId", postId))
+        val data = try {
+            request("POST", "/v1/me/posts", JSONObject()
+                .put("type", "text").put("text", text.trim()).put("postId", postId))
+        } catch (error: Exception) {
+            val confirmed = try { myPost(postId) } catch (_: Exception) { null }
+            if (confirmed != null) return confirmed
+            throw error
+        }
         return MobsterPost(data.optString("postId"), data.optString("type"),
             data.optString("text"), null, null, null, null)
     }
@@ -375,6 +393,8 @@ object MobsterApi {
             return MobsterPost(data.optString("postId"), data.optString("type"),
                 data.optString("text"), data.optString("mediaPath"), data.optString("mediaContentType", contentType), data.optLong("mediaSize"), null)
         } catch (error: Exception) {
+            val confirmed = try { myPost(postId) } catch (_: Exception) { null }
+            if (confirmed != null) return confirmed
             runCatching { withContext(Dispatchers.IO) { storageRef.delete().await() } }
             throw error
         }
