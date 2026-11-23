@@ -19,7 +19,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -177,6 +177,53 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
 
 
 
+
+
+    const postModerationRoute = /^\/v1\/staff\/posts\/[^/]+$/.test(path);
+    if (postModerationRoute) {
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
+      if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      let claims;
+      try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
+      }
+      const accessBlocked = await accountAccessGate(claims.uid, res);
+      if (accessBlocked) return accessBlocked;
+      if (req.method !== "PATCH") {
+        res.set("Allow", "PATCH, OPTIONS");
+        return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+      }
+      const body = req.body;
+      if (!body || typeof body !== "object" || Array.isArray(body) ||
+          Object.keys(body).some(key => !["action", "note"].includes(key)) ||
+          typeof body.action !== "string" || (body.note !== undefined && typeof body.note !== "string")) {
+        return json(res, 400, { error: { code: "invalid_request", message: "Provide a moderation action and optional note only." } });
+      }
+      if (!moderatePost) return json(res, 503, { error: { code: "unavailable", message: "Post moderation is unavailable." } });
+      let postId;
+      try { postId = decodeURIComponent(path.match(/^\/v1\/staff\/posts\/([^/]+)$/)[1]); }
+      catch (_) { return json(res, 400, { error: { code: "invalid_request", message: "The post ID is invalid." } }); }
+      try {
+        return json(res, 200, { data: await moderatePost({
+          uid: claims.uid, claims, postId, action: body.action, note: body.note === undefined ? "" : body.note
+        }) });
+      } catch (error) {
+        if (error instanceof AuthorizationError) {
+          const status = error.code === "unauthenticated" ? 401 : 403;
+          return json(res, status, { error: { code: error.code, message: error.message } });
+        }
+        if (error instanceof IdentityError) {
+          const status = error.code === "post_not_found" ? 404
+            : error.code === "post_state_conflict" ? 409 : 400;
+          return json(res, status, { error: { code: error.code, message: error.message } });
+        }
+        console.error("Mobster staff post moderation failed.", error);
+        return json(res, 500, { error: { code: "internal", message: "The post could not be moderated." } });
+      }
+    }
 
     const adminStaffRoute = path === "/v1/admin/staff" || /^\/v1\/admin\/staff\/[^/]+$/.test(path);
     if (adminStaffRoute) {
