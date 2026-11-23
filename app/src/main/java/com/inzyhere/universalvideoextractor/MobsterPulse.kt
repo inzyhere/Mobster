@@ -66,6 +66,8 @@ private fun pulseChoice(code: String): PulseChoice =
 @Composable
 fun MobsterPulseOverlay(
     streamId: String,
+    provider: String,
+    providerStreamId: String,
     modifier: Modifier = Modifier
 ) {
     var moments by remember(streamId) { mutableStateOf(emptyList<MobsterPulseMoment>()) }
@@ -188,11 +190,11 @@ fun MobsterPulseOverlay(
         scope.launch {
             try {
                 if (momentId == null) {
-                    val created = MobsterApi.startPulse(streamId, expression)
+                    val created = MobsterApi.startPulse(streamId, provider, providerStreamId, expression)
                     joinedMomentIds = joinedMomentIds + created.momentId
                     startPickerVisible = false
                 } else {
-                    MobsterApi.joinPulse(streamId, momentId, expression)
+                    MobsterApi.joinPulse(streamId, momentId, provider, providerStreamId, expression)
                     joinedMomentIds = joinedMomentIds + momentId
                     joinPickerMomentId = null
                 }
