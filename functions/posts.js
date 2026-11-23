@@ -284,6 +284,7 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
     }
   }
 
+  const permission = await requirePermission({ db, auth, uid, claims, permission: "content:moderate" });
   const postRef = db.collection("posts").doc(postId);
   await db.runTransaction(async tx => {
     await assertActorActive(tx, db, uid);
@@ -952,7 +953,7 @@ async function reportPost({ db, uid, postId, reason, details = "" }) {
 }
 
 
-async function moderatePost({ db, uid, claims = {}, postId, action, note = "" }) {
+async function moderatePost({ db, auth, uid, claims = {}, postId, action, note = "" }) {
   if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
     throw new IdentityError("post_not_found", "Post not found.");
   }
@@ -965,7 +966,7 @@ async function moderatePost({ db, uid, claims = {}, postId, action, note = "" })
   const postRef = db.collection("posts").doc(postId);
   const auditRef = db.collection("moderationAudit").doc();
   return db.runTransaction(async tx => {
-    await requirePermissionInTransaction({ tx, db, uid, claims, permission: "content:moderate" });
+    await requirePermissionInTransaction({ tx, db, uid, claims, adminVerified: permission.role === "admin", permission: "content:moderate" });
     const [postSnapshot, deletion] = await Promise.all([
       tx.get(postRef),
       tx.get(db.collection("accountDeletionJobs").doc(uid))
