@@ -122,6 +122,20 @@ A high-fan-out implementation must satisfy all of the following before replacing
 
 The migration should be introduced behind a versioned aggregate contract or an explicit compatibility period. Existing moments must either remain readable through the old contract until expiry or be migrated with a verified, bounded procedure; never mix old and new counters in one aggregate.
 
+### Canonical cross-client stream identity
+
+Pulse stream keys must be deterministic across Android, web, iOS, and backend clients. Do not build them by replacing punctuation or truncating provider IDs: distinct native IDs can collapse to the same sanitized string.
+
+The current Android client now derives the key as follows:
+
+1. Trim the provider identifier and lowercase it using locale-independent rules.
+2. Trim the provider-native broadcast ID without changing its case.
+3. Reject an empty ID, an ID longer than 2,048 characters, or a provider identifier outside `[a-z0-9._-]{1,80}`.
+4. Compute SHA-256 over the UTF-8 bytes of `{canonicalProvider}\n{canonicalStreamId}`.
+5. Encode the digest as 64 lowercase hexadecimal characters and prefix it with `live_`.
+
+The resulting key is 69 characters and fits the current API identifier limit. Every client must implement this exact normalization and encoding; do not hash a playback URL, signed media URL, title, or uploader name. This key is a collision-resistant namespace, not proof of provider ownership or current-live status. Older sanitized keys may remain as separate moments only until their existing short expiry elapses.
+
 ### Provider live-state verification
 
 A syntactically valid or provider-qualified stream key is not evidence that a broadcast is currently live. Before accepting create/join requests, the backend needs a trusted live-state decision tied to the canonical provider and stream identifier.
