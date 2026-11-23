@@ -181,3 +181,12 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Added Android API methods for text publishing, audio upload/publishing, profile post pagination, deletion and reporting. Image/video post fields and MIME types are rejected by the API/storage boundary.
 - Added API and Storage policy tests plus basic post-service validation tests.
 - Status: **source committed; tests not executed; Android compile, Firestore/Storage rules emulator tests, audio playback UI, in-app voice recording UI, post composer/timeline UI, moderation operations and Firebase deployment remain pending**. The API is not live until the user separately authorizes deployment.
+
+
+## Social post composer, voice capture and protected audio playback (2026-11-23)
+
+- Added the Android Me → Account & settings → Profile & Community post composer for text posts, uploaded audio, and in-app AAC voice recordings. Microphone permission is requested only when the user starts recording; recordings are capped at 25 MB and uploaded through the same verified audio-post pipeline.
+- Added an audio player to the owner's post list. Playback URLs are issued by the authenticated API only after checking the post, author account state, public/private visibility, follow edge and both-direction blocks.
+- Security refinement: direct client reads of `userPosts` Storage objects are denied. The API returns a one-hour expiring signed URL after authorization, avoiding a long-lived Firebase download token and avoiding complex cross-service Storage-rule lookups.
+- Post reports are deduplicated per reporter/post pair. Account deletion removes authored posts and audio objects and anonymizes retained post moderation reports.
+- Status: **source committed; no Android compilation, emulator/device recording/playback test, Storage/Firestore emulator test, or Node test execution yet. Voice recording is an initial foreground-only implementation; interruption/recovery and upload progress UX still need device validation.**
