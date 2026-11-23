@@ -64,6 +64,30 @@ test("staff moderation updates reject extra fields and pass verified staff ident
   assert.equal(received.status, "dismissed");
 });
 
+
+test("staff directory and audit routes require verified authentication and forward the verified UID", async () => {
+  let membersArgs, auditArgs;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-admin", admin: true }),
+    listStaffMembers: async args => { membersArgs = args; return { items: [], nextCursor: null }; },
+    listStaffAudit: async args => { auditArgs = args; return { items: [], nextCursor: null }; }
+  });
+  const denied = await invoke(handler, { path: "/v1/staff/members" });
+  assert.equal(denied.statusCode, 401);
+  const members = await invoke(handler, {
+    path: "/v1/staff/members", headers: { authorization: "Bearer admin-token" },
+    query: { limit: "5" }
+  });
+  assert.equal(members.statusCode, 200);
+  assert.equal(membersArgs.uid, "verified-admin");
+  assert.equal(membersArgs.limit, 5);
+  const audit = await invoke(handler, {
+    path: "/v1/staff/audit", headers: { authorization: "Bearer admin-token" }
+  });
+  assert.equal(audit.statusCode, 200);
+  assert.equal(auditArgs.uid, "verified-admin");
+});
+
 test("health endpoint is public and reports API version", async () => {
   const handler = createApiHandler({ verifyIdToken: async () => { throw new Error("must not be called"); } });
   const result = await invoke(handler);
