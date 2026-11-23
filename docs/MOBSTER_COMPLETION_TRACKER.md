@@ -594,3 +594,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - The workflow is prepared but has **not** been dispatched; no APK, build, test, emulator check or deployment has been run.
 - Commits: defer Android push validation `c9adaf254efa42dc875b9ebbab0ad02e7ec80982`; defer Functions push validation `73e064f1fc386e0b655729805bec65a3c7546609`; add review APK workflow `bc64d31fa4510e382a3a7b11838d53dc80c23dde`; provision API 37 and correct build shell `f0a5b34c1c6c6acd9be91a00f04ef5060f853853`, `ca81f40556b3b9ab5dcd6a328e37caccc2e98392`.
 
+
+- Updated the README build instructions to distinguish the manual review APK from the later full-validation workflow and to document ARM64/Android 10+ installation requirements. Commit: `feee4d73e42aee69e3cc52bf93f8515418f8d4d9`.
