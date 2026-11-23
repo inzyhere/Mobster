@@ -195,7 +195,10 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         let postLikeMatch = path.match(/^\/v1\/posts\/([^/]+)\/like$/);
         if (postLikeMatch) {
           if (!["POST", "DELETE"].includes(req.method)) { res.set("Allow", "POST, DELETE, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
-          if (req.body && typeof req.body === "object" && Object.keys(req.body).length) return json(res, 400, { error: { code: "invalid_request", message: "Post reactions do not accept a request body." } });
+          if (req.body !== undefined && req.body !== null &&
+              (typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).length)) {
+            return json(res, 400, { error: { code: "invalid_request", message: "Post reactions do not accept a request body." } });
+          }
           if (!setPostLike) return json(res, 503, { error: { code: "unavailable", message: "Post reactions are unavailable." } });
           return json(res, 200, { data: await setPostLike({
             uid: claims.uid, postId: decodeName(postLikeMatch[1]), liked: req.method === "POST"
