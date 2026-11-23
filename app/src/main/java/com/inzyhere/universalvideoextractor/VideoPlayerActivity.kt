@@ -121,6 +121,11 @@ class VideoPlayerActivity : ComponentActivity() {
         val requestHeadersJson = intent.getStringExtra(EXTRA_PLAYER_HEADERS).orEmpty()
         val mobsterLiveStreamId = intent.getStringExtra(EXTRA_MOBSTER_LIVE_STREAM_ID)
             ?.takeIf { Regex("[A-Za-z0-9_-]{1,160}").matches(it) }
+        val mobsterLiveProvider = intent.getStringExtra(EXTRA_MOBSTER_LIVE_PROVIDER)
+            ?.trim()?.lowercase()
+            ?.takeIf { Regex("[a-z0-9._-]{1,80}").matches(it) }
+        val mobsterLiveProviderStreamId = intent.getStringExtra(EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID)
+            ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
             ?.takeIf { it == "shorts" } ?: "home"
         if (!isValidPlayerUrl(url)) {
@@ -148,6 +153,8 @@ class VideoPlayerActivity : ComponentActivity() {
                     platform = historyEntry.platform,
                     recommendationSurface = recommendationSurface,
                     liveStreamId = mobsterLiveStreamId,
+                    liveProvider = mobsterLiveProvider,
+                    liveProviderStreamId = mobsterLiveProviderStreamId,
                     onBack = { finish() },
                     onPlaybackStarted = {
                         if (!historyRecorded) {
@@ -172,6 +179,8 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
+        const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
+        const val EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID = "com.inzyhere.mobster.LIVE_PROVIDER_STREAM_ID"
     }
 }
 
@@ -188,6 +197,8 @@ private fun PlayerScreen(
     platform: String,
     recommendationSurface: String,
     liveStreamId: String?,
+    liveProvider: String?,
+    liveProviderStreamId: String?,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
 ) {
@@ -280,9 +291,14 @@ private fun PlayerScreen(
 
                 // Pulse is mounted only for an eligible currently-live session opened in Mobster.
                 // Ordinary VOD and third-party playback never receive this layer.
-                if (!liveStreamId.isNullOrBlank()) {
+                if (!liveStreamId.isNullOrBlank() &&
+                    !liveProvider.isNullOrBlank() &&
+                    !liveProviderStreamId.isNullOrBlank()
+                ) {
                     MobsterPulseOverlay(
-                        streamId = liveStreamId,
+                        streamId = liveStreamId.orEmpty(),
+                        provider = liveProvider.orEmpty(),
+                        providerStreamId = liveProviderStreamId.orEmpty(),
                         modifier = Modifier.fillMaxSize()
                     )
                 }
