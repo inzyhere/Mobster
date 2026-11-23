@@ -56,3 +56,7 @@ The staff console can also query `GET /v1/staff/members` with `staff:read` and `
 Current administrators can manage staff through the shared HTTP API: `POST /v1/admin/staff` assigns a manager or employee with an explicit permission list, and `DELETE /v1/admin/staff/{uid}` removes that membership. The service re-reads the actor from Firebase Auth, checks current administrator claims, checks account-deletion leases for both accounts, and writes server-only audit events. A client-supplied role or UID is never treated as authority.
 
 Staff with `content:moderate` can hide or restore a community post through `PATCH /v1/staff/posts/{postId}`. The status transition and `moderationAudit` event are atomic. Existing public profile/feed/comment/audio readers require published post status, so a hidden post is no longer surfaced or playable through the Mobster API. Restoration is explicit and audited; report resolution remains a separate staff decision.
+
+## Notification inbox
+
+The authenticated API exposes `GET /v1/me/notifications` with a maximum page size of 50 and opaque document cursors, `PATCH /v1/me/notifications/{notificationId}` to set read/unread state, and `DELETE` to remove an owned notification. The inbox is recipient-scoped; callers cannot inspect or mutate another user's notification IDs. New follower, follow-request, accepted-follow, post-comment and post-like events create inbox entries in the same Firestore transaction as the underlying social action. Notification documents are server-only and indexed by recipient and creation time.
