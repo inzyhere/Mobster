@@ -186,34 +186,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // A control command may arrive after yt-dlp finishes, while merge
             // or conversion has completed and optional sidecars are being resolved.
             terminalControlResult()?.let { return it }
-            // Subtitle sidecars are optional: a source may expose none, or its
-            // subtitle endpoint may reject a second metadata request. Never fail
-            // an otherwise successful media download because captions are absent.
-            val subtitleUris = withContext(Dispatchers.IO) {
-                runCatching {
-                    val subtitleDir = File(jobDir, "subtitles").apply { mkdirs() }
-                    val subtitleJson = Python.getInstance().getModule("ytdlp_bridge")
-                        .callAttr("download_subtitles", url, subtitleDir.absolutePath,
-                            applicationContext.applicationInfo.nativeLibraryDir + "/libqjs.so",
-                            headersJson).toString()
-                    val paths = JSONObject(subtitleJson).optJSONArray("paths")
-                    buildList {
-                        if (paths != null) for (index in 0 until paths.length()) {
-                            val file = File(paths.optString(index))
-                            if (file.isFile && file.length() > 0L) {
-                                publish(file, controlFile)?.let { add(it.toString()) }
-                            }
-                        }
-                    }
-                }.getOrDefault(emptyList())
-            }
-            // Do not publish if the user paused or cancelled while optional
-            // subtitle requests were in flight.
-            terminalControlResult()?.let { return it }
+            // Subtitles are never fetched automatically. Users can add captions later from the player.
             val uri = withContext(Dispatchers.IO) { publish(source, controlFile) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
-            postCompletionNotification(title)
+            postCompletionNotification(title, uri)
             removeHeadersAfterFinish = true
             val result = jobResult("completed", 100).putString("uri", uri.toString())
             if (subtitleUris.isNotEmpty()) result.putString("subtitle_uris", subtitleUris.joinToString("\n"))
@@ -338,11 +315,24 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private fun postCompletionNotification(title: String) {
+    private fun postCompletionNotification(title: String, mediaUri: android.net.Uri) {
         // Never reuse the foreground notification ID: WorkManager removes its
         // foreground notification when this worker returns Result.success().
         val completedId = notificationId xor Int.MIN_VALUE
+        val openIntent = Intent(applicationContext, LocalVideoPlayerActivity::class.java).apply {
+            putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, mediaUri.toString())
+            putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, title)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            setData(mediaUri)
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            applicationContext, notificationId xor 0x20000000, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        )
         val completed = NotificationCompat.Builder(applicationContext, completedChannelId)
+            .setContentIntent(openPendingIntent)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)
             .setContentText("Download completed and saved")
