@@ -464,3 +464,12 @@ At the start of each work session, refresh repository metadata, enumerate every 
 ### Branch ancestry caution
 
 GitHub compare reports the active integration branch and the legacy/recovery/research lines as diverged, not clean fast-forward successors. In particular, `main` contains at least one commit not present in the current integration branch. Branch tree size alone does not establish which changes are safe to merge. Before integrating or retiring any branch, inspect its unique commits and file-level diffs, preserve valuable changes, and resolve conflicts deliberately. No branch merge, deletion or force-push is authorized by this ledger update.
+
+
+## Android notification client integration (2026-11-24)
+
+- Added typed Android client models and API methods for cursor-paginated notification inbox retrieval, marking notifications read/unread, deleting notifications, reading/updating per-category push preferences, and registering/unregistering push devices.
+- Added an expandable Notifications section to Account & settings with recent activity, mark-read/delete actions, pagination, and switches for global push, new followers, follow requests/acceptance, post comments and post likes.
+- This connects the Android client to the existing authenticated backend endpoints. It does not yet claim that Firebase Messaging token refresh/rotation, Android 13+ runtime notification permission, notification channel creation, tap/deep-link routing or sign-out token cleanup are fully wired.
+- Status: **source implementation committed; compilation and device/runtime checks intentionally not run**.
+- Commits: API client `d04b0d0a304f1d65827b7fecd3473487f3bc45d0`; inbox UI `b3e7718aefbd3ac8ab4e97e2491f8bc26c2a2a59`; rendering correction `8f308c94a58d078fdd09b0061ceba01993a6ceac`; settings integration `ccef6e3acba0418c32257d3fa9bcf1f8953a62c6`.
