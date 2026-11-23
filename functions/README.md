@@ -50,3 +50,5 @@ Never commit service-account keys, admin credentials, OAuth access tokens, or pr
 ## Staff moderation API
 
 The versioned HTTP API exposes `GET /v1/staff/reports?type=posts|users` for callers with the explicit `reports:read` permission. Results are paginated and projected to a bounded, minimal report shape. `PATCH /v1/staff/reports/{type}/{reportId}` requires `reports:resolve` and can mark an open report as `dismissed` or `actioned`; every transition is transactional and appends a server-only `moderationAudit` record. Marking a report `actioned` records that staff handled it separately; it does not itself delete content or suspend an account. Client access to report and audit collections remains denied by Firestore rules.
+
+The staff console can also query `GET /v1/staff/members` with `staff:read` and `GET /v1/staff/audit` with the separate `staff:audit:read` permission. Both endpoints use bounded cursor pagination and return explicit projections rather than raw Firestore documents. Staff membership and audit collections remain inaccessible to client SDKs.
