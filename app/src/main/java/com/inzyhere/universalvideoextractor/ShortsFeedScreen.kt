@@ -1335,12 +1335,15 @@ private fun ShortInlinePlayer(
         }
     }
 
+    // The coordinator owns one shared ExoPlayer. Only the active page may
+    // attribute its position to a video; inactive pager pages must not poll it
+    // or accidentally credit the active video's watch time to their own URL.
     LaunchedEffect(shouldPlay, pageUrl) {
         if (youtubeId != null || !shouldPlay) return@LaunchedEffect
         var lastRecordedSecond = 0L
         while (true) {
             val player = coordinator.player
-            if (player.isPlaying) {
+            if (player.isPlaying && coordinator.isActive(pageUrl)) {
                 val second = player.currentPosition / 1000L
                 if (second >= lastRecordedSecond + 5L) {
                     FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
