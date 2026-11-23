@@ -524,14 +524,17 @@ object FeedEngagement {
     }.getOrElse { JSONObject() }
 
     private fun writeState(context: Context, url: String, title: String, creator: String,
-                           platform: String, liked: Boolean, disliked: Boolean, saved: Boolean) {
+                           platform: String, liked: Boolean, disliked: Boolean, saved: Boolean,
+                           thumbnail: String = "") {
         if (url.isBlank()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val all = stateStore(context)
         val previous = all.optJSONObject(url) ?: JSONObject()
         previous.put("url", url).put("title", title).put("creator", creator)
             .put("platform", platform).put("liked", liked).put("disliked", disliked)
-            .put("saved", saved).put("updatedAt", System.currentTimeMillis())
+            .put("saved", saved)
+            .put("thumbnail", thumbnail.ifBlank { previous.optString("thumbnail") })
+            .put("updatedAt", System.currentTimeMillis())
         // Preserve the independent satisfaction signal when reaction/save state changes.
         all.put(url, previous)
         prefs.edit().putString(STATES, all.toString()).apply()
@@ -565,7 +568,8 @@ object FeedEngagement {
         val eventType = if (previous == next) "undo_satisfaction"
             else if (positive) "satisfied" else "not_satisfied"
         old.put("url", url).put("title", title).put("creator", creator)
-            .put("platform", platform).put(stateKey, if (previous == next) "" else next)
+            .put("platform", platform).put("thumbnail", thumbnail.ifBlank { old.optString("thumbnail") })
+            .put(stateKey, if (previous == next) "" else next)
             .put("updatedAt", System.currentTimeMillis())
         all.put(url, old)
         prefs.edit().putString(STATES, all.toString()).apply()
@@ -585,7 +589,8 @@ object FeedEngagement {
         val selected = !wasSelected
         val liked = if (type == "like") selected else false
         val disliked = if (type == "dislike") selected else false
-        writeState(context, url, title, creator, platform, liked, disliked, old.optBoolean("saved", false))
+        writeState(context, url, title, creator, platform, liked, disliked,
+            old.optBoolean("saved", false), thumbnail)
         if (selected) record(context, type, url, title, creator, platform, topic,
             duration = duration, surface = surface, position = position, thumbnail = thumbnail)
         else record(context, "un$type", url, title, creator, platform, topic,
@@ -600,7 +605,7 @@ object FeedEngagement {
         val old = stateStore(context).optJSONObject(url) ?: JSONObject()
         val saved = !old.optBoolean("saved", false)
         writeState(context, url, title, creator, platform,
-            old.optBoolean("liked", false), old.optBoolean("disliked", false), saved)
+            old.optBoolean("liked", false), old.optBoolean("disliked", false), saved, thumbnail)
         record(context, if (saved) "save" else "unsave", url, title, creator, platform, topic,
             duration = duration, surface = surface, position = position, thumbnail = thumbnail)
         return saved
@@ -629,6 +634,7 @@ object FeedEngagement {
             val url = item.optString("url")
             if (url.startsWith("https://") || url.startsWith("http://")) {
                 result.add(WatchHistoryEntry(url, item.optString("title", "Video"),
+                    thumbnail = item.optString("thumbnail"),
                     uploader = item.optString("creator"), platform = item.optString("platform", "Video"),
                     watchedAt = item.optLong("updatedAt", 0L)))
             }
