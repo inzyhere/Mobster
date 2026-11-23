@@ -508,11 +508,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 7. **Live/Pulse remains provider-limited by design.** Backend verification currently wires the official YouTube live-status adapter; other providers fail closed unless a verified adapter is added. The Pulse aggregate shared-write hotspot remains a scale design concern recorded elsewhere in this tracker.
 8. **The active tree has source tests but this scan did not execute them.** The CI workflows are configured to run backend lint/tests and Firestore emulator checks on pushes/PRs; the APK build is a separate manual workflow path. No test/build result is inferred from source presence.
 
-### Next implementation targets derived from this scan
+### Follow-up implementation targets derived from this scan
 
-- Complete Android discoverable-user prefix search against the existing backend endpoint and present safe profile projections with follow/request state.
-- Finish notification tap-to-inbox/entity routing and add a correct unread-count contract if a global badge is required; do not mislabel page-scoped counts as global.
-- Reconcile stale privacy/security documentation with the actual current API and storage rules.
+- Android discoverable-user prefix search, relationship-state controls, safe result projection and profile handoff are now implemented in source. Source regression coverage was added for backend privacy projection and relationship states, but not executed.
+- Push notification tap-to-inbox routing is implemented for the Android notification inbox; direct routing to a specific post/profile entity and a globally accurate unread-count contract remain separate follow-up capabilities.
+- Privacy/security baseline corrections are committed. Continue reviewing other documentation for stale implementation claims.
 - Continue deliberate review of branch-only fixes and divergent file changes before integrating any candidate.
 
 ## Android people discovery integration (2026-11-24)
