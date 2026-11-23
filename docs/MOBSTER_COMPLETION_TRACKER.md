@@ -452,3 +452,15 @@ Counts are tracked blob paths from each branch's recursive Git tree at the recor
 ### Next repository-wide working rule
 
 At the start of each work session, refresh repository metadata, enumerate every branch and head, inspect the full active integration tree, and compare meaningful branch-only commits/files before choosing work. Continue the highest-priority safe implementation without waiting for a repeated “continue” instruction. Update this ledger with exact paths, commit SHAs, status and changed remaining scope. Do not claim background execution between sessions unless an automation actually ran.
+
+
+## API contract reconciliation (2026-11-24)
+
+- The live Pulse HTTP routes were present in `functions/api.js` but absent from `docs/openapi-v1.yaml`. Added OpenAPI definitions for active-moment listing, moment creation, joining/changing expression, and leaving participation, including bearer auth, path/request validation, expression vocabulary, and the implemented error status families.
+- Reconciled the stale tracker statement that Pulse was excluded. Current product boundary is unambiguous: Pulse is the sole approved built-in live audience-expression feature; conventional parallel reaction systems remain excluded.
+- Status: **documentation/contract implementation committed; no tests, builds, emulator checks or deployment validation run**.
+- Commits: tracker-wide inventory and product-boundary correction `c8253dec7970e6c875ae14535d08b97c420b49ce`; OpenAPI Pulse route coverage `e7ddb44253f57e3f98a697ae9ccd5696134e154d`.
+
+### Branch ancestry caution
+
+GitHub compare reports the active integration branch and the legacy/recovery/research lines as diverged, not clean fast-forward successors. In particular, `main` contains at least one commit not present in the current integration branch. Branch tree size alone does not establish which changes are safe to merge. Before integrating or retiring any branch, inspect its unique commits and file-level diffs, preserve valuable changes, and resolve conflicts deliberately. No branch merge, deletion or force-push is authorized by this ledger update.
