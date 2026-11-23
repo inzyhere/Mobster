@@ -179,9 +179,9 @@ Do not put the API key in Android, web, or iOS clients. Monitor YouTube API quot
 
 #### Implemented server verifier boundary
 
-The backend now contains `functions/live-stream-verification.js`, an injected-adapter verifier boundary with strict provider/native-ID normalization, a closed status vocabulary, bounded positive-status caching (including a 1,000-entry default cache cap), timeout handling, and fail-closed behavior for missing adapters, malformed results, exceptions, and timeouts. Its contract coverage is in `functions/live-stream-verification.test.js`, and both files are included in the static lint script.
+The backend contains `functions/live-stream-verification.js`, an injected-adapter verifier boundary with strict provider/native-ID normalization, a closed status vocabulary, bounded positive-status caching (including a 1,000-entry default cache cap), timeout handling, and fail-closed behavior for missing adapters, malformed results, exceptions, and timeouts. Cache cardinality is bounded so authenticated callers cannot grow warm function-instance memory indefinitely by submitting unique native IDs. Coverage is in `functions/live-stream-verification.test.js`, and both files are included in the static lint script.
 
-This is infrastructure only: no provider adapter is registered, the Pulse API does not yet supply the required provider/native-ID pair, and the verifier is not yet wired as the create/join gate. Therefore it does not change current Pulse eligibility and does not make Pulse production-ready. Adapter selection and deployment configuration remain prerequisites; do not register a provider based on undocumented endpoints or client-supplied live flags.
+The YouTube adapter is registered in the Functions runtime and the API supplies the provider/native-ID pair to the verifier for create/join. Only an official provider status response of `live` permits participation. Other providers remain fail-closed until supported by an official adapter. The target Firebase project's secret provisioning and deployment configuration are operational prerequisites; no provider may be enabled based on undocumented endpoints or client-supplied live flags.
 
 ## 11. Validation before broad rollout
 
