@@ -37,6 +37,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.google.firebase.auth.FirebaseAuth
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 
 @Composable
 fun MeScreen(
@@ -592,6 +595,24 @@ private fun MobsterSocialSection() {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var profileLoaded by remember { mutableStateOf(false) }
+    var postDraft by remember { mutableStateOf("") }
+    var myPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
+    var postBusy by remember { mutableStateOf(false) }
+    val audioPostPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            postBusy = true
+            status = null
+            try {
+                MobsterApi.publishAudioPost(context, uri)
+                myPosts = MobsterApi.posts(username).posts
+                status = "Audio post published."
+            } catch (error: Exception) {
+                status = error.localizedMessage ?: "Could not publish audio."
+            } finally {
+                postBusy = false
+            }
+        }
+    }
 
     LaunchedEffect(user?.uid) {
         if (user == null) {
@@ -612,6 +633,11 @@ private fun MobsterSocialSection() {
             discoverable = profile.optBoolean("discoverable", false)
             profileLoaded = true
         }.onFailure { status = it.localizedMessage ?: "Could not load your Mobster profile." }
+        if (username.isNotBlank()) {
+            runCatching { MobsterApi.posts(username) }
+                .onSuccess { myPosts = it.posts }
+                .onFailure { status = it.localizedMessage ?: "Could not load your posts." }
+        }
         runCatching { MobsterApi.followInbox() }.onSuccess { inbox = it.requests }
         runCatching { MobsterApi.blockedUsers() }.onSuccess { blockedUsers = it }
     }
@@ -687,6 +713,78 @@ private fun MobsterSocialSection() {
                         }
                     }, enabled = !busy && profileLoaded, modifier = Modifier.fillMaxWidth()) {
                         Text(if (busy) "Saving…" else "Save profile & privacy")
+                    }
+                    HorizontalDivider()
+                    Text("Your posts", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = postDraft,
+                        onValueChange = { postDraft = it.take(2000) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 5,
+                        label = { Text("Write a post") },
+                        placeholder = { Text("Share something with your community…") }
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                postBusy = true
+                                status = null
+                                try {
+                                    MobsterApi.publishTextPost(postDraft)
+                                    postDraft = ""
+                                    myPosts = MobsterApi.posts(username).posts
+                                    status = "Post published."
+                                } catch (error: Exception) {
+                                    status = error.localizedMessage ?: "Could not publish post."
+                                } finally {
+                                    postBusy = false
+                                }
+                            }
+                        },
+                        enabled = !postBusy && postDraft.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (postBusy) "Publishing…" else "Publish text post") }
+                    OutlinedButton(
+                        onClick = { audioPostPicker.launch("audio/*") },
+                        enabled = !postBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Upload audio post") }
+                    if (myPosts.isEmpty()) {
+                        Text("No posts yet.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        myPosts.forEach { post ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(MobsterCorners.card),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Column(Modifier.padding(MobsterSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(post.type.replaceFirstChar { it.uppercase() },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary)
+                                    if (post.text.isNotBlank()) Text(post.text)
+                                    if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(post.createdAt.orEmpty(), modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        TextButton(onClick = {
+                                            scope.launch {
+                                                runCatching { MobsterApi.deletePost(post.postId) }
+                                                    .onSuccess {
+                                                        myPosts = myPosts.filterNot { it.postId == post.postId }
+                                                        status = "Post deleted."
+                                                    }
+                                                    .onFailure { status = it.localizedMessage ?: "Could not delete post." }
+                                            }
+                                        }) { Text("Delete") }
+                                    }
+                                }
+                            }
+                        }
                     }
                     HorizontalDivider()
                     Text("Find a Mobster", style = MaterialTheme.typography.titleMedium)
@@ -1473,4 +1571,71 @@ private fun decodeMobsterProfilePicture(bytes: ByteArray): androidx.compose.ui.g
     }
     val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+}
+
+
+@Composable
+private fun MobsterPostAudioPlayer(postId: String) {
+    val context = LocalContext.current
+    val player = remember(postId) { ExoPlayer.Builder(context).build() }
+    var loading by remember(postId) { mutableStateOf(true) }
+    var ready by remember(postId) { mutableStateOf(false) }
+    var playing by remember(postId) { mutableStateOf(false) }
+    var failed by remember(postId) { mutableStateOf(false) }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                ready = playbackState == Player.STATE_READY
+                loading = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_ENDED) playing = false
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                failed = true
+                loading = false
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    LaunchedEffect(postId, player) {
+        loading = true
+        failed = false
+        try {
+            val url = MobsterApi.postAudioUrl(postId)
+            player.setMediaItem(MediaItem.fromUri(url))
+            player.prepare()
+            player.playWhenReady = false
+        } catch (_: Exception) {
+            loading = false
+            failed = true
+        }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+        Button(
+            onClick = { if (player.isPlaying) player.pause() else player.play() },
+            enabled = ready && !failed
+        ) {
+            Text(if (playing) "Pause audio" else "Play audio")
+        }
+        Text(
+            when {
+                failed -> "Audio unavailable"
+                loading -> "Loading audio…"
+                ready -> "Audio ready"
+                else -> "Preparing audio…"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }
