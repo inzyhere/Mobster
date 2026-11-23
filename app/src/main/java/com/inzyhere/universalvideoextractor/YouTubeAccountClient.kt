@@ -73,7 +73,7 @@ object YouTubeAccountClient {
         snapshot.subscriptions.forEach { channel ->
             if (channel.channelId.isNotBlank()) channelIds.put(channel.channelId)
         }
-        context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE).edit()
+        mobsterAccountPreferences(context, RECOMMENDATION_PREFS).edit()
             .putBoolean("connected", true)
             .putString("subscribed_channel_ids", channelIds.toString())
             .putString("subscribed_channels", subscriptions.toString())
@@ -85,7 +85,7 @@ object YouTubeAccountClient {
     }
 
     fun recommendationProfile(context: Context): JSONObject {
-        val prefs = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        val prefs = mobsterAccountPreferences(context, RECOMMENDATION_PREFS)
         return JSONObject()
             .put("youtube_account_connected", prefs.getBoolean("connected", false))
             .put("youtube_subscribed_channels", JSONArray(prefs.getString("subscribed_channels", "[]")))
@@ -96,11 +96,11 @@ object YouTubeAccountClient {
     }
 
     fun isAccountConnected(context: Context): Boolean =
-        context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        mobsterAccountPreferences(context, RECOMMENDATION_PREFS)
             .getBoolean("connected", false)
 
     fun clearRecommendationProfile(context: Context) {
-        context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        mobsterAccountPreferences(context, RECOMMENDATION_PREFS).edit().clear().apply()
         YouTubeAccountSession.notifyProfileUpdated()
     }
 
@@ -242,7 +242,7 @@ object YouTubeAccountClient {
     fun isVideoLiked(context: Context, videoUrlOrId: String): Boolean {
         val videoId = normalizeVideoId(videoUrlOrId)
         if (videoId.isBlank()) return false
-        val raw = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        val raw = mobsterAccountPreferences(context, RECOMMENDATION_PREFS)
             .getString("liked_video_ids", "[]")
         val ids = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
         return (0 until ids.length()).any { ids.optString(it) == videoId }
@@ -251,7 +251,7 @@ object YouTubeAccountClient {
     fun updateLikedVideoCache(context: Context, videoUrlOrId: String, liked: Boolean) {
         val videoId = normalizeVideoId(videoUrlOrId)
         if (videoId.isBlank()) return
-        val prefs = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        val prefs = mobsterAccountPreferences(context, RECOMMENDATION_PREFS)
         val ids = runCatching { JSONArray(prefs.getString("liked_video_ids", "[]")) }
             .getOrDefault(JSONArray())
         val values = (0 until ids.length()).map { ids.optString(it) }.filter { it.isNotBlank() }.toMutableSet()
@@ -262,7 +262,7 @@ object YouTubeAccountClient {
 
     fun isSubscribed(context: Context, channelId: String): Boolean {
         if (channelId.isBlank()) return false
-        val stored = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        val stored = mobsterAccountPreferences(context, RECOMMENDATION_PREFS)
             .getString("subscribed_channel_ids", "[]")
         val ids = runCatching { JSONArray(stored) }.getOrDefault(JSONArray())
         return (0 until ids.length()).any { ids.optString(it) == channelId }
@@ -275,7 +275,7 @@ object YouTubeAccountClient {
         channelTitle: String = ""
     ) {
         if (channelId.isBlank()) return
-        val prefs = context.getSharedPreferences(RECOMMENDATION_PREFS, Context.MODE_PRIVATE)
+        val prefs = mobsterAccountPreferences(context, RECOMMENDATION_PREFS)
         val ids = runCatching { JSONArray(prefs.getString("subscribed_channel_ids", "[]")) }
             .getOrDefault(JSONArray())
         val values = (0 until ids.length()).map { ids.optString(it) }.filter { it.isNotBlank() }.toMutableSet()
