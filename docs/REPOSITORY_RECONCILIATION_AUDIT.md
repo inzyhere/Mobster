@@ -128,3 +128,5 @@ The Home feed proposal has been approved and its first layout slice is implement
 ## Review-build continuity and product preservation
 
 The Home feed refactor retains the existing YouTube OAuth-backed like/rating and channel subscribe/unsubscribe actions in the overflow menu. Non-YouTube cards no longer present the old device-local SharedPreferences follow toggle as a Mobster server relationship. Existing playback routing, player instances, Pulse provider identity, download action, share action, source/license links, and creator-channel links remain wired in the updated card source. This is static source inspection only; compile and device behavior remain unverified.
+
+The Home player overlay now has source-level auto-hide/reveal state: it stays visible while paused, is revealed by player interaction, and hides after about three seconds of active playback. This is not yet compiler/device verified. Commits: `a48bf3d0d78c600015c97e5b97f7da0e4a192fb0`, `8b3b55b270634f8c5f8a09210df454ea14ec006c`.
