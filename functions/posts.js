@@ -1,5 +1,5 @@
 const { FieldValue, FieldPath } = require("firebase-admin/firestore");
-const { createHash } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { IdentityError, normalizeUsername } = require("./identity");
 
 const MAX_TEXT_LENGTH = 2000;
@@ -517,6 +517,199 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
 }
 
 
+
+async function readPostAccess({ db, uid, postId }) {
+  if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const [viewerDeletion, postSnapshot] = await Promise.all([
+    db.collection("accountDeletionJobs").doc(uid).get(),
+    db.collection("posts").doc(postId).get()
+  ]);
+  if (viewerDeletion.exists && activeDeletion(viewerDeletion.data())) {
+    throw fail("account_deletion_in_progress", "This account is being deleted.");
+  }
+  if (!postSnapshot.exists || postSnapshot.data().status !== "published") {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const post = postSnapshot.data();
+  const authorUid = post.authorUid;
+  if (typeof authorUid !== "string" || !authorUid) throw fail("post_not_found", "Post not found.");
+  const [authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
+    db.collection("accountDeletionJobs").doc(authorUid).get(),
+    db.collection("publicProfiles").doc(authorUid).get(),
+    db.collection("blockEdges").doc(uid + "__" + authorUid).get(),
+    db.collection("blockEdges").doc(authorUid + "__" + uid).get(),
+    db.collection("followEdges").doc(uid + "__" + authorUid).get()
+  ]);
+  const owner = uid === authorUid;
+  if ((authorDeletion.exists && activeDeletion(authorDeletion.data())) || !profile.exists) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const author = profile.data();
+  if (!owner && (viewerBlock.exists || authorBlock.exists || author.discoverable !== true ||
+      (author.visibility !== "public" && !follow.exists))) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  return { post, author, owner };
+}
+
+async function createPostComment({ db, uid, postId, text }) {
+  if (typeof text !== "string" || !text.trim() || text.trim().length > 1000) {
+    throw fail("invalid_comment", "Comments must contain 1–1000 characters.");
+  }
+  if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const commentId = randomUUID();
+  const postRef = db.collection("posts").doc(postId);
+  const commentRef = db.collection("postComments").doc(commentId);
+  await db.runTransaction(async tx => {
+    const [viewerDeletion, postSnapshot] = await Promise.all([
+      tx.get(db.collection("accountDeletionJobs").doc(uid)),
+      tx.get(postRef)
+    ]);
+    if (viewerDeletion.exists && activeDeletion(viewerDeletion.data())) {
+      throw fail("account_deletion_in_progress", "This account is being deleted.");
+    }
+    if (!postSnapshot.exists || postSnapshot.data().status !== "published") {
+      throw fail("post_not_found", "Post not found.");
+    }
+    const post = postSnapshot.data();
+    const authorUid = post.authorUid;
+    const [authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
+      tx.get(db.collection("accountDeletionJobs").doc(authorUid)),
+      tx.get(db.collection("publicProfiles").doc(authorUid)),
+      tx.get(db.collection("blockEdges").doc(uid + "__" + authorUid)),
+      tx.get(db.collection("blockEdges").doc(authorUid + "__" + uid)),
+      tx.get(db.collection("followEdges").doc(uid + "__" + authorUid))
+    ]);
+    const owner = uid === authorUid;
+    if ((authorDeletion.exists && activeDeletion(authorDeletion.data())) || !profile.exists ||
+        (!owner && (viewerBlock.exists || authorBlock.exists || profile.data().discoverable !== true ||
+          (profile.data().visibility !== "public" && !follow.exists)))) {
+      throw fail("post_not_found", "Post not found.");
+    }
+    const count = Number.isSafeInteger(post.commentCount) ? Math.max(0, post.commentCount) : 0;
+    tx.create(commentRef, {
+      postId,
+      postAuthorUid: authorUid,
+      authorUid: uid,
+      text: text.trim(),
+      status: "published",
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    tx.update(postRef, { commentCount: count + 1, updatedAt: FieldValue.serverTimestamp() });
+  });
+  return { commentId, postId, text: text.trim(), status: "published" };
+}
+
+async function listPostComments({ db, uid, postId, cursor = null, limit = 20 }) {
+  await readPostAccess({ db, uid, postId });
+  const pageSize = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 20, 30));
+  let query = db.collection("postComments")
+    .where("postId", "==", postId)
+    .where("status", "==", "published")
+    .orderBy("createdAt", "asc")
+    .orderBy(FieldPath.documentId(), "asc")
+    .limit(pageSize + 1);
+  if (cursor) {
+    const decoded = decodeFeedCursor(cursor);
+    const cursorSnapshot = await db.collection("postComments").doc(decoded.id).get();
+    if (!cursorSnapshot.exists || cursorSnapshot.data().postId !== postId ||
+        cursorSnapshot.data().status !== "published") {
+      throw fail("invalid_cursor", "The comment page cursor is invalid.");
+    }
+    const createdAt = cursorSnapshot.data().createdAt;
+    if (!createdAt || createdAt.seconds !== decoded.s || createdAt.nanoseconds !== decoded.n) {
+      throw fail("invalid_cursor", "The comment page cursor is invalid.");
+    }
+    query = query.startAfter(createdAt, decoded.id);
+  }
+  const snapshot = await query.get();
+  const hasMore = snapshot.docs.length > pageSize;
+  const docs = snapshot.docs.slice(0, pageSize);
+  const authorUids = [...new Set(docs.map(doc => doc.data().authorUid).filter(Boolean))];
+  const [profiles, deletions] = authorUids.length ? await Promise.all([
+    db.getAll(...authorUids.map(authorUid => db.collection("publicProfiles").doc(authorUid))),
+    db.getAll(...authorUids.map(authorUid => db.collection("accountDeletionJobs").doc(authorUid)))
+  ]) : [[], []];
+  const authors = new Map();
+  authorUids.forEach((authorUid, index) => {
+    const profile = profiles[index];
+    const deletion = deletions[index];
+    if (deletion.exists && activeDeletion(deletion.data())) return;
+    const row = profile.exists ? profile.data() : {};
+    authors.set(authorUid, row.discoverable === true ? {
+      username: row.username || "",
+      displayName: row.displayName || row.username || "Mobster"
+    } : { username: "", displayName: "Mobster" });
+  });
+  const comments = docs.flatMap(doc => {
+    const row = doc.data();
+    const author = authors.get(row.authorUid);
+    if (!author) return [];
+    return [{
+      commentId: doc.id,
+      postId,
+      text: row.text || "",
+      createdAt: iso(row.createdAt),
+      authorUsername: author.username,
+      authorDisplayName: author.displayName,
+      canDelete: row.authorUid === uid || row.postAuthorUid === uid
+    }];
+  });
+  const last = docs[docs.length - 1];
+  return {
+    comments,
+    nextCursor: hasMore && last
+      ? encodeFeedCursor(last.data().createdAt, last.id)
+      : null
+  };
+}
+
+async function deletePostComment({ db, uid, postId, commentId }) {
+  if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId) ||
+      typeof commentId !== "string" || !POST_ID_PATTERN.test(commentId)) {
+    throw fail("comment_not_found", "Comment not found.");
+  }
+  const postRef = db.collection("posts").doc(postId);
+  const commentRef = db.collection("postComments").doc(commentId);
+  return db.runTransaction(async tx => {
+    const [viewerDeletion, postSnapshot, commentSnapshot] = await Promise.all([
+      tx.get(db.collection("accountDeletionJobs").doc(uid)),
+      tx.get(postRef),
+      tx.get(commentRef)
+    ]);
+    if (viewerDeletion.exists && activeDeletion(viewerDeletion.data())) {
+      throw fail("account_deletion_in_progress", "This account is being deleted.");
+    }
+    if (!postSnapshot.exists || !commentSnapshot.exists ||
+        commentSnapshot.data().postId !== postId ||
+        commentSnapshot.data().status !== "published") {
+      throw fail("comment_not_found", "Comment not found.");
+    }
+    const post = postSnapshot.data();
+    const comment = commentSnapshot.data();
+    if (comment.authorUid !== uid && post.authorUid !== uid) {
+      throw fail("comment_not_found", "Comment not found.");
+    }
+    tx.delete(commentRef);
+    if (post.status === "published") {
+      const count = Number.isSafeInteger(post.commentCount) ? Math.max(0, post.commentCount) : 0;
+      tx.update(postRef, {
+        commentCount: Math.max(0, count - 1),
+        updatedAt: FieldValue.serverTimestamp()
+      });
+    }
+    return { deleted: true, commentId };
+  });
+}
+
 async function setPostLike({ db, uid, postId, liked }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
   if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
@@ -702,4 +895,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
+module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
