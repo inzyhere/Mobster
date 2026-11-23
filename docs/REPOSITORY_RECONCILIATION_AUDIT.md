@@ -100,3 +100,21 @@ This reconciliation is not complete until:
 ## Evidence and limits
 
 This is a GitHub source/history audit. It is not a local checkout, compiler run, emulator session, production configuration inspection, or penetration test. GitHub API snapshots and branch heads can change after this audit. Recheck refs before any cherry-pick, PR update, merge, or release action.
+
+
+## Branch archaeology: unique-path disposition (2026-11-24)
+
+Recursive tree comparison against the active branch found only five paths present on historical branches but absent from `feature/mobster-discovery-feed`:
+
+| Historical branch | Unique path | Disposition |
+|---|---|---|
+| `fix/playback-shorts-stability` | `CreatorSubscriptions.kt` | Do not port as-is: this is device-local SharedPreferences follow state, while the active Mobster social graph is server-authoritative. Porting would create a second, unsynchronized follow system. |
+| `fix/playback-shorts-stability` | `ShortsPlayerActivity.kt` | Do not port as-is: active branch has `ShortsSearchPlayerActivity.kt` and the current Shorts navigation/player path. A second Activity is likely duplicate routing; inspect call sites/history only if a missing entry path is later proven. |
+| `fix/playback-shorts-stability` and `recovery/f8bc40a-playlist-playback` | `scripts/build-apk.sh` | Retain historically, do not port: it is a Codespaces/Linux build script, runs Python tests and Gradle, writes local.properties, and is not the current Android ARM64 Termux path. Current path is `scripts/build-android-termux.sh`. |
+| `research/vidmate-apk-analysis` | `.github/workflows/vidmate-analysis.yml` | Keep isolated on the research branch: it is an APK decompilation/analysis workflow, not application runtime code or required Mobster CI. |
+
+The `mobster/browser-search-v1` tree has no paths absent from the active branch. The `recovery/f8bc40a-playlist-playback` branch's only unique path is the historical Linux APK build script. This is a unique-path disposition, not yet a complete commit-by-commit review of every divergent historical commit or same-path content change.
+
+## Branch archaeology: same-path differences
+
+GitHub branch comparisons report substantial divergence and large changed-file sets because the branches do not share a simple linear history. The active branch contains most of the later Mobster additions, while older branches contain earlier variants of many same-path files. Do not cherry-pick entire branches or treat the comparison's ahead/behind count as a count of missing product features. Remaining work is to inspect candidate commits and same-path patches for any bug fix that was not superseded by the active implementation.
