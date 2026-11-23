@@ -579,6 +579,7 @@ private fun MobsterAccountSection(displayName: String) {
 
 @Composable
 private fun MobsterSocialSection() {
+    val context = LocalContext.current
     val auth = remember { FirebaseAuth.getInstance() }
     var user by remember { mutableStateOf(auth.currentUser) }
     val scope = rememberCoroutineScope()
