@@ -234,8 +234,8 @@ object MobsterApi {
         request("DELETE",
             "/v1/live/${pulseStreamPath(streamId)}/pulse/${URLEncoder.encode(momentId, "UTF-8")}/participation")
 
-    suspend fun syncPrivateAccountProfile(): JSONObject =
-        request("POST", "/v1/me/account-profile")
+    suspend fun syncPrivateAccountProfile(expectedUid: String? = null): JSONObject =
+        request("POST", "/v1/me/account-profile", expectedUid = expectedUid)
 
     /** Permanently deletes the signed-in Mobster account after server-verified recent reauthentication. */
     suspend fun deleteAccount(): JSONObject = request(
