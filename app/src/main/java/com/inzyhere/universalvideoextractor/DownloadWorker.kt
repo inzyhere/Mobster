@@ -46,13 +46,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val jobDir = File(inputData.getString(KEY_JOB_DIR) ?: File(root, id.toString()).absolutePath).apply { mkdirs() }
         val headersFile = inputData.getString(KEY_HEADERS_FILE)?.let(::File)
         val headersJson = runCatching { MediaRequestHeaders.readPersisted(headersFile) }.getOrDefault("{}")
-        val downloadPreferences = applicationContext.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
-        val wifiOnlyNow = downloadPreferences.getBoolean("downloads_wifi_only", false)
-        val isWifiNow = MobsterNetworkPolicy.hasValidatedWifi(applicationContext)
-        if (wifiOnlyNow && !isWifiNow) {
-            setProgress(jobProgress(0, "Waiting for Wi-Fi"))
-            return Result.retry()
-        }
         var removeHeadersAfterFinish = false
         val progressFile = File(jobDir, "progress.json")
         val controlFile = File(jobDir, "control")
@@ -122,6 +115,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (queuedCommand == "pause") {
                 postPausedNotification(title, 0)
                 return Result.success(jobResult("paused", 0).build())
+            }
+            // User commands take priority over network constraints. A Wi-Fi-only
+            // preference changed after enqueueing must not trap a pause/cancel
+            // behind repeated cellular retries from an older WorkRequest.
+            val wifiOnlyNow = applicationContext.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
+                .getBoolean("downloads_wifi_only", false)
+            if (wifiOnlyNow && !MobsterNetworkPolicy.hasValidatedWifi(applicationContext)) {
+                terminalControlResult()?.let { return it }
+                setProgress(jobProgress(0, "Waiting for Wi-Fi"))
+                return Result.retry()
             }
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
