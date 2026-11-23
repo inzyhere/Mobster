@@ -93,6 +93,23 @@ object DownloadTaskManager {
         }
     }
 
+    /**
+     * Permanently discards a paused task and its private working directory.
+     * Paused workers are already terminal, so deleting their temporary files
+     * cannot race an active extractor or publisher.
+     */
+    fun discardPaused(context: Context, work: WorkInfo) {
+        if (work.state != WorkInfo.State.SUCCEEDED ||
+            work.outputData.getString("status") != "paused"
+        ) return
+        val data = dataFor(work, context)
+        data.getString(DownloadWorker.KEY_HEADERS_FILE)
+            ?.let { MediaRequestHeaders.deletePersisted(File(it)) }
+        data.getString(DownloadWorker.KEY_JOB_DIR)
+            ?.let { path -> runCatching { File(path).deleteRecursively() } }
+        hideFromHistory(context, work.id)
+    }
+
     fun resume(context: Context, work: WorkInfo) {
         val data = dataFor(work, context)
         val dir = data.getString(DownloadWorker.KEY_JOB_DIR) ?: return
