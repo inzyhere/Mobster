@@ -133,6 +133,34 @@ test("administrator staff removal is authenticated and bodyless", async () => {
   assert.deepEqual(received, { actorUid: "verified-admin", targetUid: "employee-1" });
 });
 
+
+test("staff post moderation requires verified authentication and passes only verified actor identity", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-moderator" }),
+    moderatePost: async args => { received = args; return { postId: args.postId, status: "hidden" }; }
+  });
+  const denied = await invoke(handler, {
+    method: "PATCH", path: "/v1/staff/posts/post_identifier_001", body: { action: "hide" }
+  });
+  assert.equal(denied.statusCode, 401);
+  const rejected = await invoke(handler, {
+    method: "PATCH", path: "/v1/staff/posts/post_identifier_001",
+    headers: { authorization: "Bearer moderator-token" },
+    body: { action: "hide", uid: "forged" }
+  });
+  assert.equal(rejected.statusCode, 400);
+  assert.equal(received, undefined);
+  const accepted = await invoke(handler, {
+    method: "PATCH", path: "/v1/staff/posts/post_identifier_001",
+    headers: { authorization: "Bearer moderator-token" },
+    body: { action: "hide", note: "Policy violation" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.equal(received.uid, "verified-moderator");
+  assert.equal(received.action, "hide");
+});
+
 test("health endpoint is public and reports API version", async () => {
   const handler = createApiHandler({ verifyIdToken: async () => { throw new Error("must not be called"); } });
   const result = await invoke(handler);
