@@ -68,7 +68,8 @@ data class MobsterPulseMoment(
     val streamId: String,
     val expressionCounts: Map<String, Int>,
     val participantCount: Int,
-    val expiresAt: String?
+    val expiresAt: String?,
+    val audienceVisible: Boolean = false
 )
 
 object MobsterApi {
