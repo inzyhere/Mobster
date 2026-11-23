@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { listModerationReports, updateModerationReport, ModerationError } = require("./moderation");
 
-function admin() { return { uid: "staff-1", claims: { admin: true } }; }
+function admin() { return { uid: "staff-1", claims: { admin: true }, auth: { getUser: async uid => ({ uid, disabled: false, customClaims: { admin: true } }) } }; }
 
 test("moderation queue returns bounded, minimal report projections and a next cursor", async () => {
   const rows = [
