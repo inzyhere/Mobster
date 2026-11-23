@@ -55,7 +55,8 @@ test("private Firestore access remains locked when sign-in recovery fails", () =
 });
 
 
-test("post documents and moderation reports are server-owned", () => {
+test("post documents, reactions and moderation reports are server-owned", () => {
   assert.match(rules, /match \/posts\/\{postId\} \{ allow read, write: if false; \}/);
+  assert.match(rules, /match \/postLikes\/\{likeId\} \{ allow read, write: if false; \}/);
   assert.match(rules, /match \/postReports\/\{reportId\} \{ allow read, write: if false; \}/);
 });
