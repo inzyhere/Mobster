@@ -268,3 +268,30 @@ test("repeating the same Pulse expression is idempotent and does not refresh wri
   assert.equal(db.docs.get(participantPath).updatedAt.toMillis(), participantUpdatedAt);
   assert.equal(db.docs.get(momentPath).updatedAt.toMillis(), momentUpdatedAt);
 });
+
+test("limits each account's provider verification attempts across distinct streams", async () => {
+  const { service, db, advance } = pulseHarness();
+  for (let index = 0; index < 12; index += 1) {
+    await service.createPulseMoment({
+      uid: "verification-abuser",
+      streamId: "unique_stream_" + index,
+      expression: "curious"
+    });
+  }
+  await assert.rejects(
+    service.createPulseMoment({
+      uid: "verification-abuser",
+      streamId: "thirteenth_stream",
+      expression: "curious"
+    }),
+    error => error instanceof PulseError && error.code === "rate_limited"
+  );
+  assert.equal(db.docs.has("livePulseVerificationLimits/" +
+    createHash("sha256").update("verification-abuser").digest("hex")), true);
+  advance(60_001);
+  await service.createPulseMoment({
+    uid: "verification-abuser",
+    streamId: "after_window_stream",
+    expression: "curious"
+  });
+});
