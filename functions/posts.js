@@ -207,11 +207,12 @@ async function reportPost({ db, uid, postId, reason, details = "" }) {
   return db.runTransaction(async tx => {
     await assertActorActive(tx, db, uid);
     const postRef = db.collection("posts").doc(postId);
-    const post = await tx.get(postRef);
+    const reportRef = db.collection("postReports").doc(uid + "__" + postId);
+    const [post, existingReport] = await Promise.all([tx.get(postRef), tx.get(reportRef)]);
     if (!post.exists || post.data().status !== "published" || post.data().authorUid === uid) {
       throw fail("post_not_found", "Post not found.");
     }
-    const reportRef = db.collection("postReports").doc();
+    if (existingReport.exists) return { status: "already_received" };
     tx.create(reportRef, {
       reporterUid: uid,
       reportedUid: post.data().authorUid,
