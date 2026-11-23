@@ -73,9 +73,24 @@ object DownloadTaskManager {
     }
 
     fun pause(context: Context, work: WorkInfo) {
-        if (work.state != WorkInfo.State.RUNNING && work.state != WorkInfo.State.ENQUEUED) return
+        if (work.state != WorkInfo.State.RUNNING &&
+            work.state != WorkInfo.State.ENQUEUED &&
+            work.state != WorkInfo.State.BLOCKED
+        ) return
         val dir = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR) ?: return
-        runCatching { File(dir).mkdirs(); File(dir, "control").writeText("pause") }
+        val markerWritten = runCatching {
+            File(dir).mkdirs()
+            File(dir, "control").writeText("pause")
+            true
+        }.getOrDefault(false)
+        if (!markerWritten) return
+
+        // A delayed or network-blocked WorkRequest may not execute for hours,
+        // so its worker cannot consume the pause marker. Stop only queued work;
+        // running extractors must observe the marker and shut down gracefully.
+        if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED) {
+            WorkManager.getInstance(context).cancelWorkById(work.id)
+        }
     }
 
     fun cancel(context: Context, work: WorkInfo) {
@@ -210,13 +225,16 @@ object DownloadTaskManager {
     }
 
     fun pauseAll(context: Context, works: List<WorkInfo>) =
-        works.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
-            .forEach { pause(context, it) }
+        works.filter {
+            it.state == WorkInfo.State.RUNNING ||
+                it.state == WorkInfo.State.ENQUEUED ||
+                it.state == WorkInfo.State.BLOCKED
+        }.forEach { pause(context, it) }
 
     fun resumeAll(context: Context, works: List<WorkInfo>) =
         works.filter {
             (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
-                (it.state == WorkInfo.State.ENQUEUED &&
+                ((it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.CANCELLED) &&
                     runCatching {
                         val dir = dataFor(it, context).getString(DownloadWorker.KEY_JOB_DIR) ?: return@runCatching false
                         File(dir, "control").readText().trim() == "pause"
@@ -224,6 +242,9 @@ object DownloadTaskManager {
         }.forEach { resume(context, it) }
 
     fun cancelAll(context: Context, works: List<WorkInfo>) =
-        works.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
-            .forEach { cancel(context, it) }
+        works.filter {
+            it.state == WorkInfo.State.RUNNING ||
+                it.state == WorkInfo.State.ENQUEUED ||
+                it.state == WorkInfo.State.BLOCKED
+        }.forEach { cancel(context, it) }
 }
