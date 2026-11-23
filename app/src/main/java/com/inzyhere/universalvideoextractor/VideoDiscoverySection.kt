@@ -1471,7 +1471,8 @@ private fun FeedVideoCard(
                     Column(
                         Modifier.align(Alignment.BottomStart)
                             .fillMaxWidth()
-                            .padding(start = MobsterSpacing.md, end = 72.dp, bottom = MobsterSpacing.sm)
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .padding(start = MobsterSpacing.md, end = 72.dp, top = MobsterSpacing.sm, bottom = MobsterSpacing.sm)
                     ) {
                         Text(
                             video.title,
@@ -1512,7 +1513,11 @@ private fun FeedVideoOverflowMenu(
     modifier: Modifier = Modifier
 ) {
     Box(modifier) {
-        IconButton(onClick = { onExpandedChange(true) }, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
+        IconButton(
+            onClick = { onExpandedChange(true) },
+            modifier = Modifier.size(MobsterTouchTarget.minimum)
+                .background(Color.Black.copy(alpha = 0.48f), CircleShape)
+        ) {
             Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions", tint = Color.White)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
