@@ -772,6 +772,30 @@ paths:
         "200": { description: Visible profile posts and next cursor }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { description: Profile is unavailable or not visible to caller }
+  /v1/posts/{postId}/like:
+    parameters:
+      - in: path
+        name: postId
+        required: true
+        schema: { type: string, minLength: 16, maxLength: 80 }
+    post:
+      operationId: likeCommunityPost
+      summary: Like a visible community post
+      security:
+        - firebaseBearer: []
+      responses:
+        "200": { description: Post liked; repeated likes are idempotent }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Post is not visible to caller }
+    delete:
+      operationId: unlikeCommunityPost
+      summary: Remove the caller's like from a visible post
+      security:
+        - firebaseBearer: []
+      responses:
+        "200": { description: Post unliked; repeated unlikes are idempotent }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { description: Post is not visible to caller }
   /v1/posts/{postId}/audio:
     get:
       operationId: getAuthorizedPostAudioUrl
@@ -836,7 +860,7 @@ components:
   schemas:
     CommunityPost:
       type: object
-      required: [postId, type, text, mediaPath, mediaContentType, mediaSize, createdAt, author]
+      required: [postId, type, text, mediaPath, mediaContentType, mediaSize, createdAt, likeCount, likedByViewer, author]
       properties:
         postId: { type: string }
         type: { type: string, enum: [text, voice, audio] }
@@ -845,6 +869,8 @@ components:
         mediaContentType: { type: [string, "null"] }
         mediaSize: { type: [integer, "null"] }
         createdAt: { type: [string, "null"], format: date-time }
+        likeCount: { type: integer, minimum: 0 }
+        likedByViewer: { type: boolean }
         author:
           type: object
           required: [username, displayName, photoPath]
