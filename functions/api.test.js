@@ -1150,12 +1150,14 @@ test("Pulse routes require authentication and forward only the verified viewer i
   const accepted = await invoke(handler, {
     method: "POST", path: "/v1/live/stream_1/pulse",
     headers: { authorization: "Bearer viewer-token" },
-    body: { expression: "excited" }
+    body: { expression: "excited", provider: "youtube", providerStreamId: "video_1" }
   });
   assert.equal(accepted.statusCode, 201);
   assert.equal(received.uid, "verified-viewer");
   assert.equal(received.streamId, "stream_1");
   assert.equal(received.expression, "excited");
+  assert.equal(received.provider, "youtube");
+  assert.equal(received.providerStreamId, "video_1");
 
   const state = await invoke(handler, {
     method: "GET", path: "/v1/live/stream_1/pulse",
@@ -1186,13 +1188,15 @@ test("Pulse join and withdrawal routes preserve the authenticated viewer identit
     method: "POST",
     path: "/v1/live/live_123/pulse/moment_456/join",
     headers: { authorization: "Bearer viewer-token" },
-    body: { expression: "frustrated" }
+    body: { expression: "frustrated", provider: "youtube", providerStreamId: "video_1" }
   });
   assert.equal(joined.statusCode, 200);
   assert.deepEqual(joinedArgs, {
     uid: "verified-viewer",
     streamId: "live_123",
     momentId: "moment_456",
+    provider: "youtube",
+    providerStreamId: "video_1",
     expression: "frustrated"
   });
 
