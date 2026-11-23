@@ -168,6 +168,15 @@ Do not enable the new fail-closed gate until at least one provider adapter is ba
 
 
 
+
+#### YouTube adapter and create/join enforcement
+
+The Functions runtime registers the official YouTube Data API adapter for provider key `youtube`. Configure the server-side `YOUTUBE_DATA_API_KEY` secret/environment value with a project key enabled for YouTube Data API v3 and quota monitoring. The adapter calls `videos.list` with `snippet,liveStreamingDetails`, maps `liveBroadcastContent=live` to `live`, `upcoming` to `upcoming`, and `actualEndTime` to `ended`. Missing IDs map to `unavailable`; missing credentials, non-success responses, malformed responses, and network errors map to `unverifiable`.
+
+Pulse create and join now require `provider` and `providerStreamId` in the request body. The server normalizes both, recomputes `live_ + SHA-256(provider + newline + providerStreamId)`, and rejects a mismatch with the route stream ID before checking provider status. Only a server-verified `live` result permits creation or joining. Leave and active-list recovery remain independent so viewers can withdraw and clean up after a stream ends. The Android Home player supplies its existing provider and native video ID; non-YouTube providers remain unverifiable until an official adapter is implemented and registered.
+
+Do not put the API key in Android, web, or iOS clients. Monitor YouTube API quota and configure billing/quota alerts operationally. A key missing at runtime intentionally disables new Pulse participation rather than trusting client live metadata.
+
 #### Implemented server verifier boundary
 
 The backend now contains `functions/live-stream-verification.js`, an injected-adapter verifier boundary with strict provider/native-ID normalization, a closed status vocabulary, bounded positive-status caching, timeout handling, and fail-closed behavior for missing adapters, malformed results, exceptions, and timeouts. Its contract coverage is in `functions/live-stream-verification.test.js`, and both files are included in the static lint script.
