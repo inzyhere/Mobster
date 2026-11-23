@@ -373,6 +373,34 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
 }
 
 
+async function getMyPost({ db, uid, postId }) {
+  if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const [deletion, snapshot] = await Promise.all([
+    db.collection("accountDeletionJobs").doc(uid).get(),
+    db.collection("posts").doc(postId).get()
+  ]);
+  if (deletion.exists && activeDeletion(deletion.data())) {
+    throw fail("account_deletion_in_progress", "This account is being deleted.");
+  }
+  if (!snapshot.exists || snapshot.data().authorUid !== uid ||
+      snapshot.data().status !== "published") {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const row = snapshot.data();
+  return {
+    postId,
+    type: row.type,
+    text: row.text || "",
+    mediaPath: row.mediaPath || null,
+    mediaContentType: row.mediaContentType || null,
+    mediaSize: row.mediaSize || null,
+    status: row.status
+  };
+}
+
 function encodeFeedCursor(createdAt, postId) {
   const seconds = createdAt && createdAt.seconds;
   const nanoseconds = createdAt && createdAt.nanoseconds;
@@ -953,4 +981,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, postReportId, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
+module.exports = { createPost, listPosts, getMyPost, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, postReportId, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
