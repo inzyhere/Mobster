@@ -666,3 +666,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - PR #4 currently reports 2,840 commits, 143 changed files, +47,915/−696 lines, remains draft/open, and GitHub reports it as not mergeable. Do not merge or retarget it blindly; branch ancestry and conflict resolution need a deliberate integration strategy.
 - Current active head `11403f73d3fcfc6ceb9685f127e40d641e3b9877` has no combined status checks reported by GitHub. No CI validation has run for this implementation checkpoint; the latest source commits are not build-verified.
+
+- Corrected the YouTube OAuth scope naming: `PLAYLIST_WRITE_SCOPE` was misleading because `youtube.force-ssl` supports channel subscription and video rating writes too. Renamed it to `YOUTUBE_WRITE_SCOPE` in the API client and Me screen, and clarified the write-capable scope in platform engagement docs. Commits: `a0d826e530a97455b69ab06f8aa7441a2061a7f3`, `424e8f0500dad69167047067a5c092d2cfdf96f7`, `9d66566f552f0dd5152ab4838b617d8129e76077`.
