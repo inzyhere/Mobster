@@ -90,6 +90,8 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       deleteMatchingDocuments(db, "blockEdges", "blockerUid", uid),
       deleteMatchingDocuments(db, "blockEdges", "blockedUid", uid),
       deleteMatchingDocuments(db, "posts", "authorUid", uid),
+      deleteMatchingDocuments(db, "postComments", "authorUid", uid),
+      deleteMatchingDocuments(db, "postComments", "postAuthorUid", uid),
       deleteMatchingDocuments(db, "postLikes", "actorUid", uid),
       deleteMatchingDocuments(db, "postLikes", "authorUid", uid)
     ]);
