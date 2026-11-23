@@ -825,3 +825,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Validation: source inspection only; MediaStore indexing, custom-folder listing and on-device library refresh have not been exercised.
 
 - Follow-up correction: the first settings edit changed the initial preference default but left the nullable fallback and Reset action on the old folder. Both remaining literals are now `Downloads/Mobster` as well. Commit: `05d02d9a8086093e59e1905db715f60b1969f4c6`.
+
+
+## Download UX requirements (2026-11-24)
+
+- Automatic subtitle sidecar downloading has been removed from the worker completion path. The worker now publishes only the selected media output; the unused Python `download_subtitles` helper was removed so no accidental caller can trigger a bulk subtitle fetch. This does not remove subtitle track playback for sources that provide captions during streaming.
+- Successful download notifications now open an internal Mobster local-media player using the published content URI and title. Added `LocalVideoPlayerActivity`, registered it in the manifest, and sized the embedded Media3 PlayerView to the remaining screen area.
+- Saved files remain displayed as a two-column thumbnail grid. Each card now has a three-dot overflow menu with text-only `Play` and `Delete` actions; video playback opens the internal player, while other file types use Android's appropriate viewer. Delete tries ContentResolver first and DocumentFile for user-selected folders, then refreshes the grid.
+- Commits: `b77397519b1bc67420151d0f06532a23f9454632` (no auto subtitles + notification intent), `f4cf10358d34948356a3dc2499064f8832df0299` (local player), `d89b410ccb2b8f630f0dd686e8eb177368f3fa9b` (manifest), `b0eb5776c01d41042a002cb9ed8bd74e30ad9ece` (saved-file grid actions), `1009347ada7ebdfd8c6799667d545681ddb0080e` (player layout), `f1120d60a20cf6fbc9676fcc0785e78e670252e6` (remove unused subtitle helper).
+- Validation: source review only. No Gradle build, unit test, notification tap test, MediaStore/SAF deletion test, or device playback test has been run yet. The local player currently uses Media3's standard controls; no custom player overlay has been claimed for this separate local-media activity.
