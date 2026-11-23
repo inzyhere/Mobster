@@ -209,3 +209,12 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Further security audit: server-side audio publishing now reads the first 16 bytes from the uploaded object and checks the file signature against the declared audio MIME type (AAC/ADTS, FLAC, MP4, MP3, Ogg/Opus, WAV and WebM). A client-supplied MIME declaration alone is no longer sufficient to publish a post. Added focused signature fixtures, including mismatched and image content.
 - Status: **implemented in source; tests still not executed.**
 - Commits: aba35a6123c5a76c04e700fa81ebb73ad86cc476, d0acb72ec015dae97c019d29aa5662d2c4de69b7, fdadf3d122faa60d5bef2af1311c3b4f983fb452.
+
+## Following community feed (2026-11-23)
+
+- Added an authenticated `/v1/me/feed` endpoint that returns recent posts from currently followed, discoverable creators. It re-checks both-direction block edges by deterministic document IDs (without truncating privacy filtering at a query limit), ignores authors in account-deletion cleanup, and enforces a bounded 1–30 item page size.
+- Feed queries are grouped into Firestore `in` batches of at most 30 authors, merged by exact Firestore timestamp plus document ID, and use an opaque cursor that preserves timestamp nanoseconds to avoid duplicate/skipped posts when timestamps collide.
+- Added Android `followingFeed()` parsing and a Following feed section in the Me → Account & settings → Profile & Community screen, with refresh and load-more controls. Feed results are discarded if the signed-in account changes while a request is in flight.
+- Added API tests for authentication/method/limit handling and service tests for anonymous callers, empty feeds and both-direction block filtering.
+- Status: **source committed; Node tests, Firestore index/emulator validation, Android compilation and device UX verification remain pending.** The feed API is not deployed.
+- Commits: ffdc7d887f2a96049655f2987e60ee58f7411066, 018e2f91befb83453641fa155e6e09273c6cc566, 7b25aee6c92b355d64630a0c77fa2fd0ce6a281b, 4c0e3de1a37b0d025a98693b47f873b564ed86ad, 2dd180a8a1eda69b6c17c039d3b8b6beae590ab2, e957500a11d9274740cede51f8ef94218cda7aee, 684da20d340272c8e537f625b9add0316ee3d8dd, 291a37220d6f53099e527e7ef7a6c2cf690537cc, 63b104d63f135119170b293a8a99f79ff940a815, 6b9b07b597909527ec9b3e28ccd05c8a6c7eb302, def0fe8e5c22519f141d4566a58e07b693449a5e.
