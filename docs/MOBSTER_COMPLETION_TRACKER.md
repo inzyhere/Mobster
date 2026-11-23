@@ -814,3 +814,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - The remaining `vidzap_settings` preference namespace is intentionally retained because installed builds already persist Wi-Fi-only and destination-folder preferences under that key; renaming it without a migration would silently reset user settings. The legacy `vidzap_jobs` directory remains accepted only for safe cleanup of pre-migration jobs.
 - Commit: `93eff209a33ce54b1f7077de18ee645f54275d86` — fix remaining Mobster download fallback paths.
 - Validation: source inspection only; no build, tests, or device migration test has been run.
+
+
+## Saved-download library migration fix (2026-11-24)
+
+- Found a user-visible regression in the saved-media library: its MediaStore scan still filtered exclusively for the old `Vidzap` folder, so downloads saved to the new `Mobster` folder would not appear in the in-app library.
+- The library now includes both `Mobster` and legacy `Vidzap` MediaStore paths, preserving visibility of files from earlier installs while showing newly saved downloads.
+- Settings now default and reset the built-in storage destination to `Downloads/Mobster`; the persisted `vidzap_settings` preference namespace remains unchanged to preserve existing user choices.
+- Commit: `8cfc9dadba1dfbcca8e1feecea961c16e6fc5887` — show Mobster downloads in saved media library.
+- Validation: source inspection only; MediaStore indexing, custom-folder listing and on-device library refresh have not been exercised.
