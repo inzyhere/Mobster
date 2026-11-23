@@ -97,6 +97,7 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 - Private raw aggregate state separated from the realtime-readable moment document, with a five-viewer privacy floor for public audience counts and expression breakdowns.
 - Android Pulse overlay with live aggregate updates, peripheral audience-energy visuals, expression selection, joining, and withdrawal.
 - The authenticated active-moments API response includes a boolean for the caller's own participation in each returned moment. The Android overlay restores this state after player recreation so a viewer can still withdraw; it never returns another participant's identity or expression.
+- Android participation restoration is keyed to the authenticated Firebase UID, not a generic signed-in flag. Switching accounts clears the previous viewer's local Leave state before restoring the new viewer's own participation.
 - Live discovery results pass a provider-qualified stream key into the full player; ordinary VOD playback does not mount Pulse.
 - Home inline playback now mounts the same Pulse overlay for currently-live feed items, so the shared audience experience is not limited to the search-result player.
 - Double-tap like gestures are disabled on live Home feed items; Pulse remains the sole live audience-expression interaction.
