@@ -611,6 +611,10 @@ test("post deletion stays hidden and can be retried after reaction cleanup failu
   assert.deepEqual(retried, { deleted: true, postId: "post_identifier_001" });
   assert.equal(rows["posts/post_identifier_001"], undefined);
   assert.equal(rows["postComments/comment_identifier_001"], undefined);
+  rows["posts/post_identifier_001"] = { authorUid: "owner", status: "hidden", mediaPath: null };
+  const removedHidden = await deletePost({ db, bucket: null, uid: "owner", postId: "post_identifier_001" });
+  assert.deepEqual(removedHidden, { deleted: true, postId: "post_identifier_001" });
+  assert.equal(rows["posts/post_identifier_001"], undefined);
 });
 
 test("MP4 post validation accepts audio-only tracks and rejects video or mixed tracks", () => {
