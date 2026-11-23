@@ -553,11 +553,7 @@ private fun MobsterAccountSection(displayName: String) {
         onDispose { auth.removeAuthStateListener(listener) }
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(MobsterCorners.panel),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    ) {
+    MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().padding(MobsterSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
