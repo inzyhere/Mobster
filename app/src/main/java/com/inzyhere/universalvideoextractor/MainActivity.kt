@@ -307,6 +307,7 @@ private fun ExtractorScreen(
     val downloadScope = rememberCoroutineScope()
     var activeTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
     var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
+    var downloadsReturnTab by remember { mutableIntStateOf(0) }
     var homeReselectKey by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
@@ -328,6 +329,9 @@ private fun ExtractorScreen(
         if (activeTab == 1) {
             // Return to the surface that opened History (Home or Me).
             activeTab = historyReturnTab
+        } else if (activeTab == 3) {
+            // Downloads can be opened from Home, Me, or the bottom navigation.
+            activeTab = downloadsReturnTab
         } else if (activeTab != 0) {
             activeTab = 0
         } else {
@@ -471,7 +475,10 @@ private fun ExtractorScreen(
             if (activeTab != 2) {
                 MobsterBottomBar(selectedTab = activeTab) { destination ->
                     if (destination == 0 && activeTab == 0) homeReselectKey++
-                    else activeTab = destination
+                    else {
+                        if (destination == 3) downloadsReturnTab = activeTab
+                        activeTab = destination
+                    }
                 }
             }
         }
@@ -481,7 +488,7 @@ private fun ExtractorScreen(
                 HomeDashboard(
                     darkMode = darkMode,
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "popular videos")) },
-                    onOpenDownloads = { activeTab = 3 },
+                    onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },
                     onOpenSettings = { activeTab = 4 },
                     onToggleTheme = { onThemeChange(!darkMode) },
                     onOpenSource = { target ->
@@ -501,7 +508,7 @@ private fun ExtractorScreen(
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
                     onOpenHistory = { historyReturnTab = 5; activeTab = 1 },
-                    onOpenDownloads = { activeTab = 3 },
+                    onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
                     notificationId = initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence
                 )
