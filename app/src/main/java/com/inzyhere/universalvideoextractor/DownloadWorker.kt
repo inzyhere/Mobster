@@ -198,7 +198,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         if (paths != null) for (index in 0 until paths.length()) {
                             val file = File(paths.optString(index))
                             if (file.isFile && file.length() > 0L) {
-                                publish(file)?.let { add(it.toString()) }
+                                publish(file, controlFile)?.let { add(it.toString()) }
                             }
                         }
                     }
