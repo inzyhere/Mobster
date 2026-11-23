@@ -2,10 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
-import android.os.Build
-import android.util.Rational
 import android.util.TypedValue
 import android.content.ComponentName
 import android.content.Context
@@ -63,7 +60,6 @@ import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
