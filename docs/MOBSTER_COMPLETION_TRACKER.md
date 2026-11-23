@@ -608,3 +608,15 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Deleted the GitHub Actions review-APK artifact workflow. The earlier section above describing that workflow is historical and superseded by this local Termux process. Existing full validation workflows remain separate and were not run.
 - Commits: Termux build script `d07f5046d656b30b22eb66a8111f0cb1570c4131`; README update `fc658f052451a8f3cd2bb2b42b14c78e26c351fe`; remove artifact workflow `bfd76c746c3664434486c6813f8c34b5d45269c6`.
 - No build has been executed from this session. The script must be run in the user's configured Termux environment; no local Termux shell is available through this GitHub connection.
+
+## Termux APK build failure diagnosis and source fixes (2026-11-24)
+
+- Inspected the complete user-provided mobster-build.log (21,514 lines). Gradle reached Kotlin compilation and Android resource processing. The log reported four Kotlin errors:
+  - DiscoverySearchActivity.kt: nullable Pulse stream identity was checked with isNotBlank(); changed to isNullOrBlank() and now carries provider plus external provider stream ID into the player.
+  - MobsterNotificationsSection.kt: removed the invalid import of the scoped Compose weight extension.
+  - VideoPlayerActivity.kt: supplied the required provider and providerStreamId to MobsterPulseOverlay; values are validated and Pulse is mounted only when all three identity fields are present.
+  - VidzapScreens.kt: imported the foundation background modifier.
+- The log also proved the resource-processing failure was environmental: Gradle attempted to launch its bundled Linux x86-64 AAPT2 binary on Android ARM64/Termux. Updated the local build script to require a runnable Termux-native aapt2 and pass it through android.aapt2FromMavenOverride, rather than attempting to use the incompatible Maven binary.
+- The user's SDK has Platform 37 at platforms/android-37.0/android.jar and Build Tools 36.0.0 with apksigner; the user created the android-37 symlink for the existing script check.
+- Source changes and static presence checks completed; the corrected build has not yet been rerun, so APK success is not claimed. On Termux, install the native resource compiler if absent with: pkg install aapt2, then rerun the build script.
+- Commits: nullable Pulse and provider extras 01ae55d92f109989ee3cdd84533980251ca91d76; notifications import fb3484d34d2495a86d02f1975caac30d7ca87243; background import 735055f24fc1c2d8645e93b5f148dd3c399293f5; Pulse provider plumbing 3c72c3006417b3264f8d58dc705612dcb559c652; Termux-native AAPT2 override 9dd9a0307bc2f72cdd8ff76fae808e43f24f8f2c.
