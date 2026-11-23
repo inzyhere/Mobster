@@ -118,3 +118,8 @@ The `mobster/browser-search-v1` tree has no paths absent from the active branch.
 ## Branch archaeology: same-path differences
 
 GitHub branch comparisons report substantial divergence and large changed-file sets because the branches do not share a simple linear history. The active branch contains most of the later Mobster additions, while older branches contain earlier variants of many same-path files. Do not cherry-pick entire branches or treat the comparison's ahead/behind count as a count of missing product features. Remaining work is to inspect candidate commits and same-path patches for any bug fix that was not superseded by the active implementation.
+
+
+## Implementation updates after initial audit
+
+The Home feed proposal has been approved and its first layout slice is implemented on the active branch. The Home list now uses full-width media, tighter spacing and a 16:9 fallback; permanent creator/source/action rows were removed and replaced with media overlays and overflow metadata/actions. YouTube OAuth-backed video rating and channel subscription were retained in the overflow menu. Live Home cards suppress like/dislike/save actions so Pulse remains the only live audience expression. Relevant commits: `c4c1704cbb910290f63694c9ed83cd3f17543675`, `fef0443f401ffde98481ea4bd0fbffefd1132309`, `2e7d04665adca285609c940d7583ceecee3db94c`, `e5157a1ddc8a893349fb1ad896026d5fc991c5ca`.
