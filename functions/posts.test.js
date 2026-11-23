@@ -468,6 +468,8 @@ test("post likes are idempotent and update the published post counter transactio
   });
   assert.deepEqual(first, { postId: "post_identifier_001", liked: true, likeCount: 1 });
   assert.equal(rows["postLikes/" + postLikeId("post_identifier_001", "viewer")].actorUid, "viewer");
+  assert.equal(rows["notifications/undefined"].recipientUid, "author");
+  assert.equal(rows["notifications/undefined"].type, "post_like");
   const repeated = await setPostLike({
     db, uid: "viewer", postId: "post_identifier_001", liked: true
   });
@@ -726,6 +728,9 @@ test("post comments are authenticated, bounded, counted transactionally and dele
   assert.equal(retried.alreadyExisted, true);
   assert.equal(rows["posts/post_identifier_001"].commentCount, 1);
   assert.equal(rows["postComments/" + created.commentId].postAuthorUid, "author");
+  assert.equal(rows["notifications/undefined"].recipientUid, "author");
+  assert.equal(rows["notifications/undefined"].type, "post_comment");
+  assert.equal(rows["notifications/undefined"].entityId, "post_identifier_001");
   await assert.rejects(
     deletePostComment({ db, uid: "stranger", postId: "post_identifier_001", commentId: created.commentId }),
     error => error.code === "comment_not_found"
