@@ -233,7 +233,7 @@ function iso(value) {
   return value && typeof value.toDate === "function" ? value.toDate().toISOString() : null;
 }
 
-async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath }) {
+async function createPost({ db, bucket, uid, type, text = "", title = "", artist = "", postId, mediaPath }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
   if (!["text", "voice", "audio"].includes(type)) {
     throw fail("invalid_post_type", "Posts support text, Mobster voice recordings, or uploaded audio only.");
@@ -245,6 +245,14 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
       (type === "text" && !text.trim()) ||
       (type !== "text" && text.trim().length > 500)) {
     throw fail("invalid_post_text", "Post text must be within the allowed length.");
+  }
+
+  if (typeof title !== "string" || title.trim().length > 120 ||
+      typeof artist !== "string" || artist.trim().length > 80) {
+    throw fail("invalid_post_metadata", "Audio title must be 120 characters or fewer and artist must be 80 characters or fewer.");
+  }
+  if (type === "text" && (title.trim() || artist.trim())) {
+    throw fail("invalid_post_metadata", "Text posts cannot include audio title or artist metadata.");
   }
 
   let mediaMetadata = null;
@@ -297,6 +305,8 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
       authorUid: uid,
       type,
       text: text.trim(),
+      title: title.trim(),
+      artist: artist.trim(),
       mediaPath: mediaMetadata ? mediaPath : null,
       mediaSize: mediaMetadata ? mediaMetadata.size : null,
       mediaContentType: mediaMetadata ? mediaMetadata.contentType : null,
@@ -307,7 +317,7 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
       updatedAt: FieldValue.serverTimestamp()
     });
   });
-  return { postId, type, text: text.trim(), mediaPath: mediaMetadata ? mediaPath : null, mediaContentType: mediaMetadata ? mediaMetadata.contentType : null, mediaSize: mediaMetadata ? mediaMetadata.size : null, status: "published" };
+  return { postId, type, text: text.trim(), title: title.trim(), artist: artist.trim(), mediaPath: mediaMetadata ? mediaPath : null, mediaContentType: mediaMetadata ? mediaMetadata.contentType : null, mediaSize: mediaMetadata ? mediaMetadata.size : null, status: "published" };
 }
 
 async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20 }) {
@@ -363,6 +373,8 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
         likedByViewer: likeSnapshots[index]?.exists === true,
         type: row.type,
         text: row.text || "",
+        title: row.title || "",
+        artist: row.artist || "",
         mediaPath: row.mediaPath || null,
         mediaContentType: row.mediaContentType || null,
         mediaSize: row.mediaSize || null,
@@ -395,6 +407,8 @@ async function getMyPost({ db, uid, postId }) {
     postId,
     type: row.type,
     text: row.text || "",
+    title: row.title || "",
+    artist: row.artist || "",
     mediaPath: row.mediaPath || null,
     mediaContentType: row.mediaContentType || null,
     mediaSize: row.mediaSize || null,
