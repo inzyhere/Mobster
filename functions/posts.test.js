@@ -190,3 +190,37 @@ test("following feed rejects anonymous callers and returns an empty first page w
   });
 });
 
+test("following feed excludes a creator blocked in either direction before reading posts", async () => {
+  const db = {
+    collection(name) {
+      return {
+        doc(id) {
+          return {
+            id,
+            get: async () => ({ exists: false, data: () => undefined })
+          };
+        },
+        where(field, value) {
+          assert.equal(name, "followEdges");
+          assert.equal(field, "followerUid");
+          assert.equal(value, "viewer");
+          return {
+            limit: () => ({
+              get: async () => ({
+                docs: [{ data: () => ({ followedUid: "author" }) }]
+              })
+            })
+          };
+        }
+      };
+    },
+    getAll: async (...refs) => refs.map(ref => ({
+      exists: ref.id === "author__viewer",
+      data: () => ({})
+    }))
+  };
+  assert.deepEqual(await listFollowingPosts({ db, uid: "viewer" }), {
+    posts: [], nextCursor: null
+  });
+});
+
