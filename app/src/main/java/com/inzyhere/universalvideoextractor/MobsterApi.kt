@@ -248,7 +248,8 @@ object MobsterApi {
     suspend fun claimUsername(username: String): JSONObject =
         request("POST", "/v1/me/username", JSONObject().put("username", username))
 
-    suspend fun myProfile(): JSONObject = request("GET", "/v1/me/profile")
+    suspend fun myProfile(expectedUid: String? = null): JSONObject =
+        request("GET", "/v1/me/profile", expectedUid = expectedUid)
 
     /** Confirms a post that may have been committed even if its publish response was lost. */
     suspend fun myPost(postId: String, expectedUid: String? = null): MobsterPost {
@@ -280,7 +281,8 @@ object MobsterApi {
         displayName: String,
         bio: String,
         visibility: String,
-        discoverable: Boolean
+        discoverable: Boolean,
+        expectedUid: String? = null
     ): JSONObject = request(
         "PATCH",
         "/v1/me/profile",
@@ -288,7 +290,8 @@ object MobsterApi {
             .put("displayName", displayName.trim())
             .put("bio", bio.trim())
             .put("visibility", visibility)
-            .put("discoverable", discoverable)
+            .put("discoverable", discoverable),
+        expectedUid = expectedUid
     )
 
     suspend fun findProfile(username: String, expectedUid: String? = null): MobsterPublicProfile {
