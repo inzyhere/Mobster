@@ -90,7 +90,7 @@ async function deleteNotification({ db, uid, notificationId }) {
       tx.get(ref),
       tx.get(db.collection("accountDeletionJobs").doc(uid))
     ]);
-    if (deletion.exists && deletion.data().status !== "retryable") {
+    if (deletion.exists && (deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true)) {
       throw fail("account_deletion_in_progress", "This account is being deleted.");
     }
     if (!notification.exists || notification.data().recipientUid !== uid) {
