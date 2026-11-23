@@ -353,6 +353,13 @@ fun DownloadsScreen() {
                                     DownloadTaskManager.cancel(context, work)
                                 })
                             }
+                            if (paused) {
+                                DropdownMenuItem(text = { Text("Cancel and delete partial files") }, onClick = {
+                                    menuExpanded = false
+                                    DownloadTaskManager.discardPaused(context, work)
+                                    hiddenIds = hiddenIds + work.id.toString()
+                                })
+                            }
                             if (paused || failed || work.state == WorkInfo.State.CANCELLED) {
                                 DropdownMenuItem(text = { Text(if (paused) "Resume" else "Retry") }, onClick = {
                                     menuExpanded = false
