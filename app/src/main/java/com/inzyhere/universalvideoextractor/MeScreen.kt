@@ -762,6 +762,20 @@ private fun MobsterSocialSection() {
     }
 
     LaunchedEffect(user?.uid) {
+        username = ""
+        displayName = ""
+        bio = ""
+        isPrivate = true
+        discoverable = false
+        profileLoaded = false
+        found = null
+        foundPosts = emptyList()
+        foundPostsCursor = null
+        foundPostsRequestToken += 1
+        foundPostsBusy = false
+        inbox = emptyList()
+        blockedUsers = emptyList()
+        followState = "not_following"
         followingFeedBusy = false
         followingPosts = emptyList()
         followingCursor = null
