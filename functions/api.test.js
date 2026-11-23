@@ -1165,3 +1165,46 @@ test("Pulse routes require authentication and forward only the verified viewer i
   assert.deepEqual(state.json.data.moments, []);
   assert.equal(received.uid, "verified-viewer");
 });
+
+
+test("Pulse join and withdrawal routes preserve the authenticated viewer identity", async () => {
+  let joinedArgs;
+  let leftArgs;
+  const handler = createApiHandler({
+    verifyIdToken: async token => token === "viewer-token" ? ({ uid: "verified-viewer" }) : null,
+    joinPulseMoment: async args => {
+      joinedArgs = args;
+      return { momentId: args.momentId, streamId: args.streamId, participantCount: 2 };
+    },
+    leavePulseMoment: async args => {
+      leftArgs = args;
+      return { momentId: args.momentId, left: true };
+    }
+  });
+
+  const joined = await invoke(handler, {
+    method: "POST",
+    path: "/v1/live/live_123/pulse/moment_456/join",
+    headers: { authorization: "Bearer viewer-token" },
+    body: { expression: "frustrated" }
+  });
+  assert.equal(joined.statusCode, 200);
+  assert.deepEqual(joinedArgs, {
+    uid: "verified-viewer",
+    streamId: "live_123",
+    momentId: "moment_456",
+    expression: "frustrated"
+  });
+
+  const left = await invoke(handler, {
+    method: "DELETE",
+    path: "/v1/live/live_123/pulse/moment_456/participation",
+    headers: { authorization: "Bearer viewer-token" }
+  });
+  assert.equal(left.statusCode, 200);
+  assert.deepEqual(leftArgs, {
+    uid: "verified-viewer",
+    streamId: "live_123",
+    momentId: "moment_456"
+  });
+});
