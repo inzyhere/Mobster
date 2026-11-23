@@ -317,3 +317,10 @@ test("following feed cursor round-trips exact Firestore timestamp precision", ()
   );
 });
 
+test("post reaction keys cannot collide on separator-containing identities", () => {
+  assert.notEqual(
+    postLikeId("post_identifier__other", "viewer"),
+    postLikeId("post_identifier", "other__viewer")
+  );
+});
+
