@@ -207,3 +207,26 @@ test("Pulse withdrawals share the cross-moment viewer action limit", async () =>
     error => error instanceof PulseError && error.code === "rate_limited"
   );
 });
+
+
+test("repeating the same Pulse expression is idempotent and does not refresh writes", async () => {
+  const { db, service, advance } = pulseHarness();
+  const first = await service.createPulseMoment({ uid: "host", streamId: "idempotent_live", expression: "excited" });
+  advance(1_001);
+  await service.joinPulseMoment({
+    uid: "viewer", streamId: "idempotent_live", momentId: first.momentId, expression: "amused"
+  });
+  const participantPath = "livePulseMoments/" + first.momentId + "/participants/viewer";
+  const momentPath = "livePulseMoments/" + first.momentId;
+  const participantUpdatedAt = db.docs.get(participantPath).updatedAt.toMillis();
+  const momentUpdatedAt = db.docs.get(momentPath).updatedAt.toMillis();
+
+  advance(1_001);
+  const repeated = await service.joinPulseMoment({
+    uid: "viewer", streamId: "idempotent_live", momentId: first.momentId, expression: "amused"
+  });
+
+  assert.equal(repeated.momentId, first.momentId);
+  assert.equal(db.docs.get(participantPath).updatedAt.toMillis(), participantUpdatedAt);
+  assert.equal(db.docs.get(momentPath).updatedAt.toMillis(), momentUpdatedAt);
+});
