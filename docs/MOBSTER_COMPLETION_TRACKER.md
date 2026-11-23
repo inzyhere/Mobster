@@ -1,5 +1,13 @@
 # Mobster completion tracker
 
+## Private download cleanup hardening (2026-11-23)
+
+- Audit finding: paused-task cleanup trusted the persisted job-directory path and ignored recursive-delete failure. A malformed metadata path could therefore target a location outside Mobster's private download workspace, while the UI hid the task even if cleanup failed.
+- Change: recursive deletion now requires the canonical task directory to be a direct child of this app's `mobster_jobs` directory under app-owned external or internal storage. Persisted header files must resolve inside that same task directory. The task remains visible if validation or deletion fails.
+- Download scheduling now falls back to app-internal files storage if Android cannot provide the external app-specific Downloads directory; it no longer risks constructing a relative path from a null storage root.
+- Status: **implemented in source; Android compilation and cleanup/fallback device tests pending**.
+- Commits: `659493cf4325c344428f94f2cbe7742d09c89566`, `247185b315a5fd7b646e5c1150d63b9ea386733b`.
+
 This tracker separates code implementation from verified behaviour. A pushed change is not a successful build or device test.
 
 ## Implemented in the feature branch; build/device verification pending
