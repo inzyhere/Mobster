@@ -1073,3 +1073,25 @@ test("device registration and notification preferences use the authenticated acc
   assert.equal(updated.statusCode, 200);
   assert.deepEqual(calls[3][1], { uid: "verified-user", patch: { pushEnabled: false } });
 });
+
+
+test("discoverable user search is authenticated and forwards bounded query parameters", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-viewer" }),
+    searchDiscoverableUsers: async args => { received = args; return { users: [], nextCursor: null }; }
+  });
+  const denied = await invoke(handler, { path: "/v1/discover/users", query: { q: "alice" } });
+  assert.equal(denied.statusCode, 401);
+  const invalid = await invoke(handler, {
+    path: "/v1/discover/users", headers: { authorization: "Bearer valid-token" },
+    query: { q: "alice", limit: "31" }
+  });
+  assert.equal(invalid.statusCode, 400);
+  const found = await invoke(handler, {
+    path: "/v1/discover/users", headers: { authorization: "Bearer valid-token" },
+    query: { q: "ali", cursor: "previous-user", limit: "10" }
+  });
+  assert.equal(found.statusCode, 200);
+  assert.deepEqual(received, { uid: "verified-viewer", query: "ali", cursor: "previous-user", limit: 10 });
+});
