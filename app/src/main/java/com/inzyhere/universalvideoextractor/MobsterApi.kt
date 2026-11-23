@@ -286,8 +286,8 @@ object MobsterApi {
             .put("discoverable", discoverable)
     )
 
-    suspend fun findProfile(username: String): MobsterPublicProfile {
-        val data = request("GET", "/v1/profiles/${usernamePath(username)}")
+    suspend fun findProfile(username: String, expectedUid: String? = null): MobsterPublicProfile {
+        val data = request("GET", "/v1/profiles/${usernamePath(username)}", expectedUid = expectedUid)
         return MobsterPublicProfile(
             username = data.optString("username"),
             displayName = data.optString("displayName"),
