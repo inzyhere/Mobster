@@ -1,8 +1,10 @@
 const { Timestamp, FieldValue } = require("firebase-admin/firestore");
+const { createHash } = require("node:crypto");
 
 const MOMENT_TTL_MS = 30_000;
 const MAX_MOMENT_LIFETIME_MS = 90_000;
 const MIN_CHANGE_INTERVAL_MS = 1_000;
+const MIN_MOMENT_START_INTERVAL_MS = 4_000;
 const MAX_STREAM_ID_LENGTH = 160;
 
 // These are expressive states, not approval/disapproval controls. Keep the
@@ -59,9 +61,15 @@ function createPulseService({ db, clock = () => Date.now() }) {
     const now = clock();
     const momentRef = db.collection("livePulseMoments").doc();
     const participantRef = momentRef.collection("participants").doc(uid);
+    const rateLimitId = createHash("sha256").update(`${streamId}:${uid}`).digest("hex");
+    const rateLimitRef = db.collection("livePulseRateLimits").doc(rateLimitId);
     const expiresAt = Timestamp.fromMillis(now + MOMENT_TTL_MS);
 
     await db.runTransaction(async tx => {
+      const rateLimit = await tx.get(rateLimitRef);
+      if (rateLimit.exists && now - rateLimit.data().lastStartedAt.toMillis() < MIN_MOMENT_START_INTERVAL_MS) {
+        throw new PulseError("rate_limited", "Give your last Pulse a moment before starting another.");
+      }
       tx.create(momentRef, {
         streamId,
         status: "active",
@@ -75,7 +83,12 @@ function createPulseService({ db, clock = () => Date.now() }) {
       tx.create(participantRef, {
         expression,
         createdAt: Timestamp.fromMillis(now),
-        updatedAt: Timestamp.fromMillis(now)
+        updatedAt: Timestamp.fromMillis(now),
+        expiresAt
+      });
+      tx.set(rateLimitRef, {
+        lastStartedAt: Timestamp.fromMillis(now),
+        expiresAt: Timestamp.fromMillis(now + MIN_MOMENT_START_INTERVAL_MS * 2)
       });
     });
 
@@ -129,7 +142,8 @@ function createPulseService({ db, clock = () => Date.now() }) {
       tx.set(participantRef, {
         expression,
         createdAt: previous?.createdAt || Timestamp.fromMillis(now),
-        updatedAt: Timestamp.fromMillis(now)
+        updatedAt: Timestamp.fromMillis(now),
+        expiresAt: Timestamp.fromMillis(nextExpiry)
       });
       tx.update(momentRef, {
         expressionCounts: counts,
