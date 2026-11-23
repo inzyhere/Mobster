@@ -42,6 +42,7 @@ function activeMomentPayload(momentId, data) {
     streamId: data.streamId,
     expressionCounts: data.expressionCounts || {},
     participantCount: Number(data.participantCount || 0),
+    audienceVisible: data.audienceVisible === true,
     startedAt: data.startedAt?.toDate?.()?.toISOString?.() || null,
     expiresAt: data.expiresAt?.toDate?.()?.toISOString?.() || null
   };
