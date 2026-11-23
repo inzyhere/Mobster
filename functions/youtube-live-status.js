@@ -7,8 +7,15 @@ function createYouTubeLiveStatusAdapter({
 } = {}) {
   return {
     async verify({ providerStreamId }) {
-      const credential = typeof apiKey === "function" ? apiKey() : apiKey;
-      if (!credential || typeof fetchImpl !== "function") return { status: "unverifiable" };
+      let credential;
+      try {
+        credential = typeof apiKey === "function" ? apiKey() : apiKey;
+      } catch (_) {
+        return { status: "unverifiable" };
+      }
+      if (!credential || typeof fetchImpl !== "function" ||
+          typeof providerStreamId !== "string" || !providerStreamId.trim() ||
+          providerStreamId.length > 2048) return { status: "unverifiable" };
       const url = new URL(YOUTUBE_API_BASE);
       url.searchParams.set("part", "snippet,liveStreamingDetails");
       url.searchParams.set("id", providerStreamId);
