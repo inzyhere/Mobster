@@ -136,8 +136,16 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       deleteAuthoredPostComments(db, uid),
       deleteMatchingDocuments(db, "postComments", "postAuthorUid", uid),
       deleteMatchingDocuments(db, "postLikes", "actorUid", uid),
-      deleteMatchingDocuments(db, "postLikes", "authorUid", uid)
+      deleteMatchingDocuments(db, "postLikes", "authorUid", uid),
+      deleteMatchingDocuments(db, "notifications", "recipientUid", uid)
     ]);
+
+    // Remove inbox entries owned by the deleted account and anonymize actor references in other users' inboxes.
+    await deleteMatchingDocuments(db, "notifications", "actorUid", uid, () => ({
+      actorUid: FieldValue.delete(),
+      actorAccountDeleted: true,
+      preview: FieldValue.delete()
+    }));
 
     // Preserve moderation evidence while removing personal account identifiers.
     await deleteMatchingDocuments(db, "userReports", "reporterUid", uid, () => ({
