@@ -159,7 +159,8 @@ fun MeScreen(
                 ) {
                     item { MobsterNotificationsSection(
                         initialNotificationId = notificationId,
-                        launchSequence = notificationLaunchSequence
+                        launchSequence = notificationLaunchSequence,
+                        expectedUid = signedInUid
                     ) }
                     item { MobsterAccountSection(displayName) }
                     item { MobsterSocialSection(
