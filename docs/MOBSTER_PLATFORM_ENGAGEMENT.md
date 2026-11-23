@@ -2,7 +2,7 @@
 
 ## YouTube
 
-When the user explicitly connects YouTube in Me, Mobster requests the YouTube read-only and `youtube.force-ssl` scopes through Google authorization.
+When the user explicitly connects YouTube in Me, Mobster requests `youtube.readonly` for account data and the write-capable `youtube.force-ssl` scope for supported subscription and rating actions through Google authorization. The write-capable scope is requested only after the user chooses to connect/manage YouTube.
 
 With an in-memory access token, Mobster can:
 
