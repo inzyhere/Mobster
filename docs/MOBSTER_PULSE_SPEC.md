@@ -1,7 +1,7 @@
 # Mobster Pulse — product and implementation specification
 
 **Status:** Approved product direction; first implementation slice committed, pending validation  
-**Scope:** Mobster's own live-stream viewing experience only  
+**Scope:** Mobster's live-stream viewing experience, including eligible currently-live broadcasts from supported external providers. This does not require the stream to be hosted by Mobster.  
 **Branch:** `feature/mobster-discovery-feed`
 
 ## 1. Product promise
