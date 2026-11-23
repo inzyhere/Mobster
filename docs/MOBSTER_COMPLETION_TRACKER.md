@@ -395,3 +395,10 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Audio rights/moderation baseline added: publishing uploaded audio (`type=audio`) now requires `rightsConfirmed=true`; the server stores the declaration and server timestamp. Post reporting accepts a dedicated `copyright` reason, and the OpenAPI contract documents both. This is an uploader declaration and triage signal only—not independent rights verification or a complete formal takedown/appeals process. Formal copyright notice intake, counter-notice/appeal workflow and repeat-infringer policy remain outstanding.
 
 - Product direction clarified: Mobster is relationship- and collaboration-first (identity, friendships, communities and creative collaboration across both public figures and emerging creators), not merely a media discovery app. Live streams explicitly exclude built-in like/dislike buttons, emoji reactions, audience sentiment meters and the previously discussed Pulse concept. This is a product exclusion, not a deferred feature.
+
+
+## Live-stream Pulse and Home full-length feed UX decisions (2026-11-23)
+
+- Clarification: Pulse is the **only** approved built-in live-stream audience-reaction feature. Do not add separate Mobster live like/dislike buttons or additional reaction systems. Pulse interaction details and safety/aggregation behaviour require design review and testing before implementation. No other live-stream feature expansion is included.
+- Home full-length video feed: source audit and UX proposal recorded in `docs/MOBSTER_HOME_VIDEO_FEED_UX_PROPOSAL.md`. Proposed changes remove permanent creator avatar/username/follow/source rows and the separate action row from the video card; expand video to full available content width; move title and existing actions into a transient on-player overlay; hide after about 3 seconds of idle playback; reveal on tap; keep visible while paused or interacting.
+- This is a proposal, not a code implementation. Shorts and unrelated surfaces are explicitly out of scope. Review the proposal and test the interaction model before modifying the Home feed source.
