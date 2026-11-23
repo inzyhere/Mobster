@@ -118,20 +118,23 @@ Download only content you own or have permission to save, and follow the source 
 | Python runtime | Python 3.11 via Chaquopy |
 | Extractor | yt-dlp 2026.10.26 |
 
-## Build a test APK
+## Build an Android review APK
 
-GitHub Actions builds a debug APK on pushes and pull requests targeting `main`, and can also be started manually.
+A dedicated manual workflow creates the ARM64 debug APK without running the deferred backend/unit/emulator test suites or deploying the Firebase backend.
 
 1. Open the repository's **Actions** tab.
-2. Select **Build Android APK**.
-3. Choose **Run workflow** if you want to start a build manually.
-4. Wait for the run to finish successfully.
-5. Open the run and download the **`Mobster-arm64-debug`** APK artifact and **`Mobster-Firefox-Bridge`** extension artifact.
-6. Extract the APK artifact ZIP and install `app-debug.apk` on a compatible ARM64 Android device. The XPI is a companion extension package for Firefox testing; it is not yet AMO-signed for ordinary public installation.
+2. Select **Build Mobster Android Review APK**.
+3. Choose **Run workflow** and confirm `confirm_review_build`.
+4. Wait for the build and APK-signature verification steps to finish successfully.
+5. Open the run and download the **`Mobster-Android-Review-ARM64`** artifact.
+6. Extract the artifact ZIP and install `app-debug.apk` on an ARM64 Android device running Android 10 (API 29) or newer.
 
-The APK is **debug-signed** and intended for testing. It is not a production/Play Store release and does not yet use a dedicated persistent release signing key. Artifacts are retained by GitHub Actions for 14 days. A failed workflow does not produce a usable APK.
+This review APK is **debug-signed**, ARM64-only and intended for hands-on product review. It is not a production/Play Store release and does not use a dedicated release signing key. Artifacts are retained by GitHub Actions for 14 days. A failed workflow does not produce a usable APK.
 
-Latest build status: [Build Android APK workflow](https://github.com/inzyhere/UniversalVideoExtractor/actions/workflows/android.yml).
+The separate **Validate Mobster and optionally build Android APK** workflow is reserved for the later full validation stage; its manual APK option runs the backend, Python and browser-extension validation steps first. Production Firebase deployment is a separate, explicitly gated workflow.
+
+- [Build Mobster Android Review APK](https://github.com/inzyhere/UniversalVideoExtractor/actions/workflows/review-apk.yml)
+- [Full Android validation workflow](https://github.com/inzyhere/UniversalVideoExtractor/actions/workflows/android.yml)
 
 ## Technology
 
