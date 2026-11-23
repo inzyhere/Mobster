@@ -141,9 +141,10 @@ fun MobsterPulseOverlay(
                             streamId = document.getString("streamId").orEmpty(),
                             expressionCounts = parsedCounts,
                             participantCount = (document.getLong("participantCount") ?: 0L).toInt().coerceAtLeast(0),
-                            expiresAt = document.getTimestamp("expiresAt")?.toDate()?.toInstant()?.toString()
+                            expiresAt = document.getTimestamp("expiresAt")?.toDate()?.toInstant()?.toString(),
+                            audienceVisible = document.getBoolean("audienceVisible") == true
                         )
-                    }.filter { it.participantCount > 0 }
+                    }
                 } else if (error != null) {
                     // Never keep displaying audience energy from a listener that
                     // has lost its realtime subscription.
@@ -226,15 +227,23 @@ fun MobsterPulseOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        expressions.forEach { entry ->
-                            val choice = pulseChoice(entry.key)
-                            Text("${choice.mark} ${entry.value}", style = MaterialTheme.typography.labelLarge)
+                        if (moment.audienceVisible) {
+                            expressions.forEach { entry ->
+                                val choice = pulseChoice(entry.key)
+                                Text("${choice.mark} ${entry.value}", style = MaterialTheme.typography.labelLarge)
+                            }
+                            Text(
+                                "${moment.participantCount} in this moment",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        } else {
+                            Text(
+                                "Add to this moment",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
-                        Text(
-                            "${moment.participantCount} in this moment",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
                     }
                 }
                 if (joinPickerMomentId == moment.momentId) {
