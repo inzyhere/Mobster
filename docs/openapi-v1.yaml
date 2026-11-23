@@ -730,6 +730,8 @@ paths:
                 type: { type: string, enum: [text, voice, audio] }
                 postId: { type: string, minLength: 16, maxLength: 80 }
                 text: { type: string, maxLength: 2000 }
+                title: { type: string, maxLength: 120, description: Optional audio title; forbidden for text posts }
+                artist: { type: string, maxLength: 80, description: Optional artist or performer attribution; forbidden for text posts }
                 mediaPath: { type: string, maxLength: 256 }
       responses:
         "201": { description: Post published }
