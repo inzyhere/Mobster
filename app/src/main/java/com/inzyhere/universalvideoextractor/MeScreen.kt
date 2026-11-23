@@ -2635,8 +2635,22 @@ private fun MobsterDiscoverUsersScreen(
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         if (hasSearched && users.isEmpty() && !searching) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No discoverable accounts found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(
+                Modifier.fillMaxWidth().padding(MobsterSpacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+            ) {
+                Text(
+                    if (nextCursor != null) "No visible accounts on this page."
+                    else "No discoverable accounts found.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (nextCursor != null) {
+                    OutlinedButton(onClick = { runSearch(nextCursor) }, enabled = !loadingMore) {
+                        if (loadingMore) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Text("Search more")
+                    }
+                }
             }
         } else if (!hasSearched) {
             Box(Modifier.fillMaxSize().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
