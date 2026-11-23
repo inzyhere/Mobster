@@ -397,7 +397,9 @@ internal fun YouTubeCustomPlayer(
     onEnded: (() -> Unit)? = null,
     onProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     showFullscreenButton: Boolean = true,
-    externalPlaybackControl: Boolean = false
+    externalPlaybackControl: Boolean = false,
+    onPlayingChanged: (Boolean) -> Unit = {},
+    onUserInteraction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -522,6 +524,7 @@ internal fun YouTubeCustomPlayer(
                             context.mainExecutor.execute {
                                 val wasPlaying = playing
                                 playing = state == 1
+                                onPlayingChanged(state == 1)
                                 if (state == 1) {
                                     ended = false
                                     onPlaybackStarted()
@@ -658,6 +661,7 @@ internal fun YouTubeCustomPlayer(
                 Modifier.fillMaxSize().pointerInput(videoId, playing, isFullscreen) {
                     detectTapGestures(
                         onTap = {
+                            onUserInteraction()
                             if (isFullscreen) {
                                 revealFullscreenControls()
                             } else if (playing) {
@@ -676,6 +680,7 @@ internal fun YouTubeCustomPlayer(
                             }
                         },
                         onDoubleTap = { point ->
+                            onUserInteraction()
                             revealFullscreenControls()
                             if (onDoubleTapLike != null) {
                                 onDoubleTapLike.invoke()
@@ -864,7 +869,9 @@ fun ResolvedMediaPlayer(
     onToggleFullscreen: () -> Unit = {},
     onDownload: () -> Unit = {},
     onDoubleTapLike: (() -> Unit)? = null,
-    onMetadata: (String) -> Unit = {}
+    onMetadata: (String) -> Unit = {},
+    onPlayingChanged: (Boolean) -> Unit = {},
+    onUserInteraction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var playbackBinder by remember { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
@@ -1139,6 +1146,7 @@ fun ResolvedMediaPlayer(
                     playbackBuffering = false
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    onPlayingChanged(isPlaying)
                     if (isPlaying) onPlaybackStarted()
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1514,6 +1522,7 @@ fun ResolvedMediaPlayer(
                         .pointerInput(player, onDoubleTapLike, isFullscreen) {
                             detectTapGestures(
                                 onTap = {
+                                    onUserInteraction()
                                     if (isFullscreen) {
                                         revealFullscreenControls()
                                     } else if (player.isPlaying) {
@@ -1529,6 +1538,7 @@ fun ResolvedMediaPlayer(
                                     }
                                 },
                                 onDoubleTap = { point ->
+                                    onUserInteraction()
                                     revealFullscreenControls()
                                     if (onDoubleTapLike != null) {
                                         onDoubleTapLike.invoke()
