@@ -352,7 +352,8 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
       throw fail("invalid_cursor", "The post page cursor is invalid.");
     }
     const cursorDoc = await db.collection("posts").doc(cursor).get();
-    if (!cursorDoc.exists || cursorDoc.data().authorUid !== target.uid) {
+    if (!cursorDoc.exists || cursorDoc.data().authorUid !== target.uid ||
+        (type && cursorDoc.data().type !== type)) {
       throw fail("invalid_cursor", "The post page cursor is invalid.");
     }
     query = query.startAfter(cursorDoc);
