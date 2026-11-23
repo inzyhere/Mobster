@@ -65,6 +65,7 @@ internal fun MobsterNotificationsSection(
             error = null
             try {
                 val page = MobsterApi.notifications(limit = 20, expectedUid = expectedUid)
+                if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
                 items.clear()
                 items.addAll(page.items)
                 nextCursor = page.nextCursor
@@ -79,6 +80,7 @@ internal fun MobsterNotificationsSection(
                     }
                 }
                 val serverPreferences = MobsterApi.notificationPreferences(expectedUid = expectedUid)
+                if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
                 val permissionGranted = Build.VERSION.SDK_INT < 33 ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 preferences = serverPreferences.copy(pushEnabled = serverPreferences.pushEnabled && permissionGranted)
@@ -102,10 +104,13 @@ internal fun MobsterNotificationsSection(
             preferenceSaving = true
             preferences = next
             try {
-                preferences = MobsterApi.updateNotificationPreferences(next, expectedUid = expectedUid)
+                val saved = MobsterApi.updateNotificationPreferences(next, expectedUid = expectedUid)
+                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) preferences = saved
             } catch (failure: Exception) {
-                preferences = previous
-                error = failure.localizedMessage ?: "Notification preferences could not be saved."
+                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                    preferences = previous
+                    error = failure.localizedMessage ?: "Notification preferences could not be saved."
+                }
             } finally {
                 preferenceSaving = false
             }
@@ -221,6 +226,7 @@ internal fun MobsterNotificationsSection(
                                             scope.launch {
                                                 runCatching { MobsterApi.setNotificationRead(notification.id, true, expectedUid = expectedUid) }
                                                     .onSuccess {
+                                                        if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@onSuccess
                                                         val index = items.indexOfFirst { row -> row.id == notification.id }
                                                         if (index >= 0) items[index] = notification.copy(readAt = "read")
                                                     }
@@ -232,7 +238,11 @@ internal fun MobsterNotificationsSection(
                                 IconButton(onClick = {
                                     scope.launch {
                                         runCatching { MobsterApi.deleteNotification(notification.id, expectedUid = expectedUid) }
-                                            .onSuccess { items.removeAll { row -> row.id == notification.id } }
+                                            .onSuccess {
+                                                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                                    items.removeAll { row -> row.id == notification.id }
+                                                }
+                                            }
                                             .onFailure { error = it.localizedMessage ?: "Could not delete notification." }
                                     }
                                 }) {
@@ -248,6 +258,7 @@ internal fun MobsterNotificationsSection(
                                     loading = true
                                     try {
                                         val page = MobsterApi.notifications(cursor = nextCursor, limit = 20, expectedUid = expectedUid)
+                                        if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
                                         items.addAll(page.items)
                                         nextCursor = page.nextCursor
                                     } catch (failure: Exception) {
