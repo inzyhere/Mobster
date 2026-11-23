@@ -5,7 +5,7 @@ const { IdentityError, normalizeUsername } = require("./identity");
 const MAX_TEXT_LENGTH = 2000;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const AUDIO_TYPES = new Set([
-  "audio/aac", "audio/flac", "audio/mp4", "audio/mpeg",
+  "audio/aac", "audio/flac", "audio/mp4", "audio/x-m4a", "audio/mpeg",
   "audio/ogg", "audio/opus", "audio/wav", "audio/x-wav"
 ]);
 const POST_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
@@ -26,6 +26,7 @@ function hasAudioSignature(contentType, header) {
     case "audio/flac":
       return ascii.startsWith("fLaC");
     case "audio/mp4":
+    case "audio/x-m4a":
       return ascii.slice(4, 8) === "ftyp";
     case "audio/mpeg":
       return ascii.startsWith("ID3") ||
@@ -269,7 +270,7 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
       if (!hasAudioSignature(contentType, header)) {
         throw fail("invalid_post_media", "The uploaded file content does not match a supported audio format.");
       }
-      if (contentType === "audio/mp4" && !(await hasAudioOnlyMp4Tracks(file, size))) {
+      if ((contentType === "audio/mp4" || contentType === "audio/x-m4a") && !(await hasAudioOnlyMp4Tracks(file, size))) {
         throw fail("invalid_post_media", "MP4 attachments must contain audio tracks only; video tracks are not allowed.");
       }
       if ((contentType === "audio/opus" || contentType === "audio/ogg") && !(await hasAudioOnlyOggOpus(file, size))) {
