@@ -498,6 +498,7 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
       return {
         postId: id,
         likeCount: Number.isSafeInteger(row.likeCount) ? Math.max(0, row.likeCount) : 0,
+        commentCount: Number.isSafeInteger(row.commentCount) ? Math.max(0, row.commentCount) : 0,
         likedByViewer: likeSnapshots[index]?.exists === true,
         type: row.type,
         text: row.text || "",
