@@ -1036,13 +1036,20 @@ private fun MobsterSocialSection() {
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         TextButton(onClick = {
+                                            val requestUid = user?.uid ?: return@TextButton
                                             scope.launch {
-                                                runCatching { MobsterApi.deletePost(post.postId, expectedUid = user?.uid) }
-                                                    .onSuccess {
+                                                if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
+                                                try {
+                                                    MobsterApi.deletePost(post.postId, expectedUid = requestUid)
+                                                    if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                                                         myPosts = myPosts.filterNot { it.postId == post.postId }
                                                         status = "Post deleted."
                                                     }
-                                                    .onFailure { status = it.localizedMessage ?: "Could not delete post." }
+                                                } catch (error: Exception) {
+                                                    if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                                        status = error.localizedMessage ?: "Could not delete post."
+                                                    }
+                                                }
                                             }
                                         }) { Text("Delete") }
                                     }
