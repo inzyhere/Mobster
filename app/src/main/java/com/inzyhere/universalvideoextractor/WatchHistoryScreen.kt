@@ -49,10 +49,7 @@ object WatchHistoryStore {
     private const val KEY = "entries"
     private const val MAX_ENTRIES = 500
 
-    private fun historyPrefs(context: Context) = context.getSharedPreferences(
-        "${PREFS}_${FirebaseAuth.getInstance().currentUser?.uid ?: "anonymous"}",
-        Context.MODE_PRIVATE
-    )
+    private fun historyPrefs(context: Context) = mobsterAccountPreferences(context, PREFS)
 
     fun all(context: Context): List<WatchHistoryEntry> {
         val raw = historyPrefs(context).getString(KEY, "[]") ?: "[]"
