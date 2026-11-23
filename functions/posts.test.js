@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, AUDIO_TYPES } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, createPostComment, deletePostComment, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, AUDIO_TYPES } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
@@ -340,13 +340,12 @@ test("post deletion stays hidden and can be retried after reaction cleanup failu
           };
         },
         where(field, value) {
-          assert.equal(name, "postLikes");
           assert.equal(field, "postId");
           assert.equal(value, "post_identifier_001");
           return {
             limit: () => ({
               get: async () => {
-                if (failCleanup) {
+                if (name === "postLikes" && failCleanup) {
                   failCleanup = false;
                   throw new Error("temporary cleanup failure");
                 }
@@ -457,5 +456,60 @@ test("Ogg Opus validation rejects Theora and multiplexed streams", async () => {
   assert.equal(await inspect(theora), false);
   assert.equal(isSingleStreamOggOpus(Buffer.concat([valid, page(9, 0, Buffer.from("theora"))])), false);
   assert.equal(isSingleStreamOggOpus(Buffer.concat([valid, page(7, 2, Buffer.from("bad"), 0x04)])), false);
+});
+
+test("post comments are authenticated, bounded, counted transactionally and deletable by author or post owner", async () => {
+  const rows = {
+    "posts/post_identifier_001": {
+      authorUid: "author", status: "published", commentCount: 0
+    },
+    "publicProfiles/author": { discoverable: true, visibility: "public" },
+    "publicProfiles/viewer": { discoverable: true, visibility: "public" }
+  };
+  const db = fakeLikeDb(rows);
+  await assert.rejects(
+    createPostComment({ db, uid: "viewer", postId: "post_identifier_001", text: "  " }),
+    error => error.code === "invalid_comment"
+  );
+  await assert.rejects(
+    createPostComment({ db, uid: "viewer", postId: "post_identifier_001", text: "x".repeat(1001) }),
+    error => error.code === "invalid_comment"
+  );
+  const created = await createPostComment({
+    db, uid: "viewer", postId: "post_identifier_001", text: "  First comment  "
+  });
+  assert.equal(created.text, "First comment");
+  assert.equal(rows["posts/post_identifier_001"].commentCount, 1);
+  assert.equal(rows["postComments/" + created.commentId].postAuthorUid, "author");
+  await assert.rejects(
+    deletePostComment({ db, uid: "stranger", postId: "post_identifier_001", commentId: created.commentId }),
+    error => error.code === "comment_not_found"
+  );
+  assert.deepEqual(await deletePostComment({
+    db, uid: "author", postId: "post_identifier_001", commentId: created.commentId
+  }), { deleted: true, commentId: created.commentId });
+  assert.equal(rows["posts/post_identifier_001"].commentCount, 0);
+});
+
+test("post comments enforce private-profile follow and both-direction block privacy", async () => {
+  const rows = {
+    "posts/post_identifier_001": { authorUid: "author", status: "published", commentCount: 0 },
+    "publicProfiles/author": { discoverable: true, visibility: "private" },
+    "blockEdges/author__viewer": {}
+  };
+  const db = fakeLikeDb(rows);
+  await assert.rejects(
+    createPostComment({ db, uid: "viewer", postId: "post_identifier_001", text: "Hello" }),
+    error => error.code === "post_not_found"
+  );
+  delete rows["blockEdges/author__viewer"];
+  await assert.rejects(
+    createPostComment({ db, uid: "viewer", postId: "post_identifier_001", text: "Hello" }),
+    error => error.code === "post_not_found"
+  );
+  rows["followEdges/viewer__author"] = {};
+  assert.equal((await createPostComment({
+    db, uid: "viewer", postId: "post_identifier_001", text: "Hello"
+  })).status, "published");
 });
 
