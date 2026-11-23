@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,13 +41,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun MobsterNotificationsSection() {
+internal fun MobsterNotificationsSection(initialNotificationId: String? = null) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val items = remember { mutableStateListOf<MobsterNotification>() }
     var preferences by remember { mutableStateOf(MobsterNotificationPreferences()) }
     var nextCursor by remember { mutableStateOf<String?>(null) }
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(!initialNotificationId.isNullOrBlank()) }
     var loading by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -61,6 +62,16 @@ internal fun MobsterNotificationsSection() {
                 items.clear()
                 items.addAll(page.items)
                 nextCursor = page.nextCursor
+                if (!initialNotificationId.isNullOrBlank()) {
+                    val target = page.items.firstOrNull { it.id == initialNotificationId }
+                    if (target != null && target.readAt == null) {
+                        runCatching { MobsterApi.setNotificationRead(target.id, true) }
+                            .onSuccess {
+                                val index = items.indexOfFirst { it.id == target.id }
+                                if (index >= 0) items[index] = target.copy(readAt = "read")
+                            }
+                    }
+                }
                 val serverPreferences = MobsterApi.notificationPreferences()
                 val permissionGranted = Build.VERSION.SDK_INT < 33 ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -72,6 +83,10 @@ internal fun MobsterNotificationsSection() {
                 loading = false
             }
         }
+    }
+
+    LaunchedEffect(initialNotificationId) {
+        if (!initialNotificationId.isNullOrBlank()) loadFirstPage()
     }
 
     fun updatePreference(next: MobsterNotificationPreferences) {
@@ -157,6 +172,11 @@ internal fun MobsterNotificationsSection() {
                         updatePreference(preferences.copy(postLike = it))
                     }
                     Text("Recent activity", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (!initialNotificationId.isNullOrBlank() && items.any { it.id == initialNotificationId }) {
+                        Text("Opened from your notification.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
                     if (items.isEmpty()) {
                         Text("You're all caught up.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
