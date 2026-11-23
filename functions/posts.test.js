@@ -61,6 +61,12 @@ test("owner post confirmation lookup returns only the caller's published post", 
     getMyPost({ db, uid: "owner", postId: "post_identifier_001" }),
     error => error.code === "post_not_found"
   );
+  rows["posts/post_identifier_001"].status = "published";
+  rows["accountDeletionJobs/owner"] = { status: "in_progress" };
+  await assert.rejects(
+    getMyPost({ db, uid: "owner", postId: "post_identifier_001" }),
+    error => error.code === "account_deletion_in_progress"
+  );
 });
 
 test("post listing and deletion require a verified actor and valid post identity", async () => {
