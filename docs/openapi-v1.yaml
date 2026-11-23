@@ -1048,7 +1048,7 @@ paths:
     get:
       operationId: listStaffMembershipAudit
       summary: List staff membership audit events
-      description: Requires the separate staff:audit:read permission. Returns a bounded page of projected audit events.
+      description: Requires the separate staff_audit:read permission. Returns a bounded page of projected audit events.
       security:
         - firebaseBearer: []
       parameters:
@@ -1061,7 +1061,7 @@ paths:
       responses:
         "200": { description: Paginated staff audit projection }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { description: Caller lacks staff:audit:read }
+        "403": { description: Caller lacks staff_audit:read }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
 components:
   schemas:
