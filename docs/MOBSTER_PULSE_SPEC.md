@@ -150,6 +150,22 @@ A syntactically valid or provider-qualified stream key is not evidence that a br
 
 Creator pause/disable controls also require a trustworthy ownership or channel-management capability. Do not offer external-stream controls merely because a viewer knows the stream ID.
 
+#### Required verification request contract
+
+The current `live_<sha256>` key is intentionally one-way. It cannot be used by the backend to look up a provider broadcast, so it must not be treated as the verifier's input.
+
+Before wiring provider adapters, introduce a versioned server request contract carrying both:
+- `provider`: the normalized provider namespace from the shared source-resolution result; and
+- `providerStreamId`: the provider-native broadcast identifier, preserved exactly after the same outer whitespace trimming used by the canonical-key algorithm.
+
+The backend must independently normalize these fields, recompute the canonical Pulse key, and require it to equal the route's `streamId`. A mismatch is an invalid request. The client must never send an `isLive`, `liveStatus`, `verified`, or provider-response assertion that the backend trusts. The native identifier is lookup input, not proof of eligibility; do not log it unnecessarily or expose it in public Pulse documents.
+
+The verifier should be an injected server-side dependency with a provider adapter registry, not provider-specific branching inside the Pulse aggregation service. Each adapter returns a typed result with one of `live`, `upcoming`, `ended`, `unavailable`, or `unverifiable`, plus a checked-at timestamp and bounded cache lifetime. Unknown providers, malformed responses, timeouts, missing credentials, quota exhaustion, and unsupported lookup methods resolve to `unverifiable`, never `live`. Do not silently fall back to the client discovery result.
+
+Use stable API errors: `stream_not_live` for confirmed upcoming/ended states, `stream_unavailable` for confirmed unavailable broadcasts, and `stream_unverifiable` when the provider cannot be checked. Only `live` permits create/join. Listing and withdrawal should remain available for cleanup/recovery when a stream transitions out of live; new participation and expression changes should be rejected. Existing moments should be marked inactive or allowed to expire through a server-owned lifecycle path, not extended by client activity.
+
+Do not enable the new fail-closed gate until at least one provider adapter is backed by an official, documented status source and its credentials, quota, timeout, cache, and outage behavior are configured. Until then, keep the current implementation explicitly non-production and do not pretend that client-side live metadata closes this gate.
+
 ## 11. Validation before broad rollout
 
 Test with small and large audiences, different stream genres, mobile screen sizes, accessibility settings, poor networks, and adversarial participation. Measure whether viewers report feeling more present and connected, whether they understand how to join and add a twist, and whether Pulse distracts from the stream. Do not optimize for raw reaction volume or time spent.
