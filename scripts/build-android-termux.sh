@@ -10,7 +10,8 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "Missing command: $1"; }
 
 need java
 need gradle
-need python3
+PYTHON_BIN="${CHAQUOPY_HOST_PYTHON:-python3.11}"
+need "$PYTHON_BIN"
 need curl
 need sha256sum
 
@@ -20,9 +21,9 @@ if [[ "$JAVA_MAJOR" == "1" ]]; then JAVA_MAJOR="$(cut -d. -f2 <<<"$JAVA_VERSION"
 [[ "$JAVA_MAJOR" =~ ^[0-9]+$ ]] || fail "Could not parse Java version: $JAVA_VERSION"
 (( JAVA_MAJOR >= 17 )) || fail "Java 17 or newer is required; found $JAVA_VERSION"
 
-PYTHON_VERSION="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
-python3 -c 'import sys; raise SystemExit(0 if (3, 8) <= sys.version_info[:2] < (3, 14) else 1)' \
-  || fail "Chaquopy host Python must be between 3.8 and 3.13; found $PYTHON_VERSION"
+PYTHON_VERSION="$("$PYTHON_BIN" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+"$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 11) else 1)' \
+  || fail "Chaquopy 17.2.0 is configured for Python 3.11; found $PYTHON_VERSION. Set CHAQUOPY_HOST_PYTHON to a Python 3.11 executable."
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [[ -z "$SDK_ROOT" ]]; then
@@ -49,7 +50,7 @@ if [[ ! -s "$QUICKJS_LIB" ]]; then
   curl --fail --location --retry 3 "$QUICKJS_BASE/arm64-v8a/libqjs.so" -o "$QUICKJS_LIB"
 fi
 [[ -s "$QUICKJS_LIB" ]] || fail "QuickJS runtime is missing or empty."
-python3 - "$QUICKJS_LIB" <<'PY'
+"$PYTHON_BIN" - "$QUICKJS_LIB" <<'PY'
 import pathlib, struct, sys
 p = pathlib.Path(sys.argv[1])
 b = p.read_bytes()[:20]
