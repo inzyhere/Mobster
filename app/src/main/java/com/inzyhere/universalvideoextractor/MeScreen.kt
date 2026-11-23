@@ -1866,6 +1866,9 @@ private fun MobsterPostAudioPlayer(postId: String) {
                 }
             }
             active.addListener(listener)
+            ready = active.playbackState == Player.STATE_READY
+            loading = active.playbackState == Player.STATE_BUFFERING
+            playing = active.isPlaying
             onDispose {
                 active.removeListener(listener)
                 active.release()
