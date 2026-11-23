@@ -853,7 +853,10 @@ test("post comments are chronologically paginated and author identity respects d
 
 test("audio post metadata is bounded and text posts cannot masquerade as audio", async () => {
   await assert.rejects(createPost({
-    db: null, uid: "user", type: "audio", postId: "post_identifier_001",
+    db: null, uid: "user", type: "audio", postId: "post_identifier_001"
+  }), error => error.code === "invalid_audio_rights_declaration");
+  await assert.rejects(createPost({
+    db: null, uid: "user", type: "audio", postId: "post_identifier_001", rightsConfirmed: true,
     title: "x".repeat(121)
   }), error => error.code === "invalid_post_metadata");
   await assert.rejects(createPost({
@@ -898,7 +901,7 @@ test("publishing an uploaded audio post stores verified media and optional attri
   };
   const result = await createPost({
     db, bucket, uid: "owner", type: "audio", postId: "post_identifier_001",
-    text: "My new track", title: "Night Drive", artist: "Example Artist",
+    text: "My new track", title: "Night Drive", artist: "Example Artist", rightsConfirmed: true,
     mediaPath: "userPosts/owner/post_identifier_001/media"
   });
   assert.equal(result.title, "Night Drive");
@@ -909,6 +912,8 @@ test("publishing an uploaded audio post stores verified media and optional attri
   assert.equal(writes[0].data.mediaSize, 4096);
   assert.equal(writes[0].data.title, "Night Drive");
   assert.equal(writes[0].data.artist, "Example Artist");
+  assert.equal(writes[0].data.rightsConfirmed, true);
+  assert.ok(writes[0].data.rightsConfirmedAt);
   assert.equal(writes[0].data.status, "published");
 });
 
