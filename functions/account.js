@@ -143,6 +143,8 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
     // Remove inbox entries owned by the deleted account and anonymize actor references in other users' inboxes.
     await deleteMatchingDocuments(db, "notifications", "actorUid", uid, () => ({
       actorUid: FieldValue.delete(),
+      actorUsername: FieldValue.delete(),
+      actorDisplayName: FieldValue.delete(),
       actorAccountDeleted: true,
       preview: FieldValue.delete()
     }));
