@@ -1306,11 +1306,8 @@ private fun FeedVideoCard(
                     onFullscreenChange(false)
                     onDownload()
                 }
-                val pulseStreamId = if (video.isLive && video.id.isNotBlank()) {
-                    "${video.platform}_${video.id}"
-                        .replace(Regex("[^A-Za-z0-9_-]"), "_")
-                        .take(160)
-                        .takeIf(String::isNotBlank)
+                val pulseStreamId = if (video.isLive) {
+                    mobsterPulseStreamId(video.platform, video.id)
                 } else null
                 Box(Modifier.fillMaxWidth()) {
                     if (officialYouTubeId != null) {
