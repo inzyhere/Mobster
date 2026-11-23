@@ -333,7 +333,18 @@ object MobsterApi {
                 ?: throw IllegalArgumentException("The selected file has no supported audio type.")
         val allowed = setOf("audio/aac", "audio/flac", "audio/mp4", "audio/mpeg",
             "audio/opus", "audio/wav", "audio/x-wav")
-        require(contentType in allowed) { "Only audio files can be attached to Mobster posts." }
+        require(contentType in allowed) { "Only supported audio files can be attached to Mobster posts." }
+        val declaredSize = if (uri.scheme == "file") {
+            uri.path?.let { java.io.File(it).length() } ?: -1L
+        } else {
+            runCatching {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            }.getOrDefault(-1L)
+        }
+        require(declaredSize != 0L) { "The selected audio file is empty or unavailable." }
+        require(declaredSize < 0L || declaredSize <= 25L * 1024L * 1024L) {
+            "Audio posts are limited to 25 MB."
+        }
         val postId = UUID.randomUUID().toString()
         val path = "userPosts/${user.uid}/$postId/media"
         val metadata = StorageMetadata.Builder()
