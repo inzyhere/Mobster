@@ -1,5 +1,5 @@
 const { FieldValue } = require("firebase-admin/firestore");
-const { requirePermission, AuthorizationError } = require("./authorization");
+const { requirePermission, requirePermissionInTransaction, AuthorizationError } = require("./authorization");
 
 const REPORT_COLLECTIONS = Object.freeze({
   posts: "postReports",
@@ -62,7 +62,6 @@ async function listModerationReports({ db, uid, claims = {}, type = "posts", cur
 }
 
 async function updateModerationReport({ db, uid, claims = {}, type = "posts", reportId, status, note = "" }) {
-  await requirePermission({ db, uid, claims, permission: "reports:resolve" });
   const collection = REPORT_COLLECTIONS[type];
   if (!collection) throw new ModerationError("invalid_report_type", "Choose posts or users.");
   if (typeof reportId !== "string" || !/^[A-Za-z0-9_-]{1,150}$/.test(reportId)) {
@@ -78,6 +77,7 @@ async function updateModerationReport({ db, uid, claims = {}, type = "posts", re
   const reportRef = db.collection(collection).doc(reportId);
   const auditRef = db.collection("moderationAudit").doc();
   await db.runTransaction(async tx => {
+    await requirePermissionInTransaction({ tx, db, uid, claims, permission: "reports:resolve" });
     const report = await tx.get(reportRef);
     if (!report.exists) throw new ModerationError("report_not_found", "The report was not found.");
     const data = report.data() || {};
