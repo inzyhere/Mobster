@@ -575,3 +575,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Added post-response account checks to notification loading, pagination, preference saves, read updates and deletion UI state. A request that began for one account can no longer repopulate the inbox after the Firebase session changes. Commit: `17141ea420fce6ca9ad6b0c8176b47b89acb73cb`.
 
 - People search now exposes a **Search more** action when an entire backend page is filtered by privacy/block/deletion rules but a continuation cursor exists. Previously that empty page could look terminal even though later matching accounts remained. Commit: `816c19bfa7f6c74fd98b6202a7e482e2ac89df8e`.
+
+### Implementation commit references
+
+- Notification lifecycle guard: `b0c76f0336d498ed707315af9a10fc1ccd671849`, `94be694c8f5b3adc3e62199fb1af5138c5f2f0ee`.
+- Discovery-to-profile handoff and expected-account lookup: `02cffe88745351adad8760176cfb4a0be92eac1f`, `7f92e1412a794984beed12c0cd7b63552eb63429`, `7d091b6749976d39c24122896ca4f9e9ff546581`.
+- Profile lookup effect ordering and stale search response guards: `6a9d1e04eabfe6edc07e465c03d67b80532e405e`, `5770f0622029c48cc7fcc2c6844cb899cb0ca66b`, `fa789047110de117c7cd6447a26eec0bf64c9acc`.
+- Notification account-switch and preference-write guards: `f7f231df91ae200ea8ffa4e3ba77703bed72bfa6`, `79192f341fa980a82215058ad9fd5f8c490ad122`, `5155e7ffaf1c176afa6fc6e33585fdb9702a125a`, `b8ac05e376a7fb38dfe0cf7f2373ba884807f6d8`, `70c176698628ab0f93b029f2f738529f729d0b59`, `17141ea420fce6ca9ad6b0c8176b47b89acb73cb`, `7248879896f833a50c1dc0f22840933cab855f48`.
+- Filtered-page people search continuation: `816c19bfa7f6c74fd98b6202a7e482e2ac89df8e`, `67c70d9cc1448450b422b1452dfaaa557bedcaee`.
+
