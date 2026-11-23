@@ -30,11 +30,13 @@ Potential future workflow, to be prioritized after core identity, social graph, 
 
 Do not expose private contact details or imply that a public figure is available for collaboration. No automated outreach or mass invitation feature without explicit user action and robust abuse controls.
 
-## Live-stream interaction boundary
+## Live-stream interaction: Pulse only
 
-Mobster will not provide built-in like/dislike buttons, emoji reactions, audience sentiment meters, or equivalent positive/negative live-stream reaction systems. Do not implement or reserve the previously discussed Pulse concept. Live-stream interaction should use only separately approved communication and participation features; ordinary chat or moderation tools must not be repurposed into a sentiment-scoring system.
+Pulse is the sole built-in live-stream audience-reaction feature currently approved for Mobster. It lets viewers express how the live stream is making them feel, with an aggregate audience signal for the creator and viewers. Pulse is the previously discussed real-time sentiment concept; it is not a conventional like/dislike counter.
 
-This product decision concerns Mobster's own live-stream experience. It does not by itself remove distinct, explicitly supported actions against content on external platforms through their official APIs.
+Do not add separate Mobster live-stream like/dislike buttons, emoji-reaction rails, applause counters, or additional reaction systems alongside Pulse. Do not repurpose chat or moderation reports as sentiment data. Pulse's interaction model, reaction vocabulary, aggregation thresholds, anti-brigading controls, privacy and creator controls must be tested and agreed before implementation. No other live-stream feature expansion is included in this decision.
+
+This boundary applies to Mobster's own live-stream experience. It does not by itself remove distinct, explicitly supported actions against content on external platforms through their official APIs.
 
 ## Sequencing and boundaries
 
