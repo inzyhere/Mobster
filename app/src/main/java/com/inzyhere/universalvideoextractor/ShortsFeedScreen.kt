@@ -634,11 +634,18 @@ private fun ShortVideoPage(
                 }
             }
         }
-        player.addListener(listener)
-        subtitlesEnabled = player.currentTracks.groups.any {
-            it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected
+        val listenerAttached = runCatching {
+            player.addListener(listener)
+            true
+        }.getOrDefault(false)
+        subtitlesEnabled = runCatching {
+            player.currentTracks.groups.any {
+                it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected
+            }
+        }.getOrDefault(false)
+        onDispose {
+            if (listenerAttached) runCatching { player.removeListener(listener) }
         }
-        onDispose { player.removeListener(listener) }
     }
     var showLikeBurst by remember(video.url) { mutableStateOf(false) }
     val tapScope = rememberCoroutineScope()
@@ -889,19 +896,27 @@ private fun ShortVideoPage(
                     selectedColor = Color(0xFFFFD166)
                 ) {
                     val player = playbackCoordinator.player
-                    val hasTextTracks = player.currentTracks.groups.any { group ->
-                        group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
-                            group.isSupported && group.length > 0
-                    }
+                    val hasTextTracks = runCatching {
+                        player.currentTracks.groups.any { group ->
+                            group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
+                                group.isSupported && group.length > 0
+                        }
+                    }.getOrDefault(false)
                     if (!hasTextTracks) {
                         Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
                     } else {
-                        subtitlesEnabled = !subtitlesEnabled
-                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                            .setTrackTypeDisabled(
-                                androidx.media3.common.C.TRACK_TYPE_TEXT,
-                                !subtitlesEnabled
-                            ).build()
+                        runCatching {
+                            val nextEnabled = !subtitlesEnabled
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(
+                                    androidx.media3.common.C.TRACK_TYPE_TEXT,
+                                    !nextEnabled
+                                ).build()
+                            subtitlesEnabled = nextEnabled
+                        }.onFailure {
+                            android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player", it)
+                            Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
