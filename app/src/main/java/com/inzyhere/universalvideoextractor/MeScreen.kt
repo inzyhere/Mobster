@@ -610,25 +610,26 @@ private fun MobsterSocialSection() {
     var voiceFile by remember { mutableStateOf<File?>(null) }
     var isRecordingVoice by remember { mutableStateOf(false) }
     val startVoiceRecording: () -> Unit = {
+        var recorder: MediaRecorder? = null
         try {
             val file = File(context.cacheDir, "mobster_voice_\${UUID.randomUUID()}.m4a")
-            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            recorder.setAudioSamplingRate(44_100)
-            recorder.setAudioEncodingBitRate(96_000)
-            recorder.setMaxFileSize(25L * 1024L * 1024L)
-            recorder.setOutputFile(file.absolutePath)
-            recorder.prepare()
-            recorder.start()
+            recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
+            recorder!!.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder!!.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder!!.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder!!.setAudioSamplingRate(44_100)
+            recorder!!.setAudioEncodingBitRate(96_000)
+            recorder!!.setMaxFileSize(25L * 1024L * 1024L)
+            recorder!!.setOutputFile(file.absolutePath)
+            recorder!!.prepare()
+            recorder!!.start()
             voiceFile = file
             voiceRecorder = recorder
             isRecordingVoice = true
             status = "Recording voice… tap Stop when finished."
         } catch (error: Exception) {
             isRecordingVoice = false
-            runCatching { voiceRecorder?.release() }
+            runCatching { recorder?.release() }
             voiceRecorder = null
             status = error.localizedMessage ?: "Could not start voice recording."
         }
