@@ -117,6 +117,8 @@ test("account deletion removes private data, identity, social edges and profile 
     "postLikes/by-author": { postId: "post-1", authorUid: uid, actorUid: "other" },
     "postLikes/by-actor": { postId: "post-2", authorUid: "other", actorUid: uid },
     "notifications/owned": { recipientUid: uid, actorUid: "other", type: "new_follower" },
+    "pushDevices/device-1": { uid, token: "fcm-token" },
+    ["notificationPreferences/" + uid]: { pushEnabled: false },
     "notifications/by-actor": { recipientUid: "other", actorUid: uid, actorUsername: "deleted_user", actorDisplayName: "Deleted User", type: "post_like", preview: "Private comment preview" },
     "postComments/by-author": { postId: "other-post", authorUid: uid, postAuthorUid: "other", status: "published" },
     "postComments/by-post-author": { postId: "owned-post", authorUid: "other", postAuthorUid: uid, status: "published" },
@@ -146,7 +148,7 @@ test("account deletion removes private data, identity, social edges and profile 
     "users/" + uid + "/savedVideos/video-1", "publicProfiles/" + uid,
     "usernameReservations/gone_user", "recommendationModels/" + uid, "staffMemberships/" + uid,
     "followEdges/a", "followEdges/b", "followRequests/a", "followRequests/b",
-    "blockEdges/a", "blockEdges/b", "postLikes/by-author", "postLikes/by-actor", "notifications/owned",
+    "blockEdges/a", "blockEdges/b", "postLikes/by-author", "postLikes/by-actor", "notifications/owned", "pushDevices/device-1", "notificationPreferences/" + uid,
     "postComments/by-author", "postComments/by-post-author", "posts/owned-post"
   ]) assert.equal(db.docs.has(path), false, path);
   assert.equal(db.docs.get("posts/other-post").commentCount, 1);
