@@ -785,11 +785,11 @@ test("post comment routes authenticate, validate payloads and delegate scoped op
 
   const created = await invoke(handler, {
     method: "POST", path: "/v1/posts/post_identifier_001/comments",
-    headers: { authorization: "Bearer valid-token" }, body: { text: "Hello" }
+    headers: { authorization: "Bearer valid-token" }, body: { text: "Hello", commentId: "comment_identifier_001" }
   });
   assert.equal(created.statusCode, 201);
   assert.deepEqual(calls[1], ["create", {
-    uid: "trusted-viewer", postId: "post_identifier_001", text: "Hello", commentId: undefined
+    uid: "trusted-viewer", postId: "post_identifier_001", text: "Hello", commentId: "comment_identifier_001"
   }]);
 
   const deleted = await invoke(handler, {
