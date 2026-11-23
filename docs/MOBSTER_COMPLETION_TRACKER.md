@@ -473,3 +473,13 @@ GitHub compare reports the active integration branch and the legacy/recovery/res
 - This connects the Android client to the existing authenticated backend endpoints. It does not yet claim that Firebase Messaging token refresh/rotation, Android 13+ runtime notification permission, notification channel creation, tap/deep-link routing or sign-out token cleanup are fully wired.
 - Status: **source implementation committed; compilation and device/runtime checks intentionally not run**.
 - Commits: API client `d04b0d0a304f1d65827b7fecd3473487f3bc45d0`; inbox UI `b3e7718aefbd3ac8ab4e97e2491f8bc26c2a2a59`; rendering correction `8f308c94a58d078fdd09b0061ceba01993a6ceac`; settings integration `ccef6e3acba0418c32257d3fa9bcf1f8953a62c6`.
+
+
+## Firebase Cloud Messaging lifecycle and Android delivery (2026-11-24)
+
+- Added Firebase Messaging dependency and declared the app's non-exported FCM service.
+- Added token registration and refresh handling, with registered device IDs retained locally so all registrations can be removed before Mobster sign-out.
+- Mobster sign-in now performs best-effort token registration; notification infrastructure failures do not block account sign-in. Sign-out attempts server-side device unregister before invalidating the Firebase session.
+- Incoming push messages now create the Mobster notification channel and display a system notification that opens the app. Android 13+ permission is requested from the notification settings control when the user enables push; the inbox remains available when OS notifications are denied.
+- Status: **source implementation committed; Gradle/build/runtime/device verification intentionally not run**. Notification taps currently open the app; deep-linking directly to a specific inbox item remains a separate client-navigation integration.
+- Commits: Firebase dependency `199acf5bd31254c53964ce1a52e5751fe0cbd4d8`; manifest service `6e41fdee18f7f44b9d506554f0972fbf1c92176d`; FCM service and registration `57c6c348fdc9627784f7e87a28c2b6592b6e7a0d`; sign-in/out lifecycle `a3930ddabeed5b266049162b980f4eeb336cd19d`; runtime permission handling `f79234465753184cbb738ccdcbbf2cdba63140fa`; permission-state correction `0c16c1fb06db274c2497471c604c8bbb3a788ad1`.
