@@ -690,3 +690,13 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Validation boundary: source-level API/call-site inspection only. No Kotlin compile, unit tests, Firebase emulator, or device test has been run for these changes.
 
 - Active branch head at tracker update start: `654274068882f76319e6bf3a7b4a46884f35b2e5`. Re-fetch the branch head after this tracker commit for the authoritative final SHA.
+
+
+## Termux build diagnostics improvement (2026-11-24)
+
+- Updated `scripts/build-android-termux.sh` to discover API 37 SDK platforms under versioned directory names such as `platforms/android-37.0`, while still accepting `android-37`.
+- The script now writes the complete stdout/stderr transcript to `~/Mobster-build-logs/mobster-termux-<timestamp>.log` (or `MOBSTER_BUILD_LOG_DIR` / `MOBSTER_BUILD_LOG` overrides) and echoes it to the terminal.
+- On exit it prints the log path and copies the log to Android Downloads when Termux storage is already available. This applies to failed builds too.
+- Existing ARM64 AAPT2 override and APK signature verification remain in place.
+- Commits: `bf8a097bd8e8cb903376ba0ef1307a23c8eb385c`, `d2d9043b735d1848b49b8bc2960cd5d5b5dff889`, `0213ff6ded40458104d0ea4ba1e4267dd1790475`.
+- Validation: script source inspection only. The script has not yet been executed on the user's Termux device; the next local run will generate an uploadable log automatically.
