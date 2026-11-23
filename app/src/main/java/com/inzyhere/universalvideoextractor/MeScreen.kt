@@ -120,7 +120,11 @@ fun MeScreen(
         liked = FeedEngagement.likedEntries(context)
     }
     LaunchedEffect(notificationId, notificationLaunchSequence) {
-        if (!notificationId.isNullOrBlank()) showSettings = true
+        if (!notificationId.isNullOrBlank()) {
+            showDiscoverUsers = false
+            showLibrary = false
+            showSettings = true
+        }
     }
 
     when {
@@ -144,11 +148,11 @@ fun MeScreen(
                     contentPadding = PaddingValues(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                 ) {
-                    item { MobsterAccountSection(displayName) }
                     item { MobsterNotificationsSection(
                         initialNotificationId = notificationId,
                         launchSequence = notificationLaunchSequence
                     ) }
+                    item { MobsterAccountSection(displayName) }
                     item { MobsterSocialSection() }
                     item { YouTubeAccountSection() }
                     item { FeedPersonalizationCard() }
