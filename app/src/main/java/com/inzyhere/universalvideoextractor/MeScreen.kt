@@ -786,7 +786,7 @@ private fun MobsterSocialSection() {
                                 isPrivate = p.optString("visibility", "private") != "public"
                                 discoverable = p.optBoolean("discoverable", false)
                                 profileLoaded = true
-                                myPosts = MobsterApi.posts(username).posts
+                                loadMyPosts(true)
                             } catch (e: Exception) { status = e.localizedMessage ?: "Could not claim username." }
                             finally { busy = false }
                         }
