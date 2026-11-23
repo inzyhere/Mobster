@@ -900,3 +900,9 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - History now records whether it was opened from Home or Me and Android Back returns to that originating surface, instead of always forcing Me. The Me bottom-navigation item remains selected while History is open.
 - Status: source change committed; navigation/back-stack regression still requires device verification.
+
+
+## Downloads navigation origin (2026-11-24)
+
+- Downloads now remembers whether it was opened from Home, Me, or the bottom navigation. Android Back returns to that source surface rather than always forcing Home. Bottom-navigation entry stores its previous tab as the return destination.
+- Status: source change committed; all entry paths and Android Back behavior still require device regression.
