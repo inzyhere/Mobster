@@ -483,3 +483,35 @@ GitHub compare reports the active integration branch and the legacy/recovery/res
 - Incoming push messages now create the Mobster notification channel and display a system notification that opens the app. Android 13+ permission is requested from the notification settings control when the user enables push; the inbox remains available when OS notifications are denied.
 - Status: **source implementation committed; Gradle/build/runtime/device verification intentionally not run**. Notification taps currently open the app; deep-linking directly to a specific inbox item remains a separate client-navigation integration.
 - Commits: Firebase dependency `199acf5bd31254c53964ce1a52e5751fe0cbd4d8`; manifest service `6e41fdee18f7f44b9d506554f0972fbf1c92176d`; FCM service and registration `57c6c348fdc9627784f7e87a28c2b6592b6e7a0d`; sign-in/out lifecycle `a3930ddabeed5b266049162b980f4eeb336cd19d`; runtime permission handling `f79234465753184cbb738ccdcbbf2cdba63140fa`; permission-state correction `0c16c1fb06db274c2497471c604c8bbb3a788ad1`.
+
+## Repository source scan (2026-11-24)
+
+This scan examined the repository metadata, recursive tracked-file trees, core application/backend/security/configuration files, API contract, workflows, and branch-specific files. It is a source inspection only; no build, test, emulator, APK, CI, or deployment action was run.
+
+### Repository snapshot
+
+- Repository default branch: `main`.
+- Active Mobster integration branch: `feature/mobster-discovery-feed`, head `3ea2f851e9cc7c5acf6028f7e6814529b1e491aa`, **160 tracked files** at this scan.
+- All six branch heads were enumerated and their recursive trees were read. Counts at this scan: feature/Mobster 160; playback/Shorts stability 85; main 37; browser-search experiment 37; playlist/playback recovery 83; VidMate research 48.
+- The current active tree contains Android/Kotlin, Python extraction/feed code, Firefox extension, Firebase Functions, Firestore/Storage rules and indexes, OpenAPI, workflows, tests, and product/architecture documentation.
+- Branch-only paths found outside the active tree: `CreatorSubscriptions.kt` and `ShortsPlayerActivity.kt` on `fix/playback-shorts-stability`; `scripts/build-apk.sh` on both fix/recovery lines; and `.github/workflows/vidmate-analysis.yml` on `research/vidmate-apk-analysis`. These were inspected, not merged. The APK script runs tests/builds and therefore must not be invoked under the current verification hold. The research workflow is isolated analysis automation, not runtime Mobster functionality.
+- Shared paths differ substantially across the fix/recovery/research lines. Branch heads are not interchangeable; do not merge by tree size or branch name.
+
+### Source-level findings
+
+1. **User discovery is backend-ready but not wired into the Android API client.** `functions/discovery.js`, `functions/api.js`, and `docs/openapi-v1.yaml` implement/document authenticated `GET /v1/discover/users` username-prefix search with bounded cursors and block/deletion filtering. `MobsterApi.kt` currently exposes exact profile lookup and following/follow-request methods but has no discoverable-user search method. The Me screen's existing profile interaction is not a complete prefix-search/discovery client.
+2. **Notification API contract is already documented.** OpenAPI contains inbox, read/delete, device registration, preferences and user-discovery paths. Do not add duplicate notification route definitions. Android inbox/preferences and FCM token lifecycle are present in source.
+3. **Notification tap routing is not complete.** FCM data carries a notification ID and the Android service places it in the launch intent, but `MainActivity.kt` has no handling for that extra. The current tap therefore opens the app rather than navigating to the matching inbox item. The inbox UI also does not surface a global unread badge; backend `unreadCountInPage` is page-scoped, not a global unread total.
+4. **Security boundary is substantially server-authoritative in source.** Firestore denies client writes for identity, social graph, posts, moderation, notifications, staff and Pulse records; Storage restricts user-post media to bounded audio and profile pictures to bounded JPEG/PNG/WebP; API modules apply authentication, ownership, account-deletion gates and explicit staff permissions. This is a source observation, not emulator or penetration-test evidence.
+5. **Documentation drift exists.** `docs/privacy-security-baseline.md` still describes profile-picture upload/delivery and follower/following/notification capabilities as not yet implemented, while current source and OpenAPI include those capabilities. That document needs reconciliation before it is treated as the current implementation baseline.
+6. **Cross-platform architecture remains a target, not shipped clients.** The backend and versioned API provide a foundation, but no web or iOS client or dedicated admin/manager/employee UI exists in the active tree. Staff backend APIs/permissions are present.
+7. **Live/Pulse remains provider-limited by design.** Backend verification currently wires the official YouTube live-status adapter; other providers fail closed unless a verified adapter is added. The Pulse aggregate shared-write hotspot remains a scale design concern recorded elsewhere in this tracker.
+8. **The active tree has source tests but this scan did not execute them.** The CI workflows are configured to run backend lint/tests and Firestore emulator checks on pushes/PRs; the APK build is a separate manual workflow path. No test/build result is inferred from source presence.
+
+### Next implementation targets derived from this scan
+
+- Complete Android discoverable-user prefix search against the existing backend endpoint and present safe profile projections with follow/request state.
+- Finish notification tap-to-inbox/entity routing and add a correct unread-count contract if a global badge is required; do not mislabel page-scoped counts as global.
+- Reconcile stale privacy/security documentation with the actual current API and storage rules.
+- Continue deliberate review of branch-only fixes and divergent file changes before integrating any candidate.
+
