@@ -778,6 +778,7 @@ private fun MobsterSocialSection() {
     }
 
     LaunchedEffect(user?.uid) {
+        MobsterAvatarImageCache.clearForAccountChange()
         val requestUid = user?.uid
         if (voiceRecorder != null) {
             runCatching { voiceRecorder?.stop() }
@@ -2098,6 +2099,10 @@ private object MobsterAvatarImageCache {
     private val loadLocks = ConcurrentHashMap<String, Mutex>()
 
     fun get(key: String) = cache.get(key)
+
+    fun clearForAccountChange() {
+        cache.evictAll()
+    }
 
     suspend fun getOrLoad(
         key: String,
