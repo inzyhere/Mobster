@@ -68,3 +68,5 @@ A Firestore `notifications/{notificationId}` creation trigger sends FCM notifica
 ## Account discovery
 
 `GET /v1/discover/users?q={prefix}` searches discoverable accounts by username prefix. It requires an authenticated viewer, caps pages at 30, uses a composite index and cursor pagination, excludes the viewer, excludes accounts with an active deletion lease, and filters blocks in either direction. Only an explicit public profile projection is returned; private-but-discoverable profiles can be found, but their visibility remains marked `private` so clients can offer a follow request rather than treating them as public.
+
+Audio social posts support optional, bounded `title` and `artist` metadata alongside the caption. Metadata is returned consistently from owner post lookups, profile post lists and the followed-user feed. Text posts cannot set audio title/artist fields; media attachments remain restricted to verified audio objects.
