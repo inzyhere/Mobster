@@ -306,6 +306,7 @@ private fun ExtractorScreen(
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
     var activeTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
+    var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
     var homeReselectKey by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
@@ -325,8 +326,8 @@ private fun ExtractorScreen(
     }
     BackHandler(enabled = true) {
         if (activeTab == 1) {
-            // History is a subpage surfaced from Me and Home.
-            activeTab = 5
+            // Return to the surface that opened History (Home or Me).
+            activeTab = historyReturnTab
         } else if (activeTab != 0) {
             activeTab = 0
         } else {
@@ -488,7 +489,7 @@ private fun ExtractorScreen(
                             putExtra(BrowserActivity.EXTRA_START_URL, target)
                         })
                     },
-                    onOpenHistory = { activeTab = 1 },
+                    onOpenHistory = { historyReturnTab = 0; activeTab = 1 },
                     onOpenShorts = { activeTab = 2 },
                     homeReselectKey = homeReselectKey
                 )
@@ -499,7 +500,7 @@ private fun ExtractorScreen(
             4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
-                    onOpenHistory = { activeTab = 1 },
+                    onOpenHistory = { historyReturnTab = 5; activeTab = 1 },
                     onOpenDownloads = { activeTab = 3 },
                     notificationId = initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence
