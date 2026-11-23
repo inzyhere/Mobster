@@ -1,0 +1,36 @@
+# Mobster Firebase deployment
+
+The production deployment is intentionally manual. A push to the feature branch must never deploy backend code or security rules automatically.
+
+## Required GitHub configuration
+
+Configure these in the repository's **Settings → Secrets and variables → Actions**:
+
+- Repository variable `FIREBASE_PROJECT_ID`: the exact Firebase project ID for the intended Mobster environment.
+- Repository secret `FIREBASE_SERVICE_ACCOUNT`: JSON for a dedicated Google service account.
+
+The service account should have only the permissions needed to deploy Cloud Functions, Firestore rules/indexes, and Cloud Storage rules. Do not use a personal Google account key or commit credentials to the repository.
+
+The Firebase project must have the required billing plan, APIs, Functions runtime support, and deployed prerequisites enabled. Review the Firebase CLI plan before approving a production deployment.
+
+## Deployment procedure
+
+1. Confirm the configured project ID is the intended environment.
+2. Confirm the current branch has passing backend tests and Android validation.
+3. Open **Actions → Deploy Mobster Firebase backend → Run workflow**.
+4. Select the intended branch and explicitly enable `confirm_production_deploy`.
+5. Review the workflow result and Firebase deployment output.
+
+The workflow re-installs dependencies, runs syntax checks and backend tests, authenticates using the repository secret, then deploys Functions, Firestore rules/indexes, and Storage rules.
+
+## Current rollout gate
+
+Do not deploy Pulse to production until all of the following are verified:
+
+- Pulse lifecycle, privacy, expiry and abuse/rate-limit tests pass.
+- Firestore rules and composite indexes deploy successfully.
+- The backend validates that a stream identifier belongs to a currently live, eligible stream; a client-provided ID alone is not proof of liveness.
+- Android debug APK builds and the Pulse overlay is tested on a physical device.
+- A small controlled audience test confirms that Pulse does not interfere with playback and that aggregate fan-out remains stable.
+
+The workflow is a deployment mechanism, not evidence that the current code is production-ready. A successful deployment should be followed by a smoke test against the deployed project.
