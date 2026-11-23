@@ -897,6 +897,7 @@ private fun MobsterSocialSection() {
                                         color = MaterialTheme.colorScheme.primary)
                                     if (post.text.isNotBlank()) Text(post.text)
                                     if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId)
+                                    MobsterPostComments(post.postId, post.commentCount)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(post.createdAt.orEmpty(), modifier = Modifier.weight(1f),
                                             style = MaterialTheme.typography.labelSmall,
@@ -954,6 +955,7 @@ private fun MobsterSocialSection() {
                                 )
                                 if (entry.post.text.isNotBlank()) Text(entry.post.text)
                                 if (entry.post.mediaPath != null) MobsterPostAudioPlayer(entry.post.postId)
+                                MobsterPostComments(entry.post.postId, entry.post.commentCount)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     TextButton(onClick = {
                                         scope.launch {
@@ -1032,6 +1034,7 @@ private fun MobsterSocialSection() {
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             if (post.text.isNotBlank()) Text(post.text)
                                             if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId)
+                                            MobsterPostComments(post.postId, post.commentCount)
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 TextButton(onClick = {
                                                     scope.launch {
@@ -1835,6 +1838,114 @@ private fun decodeMobsterProfilePicture(bytes: ByteArray): androidx.compose.ui.g
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }
 
+
+
+@Composable
+private fun MobsterPostComments(postId: String, initialCount: Long = 0L) {
+    val scope = rememberCoroutineScope()
+    var expanded by remember(postId) { mutableStateOf(false) }
+    var comments by remember(postId) { mutableStateOf<List<MobsterPostComment>>(emptyList()) }
+    var cursor by remember(postId) { mutableStateOf<String?>(null) }
+    var draft by remember(postId) { mutableStateOf("") }
+    var count by remember(postId) { mutableLongStateOf(initialCount.coerceAtLeast(0L)) }
+    var loading by remember(postId) { mutableStateOf(false) }
+    var sending by remember(postId) { mutableStateOf(false) }
+    var error by remember(postId) { mutableStateOf<String?>(null) }
+
+    val loadComments: (Boolean) -> Unit = { more ->
+        if (!loading && (more.not() || cursor != null)) scope.launch {
+            loading = true
+            error = null
+            try {
+                val page = MobsterApi.postComments(postId, if (more) cursor else null)
+                comments = if (more) comments + page.comments else page.comments
+                cursor = page.nextCursor
+            } catch (exception: Exception) {
+                error = exception.localizedMessage ?: "Could not load comments."
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TextButton(onClick = {
+            expanded = !expanded
+            if (!expanded) loadComments(false)
+        }, modifier = Modifier.align(Alignment.Start)) {
+            Text("Comments · $count")
+        }
+        if (expanded) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(1000) },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Write a comment…") },
+                minLines = 1,
+                maxLines = 4
+            )
+            Button(
+                onClick = {
+                    if (!sending && draft.isNotBlank()) scope.launch {
+                        sending = true
+                        error = null
+                        try {
+                            MobsterApi.createPostComment(postId, draft)
+                            draft = ""
+                            count += 1L
+                            cursor = null
+                            loadComments(false)
+                        } catch (exception: Exception) {
+                            error = exception.localizedMessage ?: "Could not publish comment."
+                        } finally {
+                            sending = false
+                        }
+                    }
+                },
+                enabled = !sending && draft.isNotBlank()
+            ) { Text(if (sending) "Posting…" else "Comment") }
+            comments.forEach { comment ->
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(start = MobsterSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            comment.authorDisplayName.ifBlank { "Mobster" },
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (comment.canDelete) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try {
+                                        MobsterApi.deletePostComment(postId, comment.commentId)
+                                        comments = comments.filterNot { it.commentId == comment.commentId }
+                                        count = (count - 1L).coerceAtLeast(0L)
+                                    } catch (exception: Exception) {
+                                        error = exception.localizedMessage ?: "Could not delete comment."
+                                    }
+                                }
+                            }) { Text("Delete") }
+                        }
+                    }
+                    Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (loading) {
+                Text("Loading comments…", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (cursor != null && !loading) {
+                TextButton(onClick = { loadComments(true) }) { Text("Load older comments") }
+            }
+            error?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
 
 @Composable
 private fun MobsterPostAudioPlayer(postId: String) {
