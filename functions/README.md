@@ -72,3 +72,5 @@ A Firestore `notifications/{notificationId}` creation trigger sends FCM notifica
 Audio social posts support optional, bounded `title` and `artist` metadata alongside the caption. Metadata is returned consistently from owner post lookups, profile post lists and the followed-user feed. Text posts cannot set audio title/artist fields; media attachments remain restricted to verified audio objects.
 
 The followed-user feed and public profile post list accept an optional `type` filter (`text`, `voice`, or `audio`; omit or use `all` for mixed posts). Filtering is performed in Firestore with a matching composite index, and cursors are validated against the selected type to prevent cross-filter pagination confusion.
+
+Uploaded audio posts require an explicit uploader declaration that the person owns the audio or has permission to share it on Mobster. The declaration and server timestamp are stored with the post for moderation context; this is not independent proof of copyright ownership or a substitute for a formal notice-and-takedown process. Post reports include a dedicated `copyright` reason so staff can triage rights complaints.
