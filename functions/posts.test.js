@@ -865,3 +865,49 @@ test("audio post metadata is bounded and text posts cannot masquerade as audio",
     text: "hello", title: "Track title"
   }), error => error.code === "invalid_post_metadata");
 });
+
+
+test("publishing an uploaded audio post stores verified media and optional attribution metadata", async () => {
+  const writes = [];
+  const db = {
+    collection(name) {
+      return { doc(id) { return { collection: name, id }; } };
+    },
+    async runTransaction(callback) {
+      return callback({
+        async get(ref) {
+          if (ref.collection === "publicProfiles") return { exists: true, data: () => ({ username: "owner_1" }) };
+          return { exists: false, data: () => undefined };
+        },
+        create(ref, data) { writes.push({ ref, data }); }
+      });
+    }
+  };
+  const bucket = {
+    file(path) {
+      assert.equal(path, "userPosts/owner/post_identifier_001/media");
+      return {
+        getMetadata: async () => [{
+          size: "4096",
+          contentType: "audio/mpeg",
+          metadata: { ownerUid: "owner", postId: "post_identifier_001" }
+        }],
+        download: async () => [Buffer.from("ID3\u0004\u0000\u0000\u0000")]
+      };
+    }
+  };
+  const result = await createPost({
+    db, bucket, uid: "owner", type: "audio", postId: "post_identifier_001",
+    text: "My new track", title: "Night Drive", artist: "Example Artist",
+    mediaPath: "userPosts/owner/post_identifier_001/media"
+  });
+  assert.equal(result.title, "Night Drive");
+  assert.equal(result.artist, "Example Artist");
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].ref.collection, "posts");
+  assert.equal(writes[0].data.mediaContentType, "audio/mpeg");
+  assert.equal(writes[0].data.mediaSize, 4096);
+  assert.equal(writes[0].data.title, "Night Drive");
+  assert.equal(writes[0].data.artist, "Example Artist");
+  assert.equal(writes[0].data.status, "published");
+});
