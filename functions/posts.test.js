@@ -253,6 +253,46 @@ function fakeLikeDb(rows) {
   return db;
 }
 
+test("post reports require current visibility and cannot target blocked private posts", async () => {
+  const { reportPost } = require("./posts");
+  const rows = {
+    "posts/post_identifier_001": { authorUid: "author", status: "published" },
+    "publicProfiles/author": { discoverable: true, visibility: "private" }
+  };
+  const key = ref => ref.collection + "/" + ref.id;
+  const db = {
+    collection(name) {
+      return { doc(id) { return { collection: name, id }; } };
+    },
+    async runTransaction(callback) {
+      const tx = {
+        async get(ref) {
+          const value = rows[key(ref)];
+          return { exists: value !== undefined, data: () => value };
+        },
+        create(ref, value) { rows[key(ref)] = value; }
+      };
+      return callback(tx);
+    }
+  };
+  await assert.rejects(
+    reportPost({ db, uid: "viewer", postId: "post_identifier_001", reason: "spam" }),
+    error => error.code === "post_not_found"
+  );
+  rows["followEdges/viewer__author"] = {};
+  assert.deepEqual(await reportPost({
+    db, uid: "viewer", postId: "post_identifier_001", reason: "spam"
+  }), { status: "received" });
+  assert.deepEqual(await reportPost({
+    db, uid: "viewer", postId: "post_identifier_001", reason: "spam"
+  }), { status: "already_received" });
+  rows["blockEdges/author__viewer"] = {};
+  await assert.rejects(
+    reportPost({ db, uid: "viewer", postId: "post_identifier_001", reason: "spam" }),
+    error => error.code === "post_not_found"
+  );
+});
+
 test("comment listing does not reveal undisclosed private author identities", async () => {
   const createdAt = {
     seconds: 1_795_000_000, nanoseconds: 123,
