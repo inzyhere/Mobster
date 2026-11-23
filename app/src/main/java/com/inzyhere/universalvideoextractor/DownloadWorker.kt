@@ -207,7 +207,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // Do not publish if the user paused or cancelled while optional
             // subtitle requests were in flight.
             terminalControlResult()?.let { return it }
-            val uri = withContext(Dispatchers.IO) { publish(source) }
+            val uri = withContext(Dispatchers.IO) { publish(source, controlFile) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
             postCompletionNotification(title)
@@ -438,7 +438,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .notify(notificationId, notification(title, percent, message))
     }
 
-    private fun publish(source: File): android.net.Uri? {
+    private suspend fun publish(source: File, controlFile: File): android.net.Uri? {
         if (!source.isFile || source.length() <= 0L) {
             throw IllegalStateException("The downloaded media file is empty or missing.")
         }
@@ -447,6 +447,28 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val customTree = prefs.getString("download_tree_uri", null)
         val movies = (prefs.getString("download_location", "Downloads/Vidzap") ?: "").startsWith("Movies/")
         val path = if (movies) Environment.DIRECTORY_MOVIES + "/Vidzap" else Environment.DIRECTORY_DOWNLOADS + "/Vidzap"
+        suspend fun copyWithControl(output: java.io.OutputStream): Long {
+            var copied = 0L
+            source.inputStream().buffered().use { input ->
+                val buffer = ByteArray(256 * 1024)
+                while (true) {
+                    val command = runCatching {
+                        controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase()
+                    }.getOrNull()
+                    if (command == "pause" || command == "cancel") {
+                        throw IllegalStateException(
+                            if (command == "pause") "VIDZAP_PAUSE_REQUESTED" else "VIDZAP_CANCEL_REQUESTED"
+                        )
+                    }
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    copied += count
+                    kotlinx.coroutines.yield()
+                }
+            }
+            return copied
+        }
         val mime = when (source.extension.lowercase()) {
             "mp4", "m4v" -> "video/mp4"; "webm" -> "video/webm"; "mp3" -> "audio/mpeg"
             "m4a", "aac" -> "audio/mp4"; "mkv" -> "application/x-matroska"
@@ -463,7 +485,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             try {
                 val expectedBytes = source.length()
                 val copiedBytes = applicationContext.contentResolver.openOutputStream(target.uri, "w")?.use { out ->
-                    source.inputStream().use { input -> input.copyTo(out) }
+                    copyWithControl(out)
                 } ?: throw IllegalStateException("Could not open the selected folder for writing.")
                 if (copiedBytes != expectedBytes) {
                     throw IllegalStateException(
