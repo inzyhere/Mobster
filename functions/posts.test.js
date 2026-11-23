@@ -399,6 +399,11 @@ test("MP4 post validation accepts audio-only tracks and rejects video or mixed t
   assert.equal(isAudioOnlyMp4Moov(moov(track("soun"))), true);
   assert.equal(isAudioOnlyMp4Moov(moov(track("vide"))), false);
   assert.equal(isAudioOnlyMp4Moov(moov(track("soun"), track("vide"))), false);
+  const duplicateMedia = box("trak", Buffer.concat([
+    box("mdia", box("hdlr", Buffer.concat([Buffer.alloc(8), Buffer.from("soun")]))),
+    box("mdia", box("hdlr", Buffer.concat([Buffer.alloc(8), Buffer.from("vide")])) )
+  ]));
+  assert.equal(isAudioOnlyMp4Moov(moov(duplicateMedia)), false);
   assert.equal(AUDIO_TYPES.has("audio/ogg"), false);
   assert.equal(AUDIO_TYPES.has("audio/webm"), false);
 });
