@@ -596,6 +596,8 @@ private fun MobsterSocialSection() {
     var lookup by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<MobsterPublicProfile?>(null) }
     var foundPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
+    var foundPostsCursor by remember { mutableStateOf<String?>(null) }
+    var foundPostsBusy by remember { mutableStateOf(false) }
     var inbox by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
     var blockedUsers by remember { mutableStateOf<List<MobsterFollowRequest>>(emptyList()) }
     var followState by remember { mutableStateOf("not_following") }
@@ -677,6 +679,34 @@ private fun MobsterSocialSection() {
             } finally {
                 if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                     myPostsBusy = false
+                }
+            }
+        }
+    }
+
+    val loadFoundPosts: (String, Boolean) -> Unit = { profileUsername, refresh ->
+        val requestUid = user?.uid
+        if (requestUid != null && !foundPostsBusy) scope.launch {
+            foundPostsBusy = true
+            try {
+                val page = MobsterApi.posts(profileUsername, if (refresh) null else foundPostsCursor)
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
+                    found?.username == profileUsername) {
+                    foundPosts = if (refresh) page.posts else foundPosts + page.posts
+                    foundPostsCursor = page.nextCursor
+                }
+            } catch (error: Exception) {
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid &&
+                    found?.username == profileUsername) {
+                    if (refresh) {
+                        foundPosts = emptyList()
+                        foundPostsCursor = null
+                    }
+                    status = error.localizedMessage ?: "Could not load profile posts."
+                }
+            } finally {
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    foundPostsBusy = false
                 }
             }
         }
@@ -1042,9 +1072,10 @@ private fun MobsterSocialSection() {
                                 val profile = MobsterApi.findProfile(lookup)
                                 found = profile
                                 followState = profile.relationship
-                                foundPosts = runCatching { MobsterApi.posts(profile.username).posts }.getOrDefault(emptyList())
+                                loadFoundPosts(profile.username, true)
                             } catch (e: Exception) {
                                 foundPosts = emptyList()
+                                foundPostsCursor = null
                                 status = e.localizedMessage ?: "Profile not found."
                             }
                             finally { busy = false }
@@ -1101,6 +1132,15 @@ private fun MobsterSocialSection() {
                                         HorizontalDivider()
                                     }
                                 }
+                                if (foundPostsBusy || foundPostsCursor != null) {
+                                    OutlinedButton(
+                                        onClick = { loadFoundPosts(profile.username, foundPosts.isEmpty()) },
+                                        enabled = !foundPostsBusy,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(if (foundPostsBusy) "Loading profile posts…" else "Load older posts")
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
                                         scope.launch {
@@ -1109,9 +1149,14 @@ private fun MobsterSocialSection() {
                                                 val next = MobsterApi.follow(profile.username, followState != "following" && followState != "requested")
                                                 followState = next
                                                 loadFollowingFeed(true)
-                                                foundPosts = if (next == "following") {
-                                                    runCatching { MobsterApi.posts(profile.username).posts }.getOrDefault(emptyList())
-                                                } else emptyList()
+                                                if (next == "following") {
+                                                    foundPosts = emptyList()
+                                                    foundPostsCursor = null
+                                                    loadFoundPosts(profile.username, true)
+                                                } else {
+                                                    foundPosts = emptyList()
+                                                    foundPostsCursor = null
+                                                }
                                                 status = when (next) {
                                                     "requested" -> "Follow request sent."
                                                     "following" -> "Now following @${profile.username}."
@@ -1126,7 +1171,7 @@ private fun MobsterSocialSection() {
                                     OutlinedButton(onClick = {
                                         scope.launch {
                                             busy = true
-                                            try { MobsterApi.block(profile.username, true); found = null; foundPosts = emptyList(); loadFollowingFeed(true); status = "Account blocked." }
+                                            try { MobsterApi.block(profile.username, true); found = null; foundPosts = emptyList(); foundPostsCursor = null; loadFollowingFeed(true); status = "Account blocked." }
                                             catch (e: Exception) { status = e.localizedMessage }
                                             finally { busy = false }
                                         }
