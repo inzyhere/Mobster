@@ -1227,6 +1227,13 @@ private fun FeedVideoCard(
     onCopy: () -> Unit
 ) {
     val context = LocalContext.current
+    val accountToken by YouTubeAccountSession.accessToken.collectAsState()
+    val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
+    val actionScope = rememberCoroutineScope()
+    var creatorActionBusy by remember(video.channelId) { mutableStateOf(false) }
+    var creatorFollowed by remember(video.channelId) {
+        mutableStateOf(video.channelId.isNotBlank() && YouTubeAccountClient.isSubscribed(context, video.channelId))
+    }
     var liked by remember(video.url) {
         mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
@@ -1234,11 +1241,66 @@ private fun FeedVideoCard(
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
 
+    LaunchedEffect(accountToken, accountProfileRevision, video.channelId, video.url) {
+        if (video.platform.contains("youtube", true)) {
+            if (accountToken != null) {
+                if (video.channelId.isNotBlank()) {
+                    creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
+                }
+                liked = FeedEngagement.isLiked(context, video.url) ||
+                    YouTubeAccountClient.isVideoLiked(context, video.url)
+            } else if (!YouTubeAccountClient.isAccountConnected(context)) {
+                creatorFollowed = false
+                liked = FeedEngagement.isLiked(context, video.url)
+            }
+        }
+    }
+
     fun setLiked(next: Boolean) {
         if (liked == next) return
         liked = next
         if (next) disliked = false
         onLike()
+        if (video.platform.contains("youtube", true)) {
+            val token = accountToken
+            if (token != null) {
+                val rating = if (next) "like" else "none"
+                actionScope.launch {
+                    runCatching { YouTubeAccountClient.rateVideo(token, video.url, rating) }
+                        .onSuccess {
+                            YouTubeAccountClient.updateLikedVideoCache(context, video.url, rating == "like")
+                        }
+                        .onFailure {
+                            Toast.makeText(context, it.localizedMessage ?: "YouTube like action failed.", Toast.LENGTH_LONG).show()
+                        }
+                }
+            } else if (next) {
+                Toast.makeText(context, "This like is saved in Mobster. Connect YouTube in Me to like on YouTube too.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun toggleCreatorSubscription() {
+        val token = accountToken
+        if (token.isNullOrBlank()) {
+            Toast.makeText(context, "Connect YouTube in Me to subscribe to this channel.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (video.channelId.isBlank() || creatorActionBusy) return
+        val next = !creatorFollowed
+        actionScope.launch {
+            creatorActionBusy = true
+            try {
+                YouTubeAccountClient.setSubscription(token, video.channelId, next)
+                YouTubeAccountClient.updateSubscriptionCache(context, video.channelId, next, video.uploader)
+                creatorFollowed = next
+                Toast.makeText(context, if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube", Toast.LENGTH_SHORT).show()
+            } catch (error: Exception) {
+                Toast.makeText(context, error.localizedMessage ?: "YouTube subscription failed.", Toast.LENGTH_LONG).show()
+            } finally {
+                creatorActionBusy = false
+            }
+        }
     }
 
     fun toggleDislike() {
@@ -1327,6 +1389,9 @@ private fun FeedVideoCard(
                         liked = liked,
                         disliked = disliked,
                         saved = saved,
+                        creatorFollowed = creatorFollowed,
+                        creatorActionBusy = creatorActionBusy,
+                        onToggleCreatorFollow = ::toggleCreatorSubscription,
                         onToggleLike = { setLiked(!liked) },
                         onToggleDislike = ::toggleDislike,
                         onToggleSave = ::toggleSaved,
@@ -1459,6 +1524,9 @@ private fun FeedVideoCard(
                         liked = liked,
                         disliked = disliked,
                         saved = saved,
+                        creatorFollowed = creatorFollowed,
+                        creatorActionBusy = creatorActionBusy,
+                        onToggleCreatorFollow = ::toggleCreatorSubscription,
                         onToggleLike = { setLiked(!liked) },
                         onToggleDislike = ::toggleDislike,
                         onToggleSave = ::toggleSaved,
@@ -1503,6 +1571,9 @@ private fun FeedVideoOverflowMenu(
     liked: Boolean,
     disliked: Boolean,
     saved: Boolean,
+    creatorFollowed: Boolean,
+    creatorActionBusy: Boolean,
+    onToggleCreatorFollow: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
     onToggleSave: () -> Unit,
@@ -1543,6 +1614,13 @@ private fun FeedVideoOverflowMenu(
                     text = { Text("Creator · ${video.uploader}") },
                     enabled = video.channelUrl.startsWith("https://") || video.channelUrl.startsWith("http://"),
                     onClick = { onExpandedChange(false); openMetadataUrl(video.channelUrl) }
+                )
+            }
+            if (video.platform.contains("youtube", true) && video.channelId.isNotBlank()) {
+                DropdownMenuItem(
+                    text = { Text(if (creatorFollowed) "Unsubscribe from channel" else "Subscribe to channel") },
+                    enabled = !creatorActionBusy,
+                    onClick = { onExpandedChange(false); onToggleCreatorFollow() }
                 )
             }
             if (!video.isLive) {
