@@ -37,6 +37,32 @@ test("audio posts require the exact owner and post-scoped Storage object path", 
   assert.equal(MAX_AUDIO_BYTES, 25 * 1024 * 1024);
 });
 
+test("owner post confirmation lookup returns only the caller's published post", async () => {
+  const { getMyPost } = require("./posts");
+  const rows = {
+    "posts/post_identifier_001": {
+      authorUid: "owner", status: "published", type: "audio",
+      text: "caption", mediaPath: "userPosts/owner/post_identifier_001/media",
+      mediaContentType: "audio/mp4", mediaSize: 1234
+    }
+  };
+  const db = fakeLookupDb(rows);
+  assert.deepEqual(await getMyPost({ db, uid: "owner", postId: "post_identifier_001" }), {
+    postId: "post_identifier_001", type: "audio", text: "caption",
+    mediaPath: "userPosts/owner/post_identifier_001/media",
+    mediaContentType: "audio/mp4", mediaSize: 1234, status: "published"
+  });
+  await assert.rejects(
+    getMyPost({ db, uid: "other", postId: "post_identifier_001" }),
+    error => error.code === "post_not_found"
+  );
+  rows["posts/post_identifier_001"].status = "deleting";
+  await assert.rejects(
+    getMyPost({ db, uid: "owner", postId: "post_identifier_001" }),
+    error => error.code === "post_not_found"
+  );
+});
+
 test("post listing and deletion require a verified actor and valid post identity", async () => {
   await assert.rejects(listPosts({ db: null, uid: "", requestedUsername: "creator_1" }),
     error => error.code === "unauthenticated");
