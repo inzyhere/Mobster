@@ -474,15 +474,18 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           if (req.method !== "POST") { res.set("Allow", "POST, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
           const body = req.body;
           if (!body || typeof body !== "object" || Array.isArray(body) ||
-              Object.keys(body).some(key => !["type", "text", "postId", "mediaPath"].includes(key)) ||
+              Object.keys(body).some(key => !["type", "text", "title", "artist", "postId", "mediaPath"].includes(key)) ||
               typeof body.type !== "string" || typeof body.postId !== "string" ||
               (body.text !== undefined && typeof body.text !== "string") ||
+              (body.title !== undefined && typeof body.title !== "string") ||
+              (body.artist !== undefined && typeof body.artist !== "string") ||
               (body.mediaPath !== undefined && typeof body.mediaPath !== "string")) {
-            return json(res, 400, { error: { code: "invalid_request", message: "Provide a supported post type, postId, optional text and optional audio mediaPath only." } });
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide a supported post type, postId, optional text/title/artist metadata and optional audio mediaPath only." } });
           }
           if (!createPost) return json(res, 503, { error: { code: "unavailable", message: "Post publishing is unavailable." } });
           return json(res, 201, { data: await createPost({
             uid: claims.uid, type: body.type, text: body.text === undefined ? "" : body.text,
+            title: body.title === undefined ? "" : body.title, artist: body.artist === undefined ? "" : body.artist,
             postId: body.postId, mediaPath: body.mediaPath
           }) });
         }
