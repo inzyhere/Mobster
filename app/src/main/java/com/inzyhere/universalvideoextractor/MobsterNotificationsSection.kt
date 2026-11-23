@@ -1,5 +1,11 @@
 package com.inzyhere.universalvideoextractor
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -35,6 +42,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun MobsterNotificationsSection() {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val items = remember { mutableStateListOf<MobsterNotification>() }
     var preferences by remember { mutableStateOf(MobsterNotificationPreferences()) }
     var nextCursor by remember { mutableStateOf<String?>(null) }
@@ -76,6 +84,13 @@ internal fun MobsterNotificationsSection() {
         }
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) updatePreference(preferences.copy(pushEnabled = true))
+        else error = "Allow notifications in Android settings to enable push alerts. Your inbox remains available here."
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -112,8 +127,16 @@ internal fun MobsterNotificationsSection() {
                 }
                 if (loaded) {
                     Text("Push preferences", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    NotificationPreferenceRow("All push notifications", preferences.pushEnabled) {
-                        updatePreference(preferences.copy(pushEnabled = it))
+                    NotificationPreferenceRow("All push notifications", preferences.pushEnabled) { enabled ->
+                        if (!enabled) {
+                            updatePreference(preferences.copy(pushEnabled = false))
+                        } else if (Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            updatePreference(preferences.copy(pushEnabled = true))
+                        }
                     }
                     NotificationPreferenceRow("New followers", preferences.newFollower) {
                         updatePreference(preferences.copy(newFollower = it))
