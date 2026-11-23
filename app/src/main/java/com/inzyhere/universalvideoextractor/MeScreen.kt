@@ -143,7 +143,14 @@ fun MeScreen(
             }
         }
         showLibrary -> {
-            val entries = if (libraryTab == "Watch later") saved else liked
+            val sourceEntries = if (libraryTab == "Watch later") saved else liked
+            val historyThumbnails = remember(saved, liked) {
+                WatchHistoryStore.all(context).associate { it.url to it.thumbnail }
+            }
+            val entries = sourceEntries.map { entry ->
+                if (entry.thumbnail.isNotBlank()) entry
+                else entry.copy(thumbnail = historyThumbnails[entry.url].orEmpty())
+            }
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
