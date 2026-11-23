@@ -17,3 +17,122 @@ test("Pulse accepts expressive states and rejects arbitrary or approval-button v
   assert.throws(() => validateExpression("free-form user text"), error =>
     error instanceof PulseError && error.code === "invalid_expression");
 });
+
+
+// Lightweight transactional Firestore fake for exercising the Pulse service
+// without connecting tests to a live Firebase project.
+const { Timestamp } = require("firebase-admin/firestore");
+const { createPulseService } = require("./pulse");
+
+class PulseSnapshot {
+  constructor(ref, data) { this.ref = ref; this.id = ref.id; this.exists = data !== undefined; this.value = data; }
+  data() { return this.value; }
+}
+class PulseRef {
+  constructor(db, path) { this.db = db; this.path = path; this.id = path.split("/").at(-1); }
+  collection(name) { return new PulseCollection(this.db, this.path + "/" + name); }
+  async get() { return new PulseSnapshot(this, this.db.docs.get(this.path)); }
+}
+class PulseCollection extends PulseRef {
+  doc(id) { return new PulseRef(this.db, this.path + "/" + (id || "generated_" + (++this.db.ids))); }
+  where(field, op, value) { return new PulseQuery(this.db, this.path, [{ field, op, value }]); }
+}
+class PulseQuery {
+  constructor(db, path, filters = [], sort = null, max = Infinity) {
+    Object.assign(this, { db, path, filters, sort, max });
+  }
+  where(field, op, value) { return new PulseQuery(this.db, this.path, [...this.filters, { field, op, value }], this.sort, this.max); }
+  orderBy(field, direction) { return new PulseQuery(this.db, this.path, this.filters, { field, direction }, this.max); }
+  limit(max) { return new PulseQuery(this.db, this.path, this.filters, this.sort, max); }
+  async get() {
+    const prefix = this.path + "/";
+    let docs = [...this.db.docs.entries()]
+      .filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
+      .map(([path, value]) => new PulseSnapshot(new PulseRef(this.db, path), value))
+      .filter(s => this.filters.every(({ field, op, value }) => {
+        const actual = s.data()[field];
+        return op === "==" ? actual === value :
+          op === ">" ? actual?.toMillis?.() > value?.toMillis?.() : false;
+      }));
+    if (this.sort) {
+      const { field, direction } = this.sort;
+      docs.sort((a, b) => {
+        const delta = (a.data()[field]?.toMillis?.() || 0) - (b.data()[field]?.toMillis?.() || 0);
+        return direction === "desc" ? -delta : delta;
+      });
+    }
+    return { docs: docs.slice(0, this.max) };
+  }
+}
+class PulseFakeFirestore {
+  constructor() { this.docs = new Map(); this.ids = 0; }
+  collection(name) { return new PulseCollection(this, name); }
+  runTransaction(fn) {
+    const tx = {
+      get: ref => ref.get(),
+      create: (ref, data) => {
+        if (this.docs.has(ref.path)) throw new Error("document already exists");
+        this.docs.set(ref.path, data);
+      },
+      set: (ref, data) => this.docs.set(ref.path, data),
+      update: (ref, patch) => {
+        const previous = this.docs.get(ref.path);
+        if (!previous) throw new Error("document does not exist");
+        this.docs.set(ref.path, { ...previous, ...patch });
+      },
+      delete: ref => this.docs.delete(ref.path)
+    };
+    return fn(tx);
+  }
+}
+function pulseHarness() {
+  const db = new PulseFakeFirestore();
+  let now = 1_000_000;
+  return { db, service: createPulseService({ db, clock: () => now }), advance: ms => { now += ms; } };
+}
+
+test("Pulse creation and joining expose aggregates but keep viewer identities private", async () => {
+  const { db, service } = pulseHarness();
+  const first = await service.createPulseMoment({ uid: "u1", streamId: "live_1", expression: "excited" });
+  const joined = await service.joinPulseMoment({ uid: "u2", streamId: "live_1", momentId: first.momentId, expression: "amused" });
+  const aggregate = db.docs.get("livePulseMoments/" + first.momentId);
+  assert.equal(joined.participantCount, 2);
+  assert.deepEqual(aggregate.expressionCounts, { excited: 1, amused: 1 });
+  assert.equal(Object.hasOwn(aggregate, "uid"), false);
+  assert.equal(db.docs.has("livePulseMoments/" + first.momentId + "/participants/u1"), true);
+  assert.equal(db.docs.has("livePulseMoments/" + first.momentId + "/participants/u2"), true);
+});
+
+test("joining an existing moment lets a viewer change expression without double counting", async () => {
+  const { service, advance } = pulseHarness();
+  const first = await service.createPulseMoment({ uid: "u1", streamId: "live_2", expression: "excited" });
+  advance(1_001);
+  await service.joinPulseMoment({ uid: "u2", streamId: "live_2", momentId: first.momentId, expression: "amused" });
+  advance(1_001);
+  const changed = await service.joinPulseMoment({ uid: "u2", streamId: "live_2", momentId: first.momentId, expression: "frustrated" });
+  assert.equal(changed.participantCount, 2);
+  assert.deepEqual(changed.expressionCounts, { excited: 1, frustrated: 1 });
+});
+
+test("leaving a Pulse removes only the caller's contribution and can be repeated safely", async () => {
+  const { service, advance } = pulseHarness();
+  const first = await service.createPulseMoment({ uid: "u1", streamId: "live_3", expression: "surprised" });
+  advance(1_001);
+  await service.joinPulseMoment({ uid: "u2", streamId: "live_3", momentId: first.momentId, expression: "curious" });
+  await service.leavePulseMoment({ uid: "u2", streamId: "live_3", momentId: first.momentId });
+  await service.leavePulseMoment({ uid: "u2", streamId: "live_3", momentId: first.momentId });
+  const state = await service.listActivePulseMoments({ streamId: "live_3" });
+  assert.equal(state.moments[0].participantCount, 1);
+  assert.deepEqual(state.moments[0].expressionCounts, { surprised: 1 });
+});
+
+test("expired moments cannot be joined and are excluded from the active audience", async () => {
+  const { service, advance } = pulseHarness();
+  const first = await service.createPulseMoment({ uid: "u1", streamId: "live_4", expression: "appreciative" });
+  advance(30_001);
+  await assert.rejects(
+    service.joinPulseMoment({ uid: "u2", streamId: "live_4", momentId: first.momentId, expression: "amused" }),
+    error => error instanceof PulseError && error.code === "moment_expired"
+  );
+  assert.deepEqual((await service.listActivePulseMoments({ streamId: "live_4" })).moments, []);
+});
