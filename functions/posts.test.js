@@ -224,3 +224,80 @@ test("following feed excludes a creator blocked in either direction before readi
   });
 });
 
+function fakeLikeDb(rows) {
+  const key = ref => ref.collection + "/" + ref.id;
+  const db = {
+    collection(name) {
+      return {
+        doc(id) { return { collection: name, id }; }
+      };
+    },
+    async runTransaction(callback) {
+      const tx = {
+        async get(ref) {
+          const value = rows[key(ref)];
+          return { exists: value !== undefined, data: () => value };
+        },
+        create(ref, value) {
+          rows[key(ref)] = value;
+        },
+        update(ref, value) {
+          rows[key(ref)] = { ...rows[key(ref)], ...value };
+        },
+        delete(ref) {
+          delete rows[key(ref)];
+        }
+      };
+      return callback(tx);
+    }
+  };
+  return db;
+}
+
+test("post likes are idempotent and update the published post counter transactionally", async () => {
+  const rows = {
+    "posts/post_identifier_001": {
+      authorUid: "author", status: "published", likeCount: 0
+    },
+    "publicProfiles/author": { discoverable: true, visibility: "public" }
+  };
+  const db = fakeLikeDb(rows);
+  const first = await setPostLike({
+    db, uid: "viewer", postId: "post_identifier_001", liked: true
+  });
+  assert.deepEqual(first, { postId: "post_identifier_001", liked: true, likeCount: 1 });
+  assert.equal(rows["postLikes/post_identifier_001__viewer"].actorUid, "viewer");
+  const repeated = await setPostLike({
+    db, uid: "viewer", postId: "post_identifier_001", liked: true
+  });
+  assert.deepEqual(repeated, first);
+  const removed = await setPostLike({
+    db, uid: "viewer", postId: "post_identifier_001", liked: false
+  });
+  assert.deepEqual(removed, { postId: "post_identifier_001", liked: false, likeCount: 0 });
+  assert.equal(rows["postLikes/post_identifier_001__viewer"], undefined);
+});
+
+test("post likes respect private-profile follows and both-direction blocks", async () => {
+  const rows = {
+    "posts/post_identifier_001": {
+      authorUid: "author", status: "published", likeCount: 0
+    },
+    "publicProfiles/author": { discoverable: true, visibility: "private" },
+    "blockEdges/author__viewer": {}
+  };
+  await assert.rejects(
+    setPostLike({ db: fakeLikeDb(rows), uid: "viewer", postId: "post_identifier_001", liked: true }),
+    error => error.code === "post_not_found"
+  );
+  delete rows["blockEdges/author__viewer"];
+  await assert.rejects(
+    setPostLike({ db: fakeLikeDb(rows), uid: "viewer", postId: "post_identifier_001", liked: true }),
+    error => error.code === "post_not_found"
+  );
+  rows["followEdges/viewer__author"] = {};
+  assert.equal((await setPostLike({
+    db: fakeLikeDb(rows), uid: "viewer", postId: "post_identifier_001", liked: true
+  })).liked, true);
+});
+
