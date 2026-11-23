@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.util.LruCache
 import java.io.File
 import java.util.UUID
 import androidx.core.content.ContextCompat
@@ -41,9 +42,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import com.google.firebase.auth.FirebaseAuth
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -1045,7 +1048,8 @@ private fun MobsterSocialSection() {
                                 ) {
                                     MobsterProfileAvatar(
                                         entry.authorPhotoPath,
-                                        entry.authorDisplayName.ifBlank { entry.authorUsername }
+                                        entry.authorDisplayName.ifBlank { entry.authorUsername },
+                                        viewerUid = user?.uid.orEmpty()
                                     )
                                     Text(
                                         entry.authorDisplayName.ifBlank { "@${entry.authorUsername}" },
@@ -1146,7 +1150,9 @@ private fun MobsterSocialSection() {
                                     MobsterProfileAvatar(
                                         profile.photoPath,
                                         profile.displayName.ifBlank { profile.username },
-                                        48.dp
+                                        viewerUid = user?.uid.orEmpty(),
+                                        allowPhoto = profile.visibility == "public" || followState == "following",
+                                        size = 48.dp
                                     )
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(profile.displayName.ifBlank { profile.username },
@@ -1983,26 +1989,64 @@ private fun decodeMobsterProfilePicture(bytes: ByteArray): androidx.compose.ui.g
 
 
 
+private object MobsterAvatarImageCache {
+    private val cache = object : LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap): Int =
+            (value.width.toLong() * value.height.toLong() * 4L)
+                .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<androidx.compose.ui.graphics.ImageBitmap?>>()
+
+    fun get(key: String) = cache.get(key)
+
+    suspend fun getOrLoad(
+        key: String,
+        loader: suspend () -> androidx.compose.ui.graphics.ImageBitmap?
+    ): androidx.compose.ui.graphics.ImageBitmap? {
+        cache.get(key)?.let { return it }
+        val pending = CompletableDeferred<androidx.compose.ui.graphics.ImageBitmap?>()
+        val existing = inFlight.putIfAbsent(key, pending)
+        if (existing != null) return existing.await()
+        try {
+            val loaded = loader()
+            if (loaded != null) cache.put(key, loaded)
+            pending.complete(loaded)
+            return loaded
+        } catch (error: Throwable) {
+            pending.completeExceptionally(error)
+            throw error
+        } finally {
+            inFlight.remove(key, pending)
+        }
+    }
+}
+
 @Composable
 private fun MobsterProfileAvatar(
     photoPath: String,
     displayName: String,
+    viewerUid: String,
+    allowPhoto: Boolean = true,
     size: androidx.compose.ui.unit.Dp = 40.dp
 ) {
-    var image by remember(photoPath) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    LaunchedEffect(photoPath) {
+    val cacheKey = "$viewerUid|$photoPath"
+    var image by remember(cacheKey, allowPhoto) {
+        mutableStateOf(if (allowPhoto) MobsterAvatarImageCache.get(cacheKey) else null)
+    }
+    LaunchedEffect(cacheKey, allowPhoto) {
         image = null
-        if (photoPath.isNotBlank()) {
-            try {
+        if (!allowPhoto || photoPath.isBlank()) return@LaunchedEffect
+        try {
+            image = MobsterAvatarImageCache.getOrLoad(cacheKey) {
                 val bytes = withContext(Dispatchers.IO) {
                     MobsterProfilePictureStorage.loadBytes(photoPath)
                 }
-                image = withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
-            } catch (cancelled: java.util.concurrent.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                image = null
+                withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
             }
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            image = null
         }
     }
     Surface(
