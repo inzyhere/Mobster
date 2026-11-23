@@ -548,6 +548,7 @@ paths:
                     properties:
                       username: { type: string }
                       displayName: { type: string }
+                      visibility: { type: string, enum: [public, private] }
                       bio: { type: string }
                       photoPath: { type: string }
                       relationship: { type: string, enum: [none, requested, following] }
