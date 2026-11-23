@@ -396,7 +396,10 @@ fun MeScreen(
                         "Pick up where you left off", onOpenHistory)
                     MeQuickAction(Icons.Outlined.Download, "Downloads",
                         "Offline videos and transfers", onOpenDownloads)
-                    if (signedInUid != null) {
+                    if (signedInUid == null) {
+                        MeQuickAction(Icons.Outlined.PersonSearch, "Sign in to Mobster",
+                            "Create your profile and connect with people") { showSettings = true }
+                    } else {
                         MeQuickAction(Icons.Outlined.PersonSearch, "Find people",
                             "Discover public and opt-in private profiles") { showDiscoverUsers = true }
                     }
