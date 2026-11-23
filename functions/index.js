@@ -4,7 +4,7 @@ const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentP
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
 const { deleteMobsterAccount } = require("./account");
-const { createPost, listPosts, getMyPost, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl } = require("./posts");
+const { createPost, listPosts, getMyPost, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, moderatePost } = require("./posts");
 const { AuthorizationError, getCurrentStaffMembership, setStaffMembership, removeStaffMembership } = require("./authorization");
 const { listModerationReports, updateModerationReport } = require("./moderation");
 const { listStaffMembers, listStaffAudit } = require("./staff-directory");
@@ -90,6 +90,7 @@ exports.mobsterApiV1 = onRequest(
     listStaffAudit: (args) => listStaffAudit({ db, ...args }),
     assignStaffMembership: (args) => setStaffMembership({ db, auth: getAuth(), ...args }),
     removeStaffMembership: (args) => removeStaffMembership({ db, auth: getAuth(), ...args }),
+    moderatePost: (args) => moderatePost({ db, ...args }),
     allowedOrigins: allowedWebOrigins
   })
 );
