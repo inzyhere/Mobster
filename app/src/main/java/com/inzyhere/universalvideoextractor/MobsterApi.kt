@@ -300,9 +300,12 @@ object MobsterApi {
         )
     }
 
-    suspend fun follow(username: String, follow: Boolean): String {
-        val data = request(if (follow) "POST" else "DELETE",
-            "/v1/profiles/${usernamePath(username)}/follow")
+    suspend fun follow(username: String, follow: Boolean, expectedUid: String? = null): String {
+        val data = request(
+            if (follow) "POST" else "DELETE",
+            "/v1/profiles/${usernamePath(username)}/follow",
+            expectedUid = expectedUid
+        )
         return data.optString("status")
     }
 
