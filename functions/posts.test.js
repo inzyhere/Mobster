@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, MAX_AUDIO_BYTES, hasAudioSignature } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
@@ -266,7 +266,7 @@ test("post likes are idempotent and update the published post counter transactio
     db, uid: "viewer", postId: "post_identifier_001", liked: true
   });
   assert.deepEqual(first, { postId: "post_identifier_001", liked: true, likeCount: 1 });
-  assert.equal(rows["postLikes/post_identifier_001__viewer"].actorUid, "viewer");
+  assert.equal(rows["postLikes/" + postLikeId("post_identifier_001", "viewer")].actorUid, "viewer");
   const repeated = await setPostLike({
     db, uid: "viewer", postId: "post_identifier_001", liked: true
   });
