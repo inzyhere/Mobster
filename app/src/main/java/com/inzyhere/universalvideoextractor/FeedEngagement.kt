@@ -626,6 +626,18 @@ object FeedEngagement {
 
     private fun stateEntries(context: Context, field: String): List<WatchHistoryEntry> {
         val all = stateStore(context)
+        val eventRows = runCatching {
+            JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(EVENTS, "[]"))
+        }.getOrElse { JSONArray() }
+        val eventThumbnails = mutableMapOf<String, String>()
+        for (index in eventRows.length() - 1 downTo 0) {
+            val event = eventRows.optJSONObject(index) ?: continue
+            val url = event.optString("url")
+            val thumbnail = event.optString("thumbnail")
+            if (url.isNotBlank() && thumbnail.isNotBlank() && url !in eventThumbnails) {
+                eventThumbnails[url] = thumbnail
+            }
+        }
         val result = mutableListOf<WatchHistoryEntry>()
         val keys = all.keys()
         while (keys.hasNext()) {
@@ -634,7 +646,7 @@ object FeedEngagement {
             val url = item.optString("url")
             if (url.startsWith("https://") || url.startsWith("http://")) {
                 result.add(WatchHistoryEntry(url, item.optString("title", "Video"),
-                    thumbnail = item.optString("thumbnail"),
+                    thumbnail = item.optString("thumbnail").ifBlank { eventThumbnails[url].orEmpty() },
                     uploader = item.optString("creator"), platform = item.optString("platform", "Video"),
                     watchedAt = item.optLong("updatedAt", 0L)))
             }
