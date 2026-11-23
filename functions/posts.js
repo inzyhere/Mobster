@@ -234,7 +234,7 @@ function iso(value) {
   return value && typeof value.toDate === "function" ? value.toDate().toISOString() : null;
 }
 
-async function createPost({ db, bucket, uid, type, text = "", title = "", artist = "", postId, mediaPath }) {
+async function createPost({ db, bucket, uid, type, text = "", title = "", artist = "", rightsConfirmed = false, postId, mediaPath }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
   if (!["text", "voice", "audio"].includes(type)) {
     throw fail("invalid_post_type", "Posts support text, Mobster voice recordings, or uploaded audio only.");
@@ -248,6 +248,12 @@ async function createPost({ db, bucket, uid, type, text = "", title = "", artist
     throw fail("invalid_post_text", "Post text must be within the allowed length.");
   }
 
+  if (type === "audio" && rightsConfirmed !== true) {
+    throw fail("invalid_audio_rights_declaration", "Confirm that you own this audio or have permission to share it on Mobster.");
+  }
+  if (type !== "audio" && rightsConfirmed !== false) {
+    throw fail("invalid_audio_rights_declaration", "The audio rights declaration is only valid for uploaded audio posts.");
+  }
   if (typeof title !== "string" || title.trim().length > 120 ||
       typeof artist !== "string" || artist.trim().length > 80) {
     throw fail("invalid_post_metadata", "Audio title must be 120 characters or fewer and artist must be 80 characters or fewer.");
@@ -308,6 +314,8 @@ async function createPost({ db, bucket, uid, type, text = "", title = "", artist
       text: text.trim(),
       title: title.trim(),
       artist: artist.trim(),
+      rightsConfirmed: type === "audio",
+      rightsConfirmedAt: type === "audio" ? FieldValue.serverTimestamp() : null,
       mediaPath: mediaMetadata ? mediaPath : null,
       mediaSize: mediaMetadata ? mediaMetadata.size : null,
       mediaContentType: mediaMetadata ? mediaMetadata.contentType : null,
@@ -318,7 +326,7 @@ async function createPost({ db, bucket, uid, type, text = "", title = "", artist
       updatedAt: FieldValue.serverTimestamp()
     });
   });
-  return { postId, type, text: text.trim(), title: title.trim(), artist: artist.trim(), mediaPath: mediaMetadata ? mediaPath : null, mediaContentType: mediaMetadata ? mediaMetadata.contentType : null, mediaSize: mediaMetadata ? mediaMetadata.size : null, status: "published" };
+  return { postId, type, text: text.trim(), title: title.trim(), artist: artist.trim(), rightsConfirmed: type === "audio", mediaPath: mediaMetadata ? mediaPath : null, mediaContentType: mediaMetadata ? mediaMetadata.contentType : null, mediaSize: mediaMetadata ? mediaMetadata.size : null, status: "published" };
 }
 
 async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20, type = null }) {
@@ -931,7 +939,7 @@ async function reportPost({ db, uid, postId, reason, details = "" }) {
   if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
     throw fail("post_not_found", "Post not found.");
   }
-  const allowedReasons = new Set(["spam", "harassment", "impersonation", "harmful_content", "other"]);
+  const allowedReasons = new Set(["spam", "harassment", "impersonation", "harmful_content", "copyright", "other"]);
   if (typeof reason !== "string" || !allowedReasons.has(reason)) {
     throw fail("invalid_report_reason", "Choose a valid report reason.");
   }
