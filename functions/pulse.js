@@ -5,6 +5,8 @@ const MOMENT_TTL_MS = 30_000;
 const MAX_MOMENT_LIFETIME_MS = 90_000;
 const MIN_CHANGE_INTERVAL_MS = 1_000;
 const MIN_MOMENT_START_INTERVAL_MS = 4_000;
+const VERIFICATION_WINDOW_MS = 60_000;
+const MAX_VERIFICATIONS_PER_WINDOW = 12;
 
 // These are expressive states, not approval/disapproval controls. Keep the
 // vocabulary compact and revise it through product validation before UI freeze.
@@ -51,6 +53,27 @@ function activeMomentPayload(momentId, data) {
 function createPulseService({ db, clock = () => Date.now(), verifyLiveStream = null }) {
   if (!db) throw new TypeError("A Firestore database is required.");
 
+  async function consumeVerificationBudget(uid) {
+    const uidHash = createHash("sha256").update(uid).digest("hex");
+    const budgetRef = db.collection("livePulseVerificationLimits").doc(uidHash);
+    const now = clock();
+    await db.runTransaction(async tx => {
+      const snapshot = await tx.get(budgetRef);
+      const current = snapshot.exists ? snapshot.data() : {};
+      const windowStartedAt = current.windowStartedAt?.toMillis?.() || 0;
+      const inWindow = windowStartedAt > 0 && now - windowStartedAt < VERIFICATION_WINDOW_MS;
+      const count = inWindow ? Number(current.count || 0) : 0;
+      if (count >= MAX_VERIFICATIONS_PER_WINDOW) {
+        throw new PulseError("rate_limited", "Too many live-stream checks. Wait a minute and try again.");
+      }
+      tx.set(budgetRef, {
+        windowStartedAt: Timestamp.fromMillis(inWindow ? windowStartedAt : now),
+        count: count + 1,
+        expiresAt: Timestamp.fromMillis(now + VERIFICATION_WINDOW_MS * 2)
+      });
+    });
+  }
+
   async function assertVerifiedLiveStream({ streamId, provider, providerStreamId }) {
     const canonicalProvider = typeof provider === "string" ? provider.trim().toLowerCase() : "";
     const nativeId = typeof providerStreamId === "string" ? providerStreamId.trim() : "";
@@ -80,11 +103,12 @@ function createPulseService({ db, clock = () => Date.now(), verifyLiveStream = n
 
   async function createPulseMoment({ uid, streamId, provider, providerStreamId, expression }) {
     validateStreamId(streamId);
-    await assertVerifiedLiveStream({ streamId, provider, providerStreamId });
     validateExpression(expression);
     if (typeof uid !== "string" || !uid) {
       throw new PulseError("unauthenticated", "Sign in to send a Pulse.");
     }
+    await consumeVerificationBudget(uid);
+    await assertVerifiedLiveStream({ streamId, provider, providerStreamId });
 
     const now = clock();
     const momentRef = db.collection("livePulseMoments").doc();
@@ -142,7 +166,6 @@ function createPulseService({ db, clock = () => Date.now(), verifyLiveStream = n
 
   async function joinPulseMoment({ uid, streamId, momentId, provider, providerStreamId, expression }) {
     validateStreamId(streamId);
-    await assertVerifiedLiveStream({ streamId, provider, providerStreamId });
     validateExpression(expression);
     if (typeof uid !== "string" || !uid) {
       throw new PulseError("unauthenticated", "Sign in to join a Pulse.");
@@ -150,6 +173,8 @@ function createPulseService({ db, clock = () => Date.now(), verifyLiveStream = n
     if (typeof momentId !== "string" || !/^[A-Za-z0-9_-]{1,160}$/.test(momentId)) {
       throw new PulseError("invalid_moment_id", "The Pulse moment identifier is invalid.");
     }
+    await consumeVerificationBudget(uid);
+    await assertVerifiedLiveStream({ streamId, provider, providerStreamId });
 
     const momentRef = db.collection("livePulseMoments").doc(momentId);
     const stateRef = db.collection("livePulseMomentState").doc(momentId);
