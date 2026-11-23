@@ -117,6 +117,7 @@ class SearchActivity : ComponentActivity() {
                 var sourceLocatorStatus by remember { mutableStateOf("") }
                 val shareDiagnostics = remember { intent.getStringExtra(EXTRA_SHARE_DIAGNOSTICS).orEmpty() }
                 var analyzing by remember { mutableStateOf(false) }
+                var queueingDownload by remember { mutableStateOf(false) }
                 var attempted by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
 
@@ -141,32 +142,54 @@ class SearchActivity : ComponentActivity() {
                 }
 
                 fun queueDownload() {
-                    if (selected.isBlank()) return
-                    val jobDir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "mobster_jobs/${UUID.randomUUID()}")
-                    val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
+                    if (selected.isBlank() || queueingDownload) return
+                    val urlSnapshot = resolvedUrl.ifBlank { link.trim() }
+                    val formatSnapshot = selected
+                    val titleSnapshot = title.ifBlank { "Mobster download" }
+                    val headersSnapshot = requestHeaders
                     val plannedStartAt = scheduledAtMillis ?: 0L
-                    val input = Data.Builder()
-                        .putString(DownloadWorker.KEY_URL, resolvedUrl.ifBlank { link.trim() })
-                        .putString(DownloadWorker.KEY_FORMAT, selected)
-                        .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Mobster download" })
-                        .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
-                        .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
-                    headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
-                    val requestData = input.build()
-                    val initialDelay = (plannedStartAt - System.currentTimeMillis()).coerceAtLeast(0L)
-                    val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                        .setConstraints(DownloadWorker.networkConstraints(this@SearchActivity))
-                        .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
-                        .setInputData(requestData)
-                        .addTag(DownloadWorker.TAG)
-                        .build()
-                    DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
-                    WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
-                        "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
-                    )
-                    // Close the share/analyzer task after WorkManager has accepted the job.
-                    // The foreground worker continues independently of this Activity.
-                    finishAffinity()
+                    queueingDownload = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val jobDir = File(
+                                    getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                                    "mobster_jobs/${UUID.randomUUID()}"
+                                )
+                                val headerFile = MediaRequestHeaders.persist(jobDir, headersSnapshot)
+                                val input = Data.Builder()
+                                    .putString(DownloadWorker.KEY_URL, urlSnapshot)
+                                    .putString(DownloadWorker.KEY_FORMAT, formatSnapshot)
+                                    .putString(DownloadWorker.KEY_TITLE, titleSnapshot)
+                                    .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                    .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
+                                headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
+                                val requestData = input.build()
+                                val initialDelay = (plannedStartAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                                    .setConstraints(DownloadWorker.networkConstraints(this@SearchActivity))
+                                    .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
+                                    .setInputData(requestData)
+                                    .addTag(DownloadWorker.TAG)
+                                    .build()
+                                DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
+                                WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
+                                    "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+                                ).result.get()
+                            }
+                            Toast.makeText(
+                                this@SearchActivity,
+                                if (plannedStartAt > System.currentTimeMillis()) "Download scheduled" else "Download added to queue",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            finish()
+                        } catch (error: Exception) {
+                            status = "Couldn't queue download: ${error.message ?: "Please try again."}"
+                            Toast.makeText(this@SearchActivity, "Couldn't start download. Please try again.", Toast.LENGTH_LONG).show()
+                        } finally {
+                            queueingDownload = false
+                        }
+                    }
                 }
 
                 fun queueSelectedPlaylist(quality: String = playlistQuality) {
@@ -525,13 +548,6 @@ class SearchActivity : ComponentActivity() {
                                 Text("Open in Mobster Browser")
                             }
                         }
-                        if (sourceLocatorStatus.isNotBlank()) {
-                            Text(
-                                sourceLocatorStatus,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                         if (playlistEntries.isNotEmpty() || formats.isNotEmpty()) {
                             DownloadScheduleSelector(
                                 scheduledAtMillis = scheduledAtMillis,
@@ -677,10 +693,10 @@ class SearchActivity : ComponentActivity() {
                                     Text(format.label, style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
-                            Button(onClick = { queueDownload() }, enabled = selected.isNotBlank() && !analyzing, modifier = Modifier.fillMaxWidth()) {
+                            Button(onClick = { queueDownload() }, enabled = selected.isNotBlank() && !analyzing && !queueingDownload, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Outlined.Download, null)
                                 Spacer(Modifier.padding(horizontal = 4.dp))
-                                Text("Download")
+                                Text(if (queueingDownload) "Starting…" else "Download")
                             }
                         }
                         if (attempted && formats.isEmpty() && playlistEntries.isEmpty() && !analyzing) {
