@@ -73,7 +73,7 @@ test("permission checks allow administrators and only explicit active staff gran
     }
   });
   assert.deepEqual(
-    await requirePermission({ db, uid: "admin-1", claims: { admin: true }, permission: "anything:manage" }),
+    await requirePermission({ db, auth: { getUser: async uid => ({ uid, disabled: false, customClaims: { admin: true } }) }, uid: "admin-1", claims: { admin: true }, permission: "anything:manage" }),
     { uid: "admin-1", role: "admin", permissions: ["*"] }
   );
   assert.equal(
@@ -120,7 +120,7 @@ test("mutating staff permissions are checked against the same transaction snapsh
   );
   await db.runTransaction(async tx => {
     const grant = await requirePermissionInTransaction({
-      tx, db, uid: "admin-1", claims: { admin: true }, permission: "content:moderate"
+      tx, db, uid: "admin-1", claims: { admin: true }, adminVerified: true, permission: "content:moderate"
     });
     assert.equal(grant.role, "admin");
   });
