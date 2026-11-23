@@ -303,7 +303,7 @@ fun VideoDiscoverySection(
                             .put("is_live", item.isLive).put("live_status", item.liveStatus))
                     }
                 }
-                context.getSharedPreferences("mobster_discovery", 0).edit()
+                mobsterAccountPreferences(context, "mobster_discovery").edit()
                     .putString("last_query", feedQuery).putInt("last_page", 0)
                     .putString("feed_items", saved.toString()).apply()
                 scope.launch { listState.scrollToItem(0) }
@@ -336,7 +336,7 @@ fun VideoDiscoverySection(
             playlists = emptyList()
         }
         var retryPage: Int? = null
-        val prefs = context.getSharedPreferences("mobster_discovery", 0)
+        val prefs = mobsterAccountPreferences(context, "mobster_discovery")
         val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
@@ -626,7 +626,7 @@ fun VideoDiscoverySection(
     }
 
     LaunchedEffect(Unit) {
-        val prefs = context.getSharedPreferences("mobster_discovery", 0)
+        val prefs = mobsterAccountPreferences(context, "mobster_discovery")
         val restored = withContext(Dispatchers.IO) {
             runCatching {
                 val array = org.json.JSONArray(prefs.getString("feed_items", "[]"))
@@ -863,7 +863,7 @@ fun VideoDiscoverySection(
                 feedQuery = feedQuery.ifBlank { query }
                 // Rotate the generic discovery lane on every manual refresh.
                 // Re-requesting page 0 replayed the same lane and its page cache.
-                val prefs = context.getSharedPreferences("mobster_discovery", 0)
+                val prefs = mobsterAccountPreferences(context, "mobster_discovery")
                 val refreshPage = maxOf(
                     prefs.getInt("home_refresh_seed", 0),
                     prefs.getInt("last_page", 0) + 1
@@ -1716,7 +1716,7 @@ private fun personalizedFeedCategories(context: Context): List<String> {
 }
 
 private fun rememberWatched(context: Context, title: String) {
-    val prefs = context.getSharedPreferences("mobster_discovery", 0)
+    val prefs = mobsterAccountPreferences(context, "mobster_discovery")
     val history = prefs.getString("watched_titles", "").orEmpty().split("\n")
         .filter { it.isNotBlank() }.toMutableList()
     history.remove(title)
