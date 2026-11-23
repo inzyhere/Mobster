@@ -607,6 +607,8 @@ private fun MobsterSocialSection() {
     var profileLoaded by remember { mutableStateOf(false) }
     var postDraft by remember { mutableStateOf("") }
     var myPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
+    var myPostsCursor by remember { mutableStateOf<String?>(null) }
+    var myPostsBusy by remember { mutableStateOf(false) }
     var followingPosts by remember { mutableStateOf<List<MobsterFeedPost>>(emptyList()) }
     var followingCursor by remember { mutableStateOf<String?>(null) }
     var followingFeedBusy by remember { mutableStateOf(false) }
@@ -657,13 +659,36 @@ private fun MobsterSocialSection() {
         }
     }
 
+    val loadMyPosts: (Boolean) -> Unit = { refresh ->
+        val requestUid = user?.uid
+        val requestedUsername = username
+        if (requestUid != null && requestedUsername.isNotBlank() && !myPostsBusy) scope.launch {
+            myPostsBusy = true
+            try {
+                val page = MobsterApi.posts(requestedUsername, if (refresh) null else myPostsCursor)
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    myPosts = if (refresh) page.posts else myPosts + page.posts
+                    myPostsCursor = page.nextCursor
+                }
+            } catch (error: Exception) {
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    status = error.localizedMessage ?: "Could not load your posts."
+                }
+            } finally {
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    myPostsBusy = false
+                }
+            }
+        }
+    }
+
     val audioPostPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             postBusy = true
             status = null
             try {
                 MobsterApi.publishAudioPost(context, uri)
-                myPosts = MobsterApi.posts(username).posts
+                loadMyPosts(true)
                 status = "Audio post published."
             } catch (error: Exception) {
                 status = error.localizedMessage ?: "Could not publish audio."
@@ -699,6 +724,9 @@ private fun MobsterSocialSection() {
         followingFeedBusy = false
         followingPosts = emptyList()
         followingCursor = null
+        myPosts = emptyList()
+        myPostsCursor = null
+        myPostsBusy = false
         if (user == null) {
             username = ""
             displayName = ""
@@ -707,6 +735,7 @@ private fun MobsterSocialSection() {
             inbox = emptyList()
             blockedUsers = emptyList()
             myPosts = emptyList()
+            myPostsCursor = null
             followingPosts = emptyList()
             followingCursor = null
             return@LaunchedEffect
@@ -720,11 +749,7 @@ private fun MobsterSocialSection() {
             discoverable = profile.optBoolean("discoverable", false)
             profileLoaded = true
         }.onFailure { status = it.localizedMessage ?: "Could not load your Mobster profile." }
-        if (username.isNotBlank()) {
-            runCatching { MobsterApi.posts(username) }
-                .onSuccess { myPosts = it.posts }
-                .onFailure { status = it.localizedMessage ?: "Could not load your posts." }
-        }
+        if (username.isNotBlank()) loadMyPosts(true)
         loadFollowingFeed(true)
         runCatching { MobsterApi.followInbox() }.onSuccess { inbox = it.requests }
         runCatching { MobsterApi.blockedUsers() }.onSuccess { blockedUsers = it }
@@ -822,7 +847,7 @@ private fun MobsterSocialSection() {
                                 try {
                                     MobsterApi.publishTextPost(postDraft)
                                     postDraft = ""
-                                    myPosts = MobsterApi.posts(username).posts
+                                    loadMyPosts(true)
                                     status = "Post published."
                                 } catch (error: Exception) {
                                     status = error.localizedMessage ?: "Could not publish post."
@@ -860,7 +885,7 @@ private fun MobsterSocialSection() {
                                         postBusy = true
                                         try {
                                             MobsterApi.publishAudioPost(context, Uri.fromFile(file), voiceRecording = true)
-                                            myPosts = MobsterApi.posts(username).posts
+                                            loadMyPosts(true)
                                             status = "Voice post published."
                                         } catch (error: Exception) {
                                             status = error.localizedMessage ?: "Could not publish voice post."
@@ -880,11 +905,11 @@ private fun MobsterSocialSection() {
                         enabled = !postBusy,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (isRecordingVoice) "Stop & publish voice recording" else "Record voice post") }
-                    if (myPosts.isEmpty()) {
+                    if (myPosts.isEmpty() && !myPostsBusy) {
                         Text("No posts yet.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        myPosts.forEach { post ->
+                    }
+                    myPosts.forEach { post ->
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(MobsterCorners.card),
@@ -915,6 +940,14 @@ private fun MobsterSocialSection() {
                                     }
                                 }
                             }
+                    }
+                    if (myPostsBusy || myPostsCursor != null) {
+                        OutlinedButton(
+                            onClick = { loadMyPosts(myPosts.isEmpty()) },
+                            enabled = !myPostsBusy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (myPostsBusy) "Loading your posts…" else "Load older posts")
                         }
                     }
                     HorizontalDivider()
