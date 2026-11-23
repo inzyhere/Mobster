@@ -19,6 +19,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,7 +36,9 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
 
 private data class PulseChoice(val code: String, val label: String, val mark: String)
 
@@ -66,6 +69,11 @@ fun MobsterPulseOverlay(
     modifier: Modifier = Modifier
 ) {
     var moments by remember(streamId) { mutableStateOf(emptyList<MobsterPulseMoment>()) }
+    var clockNowMillis by remember(streamId) { mutableStateOf(System.currentTimeMillis()) }
+    val visibleMoments = moments.filter { moment ->
+        val expiryMillis = runCatching { moment.expiresAt?.let(Instant::parse)?.toEpochMilli() }.getOrNull()
+        expiryMillis != null && expiryMillis > clockNowMillis
+    }
     var startPickerVisible by remember(streamId) { mutableStateOf(false) }
     var joinPickerMomentId by remember(streamId) { mutableStateOf<String?>(null) }
     var joinedMomentIds by remember(streamId) { mutableStateOf(emptySet<String>()) }
@@ -80,13 +88,19 @@ fun MobsterPulseOverlay(
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
-    val audienceSize = moments.sumOf { it.participantCount }.coerceIn(0, 40)
+    LaunchedEffect(streamId) {
+        while (true) {
+            clockNowMillis = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    val audienceSize = visibleMoments.sumOf { it.participantCount }.coerceIn(0, 40)
     val energyAlpha by animateFloatAsState(
         targetValue = if (audienceSize == 0) 0f else (0.035f + audienceSize / 40f * 0.105f),
         animationSpec = tween(durationMillis = 700),
         label = "pulseAudienceEnergy"
     )
-    val dominantExpression = moments.flatMap { it.expressionCounts.entries }
+    val dominantExpression = visibleMoments.flatMap { it.expressionCounts.entries }
         .groupBy { it.key }
         .mapValues { (_, entries) -> entries.sumOf { it.value } }
         .maxByOrNull { it.value }?.key
@@ -130,6 +144,10 @@ fun MobsterPulseOverlay(
                             expiresAt = document.getTimestamp("expiresAt")?.toDate()?.toInstant()?.toString()
                         )
                     }.filter { it.participantCount > 0 }
+                } else if (error != null) {
+                    // Never keep displaying audience energy from a listener that
+                    // has lost its realtime subscription.
+                    moments = emptyList()
                 }
             }
         onDispose { registration.remove() }
@@ -189,7 +207,7 @@ fun MobsterPulseOverlay(
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 62.dp, top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            moments.take(4).forEach { moment ->
+            visibleMoments.take(4).forEach { moment ->
                 val expressions = moment.expressionCounts.entries
                     .filter { it.value > 0 }
                     .sortedByDescending { it.value }
