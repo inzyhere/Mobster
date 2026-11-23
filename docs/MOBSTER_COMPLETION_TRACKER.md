@@ -196,7 +196,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Deployment prerequisite: verify the Cloud Functions runtime identity can sign Cloud Storage URLs (IAM `signBlob` permission) before enabling this endpoint in production.
 
 
-- Remaining stage-6 work: a unified home/community feed, reactions and comments, moderation queue/review operations, and web/iOS client integration are not implemented by this publishing foundation. Do not treat the social layer as complete until those are designed, implemented and verified.
+- Remaining stage-6 work after the following-feed and reaction commits: comments, moderation queue/review operations, and web/iOS client integration remain outstanding. The current following feed is surfaced in Me → Account & settings → Profile & Community; it is not yet a dedicated top-level Community tab or a merged Home feed. Do not treat the social layer as complete until the remaining capabilities are implemented and verified.
 
 ## Social audio publishing audit follow-ups (2026-11-23)
 
