@@ -225,4 +225,51 @@ async function reportPost({ db, uid, postId, reason, details = "" }) {
   });
 }
 
-module.exports = { createPost, listPosts, deletePost, reportPost, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES };
+async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
+  if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const postRef = db.collection("posts").doc(postId);
+  const postSnapshot = await postRef.get();
+  if (!postSnapshot.exists || postSnapshot.data().status !== "published") {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const post = postSnapshot.data();
+  const authorUid = post.authorUid;
+  const expectedPath = `userPosts/${authorUid}/${postId}/media`;
+  if (!authorUid || post.mediaPath !== expectedPath || !bucket) {
+    throw fail("post_audio_unavailable", "This post has no playable audio.");
+  }
+  const [viewerDeletion, authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
+    db.collection("accountDeletionJobs").doc(uid).get(),
+    db.collection("accountDeletionJobs").doc(authorUid).get(),
+    db.collection("publicProfiles").doc(authorUid).get(),
+    db.collection("blockEdges").doc(uid + "__" + authorUid).get(),
+    db.collection("blockEdges").doc(authorUid + "__" + uid).get(),
+    db.collection("followEdges").doc(uid + "__" + authorUid).get()
+  ]);
+  if ((viewerDeletion.exists && activeDeletion(viewerDeletion.data()))) {
+    throw fail("account_deletion_in_progress", "This account is being deleted.");
+  }
+  if ((authorDeletion.exists && activeDeletion(authorDeletion.data())) || !profile.exists) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const owner = uid === authorUid;
+  const author = profile.data();
+  if (!owner && (viewerBlock.exists || authorBlock.exists || author.discoverable !== true ||
+      (author.visibility !== "public" && !follow.exists))) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  const file = bucket.file(expectedPath);
+  try {
+    await file.getMetadata();
+    const expiresAt = now() + 5 * 60 * 1000;
+    const [url] = await file.getSignedUrl({ action: "read", expires: expiresAt });
+    return { url, expiresAt };
+  } catch (_) {
+    throw fail("post_audio_unavailable", "This post's audio is temporarily unavailable.");
+  }
+}
+
+module.exports = { createPost, listPosts, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES };
