@@ -542,3 +542,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Commits: `e45a406afbb374c65c2dee8f354e79cacc4a5b71`, `1e472cbdb4ca5a24950a20a49773de05e7a0be77`, `477d0c2fa01f101f361f06168f2d019b88a45fee`, `151d58fe1b885043f2871dbbff858cb4ec03b483`, `a2242e13aeabe6c21420a47a1944c3ed150f6f72`, `9a2613725c0a64cbbc90487bdab3d945f6e23098`.
 
 - Follow-action response normalization maps the backend's `not_following` state back to the discovery UI's canonical `none` state, so a user can follow again after cancelling a follow/request. Commit: `8df235194f0077e5621f5e34b33638cef385f92e`.
+
+- Push handoff now carries a monotonically increasing launch sequence so tapping the same notification again after leaving the inbox triggers navigation/reload rather than being swallowed by unchanged Compose state. Notification navigation also clears competing Me-screen subviews and places the inbox first in Account & settings. Commits: `5d53234ee365c4e187bf0ddcce854a8e84fa7683`, `3f8126b103420f5bd7a0dfbde9f2d306e38ca5b3`, `715898d491e2ef784001039c337c35882588c34c`, `7cb16a8c44b63fe1a46dc19f6512b9fd7c17ba3d`.
