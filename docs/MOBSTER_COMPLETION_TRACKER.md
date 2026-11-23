@@ -315,3 +315,5 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Viewer identity hardening: profile-post pages, following-feed pages, audio signed-URL requests, likes, post reports and post deletion now accept an expected UID and reject a Firebase account switch before sending the request. The Android UI captures the initiating UID for destructive actions and resets audio player state per viewer. This complements the existing comment/follow/report/publish identity guards.
 - Commits: afb19e813d9b671e0e0d2e9fe8526eec196d57ae, 5a4f2278958925eff67ba1785c836e25ff44af2e, 0682f8aed44b75360cf2cc580e6912639eff7580.
 - Verification: JavaScript source/test files pass syntax parsing; `MeScreen.kt` has balanced delimiters and no duplicate imports. No Android compile, full Node test suite, Firebase emulator run, device test or APK build was performed.
+- Owner-post recovery deletion guard: the owner-only publish-confirmation lookup now has a regression assertion that an active account-deletion lease blocks recovery. A focused current-source harness passed owner, non-owner and active-deletion cases.
+- Commit: 8dc150a55e4071c1cf2d74d8e75e8200cdd76f0b.
