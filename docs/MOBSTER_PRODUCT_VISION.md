@@ -32,7 +32,7 @@ Do not expose private contact details or imply that a public figure is available
 
 ## Live-stream interaction: Pulse only
 
-Pulse is the sole built-in live-stream audience-expression experience approved for Mobster. Its purpose is to make viewers feel that they are living inside the same unfolding moment together, like a concert crowd—not merely watching a stream or pressing a reaction button.
+Pulse is the sole built-in live-stream audience-expression experience approved for Mobster. It applies to eligible streams that Mobster has reliably classified as currently live, including supported external providers; it is not limited to broadcasts hosted by Mobster. Its purpose is to make viewers feel that they are living inside the same unfolding moment together, like a concert crowd—not merely watching a stream or pressing a reaction button.
 
 Pulse is visible across the livestream viewing experience, not confined to a small reaction panel. Viewers express genuine feelings about what is happening. Their expressions contribute to a shared, evolving audience moment that other viewers can notice, join, and add their own expressive twist to. Joining must not require copying the initiating expression; different feelings can coexist. The collective signal should emerge from real, voluntary viewer activity, evolve in real time, and fade naturally without obscuring the stream.
 
