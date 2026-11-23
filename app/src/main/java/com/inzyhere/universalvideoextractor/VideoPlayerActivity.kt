@@ -23,6 +23,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -84,6 +89,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -366,7 +374,17 @@ internal fun YouTubeCustomPlayer(
     externalPlaybackControl: Boolean = false
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
+    DisposableEffect(lifecycleOwner, webView) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                webView?.evaluateJavascript("mobsterPause()", null)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var playing by remember(videoId) { mutableStateOf(false) }
     var playerReady by remember(videoId) { mutableStateOf(false) }
     var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
@@ -698,15 +716,28 @@ internal fun YouTubeCustomPlayer(
         }
         }
         if (playbackFeedback == "seek_forward" || playbackFeedback == "seek_backward") {
-            Text(
-                if (playbackFeedback == "seek_forward") "10s ⏩⏩" else "10s ⏪⏪",
-                modifier = Modifier.align(Alignment.Center)
-                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 22.dp, vertical = 14.dp),
-                color = androidx.compose.ui.graphics.Color.White,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
+            AnimatedVisibility(
+                visible = true,
+                modifier = Modifier.align(Alignment.Center),
+                enter = fadeIn() + scaleIn(initialScale = .65f),
+                exit = fadeOut() + scaleOut(targetScale = .8f)
+            ) {
+                Row(
+                    Modifier.background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 22.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        if (playbackFeedback == "seek_forward") Icons.Outlined.Forward10 else Icons.Outlined.Replay10,
+                        contentDescription = null,
+                        tint = androidx.compose.ui.graphics.Color.White,
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Text("10s", color = androidx.compose.ui.graphics.Color.White,
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+            }
         } else if (playbackFeedback.isNotBlank()) {
             Box(
                 Modifier.align(Alignment.Center).size(64.dp)
@@ -1319,8 +1350,33 @@ fun ResolvedMediaPlayer(
                         )
                     }
                 }
-                if (gestureMessage.isNotBlank()) {
-                    Text(gestureMessage, Modifier.align(Alignment.Center).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), RoundedCornerShape(MobsterCorners.control)).padding(horizontal = 14.dp, vertical = 8.dp), color = androidx.compose.ui.graphics.Color.White)
+                if (gestureMessage.startsWith("10s")) {
+                    AnimatedVisibility(
+                        visible = true,
+                        modifier = Modifier.align(Alignment.Center),
+                        enter = fadeIn() + scaleIn(initialScale = .65f),
+                        exit = fadeOut() + scaleOut(targetScale = .8f)
+                    ) {
+                        Row(
+                            Modifier.background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f), RoundedCornerShape(24.dp))
+                                .padding(horizontal = 22.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                if (gestureMessage.contains("⏩")) Icons.Outlined.Forward10 else Icons.Outlined.Replay10,
+                                contentDescription = null,
+                                tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Text("10s", color = androidx.compose.ui.graphics.Color.White,
+                                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else if (gestureMessage.isNotBlank()) {
+                    Text(gestureMessage, Modifier.align(Alignment.Center)
+                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), RoundedCornerShape(MobsterCorners.control))
+                        .padding(horizontal = 14.dp, vertical = 8.dp), color = androidx.compose.ui.graphics.Color.White)
                 }
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
