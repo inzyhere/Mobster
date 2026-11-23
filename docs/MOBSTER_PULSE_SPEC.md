@@ -89,8 +89,10 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 
 - Server-authoritative moment creation, joining with an expressive twist, expression updates, withdrawal, and active-moment listing.
 - Authenticated API routes under `/v1/live/{streamId}/pulse`.
-- Aggregate-only parent documents are readable by authenticated viewers for Firestore realtime subscriptions; participant documents and rate-limit records remain server-only.
+- Aggregate-only parent documents are readable by authenticated viewers for Firestore realtime subscriptions; participant documents, raw aggregate state, and rate-limit records remain server-only.
+- Public expression counts and audience size remain hidden until at least five distinct viewers participate in the same moment; they are hidden again if the active audience falls below that threshold.
 - Short-lived moments, bounded maximum lifetime, per-viewer creation/change throttles, and Firestore TTL policies for transient records.
+- Private raw aggregate state separated from the realtime-readable moment document, with a five-viewer privacy floor for public audience counts and expression breakdowns.
 - Android Pulse overlay with live aggregate updates, peripheral audience-energy visuals, expression selection, joining, and withdrawal.
 - Live discovery results pass a provider-qualified stream key into the full player; ordinary VOD playback does not mount Pulse.
 - Home inline playback now mounts the same Pulse overlay for currently-live feed items, so the shared audience experience is not limited to the search-result player.
@@ -98,7 +100,7 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 
 **Not yet verified:** automated Functions tests, Firestore rules/index deployment, Android compilation, device behavior, and production fan-out under load. The expression vocabulary remains provisional. No production deployment has been performed.
 
-**Known production blockers:** the current implementation updates one aggregate parent document for every participation change, which is suitable only for a controlled low-volume pilot and must be replaced with sharded aggregate counters (or another bounded high-fan-out design) before large audiences. The API also validates the stream ID's shape but does not yet independently verify that the referenced provider broadcast is currently live; provider-qualified client IDs alone are not sufficient proof.
+**Known production blockers:** the current implementation updates one aggregate parent document and one private aggregate-state document for every participation change. The privacy split prevents small-group sentiment disclosure, but does not solve the single-moment write hotspot; sharded aggregate counters (or another bounded high-fan-out design) are still required before large audiences. The API also validates the stream ID's shape but does not yet independently verify that the referenced provider broadcast is currently live; provider-qualified client IDs alone are not sufficient proof.
 
 ## 10. Validation before broad rollout
 
