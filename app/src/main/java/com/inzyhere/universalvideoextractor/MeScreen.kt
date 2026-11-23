@@ -970,30 +970,43 @@ private fun MobsterSocialSection() {
                             } else {
                                 val recorder = voiceRecorder
                                 val file = voiceFile
+                                val ownerUid = voiceRecordingOwnerUid
                                 voiceRecorder = null
                                 voiceFile = null
+                                voiceRecordingOwnerUid = null
                                 isRecordingVoice = false
                                 val stopped = runCatching { recorder?.stop() }.isSuccess
                                 runCatching { recorder?.release() }
-                                if (stopped && file != null && file.isFile && file.length() > 0L) {
+                                if (stopped && file != null && file.isFile && file.length() > 0L &&
+                                    ownerUid != null && FirebaseAuth.getInstance().currentUser?.uid == ownerUid) {
                                     scope.launch {
+                                        if (FirebaseAuth.getInstance().currentUser?.uid != ownerUid) {
+                                            file.delete()
+                                            return@launch
+                                        }
                                         postBusy = true
                                         try {
                                             MobsterApi.publishAudioPost(context, Uri.fromFile(file), voiceRecording = true)
-                                            loadMyPosts(true)
-                                            status = "Voice post published."
+                                            if (FirebaseAuth.getInstance().currentUser?.uid == ownerUid) {
+                                                loadMyPosts(true)
+                                                status = "Voice post published."
+                                            }
                                         } catch (error: Exception) {
-                                            status = error.localizedMessage ?: "Could not publish voice post."
+                                            if (FirebaseAuth.getInstance().currentUser?.uid == ownerUid) {
+                                                status = error.localizedMessage ?: "Could not publish voice post."
+                                            }
                                         } finally {
                                             file.delete()
                                             voiceFile = null
-                                            postBusy = false
+                                            if (FirebaseAuth.getInstance().currentUser?.uid == ownerUid) postBusy = false
                                         }
                                     }
                                 } else {
                                     file?.delete()
                                     voiceFile = null
-                                    status = "Recording was too short or could not be saved."
+                                    if (ownerUid == FirebaseAuth.getInstance().currentUser?.uid) {
+                                        status = "Recording was too short or could not be saved."
+                                    }
                                 }
                             }
                         },
