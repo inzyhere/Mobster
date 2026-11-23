@@ -1761,7 +1761,7 @@ private fun YouTubeAccountSection() {
     fun acceptYouTubeAuthorization(token: String?, grantedScopes: List<String>) {
         val requiredScopes = setOf(
             YouTubeAccountClient.READ_ONLY_SCOPE,
-            YouTubeAccountClient.PLAYLIST_WRITE_SCOPE
+            YouTubeAccountClient.YOUTUBE_WRITE_SCOPE
         )
         val missingScopes = requiredScopes - grantedScopes.toSet()
         if (token.isNullOrBlank()) {
@@ -1801,7 +1801,7 @@ private fun YouTubeAccountSection() {
             val request = AuthorizationRequest.builder()
                 .setRequestedScopes(listOf(
                     Scope(YouTubeAccountClient.READ_ONLY_SCOPE),
-                    Scope(YouTubeAccountClient.PLAYLIST_WRITE_SCOPE)
+                    Scope(YouTubeAccountClient.YOUTUBE_WRITE_SCOPE)
                 ))
                 .build()
             val host = activity
@@ -1849,7 +1849,7 @@ private fun YouTubeAccountSection() {
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(listOf(
                 Scope(YouTubeAccountClient.READ_ONLY_SCOPE),
-                Scope(YouTubeAccountClient.PLAYLIST_WRITE_SCOPE)
+                Scope(YouTubeAccountClient.YOUTUBE_WRITE_SCOPE)
             ))
             .build()
         Identity.getAuthorizationClient(host).authorize(request)
@@ -2070,7 +2070,7 @@ private fun YouTubeAccountSection() {
                         val revokeRequest = RevokeAccessRequest.builder()
                             .setScopes(listOf(
                                 Scope(YouTubeAccountClient.READ_ONLY_SCOPE),
-                                Scope(YouTubeAccountClient.PLAYLIST_WRITE_SCOPE)
+                                Scope(YouTubeAccountClient.YOUTUBE_WRITE_SCOPE)
                             ))
                             .build()
                         Identity.getAuthorizationClient(context).revokeAccess(revokeRequest)
