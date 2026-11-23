@@ -89,7 +89,7 @@ service cloud.firestore {
     match /staffMembershipAudit/{auditId} { allow read, write: if false; }
 
     // Social graph and moderation records are server-owned; clients use /v1 APIs.
-    match /followEdges/{edgeId} { allow read, write: if false; }
+    match /notifications/{notificationId} { allow read, write: if false; }\n    match /followEdges/{edgeId} { allow read, write: if false; }
     match /followRequests/{requestId} { allow read, write: if false; }
     match /blockEdges/{blockId} { allow read, write: if false; }
     match /userReports/{reportId} { allow read, write: if false; }
