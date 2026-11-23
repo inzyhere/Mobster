@@ -287,7 +287,8 @@ test("administrator permissions are also suspended during account deletion", asy
   });
   await assert.rejects(
     requirePermission({
-      db, uid: "admin-1", claims: { admin: true }, permission: "reports:read"
+      db, auth: { getUser: async uid => ({ uid, disabled: false, customClaims: { admin: true } }) },
+      uid: "admin-1", claims: { admin: true }, permission: "reports:read"
     }),
     error => error.code === "account_deletion_in_progress"
   );
