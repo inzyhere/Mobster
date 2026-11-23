@@ -170,6 +170,7 @@ function createPulseService({ db, clock = () => Date.now() }) {
 
     const momentRef = db.collection("livePulseMoments").doc(momentId);
     const participantRef = momentRef.collection("participants").doc(uid);
+    const now = clock();
     await db.runTransaction(async tx => {
       const [momentSnap, participantSnap] = await Promise.all([
         tx.get(momentRef), tx.get(participantRef)
@@ -178,6 +179,16 @@ function createPulseService({ db, clock = () => Date.now() }) {
       const moment = momentSnap.data();
       if (moment.streamId !== streamId) throw new PulseError("moment_not_found", "This Pulse moment was not found.");
       const participant = participantSnap.data();
+
+      // Expired or inactive moments are no longer part of the shared audience
+      // state. Still remove this viewer's private participation record, but do
+      // not write to an aggregate document that viewers can no longer observe.
+      if (moment.status !== "active" || !moment.expiresAt ||
+          moment.expiresAt.toMillis() <= now) {
+        tx.delete(participantRef);
+        return;
+      }
+
       const counts = { ...(moment.expressionCounts || {}) };
       if (counts[participant.expression] > 0) {
         counts[participant.expression] -= 1;
