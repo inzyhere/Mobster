@@ -940,3 +940,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Applied the account boundary to Home discovery caches and restored feed items, Shorts caches and auto-scroll preference, locally followed Shorts creators, and the cached YouTube account recommendation profile (likes/subscriptions/connection state), in addition to FeedEngagement and WatchHistoryStore.
 - Legacy unscoped local caches are not copied into a signed-in account; their prior owner is ambiguous. This avoids cross-account personalization/profile leakage, at the cost of not automatically restoring those old local-only caches.
 - Status: source committed; sign-in/sign-out/account-switch regression and Android compilation are still required.
+
+
+## Account-switch isolation hardening — follow-up (2026-11-24)
+
+- Profile display-name cache and cached YouTube connection state in Me are now account-scoped. The YouTube section listens for Firebase auth changes, clears the previous account's in-memory token and profile, reloads the new account's connection state, and guards authorization/refresh callbacks against stale account results.
+- Smart download recommendation workers now capture the originating Firebase UID in WorkManager input, use that account's engagement and cooldown preferences, use per-account unique work names, and abort if the active account changes before notification delivery.
+- Source audit confirmed account-scoped preference access in FeedEngagement, WatchHistoryStore, Home discovery cache, Shorts cache/creator follows, YouTube recommendation profile, and Me profile/YouTube state.
+- Status: static source checks passed; Android compilation and real sign-in/sign-out/account-switch end-to-end regression remain unrun.
