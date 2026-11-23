@@ -507,9 +507,16 @@ test("post comments are authenticated, bounded, counted transactionally and dele
     error => error.code === "invalid_comment"
   );
   const created = await createPostComment({
-    db, uid: "viewer", postId: "post_identifier_001", text: "  First comment  "
+    db, uid: "viewer", postId: "post_identifier_001",
+    commentId: "comment_identifier_001", text: "  First comment  "
   });
   assert.equal(created.text, "First comment");
+  assert.equal(created.alreadyExisted, false);
+  const retried = await createPostComment({
+    db, uid: "viewer", postId: "post_identifier_001",
+    commentId: "comment_identifier_001", text: "First comment"
+  });
+  assert.equal(retried.alreadyExisted, true);
   assert.equal(rows["posts/post_identifier_001"].commentCount, 1);
   assert.equal(rows["postComments/" + created.commentId].postAuthorUid, "author");
   await assert.rejects(
