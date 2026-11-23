@@ -772,3 +772,9 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
   - Mobster account sign-in/account-management panel uses the shared glass surface.
   - Commit `54ba8acd0419639c8e05c9d58f5223a3f81a4b5c` (social post cards) and `682789d0350f1818346b6d2a0c07c39ea8a8235c` (account panel).
 - The navigation surface is a restrained Android-native Liquid Glass-inspired treatment (translucency, outline, tonal depth and floating elevation). It is not claimed to reproduce Apple's exact refraction/backdrop sampling. Keep performance and text contrast ahead of visual imitation.
+
+- Notification interaction refinement:
+  - Inbox notification rows are now tappable and route to the appropriate Mobster social destination. Follow-related notifications open the actor's profile when the actor username is available; post activity opens the authenticated social area and the user's posts/comments context.
+  - Opening an unread notification marks it read with the existing expected-UID session guard; failures are surfaced only if the initiating account is still active.
+  - Commits: `c9784661cb927798fe73a3ed65ef659c2a224e36`, `e4f78246cb97bd9da3fa358ccc1ad3135631fe51`, `2ed2194a85b16451360c0bd00ed1ad58f0085631`.
+  - This is source-level navigation wiring; notification-specific destination behaviour still needs device verification.
