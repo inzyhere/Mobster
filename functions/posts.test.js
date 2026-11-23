@@ -540,13 +540,15 @@ test("post comments are chronologically paginated and author identity respects d
             return { exists: value !== undefined, data: () => value };
           } };
         },
-        where(field, value) {
+        where(field, operator, value) {
           assert.equal(name, "postComments");
           assert.equal(field, "postId");
+          assert.equal(operator, "==");
           assert.equal(value, "post_identifier_001");
           const query = {
-            where(nextField, nextValue) {
+            where(nextField, nextOperator, nextValue) {
               assert.equal(nextField, "status");
+              assert.equal(nextOperator, "==");
               assert.equal(nextValue, "published");
               return query;
             },
