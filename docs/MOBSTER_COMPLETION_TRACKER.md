@@ -932,3 +932,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - `WatchHistoryStore` now uses the same Firebase-UID isolation boundary as local engagement state. Each signed-in account has its own watch-history entries and clear/remove operations; signed-out history is stored separately. The old unscoped watch-history bucket is not assigned to an account because its owner cannot be determined.
 - Status: source committed; account-switch/sign-out/sign-in history regression and Android compilation still required.
+
+
+## Expanded account-scoped local state (2026-11-24)
+
+- Centralized local preference namespacing through `mobsterAccountPreferences(context, namespace)`, keyed by the active Firebase UID with a separate `anonymous` namespace.
+- Applied the account boundary to Home discovery caches and restored feed items, Shorts caches and auto-scroll preference, locally followed Shorts creators, and the cached YouTube account recommendation profile (likes/subscriptions/connection state), in addition to FeedEngagement and WatchHistoryStore.
+- Legacy unscoped local caches are not copied into a signed-in account; their prior owner is ambiguous. This avoids cross-account personalization/profile leakage, at the cost of not automatically restoring those old local-only caches.
+- Status: source committed; sign-in/sign-out/account-switch regression and Android compilation are still required.
