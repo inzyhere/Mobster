@@ -271,3 +271,5 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 - Commits: f5ec31d1d91ceae23677c60105a41794ede1a136, 3c94f87d084e256c7010e7e38430217a02d6989f.
 - Comment privacy follow-up: comment listing now filters authors blocked in either direction by the viewer, and does not expose username/display name for undiscoverable comment authors. The UI uses a “No visible comments” empty state so hidden comments are not mistaken for a genuinely empty post.
 - Commits: b17483513009762d6938dca2570b3400b2262626, d0b32d7c33829017f4c8dc2e0ceb69cf313b1337, 7c3975e413576e08fe317286d05b153e8241a169.
+- Moderation-report key hardening: post-report deduplication now uses a SHA-256 key over the reporter UID and post ID instead of delimiter concatenation, preventing ambiguous composite identities. Added a collision-resistance fixture.
+- Commits: 67efff95db910405776e1762bcf2a6c18be346bf, 72aa7bbd7bdaa45ac6562e336412b1c5fd50e262.
