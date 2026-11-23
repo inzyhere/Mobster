@@ -660,3 +660,20 @@ test("post reports require verified auth and reject extra request fields", async
     reason: "spam", details: "Suspicious link"
   });
 });
+
+
+test("post audio URL endpoint requires auth and delegates by verified post ID", async () => {
+  let args;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "viewer" }),
+    getPostAudioUrl: async value => { args = value; return { url: "https://signed.example/audio", expiresAt: 123 }; }
+  });
+  const denied = await invoke(handler, { path: "/v1/posts/post_identifier_001/audio" });
+  assert.equal(denied.statusCode, 401);
+  const accepted = await invoke(handler, {
+    path: "/v1/posts/post_identifier_001/audio",
+    headers: { authorization: "Bearer token" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.deepEqual(args, { uid: "viewer", postId: "post_identifier_001" });
+});
