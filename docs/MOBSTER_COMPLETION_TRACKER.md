@@ -2,6 +2,9 @@
 
 ## Private download cleanup hardening (2026-11-23)
 
+- Multi-format queue submission now handles each selected format independently. A failed request rolls back its own private job directory and persisted metadata while already-enqueued formats remain intact; the UI reports partial success instead of presenting the whole batch as failed. **Android compilation and WorkManager failure-path testing pending.** Commit: `60dfa2b6d81a8534adc705c013bb752cc49aeedd`.
+
+
 - Audit finding: paused-task cleanup trusted the persisted job-directory path and ignored recursive-delete failure. A malformed metadata path could therefore target a location outside Mobster's private download workspace, while the UI hid the task even if cleanup failed.
 - Change: recursive deletion now requires the canonical task directory to be a direct child of this app's `mobster_jobs` directory under app-owned external or internal storage. Persisted header files must resolve inside that same task directory. The task remains visible if validation or deletion fails.
 - Download scheduling now falls back to app-internal files storage if Android cannot provide the external app-specific Downloads directory; it no longer risks constructing a relative path from a null storage root.
