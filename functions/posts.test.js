@@ -12,7 +12,7 @@ test("staff post moderation hides and restores posts transactionally with an aud
   const db = {
     collection(name) {
       if (name === "posts") return { doc: () => postRef };
-      if (name === "accountDeletionJobs") return { doc: () => ({ id: "deletion" }) };
+      if (name === "accountDeletionJobs") return { doc: () => ({ id: "deletion", get: async () => ({ exists: false }) }) };
       if (name === "moderationAudit") return { doc: () => auditRef };
       throw new Error("Unexpected collection " + name);
     },
