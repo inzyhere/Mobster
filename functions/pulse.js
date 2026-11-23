@@ -281,8 +281,11 @@ function createPulseService({ db, clock = () => Date.now() }) {
     return { momentId, left: true };
   }
 
-  async function listActivePulseMoments({ streamId, limit = 8 }) {
+  async function listActivePulseMoments({ uid, streamId, limit = 8 }) {
     validateStreamId(streamId);
+    if (typeof uid !== "string" || !uid) {
+      throw new PulseError("unauthenticated", "Sign in to retrieve Pulse participation.");
+    }
     const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 12) : 8;
     const now = Timestamp.fromMillis(clock());
     const snapshot = await db.collection("livePulseMoments")
@@ -292,9 +295,16 @@ function createPulseService({ db, clock = () => Date.now() }) {
       .orderBy("expiresAt", "asc")
       .limit(safeLimit)
       .get();
-    return {
-      moments: snapshot.docs.map(doc => activeMomentPayload(doc.id, doc.data()))
-    };
+    const moments = await Promise.all(snapshot.docs.map(async doc => {
+      // Return only the caller's own participation bit. Participant documents
+      // remain server-only; no other viewer identity or expression is exposed.
+      const ownParticipation = await doc.ref.collection("participants").doc(uid).get();
+      return {
+        ...activeMomentPayload(doc.id, doc.data()),
+        viewerParticipating: ownParticipation.exists
+      };
+    }));
+    return { moments };
   }
 
   return { createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments };
