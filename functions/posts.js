@@ -1,6 +1,7 @@
 const { FieldValue, FieldPath } = require("firebase-admin/firestore");
 const { createHash, randomUUID } = require("node:crypto");
 const { IdentityError, normalizeUsername } = require("./identity");
+const { requirePermission, AuthorizationError } = require("./authorization");
 
 const MAX_TEXT_LENGTH = 2000;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
@@ -934,6 +935,54 @@ async function reportPost({ db, uid, postId, reason, details = "" }) {
   });
 }
 
+
+async function moderatePost({ db, uid, claims = {}, postId, action, note = "" }) {
+  await requirePermission({ db, uid, claims, permission: "content:moderate" });
+  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
+    throw new IdentityError("post_not_found", "Post not found.");
+  }
+  if (!["hide", "restore"].includes(action)) {
+    throw new IdentityError("invalid_moderation_action", "Choose hide or restore.");
+  }
+  if (typeof note !== "string" || note.trim().length > 500) {
+    throw new IdentityError("invalid_moderation_note", "The moderation note must be 500 characters or fewer.");
+  }
+  const postRef = db.collection("posts").doc(postId);
+  const auditRef = db.collection("moderationAudit").doc();
+  return db.runTransaction(async tx => {
+    const [postSnapshot, deletion] = await Promise.all([
+      tx.get(postRef),
+      tx.get(db.collection("accountDeletionJobs").doc(uid))
+    ]);
+    if (deletion.exists && activeDeletion(deletion.data())) {
+      throw new AuthorizationError("account_deletion_in_progress", "This account is being deleted.");
+    }
+    if (!postSnapshot.exists) throw new IdentityError("post_not_found", "Post not found.");
+    const post = postSnapshot.data();
+    const expectedStatus = action === "hide" ? "published" : "hidden";
+    if (post.status !== expectedStatus) {
+      throw new IdentityError("post_state_conflict", "The post is not in a state that supports this action.");
+    }
+    const nextStatus = action === "hide" ? "hidden" : "published";
+    tx.update(postRef, {
+      status: nextStatus,
+      moderatedBy: uid,
+      moderationNote: note.trim(),
+      moderatedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    tx.create(auditRef, {
+      actorUid: uid,
+      targetUid: post.authorUid || null,
+      postId,
+      action: action === "hide" ? "post_hidden" : "post_restored",
+      note: note.trim(),
+      createdAt: FieldValue.serverTimestamp()
+    });
+    return { postId, status: nextStatus };
+  });
+}
+
 async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
   if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
@@ -981,4 +1030,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, getMyPost, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, postReportId, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
+module.exports = { createPost, listPosts, getMyPost, listFollowingPosts, encodeFeedCursor, decodeFeedCursor, postLikeId, postReportId, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, moderatePost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus };
