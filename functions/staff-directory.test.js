@@ -16,7 +16,7 @@ test("staff directory requires staff:read and returns bounded membership project
     assert.equal(name, "staffMemberships");
     return { orderBy: () => query };
   } };
-  const result = await listStaffMembers({ db, uid: "admin", claims: { admin: true }, limit: 1 });
+  const result = await listStaffMembers({ db, uid: "admin", claims: { admin: true }, auth: { getUser: async uid => ({ uid, customClaims: { admin: true } }) }, limit: 1 });
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].uid, "staff-2");
   assert.equal(result.items[0].role, "manager");
@@ -40,7 +40,7 @@ test("staff audit requires its separate permission and projects audit events", a
     assert.equal(name, "staffMembershipAudit");
     return { orderBy: () => query };
   } };
-  const result = await listStaffAudit({ db, uid: "admin", claims: { admin: true } });
+  const result = await listStaffAudit({ db, uid: "admin", claims: { admin: true }, auth: { getUser: async uid => ({ uid, customClaims: { admin: true } }) } });
   assert.equal(result.items[0].action, "staff_membership_assigned");
   assert.equal("privatePayload" in result.items[0], false);
 });
