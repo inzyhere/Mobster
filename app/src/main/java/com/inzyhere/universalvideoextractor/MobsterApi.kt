@@ -36,7 +36,8 @@ data class MobsterFollowInbox(val requests: List<MobsterFollowRequest>)
 data class MobsterPost(
     val postId: String, val type: String, val text: String, val mediaPath: String?,
     val mediaContentType: String?, val mediaSize: Long?, val createdAt: String?,
-    val likeCount: Long = 0L, val likedByViewer: Boolean = false
+    val likeCount: Long = 0L, val likedByViewer: Boolean = false,
+    val commentCount: Long = 0L
 )
 data class MobsterPostPage(
     val username: String, val displayName: String, val photoPath: String,
@@ -49,6 +50,17 @@ data class MobsterFeedPost(
     val authorPhotoPath: String
 )
 data class MobsterFeedPage(val posts: List<MobsterFeedPost>, val nextCursor: String?)
+
+data class MobsterPostComment(
+    val commentId: String,
+    val postId: String,
+    val text: String,
+    val createdAt: String?,
+    val authorUsername: String,
+    val authorDisplayName: String,
+    val canDelete: Boolean
+)
+data class MobsterCommentPage(val comments: List<MobsterPostComment>, val nextCursor: String?)
 
 object MobsterApi {
     // Firebase Functions default region. The function must be deployed before requests can succeed.
@@ -382,7 +394,7 @@ object MobsterApi {
                 item.optString("mediaContentType").takeIf(String::isNotBlank),
                 item.optLong("mediaSize").takeIf { item.has("mediaSize") && !item.isNull("mediaSize") },
                 item.optString("createdAt").takeIf(String::isNotBlank),
-                item.optLong("likeCount", 0L), item.optBoolean("likedByViewer", false))
+                item.optLong("likeCount", 0L), item.optBoolean("likedByViewer", false), item.optLong("commentCount", 0L))
         }
         return MobsterPostPage(profile.optString("username"), profile.optString("displayName"),
             profile.optString("photoPath"), items, data.optString("nextCursor").takeIf(String::isNotBlank))
@@ -406,7 +418,7 @@ object MobsterApi {
                 item.optString("mediaContentType").takeIf(String::isNotBlank),
                 item.optLong("mediaSize").takeIf { item.has("mediaSize") && !item.isNull("mediaSize") },
                 item.optString("createdAt").takeIf(String::isNotBlank),
-                item.optInt("likeCount", 0), item.optBoolean("likedByViewer", false)
+                item.optLong("likeCount", 0L), item.optBoolean("likedByViewer", false), item.optLong("commentCount", 0L)
             )
             MobsterFeedPost(
                 post,
@@ -416,6 +428,40 @@ object MobsterApi {
             )
         }
         return MobsterFeedPage(items, data.optString("nextCursor").takeIf(String::isNotBlank))
+    }
+
+    suspend fun postComments(postId: String, cursor: String? = null, limit: Int = 20): MobsterCommentPage {
+        require(limit in 1..30) { "Comment page size must be between 1 and 30." }
+        val query = buildString {
+            append("?limit=").append(limit)
+            if (!cursor.isNullOrBlank()) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
+        }
+        val data = request("GET", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/comments$query")
+        val array = data.optJSONArray("comments") ?: JSONArray()
+        val items = (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            MobsterPostComment(
+                item.optString("commentId"), item.optString("postId"), item.optString("text"),
+                item.optString("createdAt").takeIf(String::isNotBlank),
+                item.optString("authorUsername"), item.optString("authorDisplayName"),
+                item.optBoolean("canDelete", false)
+            )
+        }
+        return MobsterCommentPage(items, data.optString("nextCursor").takeIf(String::isNotBlank))
+    }
+
+    suspend fun createPostComment(postId: String, text: String): String {
+        require(text.isNotBlank() && text.trim().length <= 1000) {
+            "Comments must contain 1–1000 characters."
+        }
+        val data = request("POST", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/comments",
+            JSONObject().put("text", text.trim()))
+        return data.optString("commentId").takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("The comment could not be published.")
+    }
+
+    suspend fun deletePostComment(postId: String, commentId: String) {
+        request("DELETE", "/v1/posts/${URLEncoder.encode(postId, "UTF-8")}/comments/${URLEncoder.encode(commentId, "UTF-8")}")
     }
 
     /** Returns a one-hour, server-authorized URL for private/public audio playback. */
