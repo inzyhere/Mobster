@@ -18,9 +18,12 @@ import java.util.UUID
 object MobsterProfilePictureStorage {
     private const val MAX_BYTES = 5L * 1024L * 1024L
 
-    suspend fun upload(context: Context, uri: Uri): String {
+    suspend fun upload(context: Context, uri: Uri, expectedUid: String? = null): String {
         val user = FirebaseAuth.getInstance().currentUser
             ?: throw IllegalStateException("Sign in to Mobster before changing your profile picture.")
+        if (expectedUid != null && user.uid != expectedUid) {
+            throw IllegalStateException("The signed-in account changed. Retry this action from the active account.")
+        }
         val contentType = when (context.contentResolver.getType(uri)?.lowercase()) {
             "image/jpeg", "image/jpg" -> "image/jpeg"
             "image/png" -> "image/png"
@@ -52,7 +55,7 @@ object MobsterProfilePictureStorage {
         try {
             val metadata = StorageMetadata.Builder().setContentType(contentType).build()
             reference.putBytes(bytes, metadata).await()
-            MobsterApi.setProfilePicture(objectPath)
+            MobsterApi.setProfilePicture(objectPath, expectedUid = user.uid)
         } catch (error: Throwable) {
             runCatching { reference.delete().await() }
             throw error
