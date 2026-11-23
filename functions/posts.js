@@ -1,4 +1,4 @@
-const { FieldValue } = require("firebase-admin/firestore");
+const { FieldValue, FieldPath } = require("firebase-admin/firestore");
 const { IdentityError, normalizeUsername } = require("./identity");
 
 const MAX_TEXT_LENGTH = 2000;
@@ -198,6 +198,151 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
   };
 }
 
+
+function encodeFeedCursor(createdAt, postId) {
+  const millis = createdAt && typeof createdAt.toMillis === "function"
+    ? createdAt.toMillis()
+    : createdAt instanceof Date ? createdAt.getTime() : NaN;
+  if (!Number.isSafeInteger(millis) || millis < 0) {
+    throw fail("invalid_cursor", "The post page cursor is invalid.");
+  }
+  return Buffer.from(JSON.stringify({ at: millis, id: postId }), "utf8").toString("base64url");
+}
+
+function decodeFeedCursor(cursor) {
+  if (typeof cursor !== "string" || cursor.length > 512 ||
+      !/^[A-Za-z0-9_-]+$/.test(cursor)) {
+    throw fail("invalid_cursor", "The post page cursor is invalid.");
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    if (!Number.isSafeInteger(parsed.at) || parsed.at < 0 ||
+        typeof parsed.id !== "string" || !POST_ID_PATTERN.test(parsed.id)) {
+      throw new Error("invalid cursor payload");
+    }
+    return parsed;
+  } catch (_) {
+    throw fail("invalid_cursor", "The post page cursor is invalid.");
+  }
+}
+
+/** A bounded, privacy-aware feed of posts from accounts the caller currently follows. */
+async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
+  if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  const pageSize = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 20, 30));
+  const [viewerDeletion, follows, blockedByViewer, blockedViewer] = await Promise.all([
+    db.collection("accountDeletionJobs").doc(uid).get(),
+    db.collection("followEdges").where("followerUid", "==", uid).limit(200).get(),
+    db.collection("blockEdges").where("blockerUid", "==", uid).limit(200).get(),
+    db.collection("blockEdges").where("blockedUid", "==", uid).limit(200).get()
+  ]);
+  if (viewerDeletion.exists && activeDeletion(viewerDeletion.data())) {
+    throw fail("account_deletion_in_progress", "This account is being deleted.");
+  }
+
+  const blocked = new Set();
+  for (const edge of blockedByViewer.docs) {
+    const target = edge.data().blockedUid;
+    if (typeof target === "string") blocked.add(target);
+  }
+  for (const edge of blockedViewer.docs) {
+    const target = edge.data().blockerUid;
+    if (typeof target === "string") blocked.add(target);
+  }
+  const followedUids = [...new Set(follows.docs.map(edge => edge.data().followedUid)
+    .filter(target => typeof target === "string" && target !== uid && !blocked.has(target)))];
+  if (!followedUids.length) return { posts: [], nextCursor: null };
+
+  const profiles = await db.getAll(...followedUids.map(target =>
+    db.collection("publicProfiles").doc(target)));
+  const eligible = [];
+  profiles.forEach((snapshot, index) => {
+    if (!snapshot.exists) return;
+    const profile = snapshot.data();
+    if (profile.discoverable === true && typeof profile.username === "string" && profile.username) {
+      eligible.push({
+        uid: followedUids[index],
+        username: profile.username,
+        displayName: profile.displayName || "",
+        photoPath: profile.photoPath || ""
+      });
+    }
+  });
+  if (!eligible.length) return { posts: [], nextCursor: null };
+
+  const authorUids = eligible.map(profile => profile.uid);
+  const authorByUid = new Map(eligible.map(profile => [profile.uid, profile]));
+  const authorDeletion = await db.getAll(...authorUids.map(target =>
+    db.collection("accountDeletionJobs").doc(target)));
+  const deleting = new Set();
+  authorDeletion.forEach((snapshot, index) => {
+    if (snapshot.exists && activeDeletion(snapshot.data())) deleting.add(authorUids[index]);
+  });
+  const activeAuthors = authorUids.filter(authorUid => !deleting.has(authorUid));
+  if (!activeAuthors.length) return { posts: [], nextCursor: null };
+
+  let after = null;
+  if (cursor) {
+    const decoded = decodeFeedCursor(cursor);
+    const cursorSnapshot = await db.collection("posts").doc(decoded.id).get();
+    if (!cursorSnapshot.exists || cursorSnapshot.data().status !== "published" ||
+        !activeAuthors.includes(cursorSnapshot.data().authorUid)) {
+      throw fail("invalid_cursor", "The post page cursor is invalid.");
+    }
+    const createdAt = cursorSnapshot.data().createdAt;
+    if (!createdAt || typeof createdAt.toMillis !== "function" ||
+        createdAt.toMillis() !== decoded.at) {
+      throw fail("invalid_cursor", "The post page cursor is invalid.");
+    }
+    after = { createdAt, id: decoded.id };
+  }
+
+  const batches = [];
+  for (let index = 0; index < activeAuthors.length; index += 30) {
+    batches.push(activeAuthors.slice(index, index + 30));
+  }
+  const snapshots = await Promise.all(batches.map(async authors => {
+    let query = db.collection("posts")
+      .where("authorUid", "in", authors)
+      .where("status", "==", "published")
+      .orderBy("createdAt", "desc")
+      .orderBy(FieldPath.documentId(), "desc")
+      .limit(pageSize + 1);
+    if (after) query = query.startAfter(after.createdAt, after.id);
+    return query.get();
+  }));
+
+  const rows = snapshots.flatMap(snapshot => snapshot.docs.map(doc => {
+    const row = doc.data();
+    return { id: doc.id, row, createdAt: row.createdAt };
+  })).filter(item => item.createdAt && typeof item.createdAt.toMillis === "function");
+  rows.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis() ||
+    b.id.localeCompare(a.id));
+  const page = rows.slice(0, pageSize);
+  return {
+    posts: page.map(({ id, row, createdAt }) => {
+      const author = authorByUid.get(row.authorUid);
+      return {
+        postId: id,
+        type: row.type,
+        text: row.text || "",
+        mediaPath: row.mediaPath || null,
+        mediaContentType: row.mediaContentType || null,
+        mediaSize: row.mediaSize || null,
+        createdAt: iso(createdAt),
+        author: {
+          username: author.username,
+          displayName: author.displayName,
+          photoPath: author.photoPath
+        }
+      };
+    }),
+    nextCursor: rows.length > pageSize && page.length
+      ? encodeFeedCursor(page[page.length - 1].createdAt, page[page.length - 1].id)
+      : null
+  };
+}
+
 async function deletePost({ db, bucket, uid, postId }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
   if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
@@ -305,4 +450,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature };
+module.exports = { createPost, listPosts, listFollowingPosts, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature };
