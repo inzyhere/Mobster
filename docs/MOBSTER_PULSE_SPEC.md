@@ -1,0 +1,92 @@
+# Mobster Pulse — product and implementation specification
+
+**Status:** Approved product direction; implementation planning baseline  
+**Scope:** Mobster's own live-stream viewing experience only  
+**Branch:** `feature/mobster-discovery-feed`
+
+## 1. Product promise
+
+Pulse makes a livestream feel like a shared live event. A viewer should feel that they are *inside the moment with other people*, not alone in front of a video. The audience is part of the experience, in the way a concert crowd is part of a performance.
+
+Pulse is the one native live-stream audience-expression system. It is not a like/dislike feature, generic reaction rail, applause counter, chat substitute, or creator analytics dashboard.
+
+## 2. Core loop
+
+1. **Express:** A viewer voluntarily expresses a genuine feeling about what is happening now.
+2. **Notice:** That expression contributes to a visible, shared Pulse moment across the livestream viewing surface.
+3. **Join:** Other viewers can discover the moment and join it.
+4. **Add a twist:** A joining viewer can add a different expressive nuance rather than being forced to copy the initiating expression.
+5. **Evolve and fade:** The collective moment changes as real viewers participate, then fades naturally. It must not permanently clutter the video or require constant interaction.
+
+A Pulse moment is a short-lived social event, not a permanent post or score.
+
+## 3. Experience principles
+
+- **On-stream, not panel-bound:** Pulse is experienced in the livestream canvas/viewing environment. It must not be hidden behind a separate reaction drawer as its primary expression.
+- **Video-first:** Pulse never blocks essential video content, controls, captions, or accessibility affordances. Intensity and placement adapt to screen size and player state.
+- **Real activity only:** Every displayed signal is grounded in valid, voluntary, rate-limited viewer input. Never synthesize viewers or participation.
+- **Join without conformity:** A viewer can join the shared moment while contributing a distinct expression. Multiple sentiments can coexist.
+- **Low-friction, not coercive:** No streaks, nagging, FOMO prompts, reaction quotas, forced onboarding, or constant notification loops.
+- **Ephemeral:** Signals decay and disappear. No permanent public reaction history or user-level reaction leaderboard.
+- **Accessible and calm:** Respect reduced-motion settings, provide non-motion alternatives, preserve captions, avoid flashing/strobing, and support screen readers and touch targets.
+- **Works at small scale:** A stream with two viewers should still feel honest and meaningful; never fake a crowd to make a small stream look busy.
+
+## 4. Expressive model — deliberately not locked to like/dislike
+
+The product must support human expression rather than binary approval/disapproval. The initial vocabulary should be compact, legible, and context-flexible, and must be validated before it is frozen. Candidate expressive directions for research/prototyping include excitement, amusement, surprise/disbelief, curiosity, confusion, appreciation, disagreement, and frustration. These are candidates, not a final approved set.
+
+Avoid presenting a wall of emoji buttons. A viewer should be able to express a feeling quickly, and the visual system should communicate it without requiring viewers to read a dense legend. Avoid literal violent gestures; playful metaphors such as a facepalm may be considered only if they are unambiguous and safe across contexts.
+
+## 5. Shared moments and expressive twists
+
+A moment can be initiated by one viewer, but the UI should not imply that the initiator owns the crowd or that later participants endorse the exact same sentiment.
+
+Joining should allow:
+- adding support to the same expressive direction; or
+- contributing a different expressive nuance to the same live moment.
+
+The interface should make the distinction between *joining the moment* and *matching the original feeling* understandable. A divergent expression must not be treated as hostile, ranked below the dominant feeling, or hidden merely because it is less popular.
+
+Do not expose individual participants' identities by default. Aggregate counts or presence indicators must use privacy-aware thresholds and avoid making small groups identifiable.
+
+## 6. Visual and motion direction
+
+Pulse should feel like audience energy woven into the livestream, not a decorative animation layered over every frame. Explore restrained, peripheral, spatially-aware visual treatments that can gather, ripple, swell, or shift in response to genuine aggregate activity. These are visual exploration directions, not a mandate for a specific effect.
+
+- Keep the main action and faces visible.
+- Prefer edge/peripheral placement and brief transitions over full-screen overlays.
+- Scale visual intensity to actual participation with conservative caps.
+- Decay smoothly; do not flash or pulse at unsafe frequencies.
+- Provide static/reduced-motion representations.
+- Never let raw event volume directly dictate unbounded visual intensity.
+
+## 7. Safety, integrity, and privacy
+
+- One active expression per viewer per moment at a time; allow changing or withdrawing it.
+- Apply server-side rate limits, duplicate suppression, replay protection, and abuse monitoring.
+- Prevent brigading from overwhelming the stream; use bounded influence, anomaly detection, and moderation controls without silently treating disagreement as abuse.
+- Do not allow Pulse to target, name, shame, or harass a person.
+- No user-level reaction leaderboards, public shaming, popularity rankings, or reaction-based creator rankings.
+- No use of Pulse as an input to recommendations, feed ranking, advertising, monetization, creator payouts, or moderation enforcement.
+- Do not expose participant-level emotional histories to streamers or other viewers.
+- Creator controls should include pause/disable and a clear indication when Pulse is unavailable.
+- Moderation reports and chat content are separate systems and must never be repurposed as Pulse sentiment.
+
+## 8. Technical requirements
+
+- Use the shared backend/API and authenticated identity; do not make Android-only business logic the source of truth.
+- Model Pulse as short-lived stream-scoped events and aggregate state, not an unbounded per-user event log.
+- Use server-authoritative timestamps, validation, rate limiting, and expiry.
+- Support reconnect/resubscribe and stale-state recovery; late joiners receive only the current live aggregate, not an unnecessary full event history.
+- Design for horizontal scaling and high fan-out. Prefer bounded aggregate updates over broadcasting every raw viewer event to every viewer.
+- Keep Pulse transport separate from media playback so a Pulse failure never interrupts video/audio playback.
+- Define graceful degradation for weak networks, backgrounded apps, stream end, and disabled Pulse.
+- Avoid storing sensitive inferences about a person's emotional state. Retain only the minimum short-lived operational data needed to deliver and protect the feature.
+
+## 9. Validation before broad rollout
+
+Test with small and large audiences, different stream genres, mobile screen sizes, accessibility settings, poor networks, and adversarial participation. Measure whether viewers report feeling more present and connected, whether they understand how to join and add a twist, and whether Pulse distracts from the stream. Do not optimize for raw reaction volume or time spent.
+
+## 10. Explicit exclusions
+
+No live-stream like/dislike buttons, generic emoji reaction bar, applause counter, chat replacement, creator analytics dashboard, audience ranking, artificial crowd activity, streaks, or engagement-pressure mechanics.
