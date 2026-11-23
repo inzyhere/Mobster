@@ -1,5 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.google.firebase.firestore.FirebaseFirestore
@@ -64,6 +69,27 @@ fun MobsterPulseOverlay(
     var busy by remember(streamId) { mutableStateOf(false) }
     var feedback by remember(streamId) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val audienceSize = moments.sumOf { it.participantCount }.coerceIn(0, 40)
+    val energyAlpha by animateFloatAsState(
+        targetValue = if (audienceSize == 0) 0f else (0.035f + audienceSize / 40f * 0.105f),
+        animationSpec = tween(durationMillis = 700),
+        label = "pulseAudienceEnergy"
+    )
+    val dominantExpression = moments.flatMap { it.expressionCounts.entries }
+        .groupBy { it.key }
+        .mapValues { (_, entries) -> entries.sumOf { it.value } }
+        .maxByOrNull { it.value }?.key
+    val energyColor = when (dominantExpression) {
+        "excited" -> Color(0xFFFF765E)
+        "amused" -> Color(0xFFFFD166)
+        "surprised" -> Color(0xFF70C7FF)
+        "curious" -> Color(0xFFB39DDB)
+        "confused" -> Color(0xFF9FA8DA)
+        "appreciative" -> Color(0xFF71D6B1)
+        "disagreeing" -> Color(0xFF90A4AE)
+        "frustrated" -> Color(0xFFFF9A76)
+        else -> MaterialTheme.colorScheme.primary
+    }
 
     DisposableEffect(streamId) {
         val registration = FirebaseFirestore.getInstance()
@@ -119,6 +145,29 @@ fun MobsterPulseOverlay(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
+        // Peripheral audience-energy field: the crowd is felt around the frame,
+        // while the central action, faces and captions remain unobstructed.
+        if (energyAlpha > 0f) {
+            Canvas(Modifier.fillMaxSize()) {
+                val baseRadius = size.height * 0.30f
+                for (layer in 0..2) {
+                    val radius = baseRadius + layer * 24.dp.toPx()
+                    val alpha = energyAlpha * (0.52f - layer * 0.12f)
+                    drawCircle(
+                        color = energyColor.copy(alpha = alpha),
+                        radius = radius,
+                        center = Offset(-size.width * 0.13f, size.height * 0.52f),
+                        style = Stroke(width = (2.5f - layer * 0.45f).dp.toPx())
+                    )
+                    drawCircle(
+                        color = energyColor.copy(alpha = alpha),
+                        radius = radius,
+                        center = Offset(size.width * 1.13f, size.height * 0.52f),
+                        style = Stroke(width = (2.5f - layer * 0.45f).dp.toPx())
+                    )
+                }
+            }
+        }
         Column(
             modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
