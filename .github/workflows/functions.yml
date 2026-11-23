@@ -30,6 +30,8 @@ jobs:
       - name: Unit tests
         working-directory: functions
         run: npm test
+      - name: Validate Firestore rules with the emulator
+        run: npx --yes firebase-tools@latest emulators:exec --only firestore --project demo-mobster-ci "echo Firestore rules compiled"
       - name: Production dependency audit
         working-directory: functions
         run: npm audit --omit=dev
