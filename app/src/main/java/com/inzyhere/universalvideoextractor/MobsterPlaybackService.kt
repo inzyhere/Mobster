@@ -604,6 +604,17 @@ class MobsterPlaybackService : MediaSessionService() {
             .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
     }
 
+    private fun pauseForBackgroundInternal() {
+        if (!::player.isInitialized) return
+        player.pause()
+        persistPlaybackPosition()
+        preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
+        // Remove external transport controls so they cannot restart video.
+        mediaSession?.release()
+        mediaSession = null
+        stopSelf()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_PLAYBACK) {
             localBinder.stopPlayback()
@@ -730,17 +741,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
         /** Pause active video when the app leaves the foreground; never resume it automatically. */
         fun pauseForBackground() {
-            val service = runningInstance ?: return
-            if (service::player.isInitialized) {
-                service.player.pause()
-                service.persistPlaybackPosition()
-                service.preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
-                // Remove external transport controls too, so a headset or
-                // notification cannot restart video while Mobster is backgrounded.
-                service.mediaSession?.release()
-                service.mediaSession = null
-                service.stopSelf()
-            }
+            runningInstance?.pauseForBackgroundInternal()
         }
 
         @Volatile var isPlaying: Boolean = false
