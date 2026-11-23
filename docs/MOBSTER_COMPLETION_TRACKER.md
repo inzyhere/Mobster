@@ -630,7 +630,7 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Audited 200 recent workflow runs: the newest 100 contained 91 failures and 9 cancellations; the preceding 100 contained 95 failures and 5 cancellations. No successes appeared in those 200. The newest inspected run had no runner and no steps, so its cause is not proven to be a source/build failure. This is not a claim that all 5,477 total runs failed.
 - Home full-length feed UX proposal was explicitly approved for implementation on 2026-11-24; first media-first/full-width Android layout slice is now committed. Visual-system documentation remains a contract, not proof of complete screen migration.
 - This audit did not run tests, builds, emulator checks, APK builds, CI workflows, or deployment.
-- Reconciliation remains in progress. Branch archaeology, screen-by-screen Android integration, product acceptance criteria, and staged validation are still required.
+- Reconciliation remains in progress. Unique-path archaeology across all six branches is complete with explicit dispositions; full commit-by-commit/same-path patch review, screen-by-screen Android integration, staged automated validation, and physical-device validation remain.
 - Audit report commit: `6ba1d0c7c23299a3ed6321fdcef942c0e2d64823`.
 
 
@@ -644,3 +644,14 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Not yet complete: auto-hide/reveal state machine, preservation of source-specific aspect ratios, accessibility and responsive review, Android compile, and physical-device playback validation. Do not describe this slice as fully verified.
 
 - Restored the existing YouTube OAuth-backed like/rating and channel subscribe/unsubscribe actions in the Home overflow menu while removing the permanent creator row. Non-YouTube Home cards no longer present the previous device-local follow toggle as if it were a Mobster server relationship. Commit: `e5157a1ddc8a893349fb1ad896026d5fc991c5ca`.
+
+
+## Historical branch unique-path review (2026-11-24)
+
+- Compared recursive tracked-file trees for all six branches against the active Mobster branch.
+- Historical-only paths on `fix/playback-shorts-stability`: `CreatorSubscriptions.kt`, `ShortsPlayerActivity.kt`, and `scripts/build-apk.sh`.
+- Historical-only path on `recovery/f8bc40a-playlist-playback`: `scripts/build-apk.sh`.
+- Historical-only path on `research/vidmate-apk-analysis`: `.github/workflows/vidmate-analysis.yml`.
+- `mobster/browser-search-v1` has no paths absent from the active branch.
+- Dispositions: do not port the local SharedPreferences creator-follow implementation because it conflicts with server-authoritative Mobster relationships; do not port the older Shorts activity because the active branch already has its current Shorts search player path; do not port the Linux/Codespaces APK script because Termux is the current local review build path; keep APK reverse-engineering workflow isolated on the research branch.
+- This is unique-path review only. Same-path historical patch archaeology is still required before declaring all branch history reconciled. No cherry-picks or merges were made.
