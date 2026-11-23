@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.Timestamp
@@ -70,7 +71,15 @@ fun MobsterPulseOverlay(
     var joinedMomentIds by remember(streamId) { mutableStateOf(emptySet<String>()) }
     var busy by remember(streamId) { mutableStateOf(false) }
     var feedback by remember(streamId) { mutableStateOf<String?>(null) }
+    var signedIn by remember { mutableStateOf(FirebaseAuth.getInstance().currentUser != null) }
     val scope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        val auth = FirebaseAuth.getInstance()
+        val listener = FirebaseAuth.AuthStateListener { signedIn = it.currentUser != null }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
     val audienceSize = moments.sumOf { it.participantCount }.coerceIn(0, 40)
     val energyAlpha by animateFloatAsState(
         targetValue = if (audienceSize == 0) 0f else (0.035f + audienceSize / 40f * 0.105f),
@@ -93,7 +102,10 @@ fun MobsterPulseOverlay(
         else -> MaterialTheme.colorScheme.primary
     }
 
-    DisposableEffect(streamId) {
+    DisposableEffect(streamId, signedIn) {
+        if (!signedIn) {
+            onDispose { }
+        } else {
         val registration = FirebaseFirestore.getInstance()
             .collection("livePulseMoments")
             .whereEqualTo("streamId", streamId)
@@ -121,7 +133,10 @@ fun MobsterPulseOverlay(
                 }
             }
         onDispose { registration.remove() }
+        }
     }
+
+    if (!signedIn) return
 
     fun sendExpression(expression: String, momentId: String? = null) {
         if (busy) return
