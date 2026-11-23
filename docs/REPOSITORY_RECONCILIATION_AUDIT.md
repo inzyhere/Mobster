@@ -163,3 +163,5 @@ This is a source inventory, not a claim that every flow is fully integrated or v
 ## Pull request and current-checkpoint status
 
 At the current reconciliation checkpoint, PR #4 reports 2,840 commits, 143 changed files, +47,915/−696 lines, remains open and draft, and GitHub reports it as not mergeable. The current active branch head `11403f73d3fcfc6ceb9685f127e40d641e3b9877` has no combined status checks reported. This supports keeping the PR draft and not merging until a safe integration strategy and actual validation evidence exist.
+
+Documentation audit also found and corrected a misleading OAuth constant name: `PLAYLIST_WRITE_SCOPE` represented `youtube.force-ssl`, which is used for subscription and video-rating writes, not only playlists. The constant is now `YOUTUBE_WRITE_SCOPE` and the platform engagement document distinguishes the read-only scope from the write-capable scope.
