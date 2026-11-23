@@ -1031,16 +1031,35 @@ private fun MobsterSocialSection() {
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             if (post.text.isNotBlank()) Text(post.text)
                                             if (post.mediaPath != null) MobsterPostAudioPlayer(post.postId)
-                                            TextButton(onClick = {
-                                                scope.launch {
-                                                    try {
-                                                        MobsterApi.reportPost(post.postId, reportReason, reportDetails)
-                                                        status = "Post report submitted."
-                                                    } catch (error: Exception) {
-                                                        status = error.localizedMessage ?: "Could not report post."
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                TextButton(onClick = {
+                                                    scope.launch {
+                                                        val nextLiked = !post.likedByViewer
+                                                        try {
+                                                            val (confirmedLiked, count) = MobsterApi.setPostLike(post.postId, nextLiked)
+                                                            foundPosts = foundPosts.map { current ->
+                                                                if (current.postId == post.postId) current.copy(
+                                                                    likeCount = count, likedByViewer = confirmedLiked
+                                                                ) else current
+                                                            }
+                                                        } catch (error: Exception) {
+                                                            status = error.localizedMessage ?: "Could not update reaction."
+                                                        }
                                                     }
+                                                }) {
+                                                    Text(if (post.likedByViewer) "Liked · ${post.likeCount}" else "Like · ${post.likeCount}")
                                                 }
-                                            }) { Text("Report post") }
+                                                TextButton(onClick = {
+                                                    scope.launch {
+                                                        try {
+                                                            MobsterApi.reportPost(post.postId, reportReason, reportDetails)
+                                                            status = "Post report submitted."
+                                                        } catch (error: Exception) {
+                                                            status = error.localizedMessage ?: "Could not report post."
+                                                        }
+                                                    }
+                                                }) { Text("Report post") }
+                                            }
                                         }
                                         HorizontalDivider()
                                     }
