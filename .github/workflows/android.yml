@@ -41,12 +41,17 @@ jobs:
           cache: npm
           cache-dependency-path: functions/package-lock.json
 
-      - name: Install and test Mobster backend
+      - name: Install Mobster backend dependencies
         working-directory: functions
-        run: |
-          npm ci
-          npm run lint
-          npm test
+        run: npm ci
+
+      - name: Validate Mobster backend syntax
+        working-directory: functions
+        run: npm run lint
+
+      - name: Run Mobster backend tests
+        working-directory: functions
+        run: npm test
 
       - name: Set up Python for Chaquopy
         uses: actions/setup-python@v5
