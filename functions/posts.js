@@ -284,7 +284,6 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
     }
   }
 
-  const permission = await requirePermission({ db, auth, uid, claims, permission: "content:moderate" });
   const postRef = db.collection("posts").doc(postId);
   await db.runTransaction(async tx => {
     await assertActorActive(tx, db, uid);
@@ -963,6 +962,7 @@ async function moderatePost({ db, auth, uid, claims = {}, postId, action, note =
   if (typeof note !== "string" || note.trim().length > 500) {
     throw new IdentityError("invalid_moderation_note", "The moderation note must be 500 characters or fewer.");
   }
+  const permission = await requirePermission({ db, auth, uid, claims, permission: "content:moderate" });
   const postRef = db.collection("posts").doc(postId);
   const auditRef = db.collection("moderationAudit").doc();
   return db.runTransaction(async tx => {
