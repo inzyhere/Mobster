@@ -102,6 +102,15 @@ service cloud.firestore {
     match /postComments/{commentId} { allow read, write: if false; }
     match /postReports/{reportId} { allow read, write: if false; }
 
+    // Pulse moments and participant state are server-authoritative. Clients must
+    // use the authenticated /v1/live API; participant identities are never public.
+    match /livePulseMoments/{momentId} {
+      allow read, write: if false;
+      match /participants/{uid} {
+        allow read, write: if false;
+      }
+    }
+
     // Default deny for every collection not explicitly covered above.
   }
 }
