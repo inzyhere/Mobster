@@ -150,6 +150,7 @@ test("audio MIME declarations must match the uploaded file signature", () => {
     ["audio/aac", Buffer.from([0xff, 0xf1, 0x50, 0x80])],
     ["audio/flac", Buffer.from("fLaC")],
     ["audio/mp4", Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70])],
+    ["audio/x-m4a", Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70])],
     ["audio/mpeg", Buffer.from([0x49, 0x44, 0x33, 0x04])],
     ["audio/ogg", Buffer.from("OggS")],
     ["audio/opus", Buffer.from("OggS")],
