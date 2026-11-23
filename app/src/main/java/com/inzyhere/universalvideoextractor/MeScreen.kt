@@ -1976,12 +1976,15 @@ private fun YouTubeAccountSection() {
 
 
 /** Decode profile images at avatar size to avoid retaining full-resolution uploads in memory. */
-private fun decodeMobsterProfilePicture(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? {
+private fun decodeMobsterProfilePicture(
+    bytes: ByteArray,
+    maxDimension: Int = 512
+): androidx.compose.ui.graphics.ImageBitmap? {
     if (bytes.isEmpty()) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     var sampleSize = 1
-    while (bounds.outWidth / sampleSize > 512 || bounds.outHeight / sampleSize > 512) {
+    while (bounds.outWidth / sampleSize > maxDimension || bounds.outHeight / sampleSize > maxDimension) {
         sampleSize *= 2
     }
     val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
@@ -2035,7 +2038,7 @@ private fun MobsterProfileAvatar(
                 val bytes = withContext(Dispatchers.IO) {
                     MobsterProfilePictureStorage.loadBytes(photoPath)
                 }
-                withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes) }
+                withContext(Dispatchers.Default) { decodeMobsterProfilePicture(bytes, maxDimension = 128) }
             }
         } catch (cancelled: java.util.concurrent.CancellationException) {
             throw cancelled
