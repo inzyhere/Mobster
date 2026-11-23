@@ -35,3 +35,29 @@ test("profile storage remains locked when sign-in recovery fails", () => {
   assert.match(rules, /data\.recoveryFailed == true/);
   assert.match(rules, /data\.status != 'retryable'/);
 });
+
+
+test("user post storage permits only bounded audio at a UID and post-specific path", () => {
+  assert.match(rules, /match \/userPosts\/\{uid\}\/\{postId\}\/media/);
+  assert.match(rules, /request\.resource\.size <= 25 \* 1024 \* 1024/);
+  assert.match(rules, /request\.resource\.contentType in \[/);
+  assert.match(rules, /request\.resource\.metadata\.ownerUid == uid/);
+  assert.match(rules, /request\.resource\.metadata\.postId == postId/);
+  assert.match(rules, /allow update: if false/);
+  assert.match(rules, /postIsReadable\(uid, postId\)/);
+});
+
+test("post audio storage rejects image and video MIME types", () => {
+  const audioRule = rules.match(/match \/userPosts[\s\S]*?match \/profilePictures/)[0];
+  assert.doesNotMatch(audioRule, /image\//);
+  assert.doesNotMatch(audioRule, /video\//);
+  assert.match(audioRule, /'audio\/mpeg'/);
+  assert.match(audioRule, /'audio\/webm'/);
+});
+
+test("post audio reads enforce private-account follows and both-direction blocks", () => {
+  assert.match(rules, /profile\.visibility == 'public'/);
+  assert.match(rules, /followEdges\/\$\(request\.auth\.uid \+ '__' \+ uid\)/);
+  assert.match(rules, /blockEdges\/\$\(request\.auth\.uid \+ '__' \+ uid\)/);
+  assert.match(rules, /blockEdges\/\$\(uid \+ '__' \+ request\.auth\.uid\)/);
+});
