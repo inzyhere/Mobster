@@ -557,6 +557,11 @@ test("post comments are chronologically paginated and author identity respects d
     ["postComments/" + commentId]: {
       postId: "post_identifier_001", authorUid: "commenter",
       postAuthorUid: "post-owner", text: "Hello", status: "published", createdAt
+    },
+    "postComments/comment_identifier_002": {
+      postId: "post_identifier_001", authorUid: "commenter",
+      postAuthorUid: "post-owner", text: "Later", status: "published",
+      createdAt: { seconds: createdAt.seconds + 1, nanoseconds: 0, toDate: () => new Date(1_795_000_001_000) }
     }
   };
   const refs = [];
@@ -585,8 +590,9 @@ test("post comments are chronologically paginated and author identity respects d
             orderBy() { return query; },
             limit() { return query; },
             async get() {
-              const value = rows["postComments/" + commentId];
-              return { docs: [{ id: commentId, data: () => value }] };
+              return ["comment_identifier_001", "comment_identifier_002"].map(id => ({
+                id, data: () => rows["postComments/" + id]
+              }));
             }
           };
           return query;
@@ -605,7 +611,9 @@ test("post comments are chronologically paginated and author identity respects d
   assert.equal(page.comments[0].authorUsername, "commenter_1");
   assert.equal(page.comments[0].authorDisplayName, "Commenter");
   assert.equal(page.comments[0].canDelete, false);
-  assert.equal(page.nextCursor, null);
+  assert.deepEqual(decodeFeedCursor(page.nextCursor), {
+    s: createdAt.seconds, n: createdAt.nanoseconds, id: commentId
+  });
   rows["publicProfiles/commenter"].discoverable = false;
   const hidden = await listPostComments({ db, uid: "viewer", postId: "post_identifier_001" });
   assert.equal(hidden.comments[0].authorUsername, "");
