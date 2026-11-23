@@ -137,7 +137,8 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       deleteMatchingDocuments(db, "postComments", "postAuthorUid", uid),
       deleteMatchingDocuments(db, "postLikes", "actorUid", uid),
       deleteMatchingDocuments(db, "postLikes", "authorUid", uid),
-      deleteMatchingDocuments(db, "notifications", "recipientUid", uid)
+      deleteMatchingDocuments(db, "notifications", "recipientUid", uid),
+      deleteMatchingDocuments(db, "pushDevices", "uid", uid)
     ]);
 
     // Remove inbox entries owned by the deleted account and anonymize actor references in other users' inboxes.
@@ -170,6 +171,7 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
 
     // Remove any staff membership and anonymize retained staff audit references.
     await db.collection("staffMemberships").doc(uid).delete();
+    await db.collection("notificationPreferences").doc(uid).delete();
     await deleteMatchingDocuments(db, "staffMembershipAudit", "actorUid", uid, () => ({
       actorUid: FieldValue.delete(),
       actorAccountDeleted: true
