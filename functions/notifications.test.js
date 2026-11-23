@@ -55,31 +55,31 @@ function notificationDb(seed = {}) {
 
 test("notification inbox is recipient-scoped, projected and paginated", async () => {
   const db = notificationDb({
-    n1: { recipientUid: "alice", actorUid: "bob", type: "post_comment", preview: "Hello", createdAt: "2026-01-02T00:00:00Z" },
-    n2: { recipientUid: "alice", actorUid: "carol", type: "post_like", createdAt: "2026-01-01T00:00:00Z", secret: "never returned" },
-    n3: { recipientUid: "other", actorUid: "mallory", type: "follow", createdAt: "2026-01-03T00:00:00Z" }
+    notification_000001: { recipientUid: "alice", actorUid: "bob", type: "post_comment", preview: "Hello", createdAt: "2026-01-02T00:00:00Z" },
+    notification_000002: { recipientUid: "alice", actorUid: "carol", type: "post_like", createdAt: "2026-01-01T00:00:00Z", secret: "never returned" },
+    notification_000003: { recipientUid: "other", actorUid: "mallory", type: "follow", createdAt: "2026-01-03T00:00:00Z" }
   });
   const page = await listNotifications({ db, uid: "alice", limit: 1 });
   assert.equal(page.items.length, 1);
-  assert.equal(page.items[0].id, "n1");
-  assert.equal(page.nextCursor, "n1");
+  assert.equal(page.items[0].id, "notification_000001");
+  assert.equal(page.nextCursor, "notification_000001");
   assert.equal(page.unreadCountInPage, 1);
   assert.equal("secret" in page.items[0], false);
-  const next = await listNotifications({ db, uid: "alice", cursor: "n1", limit: 1 });
-  assert.equal(next.items[0].id, "n2");
+  const next = await listNotifications({ db, uid: "alice", cursor: "notification_000001", limit: 1 });
+  assert.equal(next.items[0].id, "notification_000002");
 });
 
 test("notification read and delete operations enforce ownership", async () => {
   const db = notificationDb({
-    n1: { recipientUid: "alice", type: "follow", createdAt: new Date() },
-    n2: { recipientUid: "bob", type: "follow", createdAt: new Date() }
+    notification_000001: { recipientUid: "alice", type: "follow", createdAt: new Date() },
+    notification_000002: { recipientUid: "bob", type: "follow", createdAt: new Date() }
   });
-  assert.deepEqual(await markNotificationRead({ db, uid: "alice", notificationId: "n1", read: true }), { id: "n1", read: true });
-  assert.ok(db.rows.get("n1").readAt instanceof Date);
-  await assert.rejects(markNotificationRead({ db, uid: "alice", notificationId: "n2", read: false }),
+  assert.deepEqual(await markNotificationRead({ db, uid: "alice", notificationId: "notification_000001", read: true }), { id: "notification_000001", read: true });
+  assert.ok(db.rows.get("notification_000001").readAt instanceof Date);
+  await assert.rejects(markNotificationRead({ db, uid: "alice", notificationId: "notification_000002", read: false }),
     error => error.code === "notification_not_found");
-  assert.deepEqual(await deleteNotification({ db, uid: "alice", notificationId: "n1" }), { id: "n1", deleted: true });
-  assert.equal(db.rows.has("n1"), false);
+  assert.deepEqual(await deleteNotification({ db, uid: "alice", notificationId: "notification_000001" }), { id: "notification_000001", deleted: true });
+  assert.equal(db.rows.has("notification_000001"), false);
 });
 
 test("notification inbox rejects invalid pagination and deletion-locked accounts", async () => {
