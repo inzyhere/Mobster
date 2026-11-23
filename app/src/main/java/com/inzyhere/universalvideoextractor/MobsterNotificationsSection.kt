@@ -44,7 +44,8 @@ import kotlinx.coroutines.launch
 internal fun MobsterNotificationsSection(
     initialNotificationId: String? = null,
     launchSequence: Int = 0,
-    expectedUid: String? = FirebaseAuth.getInstance().currentUser?.uid
+    expectedUid: String? = FirebaseAuth.getInstance().currentUser?.uid,
+    onOpenNotification: (MobsterNotification) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -193,7 +194,10 @@ internal fun MobsterNotificationsSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     items.forEach { notification ->
-                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                .clickable { onOpenNotification(notification) }
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
