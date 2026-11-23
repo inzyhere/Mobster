@@ -1912,6 +1912,7 @@ private fun YouTubeAccountSection() {
             if (host != null) {
                 Identity.getAuthorizationClient(host).authorize(request)
                     .addOnSuccessListener { authorization ->
+                        if (!isCurrentYouTubeAccount(expectedUid)) return@addOnSuccessListener
                         if (authorization.hasResolution()) {
                             loading = false
                             errorMessage = "Your YouTube permission needs attention. Tap Reconnect to continue."
@@ -1920,6 +1921,7 @@ private fun YouTubeAccountSection() {
                         }
                     }
                     .addOnFailureListener { error ->
+                        if (!isCurrentYouTubeAccount(expectedUid)) return@addOnFailureListener
                         loading = false
                         errorMessage = error.localizedMessage ?: "Couldn't restore the YouTube connection. Tap Reconnect."
                     }
@@ -1960,6 +1962,7 @@ private fun YouTubeAccountSection() {
             .build()
         Identity.getAuthorizationClient(host).authorize(request)
             .addOnSuccessListener { authorization ->
+                if (!isCurrentYouTubeAccount(expectedUid)) return@addOnSuccessListener
                 if (authorization.hasResolution()) {
                     val pendingIntent = authorization.pendingIntent
                     if (pendingIntent == null) {
@@ -1981,6 +1984,7 @@ private fun YouTubeAccountSection() {
                 }
             }
             .addOnFailureListener { error ->
+                if (!isCurrentYouTubeAccount(expectedUid)) return@addOnFailureListener
                 loading = false
                 errorMessage = error.localizedMessage ?: "Could not start YouTube authorization."
             }
