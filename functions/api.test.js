@@ -753,3 +753,35 @@ test("following feed endpoint requires authentication and passes a bounded page 
   assert.equal(invalidLimit.statusCode, 400);
 });
 
+test("post like endpoint requires auth and maps POST/DELETE to idempotent state changes", async () => {
+  const received = [];
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "trusted-viewer" }),
+    setPostLike: async args => {
+      received.push(args);
+      return { postId: args.postId, liked: args.liked, likeCount: args.liked ? 4 : 3 };
+    }
+  });
+  const denied = await invoke(handler, { path: "/v1/posts/post_identifier_001/like" });
+  assert.equal(denied.statusCode, 401);
+  assert.equal(received.length, 0);
+
+  const liked = await invoke(handler, {
+    method: "POST", path: "/v1/posts/post_identifier_001/like",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(liked.statusCode, 200);
+  assert.deepEqual(received[0], {
+    uid: "trusted-viewer", postId: "post_identifier_001", liked: true
+  });
+
+  const unliked = await invoke(handler, {
+    method: "DELETE", path: "/v1/posts/post_identifier_001/like",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(unliked.statusCode, 200);
+  assert.deepEqual(received[1], {
+    uid: "trusted-viewer", postId: "post_identifier_001", liked: false
+  });
+});
+
