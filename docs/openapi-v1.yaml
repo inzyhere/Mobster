@@ -1063,6 +1063,49 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { description: Caller lacks staff_audit:read }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /v1/admin/staff:
+    post:
+      operationId: assignStaffMembership
+      summary: Assign a manager or employee role
+      description: Requires current administrator authority. The server verifies the administrator against Firebase Auth and records a server-only audit event.
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [uid, role, permissions]
+              properties:
+                uid: { type: string, minLength: 1, maxLength: 128 }
+                role: { type: string, enum: [manager, employee] }
+                permissions: { type: array, maxItems: 80, uniqueItems: true, items: { type: string, maxLength: 64 } }
+      responses:
+        "200": { description: Staff membership assigned }
+        "400": { description: Invalid role, permission grants, or request body }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Caller is not a current administrator }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /v1/admin/staff/{uid}:
+    delete:
+      operationId: removeStaffMembership
+      summary: Remove manager or employee access
+      description: Requires current administrator authority. The request body must be empty; the server records a server-only audit event.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: uid
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "200": { description: Staff membership removed }
+        "400": { description: Request body or target UID is invalid }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Caller is not a current administrator }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
 components:
   schemas:
     CommunityPost:
