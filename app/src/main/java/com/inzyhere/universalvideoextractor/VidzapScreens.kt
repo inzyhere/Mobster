@@ -435,35 +435,100 @@ fun DownloadsScreen() {
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
             ) {
                 items.forEach { item ->
+                    var menuExpanded by remember(item.uri) { mutableStateOf(false) }
                     Surface(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(item.uri, item.mimeType ?: context.contentResolver.getType(item.uri) ?: "*/*")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            runCatching { context.startActivity(intent) }
-                        },
                         modifier = Modifier.fillMaxWidth(.48f),
                         shape = RoundedCornerShape(MobsterCorners.control),
                         color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                            if (item.thumbnail != null) {
-                                AsyncImage(
-                                    model = item.thumbnail,
-                                    contentDescription = item.name,
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                )
-                            } else {
-                                Box(
-                                    Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                                    contentAlignment = androidx.compose.ui.Alignment.Center
+                            Box(Modifier.fillMaxWidth()) {
+                                Surface(
+                                    onClick = {
+                                        val isVideo = item.mimeType?.startsWith("video/", true) == true
+                                        val intent = if (isVideo) {
+                                            Intent(context, LocalVideoPlayerActivity::class.java).apply {
+                                                putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, item.uri.toString())
+                                                putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, item.name)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                        } else {
+                                            Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(item.uri, item.mimeType ?: context.contentResolver.getType(item.uri) ?: "*/*")
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                            .onFailure { Toast.makeText(context, "Can't open this downloaded file.", Toast.LENGTH_SHORT).show() }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(MobsterCorners.control)
                                 ) {
-                                    Text(if (item.mimeType?.startsWith("audio/") == true) "♫" else "▶",
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (item.thumbnail != null) {
+                                        AsyncImage(
+                                            model = item.thumbnail,
+                                            contentDescription = item.name,
+                                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                    } else {
+                                        Box(
+                                            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                            contentAlignment = androidx.compose.ui.Alignment.Center
+                                        ) {
+                                            Text(if (item.mimeType?.startsWith("audio/", true) == true) "♫" else "▶",
+                                                style = MaterialTheme.typography.headlineMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                Box(Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(4.dp)) {
+                                    TextButton(onClick = { menuExpanded = true }) { Text("⋮") }
+                                    DropdownMenu(
+                                        expanded = menuExpanded,
+                                        onDismissRequest = { menuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Play") },
+                                            onClick = {
+                                                menuExpanded = false
+                                                val isVideo = item.mimeType?.startsWith("video/", true) == true
+                                                val intent = if (isVideo) {
+                                                    Intent(context, LocalVideoPlayerActivity::class.java).apply {
+                                                        putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, item.uri.toString())
+                                                        putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, item.name)
+                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                } else {
+                                                    Intent(Intent.ACTION_VIEW).apply {
+                                                        setDataAndType(item.uri, item.mimeType ?: context.contentResolver.getType(item.uri) ?: "*/*")
+                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                }
+                                                runCatching { context.startActivity(intent) }
+                                                    .onFailure { Toast.makeText(context, "Can't open this downloaded file.", Toast.LENGTH_SHORT).show() }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Delete") },
+                                            onClick = {
+                                                menuExpanded = false
+                                                val removed = runCatching {
+                                                    context.contentResolver.delete(item.uri, null, null) > 0
+                                                }.getOrDefault(false) || runCatching {
+                                                    DocumentFile.fromSingleUri(context, item.uri)?.delete() == true
+                                                }.getOrDefault(false)
+                                                if (removed) {
+                                                    refresh++
+                                                    Toast.makeText(context, "Deleted", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    Toast.makeText(context, "Couldn't delete this file.", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                             Text(
