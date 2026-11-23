@@ -823,3 +823,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Settings now default and reset the built-in storage destination to `Downloads/Mobster`; the persisted `vidzap_settings` preference namespace remains unchanged to preserve existing user choices.
 - Commit: `8cfc9dadba1dfbcca8e1feecea961c16e6fc5887` — show Mobster downloads in saved media library.
 - Validation: source inspection only; MediaStore indexing, custom-folder listing and on-device library refresh have not been exercised.
+
+- Follow-up correction: the first settings edit changed the initial preference default but left the nullable fallback and Reset action on the old folder. Both remaining literals are now `Downloads/Mobster` as well. Commit: `05d02d9a8086093e59e1905db715f60b1969f4c6`.
