@@ -23,12 +23,12 @@ Never copy private account fields into public profile documents or public API re
 Stored separately under `publicProfiles/{uid}`. The initial trusted username-claim operation creates this document with:
 - Unique username and normalized username lookup key
 - Blank display name until the user explicitly chooses a public display name
-- Empty biography until explicitly chosen; profile-picture storage is a separate upload/delivery flow and is not yet exposed through the public-profile API
+- Empty biography until explicitly chosen; an optional owner-scoped profile-picture object path is exposed only through the profile projection, with actual image access governed by Storage rules
 - `visibility: private` and `discoverable: false` by default
 
 Future profile-editing APIs may publish only explicit allowlisted fields. Email, phone, Firebase authentication tokens, provider tokens, private watch history, and private engagement signals are never public fields.
 
-Public profile visibility is enforced by Firestore rules and trusted backend operations, not merely hidden in the Android UI. Username uniqueness/reservation uses a trusted Firestore transaction. Clients cannot claim, read, or overwrite reservation records or directly write public profile documents.
+Public profile visibility is enforced by Firestore rules and trusted backend operations, not merely hidden in the Android UI. Username uniqueness/reservation uses a trusted Firestore transaction. Clients cannot claim, read, or overwrite reservation records or directly write public profile documents. Authenticated prefix discovery returns only opted-in profiles, excludes either-direction blocks and active account deletions, and includes the caller's own relationship state without exposing contact details.
 
 ## Contact and discovery rules
 
@@ -86,7 +86,7 @@ Recommendation learning is local by default. Cross-device sync requires explicit
 
 The current API supports authenticated updates to display name, biography, visibility, and discoverability. Only those fields are accepted; email, phone, account photo URL, UID, role, and arbitrary fields are rejected. Private visibility always disables discoverability. Public username lookup returns only username, display name, and biography, and returns the same not-found response for private, undiscoverable, and unknown usernames.
 
-Profile-picture support is a separate capability: the product allows a profile picture, but this API milestone does not yet provide an upload or delivery flow. Do not reuse the private account photo URL or accept arbitrary image URLs. A later implementation must use an authenticated upload flow, validate content type and size, store under an account-scoped object key, and deliver through controlled storage access. This is separate from posts: user posts remain text, in-app voice recordings, and uploaded audio only; image/video post attachments are not permitted.
+Profile-picture upload and removal are implemented through an authenticated, owner-scoped Storage flow. The server validates the object path, metadata, extension and file signature; uploads are limited to JPEG/PNG/WebP and 5 MB. Storage reads are governed by profile visibility, approved follow edges and either-direction block checks. Never reuse the private account photo URL or accept arbitrary image URLs. This is separate from posts: user posts remain text, in-app voice recordings, and uploaded audio only; image/video post attachments are not permitted.
 
 ## Implementation sequence
 
@@ -109,4 +109,4 @@ The versioned API supports trusted follow/unfollow, private-account follow reque
 
 The follow-request inbox returns only username and display name. Authenticated public-profile reads also return the same not-found response when either account has blocked the other; anonymous reads cannot be associated with a block relationship. Reports are stored in a server-only moderation collection with reporter and target principal IDs, a fixed reason category, bounded optional details, status, and server timestamp. Firestore rules explicitly deny client access to follow edges, follow requests, block edges, and reports. All mutations require a verified bearer token and derive the actor UID from that token.
 
-Follower/following lists and counts, notification delivery, moderator review tooling, abuse-rate limiting, report retention/deletion, and account-deletion cascades are not included in this milestone and must not be treated as implemented.
+The current API includes a bounded following list, notification inbox/preferences/device registration, server-triggered FCM delivery, staff report review and post moderation, plus an account-deletion cascade. These capabilities are implemented in source but still require full integration, security-rule and device verification. A follower list/count API and a separately documented report-retention policy are not currently established; do not imply they exist.
