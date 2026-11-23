@@ -894,3 +894,9 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 - The legacy analyzer's direct download queue and the worker's default/resume job-directory paths now fall back to `context.filesDir` when Android returns no app-specific external Downloads directory. This matches the owned-directory validation and the fallback already used by the multi-format download sheet.
 - Status: implemented in source; Android compilation and forced-null external-storage fallback test pending.
+
+
+## History navigation origin (2026-11-24)
+
+- History now records whether it was opened from Home or Me and Android Back returns to that originating surface, instead of always forcing Me. The Me bottom-navigation item remains selected while History is open.
+- Status: source change committed; navigation/back-stack regression still requires device verification.
