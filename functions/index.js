@@ -6,6 +6,7 @@ const { getRecommendationModel, setRecommendationModel } = require("./recommenda
 const { deleteMobsterAccount } = require("./account");
 const { createPost, listPosts, getMyPost, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl } = require("./posts");
 const { AuthorizationError, getCurrentStaffMembership, setStaffMembership, removeStaffMembership } = require("./authorization");
+const { listModerationReports, updateModerationReport } = require("./moderation");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -82,6 +83,8 @@ exports.mobsterApiV1 = onRequest(
     getRecommendationModel: (args) => getRecommendationModel({ db, ...args }),
     setRecommendationModel: (args) => setRecommendationModel({ db, ...args }),
     deleteAccount: ({ uid }) => deleteMobsterAccount({ db, bucket, auth: getAuth(), uid }),
+    listModerationReports: (args) => listModerationReports({ db, ...args }),
+    updateModerationReport: (args) => updateModerationReport({ db, ...args }),
     allowedOrigins: allowedWebOrigins
   })
 );
