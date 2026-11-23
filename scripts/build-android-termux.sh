@@ -15,7 +15,21 @@ LOG_DIR="${MOBSTER_BUILD_LOG_DIR:-$HOME/Mobster-build-logs}"
 mkdir -p "$LOG_DIR"
 LOG_FILE="${MOBSTER_BUILD_LOG:-$LOG_DIR/mobster-termux-$(date +%Y%m%d-%H%M%S).log}"
 exec > >(tee -a "$LOG_FILE") 2>&1
-trap 'status=$?; printf "\nBuild script exit status: %s\nFull build log: %s\n" "$status" "$LOG_FILE"' EXIT
+finish_build_log() {
+  local status=$?
+  printf "\nBuild script exit status: %s\nFull build log: %s\n" "$status" "$LOG_FILE"
+  local candidate
+  for candidate in "/storage/emulated/0/Download" "$HOME/storage/shared/Download"; do
+    if [[ -d "$candidate" && -w "$candidate" ]]; then
+      local copy="$candidate/$(basename "$LOG_FILE")"
+      if cp "$LOG_FILE" "$copy"; then
+        printf 'Copied build log to: %s\n' "$copy"
+      fi
+      break
+    fi
+  done
+}
+trap finish_build_log EXIT
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "Missing command: $1"; }
