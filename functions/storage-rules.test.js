@@ -44,7 +44,7 @@ test("user post storage permits only bounded audio at a UID and post-specific pa
   assert.match(rules, /request\.resource\.metadata\.ownerUid == uid/);
   assert.match(rules, /request\.resource\.metadata\.postId == postId/);
   assert.match(rules, /allow update: if false/);
-  assert.match(rules, /postIsReadable\(uid, postId\)/);
+  assert.match(rules, /allow read: if false/);
 });
 
 test("post audio storage rejects image and video MIME types", () => {
@@ -54,14 +54,6 @@ test("post audio storage rejects image and video MIME types", () => {
   assert.match(audioRule, /'audio\/mpeg'/);
   assert.match(audioRule, /'audio\/webm'/);
 });
-
-test("post audio reads enforce private-account follows and both-direction blocks", () => {
-  assert.match(rules, /profile\.visibility == 'public'/);
-  assert.match(rules, /followEdges\/\$\(request\.auth\.uid \+ '__' \+ uid\)/);
-  assert.match(rules, /blockEdges\/\$\(request\.auth\.uid \+ '__' \+ uid\)/);
-  assert.match(rules, /blockEdges\/\$\(uid \+ '__' \+ request\.auth\.uid\)/);
-});
-
 
 test("post audio objects cannot be fetched directly from Storage", () => {
   const audioRule = rules.match(/match \/userPosts[\s\S]*?match \/profilePictures/)[0];
