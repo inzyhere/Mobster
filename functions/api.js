@@ -376,7 +376,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       }
     }
 
-    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/feed" || path === "/v1/me/blocks" || path === "/v1/me/posts" || path === "/v1/me/notifications" || /^\\/v1\\/me\\/notifications\\/[^/]+$/.test(path) ||
+    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/feed" || path === "/v1/me/blocks" || path === "/v1/me/posts" || path === "/v1/me/notifications" || /^\/v1\/me\/notifications\/[^/]+$/.test(path) ||
       /^\/v1\/profiles\/[^/]+\/(follow|report)$/.test(path) ||
       /^\/v1\/me\/blocks\/[^/]+$/.test(path) ||
       /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||
