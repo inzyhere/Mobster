@@ -1095,3 +1095,25 @@ test("discoverable user search is authenticated and forwards bounded query param
   assert.equal(found.statusCode, 200);
   assert.deepEqual(received, { uid: "verified-viewer", query: "ali", cursor: "previous-user", limit: 10 });
 });
+
+test("profile and following feeds accept only supported post type filters", async () => {
+  const handler = createApiHandler({ verifyIdToken: async () => ({ uid: "viewer" }),
+    listPosts: async value => value, listFollowingPosts: async value => value });
+  const badProfile = await invoke(handler, {
+    path: "/v1/profiles/creator_1/posts", headers: { authorization: "Bearer token" },
+    query: { type: "image" }
+  });
+  assert.equal(badProfile.statusCode, 400);
+  const audioProfile = await invoke(handler, {
+    path: "/v1/profiles/creator_1/posts", headers: { authorization: "Bearer token" },
+    query: { type: "audio" }
+  });
+  assert.equal(audioProfile.statusCode, 200);
+  assert.equal(JSON.parse(audioProfile.body).data.type, "audio");
+  const audioFeed = await invoke(handler, {
+    path: "/v1/me/feed", headers: { authorization: "Bearer token" },
+    query: { type: "audio" }
+  });
+  assert.equal(audioFeed.statusCode, 200);
+  assert.equal(JSON.parse(audioFeed.body).data.type, "audio");
+});
