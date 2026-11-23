@@ -1,6 +1,6 @@
 # Mobster
 
-**Mobster** is an Android media downloader built with Kotlin, Jetpack Compose, Python, and yt-dlp. It combines URL-based extraction, Android share/clipboard entry points, an optional Firefox for Android WebExtension bridge, and opt-in accessibility/media-session signals for supported cross-app cases.
+**Mobster** is a media discovery and social platform with an Android client, built around a shared backend/API intended to support Android, web and iOS. Its current Android app combines public-media discovery, playback and downloads (Kotlin, Jetpack Compose, Python and yt-dlp) with the evolving Mobster community layer: profiles, follows, text/audio posts, notifications and moderation. URL-based extraction, Android share/clipboard entry points, an optional Firefox for Android WebExtension bridge, and opt-in accessibility/media-session signals support the downloader experience.
 
 > **Project status:** Active development. This is a debug/test build, not a production release. Detection and downloads are not universal; support depends on what Android exposes, the source website, yt-dlp, and the media's access requirements.
 
