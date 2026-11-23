@@ -5,7 +5,6 @@ const MOMENT_TTL_MS = 30_000;
 const MAX_MOMENT_LIFETIME_MS = 90_000;
 const MIN_CHANGE_INTERVAL_MS = 1_000;
 const MIN_MOMENT_START_INTERVAL_MS = 4_000;
-const MAX_STREAM_ID_LENGTH = 160;
 
 // These are expressive states, not approval/disapproval controls. Keep the
 // vocabulary compact and revise it through product validation before UI freeze.
@@ -64,6 +63,7 @@ function createPulseService({ db, clock = () => Date.now() }) {
     const rateLimitId = createHash("sha256").update(`${streamId}:${uid}`).digest("hex");
     const rateLimitRef = db.collection("livePulseRateLimits").doc(rateLimitId);
     const expiresAt = Timestamp.fromMillis(now + MOMENT_TTL_MS);
+    const hardExpiresAt = Timestamp.fromMillis(now + MAX_MOMENT_LIFETIME_MS);
 
     await db.runTransaction(async tx => {
       const rateLimit = await tx.get(rateLimitRef);
@@ -76,7 +76,7 @@ function createPulseService({ db, clock = () => Date.now() }) {
         startedAt: Timestamp.fromMillis(now),
         updatedAt: Timestamp.fromMillis(now),
         expiresAt,
-        hardExpiresAt: Timestamp.fromMillis(now + MAX_MOMENT_LIFETIME_MS),
+        hardExpiresAt,
         participantCount: 1,
         expressionCounts: { [expression]: 1 }
       });
@@ -84,7 +84,7 @@ function createPulseService({ db, clock = () => Date.now() }) {
         expression,
         createdAt: Timestamp.fromMillis(now),
         updatedAt: Timestamp.fromMillis(now),
-        expiresAt
+        expiresAt: hardExpiresAt
       });
       tx.set(rateLimitRef, {
         lastStartedAt: Timestamp.fromMillis(now),
@@ -143,7 +143,7 @@ function createPulseService({ db, clock = () => Date.now() }) {
         expression,
         createdAt: previous?.createdAt || Timestamp.fromMillis(now),
         updatedAt: Timestamp.fromMillis(now),
-        expiresAt: Timestamp.fromMillis(nextExpiry)
+        expiresAt: Timestamp.fromMillis(hardExpiry)
       });
       tx.update(momentRef, {
         expressionCounts: counts,
