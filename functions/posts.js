@@ -576,6 +576,7 @@ async function createPostComment({ db, uid, postId, text, commentId: requestedCo
   }
   const postRef = db.collection("posts").doc(postId);
   const commentRef = db.collection("postComments").doc(commentId);
+  let alreadyExisted = false;
   await db.runTransaction(async tx => {
     const [viewerDeletion, postSnapshot, existingComment] = await Promise.all([
       tx.get(db.collection("accountDeletionJobs").doc(uid)),
@@ -591,7 +592,10 @@ async function createPostComment({ db, uid, postId, text, commentId: requestedCo
     if (existingComment.exists) {
       const existing = existingComment.data();
       if (existing.postId === postId && existing.authorUid === uid &&
-          existing.text === text.trim() && existing.status === "published") return;
+          existing.text === text.trim() && existing.status === "published") {
+        alreadyExisted = true;
+        return;
+      }
       throw fail("comment_already_exists", "This comment ID is already in use.");
     }
     const post = postSnapshot.data();
@@ -624,7 +628,7 @@ async function createPostComment({ db, uid, postId, text, commentId: requestedCo
     });
     tx.update(postRef, { commentCount: count + 1, updatedAt: FieldValue.serverTimestamp() });
   });
-  return { commentId, postId, text: text.trim(), status: "published", idempotent: true };
+  return { commentId, postId, text: text.trim(), status: "published", alreadyExisted };
 }
 
 async function listPostComments({ db, uid, postId, cursor = null, limit = 20 }) {
