@@ -22,12 +22,15 @@ const { getFirestore } = require("firebase-admin/firestore");
 const { getStorage } = require("firebase-admin/storage");
 const { getMessaging } = require("firebase-admin/messaging");
 const { FieldValue } = require("firebase-admin/firestore");
+const { defineSecret } = require("firebase-functions/params");
+
+const youtubeDataApiKey = defineSecret("YOUTUBE_DATA_API_KEY");
 
 initializeApp();
 const db = getFirestore();
 const bucket = getStorage().bucket();
 const liveStreamVerifier = createLiveStreamVerifier({
-  adapters: { youtube: createYouTubeLiveStatusAdapter() }
+  adapters: { youtube: createYouTubeLiveStatusAdapter({ apiKey: () => youtubeDataApiKey.value() }) }
 });
 const pulseService = createPulseService({
   db,
@@ -54,7 +57,7 @@ exports.deliverMobsterNotificationPush = onDocumentCreated(
 );
 
 exports.mobsterApiV1 = onRequest(
-  { cors: false, timeoutSeconds: 120, memory: "512MiB" },
+  { cors: false, timeoutSeconds: 120, memory: "512MiB", secrets: [youtubeDataApiKey] },
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
     isAccountDeletionInProgress: async uid => {
