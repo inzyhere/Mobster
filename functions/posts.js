@@ -105,7 +105,7 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
       updatedAt: FieldValue.serverTimestamp()
     });
   });
-  return { postId, type, text: text.trim(), mediaPath: mediaMetadata ? mediaPath : null, status: "published" };
+  return { postId, type, text: text.trim(), mediaPath: mediaMetadata ? mediaPath : null, mediaContentType: mediaMetadata ? mediaMetadata.contentType : null, mediaSize: mediaMetadata ? mediaMetadata.size : null, status: "published" };
 }
 
 async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20 }) {
