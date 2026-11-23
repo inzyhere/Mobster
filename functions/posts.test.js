@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPost, listPosts, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus, AUDIO_TYPES } = require("./posts");
+const { createPost, listPosts, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, encodeFeedCursor, decodeFeedCursor, postLikeId, postReportId, MAX_AUDIO_BYTES, hasAudioSignature, isAudioOnlyMp4Moov, hasAudioOnlyMp4Tracks, hasAudioOnlyOggOpus, isSingleStreamOggOpus, AUDIO_TYPES } = require("./posts");
 
 test("post creation rejects unsupported image and video post types", async () => {
   for (const type of ["image", "video", "photo", "clip"]) {
@@ -312,6 +312,13 @@ test("following feed cursor round-trips exact Firestore timestamp precision", ()
   assert.throws(
     () => decodeFeedCursor("not-a-valid-cursor"),
     error => error.code === "invalid_cursor"
+  );
+});
+
+test("post report keys cannot collide on separator-containing identities", () => {
+  assert.notEqual(
+    postReportId("reporter__other", "post_identifier"),
+    postReportId("reporter", "other__post_identifier")
   );
 });
 
