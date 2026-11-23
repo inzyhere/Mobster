@@ -805,3 +805,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
   - `a40a7d6919f2838857d7e7b451a49f191281a978` — Mobster download naming and paths.
   - `ee1a0137b93f3bf034ece64a71652f00d883e1b2` — safe cleanup compatibility for existing jobs.
 - Validation: source edits committed; no build, migration test, or device verification run yet.
+
+
+## Download migration follow-up (2026-11-24)
+
+- A focused audit after the download-branding pass found one missed fallback path in notification action intents: when a legacy WorkRequest omitted `KEY_JOB_DIR`, its fallback still pointed at `vidzap_jobs`. New fallback paths now point to `mobster_jobs`.
+- Renamed internal pause/cancel sentinel strings from Vidzap to Mobster. These are internal worker control markers, not persisted user settings.
+- The remaining `vidzap_settings` preference namespace is intentionally retained because installed builds already persist Wi-Fi-only and destination-folder preferences under that key; renaming it without a migration would silently reset user settings. The legacy `vidzap_jobs` directory remains accepted only for safe cleanup of pre-migration jobs.
+- Commit: `93eff209a33ce54b1f7077de18ee645f54275d86` — fix remaining Mobster download fallback paths.
+- Validation: source inspection only; no build, tests, or device migration test has been run.
