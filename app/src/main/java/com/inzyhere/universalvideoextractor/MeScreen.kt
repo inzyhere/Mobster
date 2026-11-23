@@ -68,10 +68,17 @@ fun MeScreen(
     val context = LocalContext.current
     var saved by remember { mutableStateOf(FeedEngagement.savedEntries(context)) }
     var liked by remember { mutableStateOf(FeedEngagement.likedEntries(context)) }
-    val preferences = remember { context.getSharedPreferences("mobster_profile", 0) }
-    var displayName by remember { mutableStateOf(preferences.getString("display_name", "Mobster user") ?: "Mobster user") }
+    val auth = remember { FirebaseAuth.getInstance() }
+    var signedInUid by remember { mutableStateOf(auth.currentUser?.uid) }
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { signedInUid = it.currentUser?.uid }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+    val preferences = remember(signedInUid) { mobsterAccountPreferences(context, "mobster_profile") }
+    var displayName by remember(preferences) { mutableStateOf(preferences.getString("display_name", "Mobster user") ?: "Mobster user") }
     var showEditName by remember { mutableStateOf(false) }
-    var nameDraft by remember { mutableStateOf(displayName) }
+    var nameDraft by remember(displayName) { mutableStateOf(displayName) }
     var showSettings by remember { mutableStateOf(false) }
     var showDiscoverUsers by remember { mutableStateOf(false) }
     var profileLookupTarget by remember { mutableStateOf<String?>(null) }
@@ -82,13 +89,6 @@ fun MeScreen(
     var profilePhoto by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var profileUsername by remember { mutableStateOf("") }
     var profilePhotoBusy by remember { mutableStateOf(false) }
-    val auth = remember { FirebaseAuth.getInstance() }
-    var signedInUid by remember { mutableStateOf(auth.currentUser?.uid) }
-    DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { signedInUid = it.currentUser?.uid }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
-    }
     val profilePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             val expectedUid = signedInUid ?: return@launch
@@ -133,7 +133,7 @@ fun MeScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(signedInUid) {
         saved = FeedEngagement.savedEntries(context)
         liked = FeedEngagement.likedEntries(context)
     }
@@ -702,7 +702,7 @@ private fun MobsterAccountSection(displayName: String) {
                             try {
                                 MobsterBackend.reauthenticate(context)
                                 MobsterApi.deleteAccount()
-                                context.getSharedPreferences("mobster_profile", Context.MODE_PRIVATE)
+                                mobsterAccountPreferences(context, "mobster_profile")
                                     .edit().clear().apply()
                                 MobsterBackend.signOut(context)
                                 message = "Your Mobster account was deleted."
@@ -1844,7 +1844,7 @@ private fun YouTubeAccountSection() {
             return
         }
         if (missingScopes.isNotEmpty()) {
-            context.getSharedPreferences("mobster_youtube_recommendations", Context.MODE_PRIVATE)
+            mobsterAccountPreferences(context, "mobster_youtube_recommendations")
                 .edit().putBoolean("connected", false).apply()
             accessToken = null
             YouTubeAccountSession.updateAccessToken(null)
