@@ -670,3 +670,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Corrected the YouTube OAuth scope naming: `PLAYLIST_WRITE_SCOPE` was misleading because `youtube.force-ssl` supports channel subscription and video rating writes too. Renamed it to `YOUTUBE_WRITE_SCOPE` in the API client and Me screen, and clarified the write-capable scope in platform engagement docs. Commits: `a0d826e530a97455b69ab06f8aa7441a2061a7f3`, `424e8f0500dad69167047067a5c092d2cfdf96f7`, `9d66566f552f0dd5152ab4838b617d8129e76077`.
 
 - Me profile header now displays the authenticated public username when available instead of the generic subtitle. Profile metadata/photo loading is cleared on account changes and checks the expected Firebase UID before applying results. Commit: `e848b6acb49453c6fb71ce1eddac134c1bda704e`. Source-only; no build/device validation yet.
+
+- Signed-out users now see an explicit “Sign in to Mobster” entry in Me, leading to Account & settings, instead of needing to discover sign-in inside settings. Commit: `a32b5efb387cb78dd2f6805e60d1113353cf075e`. Source-only; no device verification yet.
