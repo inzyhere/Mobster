@@ -1784,6 +1784,8 @@ private fun YouTubeAccountSection() {
         onDispose { auth.removeAuthStateListener(listener) }
     }
     var authorizationUid by remember { mutableStateOf<String?>(null) }
+    fun isCurrentYouTubeAccount(expectedUid: String): Boolean =
+        FirebaseAuth.getInstance().currentUser?.uid.orEmpty() == expectedUid
     var loading by remember { mutableStateOf(false) }
     var accessToken by remember { mutableStateOf<String?>(null) }
     var snapshot by remember { mutableStateOf<YouTubeAccountSnapshot?>(null) }
@@ -1801,39 +1803,49 @@ private fun YouTubeAccountSection() {
             errorMessage = null
             try {
                 val loadedAccount = YouTubeAccountClient.loadAccount(token)
-                if (FirebaseAuth.getInstance().currentUser?.uid.orEmpty() != expectedUid) return@launch
+                if (!isCurrentYouTubeAccount(expectedUid)) return@launch
                 snapshot = loadedAccount
                 YouTubeAccountClient.saveRecommendationProfile(context, loadedAccount)
                 YouTubeAccountSession.notifyProfileUpdated()
                 val selectedId = selectedPlaylist?.id
                 if (selectedId != null) {
-                    selectedPlaylist = snapshot?.playlists?.firstOrNull { it.id == selectedId }
-                    if (selectedPlaylist != null) {
-                        playlistVideos = YouTubeAccountClient.loadPlaylistVideos(token, selectedId)
+                    val matchingPlaylist = loadedAccount.playlists.firstOrNull { it.id == selectedId }
+                    selectedPlaylist = matchingPlaylist
+                    if (matchingPlaylist != null) {
+                        val loadedVideos = YouTubeAccountClient.loadPlaylistVideos(token, selectedId)
+                        if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                        playlistVideos = loadedVideos
                     } else {
                         playlistVideos = emptyList()
                     }
                 }
             } catch (error: Exception) {
-                errorMessage = error.localizedMessage ?: "Unable to load YouTube account data."
+                if (isCurrentYouTubeAccount(expectedUid)) {
+                    errorMessage = error.localizedMessage ?: "Unable to load YouTube account data."
+                }
             } finally {
-                loading = false
+                if (isCurrentYouTubeAccount(expectedUid)) loading = false
             }
         }
     }
 
     fun selectPlaylist(playlist: YouTubePlaylistSummary) {
         val token = accessToken ?: return
+        val expectedUid = signedInUid.orEmpty()
         selectedPlaylist = playlist
         scope.launch {
             loading = true
             errorMessage = null
             try {
-                playlistVideos = YouTubeAccountClient.loadPlaylistVideos(token, playlist.id)
+                val loadedVideos = YouTubeAccountClient.loadPlaylistVideos(token, playlist.id)
+                if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                playlistVideos = loadedVideos
             } catch (error: Exception) {
-                errorMessage = error.localizedMessage ?: "Unable to load this playlist."
+                if (isCurrentYouTubeAccount(expectedUid)) {
+                    errorMessage = error.localizedMessage ?: "Unable to load this playlist."
+                }
             } finally {
-                loading = false
+                if (isCurrentYouTubeAccount(expectedUid)) loading = false
             }
         }
     }
@@ -1882,6 +1894,11 @@ private fun YouTubeAccountSection() {
         snapshot = null
         selectedPlaylist = null
         playlistVideos = emptyList()
+        videoIdDraft = ""
+        showCreatePlaylist = false
+        playlistToDelete = null
+        loading = false
+        errorMessage = null
         val prefs = mobsterAccountPreferences(context, "mobster_youtube_recommendations")
         if (prefs.getBoolean("connected", false)) {
             loading = true
@@ -2067,19 +2084,28 @@ private fun YouTubeAccountSection() {
                     Button(
                         onClick = {
                             val token = accessToken ?: return@Button
+                            val expectedUid = signedInUid.orEmpty()
+                            val requestedVideoId = videoIdDraft
                             scope.launch {
                                 loading = true
                                 errorMessage = null
                                 try {
-                                    YouTubeAccountClient.addVideoToPlaylist(token, playlist.id, videoIdDraft)
+                                    YouTubeAccountClient.addVideoToPlaylist(token, playlist.id, requestedVideoId)
+                                    if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                                    val updatedVideos = YouTubeAccountClient.loadPlaylistVideos(token, playlist.id)
+                                    if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                                    val updatedAccount = YouTubeAccountClient.loadAccount(token)
+                                    if (!isCurrentYouTubeAccount(expectedUid)) return@launch
                                     videoIdDraft = ""
-                                    playlistVideos = YouTubeAccountClient.loadPlaylistVideos(token, playlist.id)
-                                    snapshot = YouTubeAccountClient.loadAccount(token)
-                                    selectedPlaylist = snapshot?.playlists?.firstOrNull { it.id == playlist.id }
+                                    playlistVideos = updatedVideos
+                                    snapshot = updatedAccount
+                                    selectedPlaylist = updatedAccount.playlists.firstOrNull { it.id == playlist.id }
                                 } catch (error: Exception) {
-                                    errorMessage = error.localizedMessage ?: "Could not add this video."
+                                    if (isCurrentYouTubeAccount(expectedUid)) {
+                                        errorMessage = error.localizedMessage ?: "Could not add this video."
+                                    }
                                 } finally {
-                                    loading = false
+                                    if (isCurrentYouTubeAccount(expectedUid)) loading = false
                                 }
                             }
                         },
@@ -2107,18 +2133,26 @@ private fun YouTubeAccountSection() {
                                 }
                                 IconButton(onClick = {
                                     val token = accessToken ?: return@IconButton
+                                    val expectedUid = signedInUid.orEmpty()
                                     scope.launch {
                                         loading = true
                                         errorMessage = null
                                         try {
                                             YouTubeAccountClient.removeVideoFromPlaylist(token, video.playlistItemId)
-                                            playlistVideos = YouTubeAccountClient.loadPlaylistVideos(token, playlist.id)
-                                            snapshot = YouTubeAccountClient.loadAccount(token)
-                                            selectedPlaylist = snapshot?.playlists?.firstOrNull { it.id == playlist.id }
+                                            if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                                            val updatedVideos = YouTubeAccountClient.loadPlaylistVideos(token, playlist.id)
+                                            if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                                            val updatedAccount = YouTubeAccountClient.loadAccount(token)
+                                            if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                                            playlistVideos = updatedVideos
+                                            snapshot = updatedAccount
+                                            selectedPlaylist = updatedAccount.playlists.firstOrNull { it.id == playlist.id }
                                         } catch (error: Exception) {
-                                            errorMessage = error.localizedMessage ?: "Could not remove this video."
+                                            if (isCurrentYouTubeAccount(expectedUid)) {
+                                                errorMessage = error.localizedMessage ?: "Could not remove this video."
+                                            }
                                         } finally {
-                                            loading = false
+                                            if (isCurrentYouTubeAccount(expectedUid)) loading = false
                                         }
                                     }
                                 }, enabled = !loading) {
@@ -2155,6 +2189,7 @@ private fun YouTubeAccountSection() {
                 )
                 OutlinedButton(
                     onClick = {
+                        val expectedUid = signedInUid.orEmpty()
                         loading = true
                         val revokeRequest = RevokeAccessRequest.builder()
                             .setScopes(listOf(
@@ -2164,6 +2199,7 @@ private fun YouTubeAccountSection() {
                             .build()
                         Identity.getAuthorizationClient(context).revokeAccess(revokeRequest)
                             .addOnSuccessListener {
+                                if (!isCurrentYouTubeAccount(expectedUid)) return@addOnSuccessListener
                                 mobsterAccountPreferences(context, "mobster_youtube_recommendations")
                                     .edit().putBoolean("connected", false).apply()
                                 accessToken = null
@@ -2176,6 +2212,7 @@ private fun YouTubeAccountSection() {
                                 loading = false
                             }
                             .addOnFailureListener { error ->
+                                if (!isCurrentYouTubeAccount(expectedUid)) return@addOnFailureListener
                                 loading = false
                                 errorMessage = error.localizedMessage ?: "Could not disconnect YouTube."
                             }
@@ -2208,21 +2245,27 @@ private fun YouTubeAccountSection() {
                     enabled = newPlaylistTitle.isNotBlank() && !loading,
                     onClick = {
                         val token = accessToken ?: return@TextButton
+                        val expectedUid = signedInUid.orEmpty()
                         val title = newPlaylistTitle.trim()
                         scope.launch {
                             loading = true
                             errorMessage = null
                             try {
                                 val created = YouTubeAccountClient.createPlaylist(token, title)
+                                if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                                val updatedAccount = YouTubeAccountClient.loadAccount(token)
+                                if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                                snapshot = updatedAccount
                                 newPlaylistTitle = ""
                                 showCreatePlaylist = false
-                                refreshAccount(token)
-                                selectedPlaylist = created
+                                selectedPlaylist = updatedAccount.playlists.firstOrNull { it.id == created.id } ?: created
                                 playlistVideos = emptyList()
                             } catch (error: Exception) {
-                                errorMessage = error.localizedMessage ?: "Could not create playlist."
+                                if (isCurrentYouTubeAccount(expectedUid)) {
+                                    errorMessage = error.localizedMessage ?: "Could not create playlist."
+                                }
                             } finally {
-                                loading = false
+                                if (isCurrentYouTubeAccount(expectedUid)) loading = false
                             }
                         }
                     }
@@ -2242,21 +2285,27 @@ private fun YouTubeAccountSection() {
                     enabled = !loading,
                     onClick = {
                         val token = accessToken ?: return@TextButton
+                        val expectedUid = signedInUid.orEmpty()
                         scope.launch {
                             loading = true
                             errorMessage = null
                             try {
                                 YouTubeAccountClient.deletePlaylist(token, playlist.id)
+                                if (!isCurrentYouTubeAccount(expectedUid)) return@launch
+                                val updatedAccount = YouTubeAccountClient.loadAccount(token)
+                                if (!isCurrentYouTubeAccount(expectedUid)) return@launch
                                 if (selectedPlaylist?.id == playlist.id) {
                                     selectedPlaylist = null
                                     playlistVideos = emptyList()
                                 }
                                 playlistToDelete = null
-                                snapshot = YouTubeAccountClient.loadAccount(token)
+                                snapshot = updatedAccount
                             } catch (error: Exception) {
-                                errorMessage = error.localizedMessage ?: "Could not delete playlist."
+                                if (isCurrentYouTubeAccount(expectedUid)) {
+                                    errorMessage = error.localizedMessage ?: "Could not delete playlist."
+                                }
                             } finally {
-                                loading = false
+                                if (isCurrentYouTubeAccount(expectedUid)) loading = false
                             }
                         }
                     }
