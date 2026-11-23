@@ -69,7 +69,13 @@ function createPulseService({ db, clock = () => Date.now() }) {
 
     await db.runTransaction(async tx => {
       const rateLimit = await tx.get(rateLimitRef);
-      if (rateLimit.exists && now - rateLimit.data().lastStartedAt.toMillis() < MIN_MOMENT_START_INTERVAL_MS) {
+      const lastActionAt = rateLimit.exists
+        ? Math.max(
+          rateLimit.data().lastStartedAt?.toMillis?.() || 0,
+          rateLimit.data().lastActionAt?.toMillis?.() || 0
+        )
+        : 0;
+      if (lastActionAt && now - lastActionAt < MIN_MOMENT_START_INTERVAL_MS) {
         throw new PulseError("rate_limited", "Give your last Pulse a moment before starting another.");
       }
       tx.create(stateRef, {
@@ -119,11 +125,13 @@ function createPulseService({ db, clock = () => Date.now() }) {
     const momentRef = db.collection("livePulseMoments").doc(momentId);
     const stateRef = db.collection("livePulseMomentState").doc(momentId);
     const participantRef = momentRef.collection("participants").doc(uid);
+    const rateLimitId = createHash("sha256").update(`${streamId}:${uid}`).digest("hex");
+    const rateLimitRef = db.collection("livePulseRateLimits").doc(rateLimitId);
     const now = clock();
 
     return db.runTransaction(async tx => {
-      const [momentSnap, participantSnap, stateSnap] = await Promise.all([
-        tx.get(momentRef), tx.get(participantRef), tx.get(stateRef)
+      const [momentSnap, participantSnap, stateSnap, rateLimitSnap] = await Promise.all([
+        tx.get(momentRef), tx.get(participantRef), tx.get(stateRef), tx.get(rateLimitRef)
       ]);
       if (!momentSnap.exists) throw new PulseError("moment_not_found", "This Pulse moment is no longer available.");
       const moment = momentSnap.data();
@@ -133,8 +141,14 @@ function createPulseService({ db, clock = () => Date.now() }) {
       }
 
       const previous = participantSnap.exists ? participantSnap.data() : null;
-      if (previous && now - previous.updatedAt.toMillis() < MIN_CHANGE_INTERVAL_MS) {
-        throw new PulseError("rate_limited", "Wait a moment before changing your Pulse.");
+      const rateLimit = rateLimitSnap.exists ? rateLimitSnap.data() : {};
+      const lastActionAt = Math.max(
+        rateLimit.lastStartedAt?.toMillis?.() || 0,
+        rateLimit.lastActionAt?.toMillis?.() || 0,
+        previous?.updatedAt?.toMillis?.() || 0
+      );
+      if (lastActionAt && now - lastActionAt < MIN_CHANGE_INTERVAL_MS) {
+        throw new PulseError("rate_limited", "Wait a moment before sending or changing another Pulse.");
       }
 
       const state = stateSnap.exists ? stateSnap.data() : moment;
@@ -161,6 +175,14 @@ function createPulseService({ db, clock = () => Date.now() }) {
         updatedAt: Timestamp.fromMillis(now),
         expiresAt: Timestamp.fromMillis(hardExpiry)
       });
+      tx.set(rateLimitRef, {
+        ...rateLimit,
+        lastActionAt: Timestamp.fromMillis(now),
+        expiresAt: Timestamp.fromMillis(Math.max(
+          rateLimit.expiresAt?.toMillis?.() || 0,
+          now + MIN_MOMENT_START_INTERVAL_MS * 2
+        ))
+      }, { merge: true });
       tx.update(momentRef, {
         expressionCounts: audienceVisible ? counts : {},
         participantCount: audienceVisible ? participantCount : 0,
