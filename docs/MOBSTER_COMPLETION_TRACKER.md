@@ -559,3 +559,10 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - The selected username is handed back to the Me screen, which loads the profile and its permitted posts through the existing privacy-aware profile/posts endpoints. Private profiles remain gated by the backend relationship rules.
 - Exact profile lookup now accepts an expected Firebase UID and the Android client supplies it, preventing a response started under one signed-in account from being applied after an account switch.
 - Source-only implementation; no Android build, tests or device validation were run.
+
+
+## Notification account-switch safety (2026-11-24)
+
+- Notification inbox loads, pagination, read/unread changes, deletion and preference updates now carry the signed-in UID captured by the Me screen. Requests are rejected client-side if the Firebase account changes while an operation is in flight.
+- This closes a stale-session UI race across the notification card; server-side recipient ownership checks remain authoritative.
+- Source-only change; no Android compilation or runtime checks were run.
