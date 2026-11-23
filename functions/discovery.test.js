@@ -48,6 +48,7 @@ test("user discovery returns only discoverable prefix matches with safe profile 
   const db = fakeDb([
     ["alice_1", { username: "alice_1", usernameNormalized: "alice_1", displayName: "Alice", visibility: "public", discoverable: true, photoPath: "profilePictures/alice_1/a.webp", email: "private@example.com" }],
     ["alice_2", { username: "alice_2", usernameNormalized: "alice_2", displayName: "Al", visibility: "private", discoverable: true }],
+    ["bob_1", { username: "bob_1", usernameNormalized: "bob_1", visibility: "public", discoverable: true }],
     ["hidden", { username: "alice_hidden", usernameNormalized: "alice_hidden", visibility: "public", discoverable: false }]
   ]);
   const result = await searchDiscoverableUsers({ db, uid: "viewer", query: "Ali" });
@@ -75,5 +76,7 @@ test("user discovery validates query, limit and cursor", async () => {
   await assert.rejects(searchDiscoverableUsers({ db, uid: "viewer", query: "alice", limit: 31 }),
     error => error.code === "invalid_limit");
   await assert.rejects(searchDiscoverableUsers({ db, uid: "viewer", query: "alice", cursor: "../bad" }),
+    error => error.code === "invalid_cursor");
+  await assert.rejects(searchDiscoverableUsers({ db, uid: "viewer", query: "alice", cursor: "bob_1" }),
     error => error.code === "invalid_cursor");
 });
