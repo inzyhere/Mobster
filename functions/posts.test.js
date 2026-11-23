@@ -911,3 +911,14 @@ test("publishing an uploaded audio post stores verified media and optional attri
   assert.equal(writes[0].data.artist, "Example Artist");
   assert.equal(writes[0].data.status, "published");
 });
+
+test("post listing rejects unsupported type filters", async () => {
+  await assert.rejects(
+    listPosts({ db: null, uid: "viewer", requestedUsername: "creator_1", type: "image" }),
+    error => error.code === "invalid_post_filter"
+  );
+  await assert.rejects(
+    listFollowingPosts({ db: null, uid: "viewer", type: "video" }),
+    error => error.code === "invalid_post_filter"
+  );
+});
