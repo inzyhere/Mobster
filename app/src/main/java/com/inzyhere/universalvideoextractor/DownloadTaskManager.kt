@@ -122,8 +122,10 @@ object DownloadTaskManager {
         val roots = listOfNotNull(
             context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS),
             context.filesDir
-        ).mapNotNull { root ->
-            runCatching { File(root, "mobster_jobs").canonicalFile }.getOrNull()
+        ).flatMap { root ->
+            listOf("mobster_jobs", "vidzap_jobs").mapNotNull { directoryName ->
+                runCatching { File(root, directoryName).canonicalFile }.getOrNull()
+            }
         }
         if (roots.none { canonical.parentFile == it } || canonical.name.isBlank()) return false
         return !canonical.exists() || canonical.deleteRecursively()
