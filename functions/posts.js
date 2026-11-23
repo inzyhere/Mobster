@@ -1,7 +1,7 @@
 const { FieldValue, FieldPath } = require("firebase-admin/firestore");
 const { createHash, randomUUID } = require("node:crypto");
 const { IdentityError, normalizeUsername } = require("./identity");
-const { requirePermissionInTransaction, AuthorizationError } = require("./authorization");
+const { requirePermission, requirePermissionInTransaction, AuthorizationError } = require("./authorization");
 
 const MAX_TEXT_LENGTH = 2000;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
