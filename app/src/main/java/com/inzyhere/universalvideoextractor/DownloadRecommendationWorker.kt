@@ -17,6 +17,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.WorkManager
 import androidx.work.ExistingWorkPolicy
+import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,6 +27,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import com.google.firebase.auth.FirebaseAuth
 
 /**
  * Suggests one offline download at a time using local feed engagement.
@@ -47,6 +49,10 @@ class DownloadRecommendationWorker(
     )
 
     override fun doWork(): Result {
+        val scheduledUid = inputData.getString(KEY_ACCOUNT_UID) ?: return Result.success()
+        val currentUid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+        if (scheduledUid != currentUid) return Result.success()
+        val accountUid = scheduledUid.takeIf { it.isNotBlank() }
         val settings = applicationContext.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
         if (!settings.getBoolean(KEY_ENABLED, true)) return Result.success()
         if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) {
@@ -58,11 +64,11 @@ class DownloadRecommendationWorker(
         ) return Result.success()
 
         val now = System.currentTimeMillis()
-        val state = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val state = mobsterAccountPreferences(applicationContext, PREFS, accountUid)
         if (now - state.getLong(KEY_LAST_SENT_AT, 0L) < COOLDOWN_MS) return Result.success()
 
         val events = runCatching {
-            JSONArray(applicationContext.getSharedPreferences("mobster_engagement", Context.MODE_PRIVATE)
+            JSONArray(mobsterAccountPreferences(applicationContext, "mobster_engagement", accountUid)
                 .getString("events", "[]"))
         }.getOrElse { JSONArray() }
         val candidates = linkedMapOf<String, Candidate>()
@@ -261,6 +267,10 @@ class DownloadRecommendationWorker(
                 notificationBuilder.setLargeIcon(poster)
                     .setStyle(NotificationCompat.BigPictureStyle().bigPicture(poster).bigLargeIcon(poster))
             }
+            // Abort if the active account changed while candidates were being ranked.
+            if (FirebaseAuth.getInstance().currentUser?.uid.orEmpty() != scheduledUid) {
+                return Result.success()
+            }
             val notification = notificationBuilder.build()
             NotificationManagerCompat.from(applicationContext).notify(NOTIFICATION_ID, notification)
 
@@ -387,15 +397,19 @@ class DownloadRecommendationWorker(
         const val UNIQUE_WORK_NAME = "mobster-smart-download-suggestions"
 
         private const val CHECK_WORK_NAME = "mobster-smart-download-suggestions-check"
+        private const val KEY_ACCOUNT_UID = "account_uid"
 
         /** Debounced one-shot check after a meaningful local engagement event. */
         fun scheduleCheck(context: Context) {
             val enabled = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
                 .getBoolean(KEY_ENABLED, true)
             if (!enabled) return
-            val request = OneTimeWorkRequestBuilder<DownloadRecommendationWorker>().build()
+            val uid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+            val request = OneTimeWorkRequestBuilder<DownloadRecommendationWorker>()
+                .setInputData(Data.Builder().putString(KEY_ACCOUNT_UID, uid).build())
+                .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
-                CHECK_WORK_NAME,
+                "$CHECK_WORK_NAME:${uid.ifBlank { "anonymous" }}",
                 ExistingWorkPolicy.KEEP,
                 request
             )
