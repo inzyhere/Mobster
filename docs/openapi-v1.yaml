@@ -954,6 +954,77 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { description: Post not found }
 
+  /v1/staff/reports:
+    get:
+      operationId: listStaffModerationReports
+      summary: List reports available to authorized staff
+      description: Requires the reports:read permission. Returns a bounded page of post or user reports and does not expose raw database documents.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: query
+          name: type
+          schema: { type: string, enum: [posts, users], default: posts }
+        - in: query
+          name: cursor
+          schema: { type: string, maxLength: 150 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: Moderation report page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [type, reports, nextCursor]
+                    properties:
+                      type: { type: string, enum: [posts, users] }
+                      reports: { type: array, items: { type: object } }
+                      nextCursor: { type: [string, "null"] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Caller lacks reports:read }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /v1/staff/reports/{type}/{reportId}:
+    patch:
+      operationId: processStaffModerationReport
+      summary: Mark an open report as dismissed or actioned
+      description: Requires reports:resolve. Every transition writes a server-only audit record. Actioned records that staff handled the report separately; it does not itself delete content or suspend an account.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: type
+          required: true
+          schema: { type: string, enum: [posts, users] }
+        - in: path
+          name: reportId
+          required: true
+          schema: { type: string, maxLength: 150 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status: { type: string, enum: [dismissed, actioned] }
+                note: { type: string, maxLength: 500, default: "" }
+      responses:
+        "200": { description: Report status updated and moderation audit record created }
+        "400": { description: Invalid report type, status, note, or request body }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Caller lacks reports:resolve }
+        "404": { description: Report not found }
+        "409": { description: Report has already been processed }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
 components:
   schemas:
     CommunityPost:
