@@ -14,6 +14,8 @@ const { registerDevice, unregisterDevice, getNotificationPreferences, updateNoti
 const { deliverNotificationPush } = require("./push-delivery");
 const { searchDiscoverableUsers } = require("./discovery");
 const { createPulseService } = require("./pulse");
+const { createLiveStreamVerifier } = require("./live-stream-verification");
+const { createYouTubeLiveStatusAdapter } = require("./youtube-live-status");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -24,7 +26,13 @@ const { FieldValue } = require("firebase-admin/firestore");
 initializeApp();
 const db = getFirestore();
 const bucket = getStorage().bucket();
-const pulseService = createPulseService({ db });
+const liveStreamVerifier = createLiveStreamVerifier({
+  adapters: { youtube: createYouTubeLiveStatusAdapter() }
+});
+const pulseService = createPulseService({
+  db,
+  verifyLiveStream: args => liveStreamVerifier.verify(args)
+});
 
 const allowedWebOrigins = String(process.env.MOBSTER_ALLOWED_WEB_ORIGINS || "")
   .split(",")
