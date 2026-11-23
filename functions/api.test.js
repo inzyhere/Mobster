@@ -766,6 +766,13 @@ test("post like endpoint requires auth and maps POST/DELETE to idempotent state 
   assert.equal(denied.statusCode, 401);
   assert.equal(received.length, 0);
 
+  const invalidBody = await invoke(handler, {
+    method: "POST", path: "/v1/posts/post_identifier_001/like",
+    headers: { authorization: "Bearer valid-token" }, body: "unexpected"
+  });
+  assert.equal(invalidBody.statusCode, 400);
+  assert.equal(received.length, 0);
+
   const liked = await invoke(handler, {
     method: "POST", path: "/v1/posts/post_identifier_001/like",
     headers: { authorization: "Bearer valid-token" }
