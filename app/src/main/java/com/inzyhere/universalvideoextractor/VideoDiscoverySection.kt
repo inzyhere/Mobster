@@ -1375,7 +1375,7 @@ private fun FeedVideoCard(
                         .clip(RoundedCornerShape(MobsterCorners.card))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .pointerInput(video.url, liked) {
-                            detectTapGestures(onTap = { onPlay() }, onDoubleTap = { setLiked(true) })
+                            detectTapGestures(onTap = { onPlay() }, onDoubleTap = { if (!video.isLive) setLiked(true) })
                         },
                     contentScale = ContentScale.Crop
                 )
