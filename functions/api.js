@@ -17,7 +17,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, deletePost, reportPost, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -179,7 +179,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||
       /^\/v1\/profiles\/[^/]+\/posts$/.test(path) ||
       /^\/v1\/me\/posts\/[^/]+$/.test(path) ||
-      /^\/v1\/posts\/[^/]+\/report$/.test(path);
+      /^\/v1\/posts\/[^/]+\/report$/.test(path) ||\n      /^\/v1\/posts\/[^/]+\/audio$/.test(path);
     if (socialRoute) {
       const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
       if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "A valid Mobster access token is required." } });
@@ -192,6 +192,14 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       if (accessBlocked) return accessBlocked;
       const decodeName = (raw) => { try { return decodeURIComponent(raw); } catch (_) { throw new IdentityError("invalid_username", "Invalid username."); } };
       try {
+        let postAudioMatch = path.match(/^\/v1\/posts\/([^/]+)\/audio$/);
+        if (postAudioMatch) {
+          if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
+          if (!getPostAudioUrl) return json(res, 503, { error: { code: "unavailable", message: "Post audio is unavailable." } });
+          return json(res, 200, { data: await getPostAudioUrl({
+            uid: claims.uid, postId: decodeName(postAudioMatch[1])
+          }) });
+        }
         let reportPostMatch = path.match(/^\/v1\/posts\/([^/]+)\/report$/);
         if (reportPostMatch) {
           if (req.method !== "POST") { res.set("Allow", "POST, OPTIONS"); return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } }); }
@@ -294,7 +302,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         if (error instanceof IdentityError) {
           const status = { profile_not_found:404, follow_request_not_found:404, interaction_unavailable:404,
             account_deletion_in_progress:423, cannot_follow_self:400, cannot_block_self:400, cannot_report_self:400, invalid_username:400,
-            reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400, invalid_post_type:400, invalid_post_id:400, invalid_post_text:400, invalid_post_media:400, post_already_exists:409, post_not_found:404, invalid_cursor:400 }[error.code] || 400;
+            reserved_username:400, invalid_decision:400, invalid_report_reason:400, invalid_report_details:400, invalid_post_type:400, invalid_post_id:400, invalid_post_text:400, invalid_post_media:400, post_audio_unavailable:404, post_already_exists:409, post_not_found:404, invalid_cursor:400 }[error.code] || 400;
           return json(res, status, { error: { code: error.code, message: error.message || "The social action could not be completed." } });
         }
         return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
