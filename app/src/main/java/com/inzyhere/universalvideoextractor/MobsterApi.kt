@@ -332,7 +332,7 @@ object MobsterApi {
             context.contentResolver.getType(uri)?.substringBefore(";")?.lowercase()
                 ?: throw IllegalArgumentException("The selected file has no supported audio type.")
         val allowed = setOf("audio/aac", "audio/flac", "audio/mp4", "audio/mpeg",
-            "audio/ogg", "audio/opus", "audio/wav", "audio/webm", "audio/x-wav")
+            "audio/opus", "audio/wav", "audio/x-wav")
         require(contentType in allowed) { "Only audio files can be attached to Mobster posts." }
         val postId = UUID.randomUUID().toString()
         val path = "userPosts/${user.uid}/$postId/media"
