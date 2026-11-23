@@ -962,3 +962,10 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Stale success/failure callbacks from Google authorization and access revocation are ignored after a Mobster account switch. Loading/error state updates are also gated so an old request cannot overwrite the new account's screen state.
 - Switching accounts clears transient playlist drafts/dialog state as well as the cached channel, playlist and token state.
 - Status: static source assertions passed. Android compilation, mocked network-race tests, and real Google/Mobster account-switch testing remain unrun.
+
+
+## Explicit UID for asynchronous YouTube cache writes (2026-11-24)
+
+- `YouTubeAccountClient.saveRecommendationProfile` and `clearRecommendationProfile` now accept the initiating account UID explicitly. Me passes the captured UID rather than resolving whichever Firebase user happens to be current at the instant a delayed callback writes preferences.
+- This closes the remaining check-then-switch window in recommendation-profile writes and disconnect/authorization failure cleanup.
+- Status: static source assertions passed; runtime auth-race and Android build verification remain pending.
