@@ -92,35 +92,38 @@ async function requirePermission({ db, auth, uid, claims = {}, permission }) {
 }
 
 
-function requirePermissionInTransaction({ tx, db, uid, claims = {}, adminVerified = false, permission }) {
+async function requirePermissionInTransaction({ tx, db, uid, claims = {}, adminVerified = false, permission }) {
   if (!uid || typeof uid !== "string") {
     throw new AuthorizationError("unauthenticated", "Sign in is required.");
   }
   if (typeof permission !== "string" || !PERMISSION_PATTERN.test(permission)) {
     throw new AuthorizationError("invalid_permission", "A valid permission is required.");
   }
+  const deletion = await tx.get(db.collection("accountDeletionJobs").doc(uid));
+  if (deletionIsActive(deletion)) {
+    throw new AuthorizationError("account_deletion_in_progress", "This account is being deleted.");
+  }
   if (claims?.admin === true) {
     if (!adminVerified) throw new AuthorizationError("permission_denied", "Current administrator authority was not verified.");
     return { uid, role: "admin", permissions: ["*"] };
   }
-  return tx.get(db.collection("staffMemberships").doc(uid)).then(snapshot => {
-    if (!snapshot.exists) {
-      throw new AuthorizationError("permission_denied", "This account does not have active staff access.");
-    }
-    const membership = snapshot.data() || {};
-    if (membership.status !== "active" || !STAFF_ROLES.has(membership.role)) {
-      throw new AuthorizationError("permission_denied", "This account does not have active staff access.");
-    }
-    let permissions;
-    try { permissions = normalizePermissions(membership.permissions || []); }
-    catch (_) {
-      throw new AuthorizationError("permission_denied", "This account's staff permissions are invalid.");
-    }
-    if (!permissions.includes("*") && !permissions.includes(permission)) {
-      throw new AuthorizationError("permission_denied", "This account does not have the required permission.");
-    }
-    return { uid, role: membership.role, permissions };
-  });
+  const snapshot = await tx.get(db.collection("staffMemberships").doc(uid));
+  if (!snapshot.exists) {
+    throw new AuthorizationError("permission_denied", "This account does not have active staff access.");
+  }
+  const membership = snapshot.data() || {};
+  if (membership.status !== "active" || !STAFF_ROLES.has(membership.role)) {
+    throw new AuthorizationError("permission_denied", "This account does not have active staff access.");
+  }
+  let permissions;
+  try { permissions = normalizePermissions(membership.permissions || []); }
+  catch (_) {
+    throw new AuthorizationError("permission_denied", "This account's staff permissions are invalid.");
+  }
+  if (!permissions.includes("*") && !permissions.includes(permission)) {
+    throw new AuthorizationError("permission_denied", "This account does not have the required permission.");
+  }
+  return { uid, role: membership.role, permissions };
 }
 
 async function setStaffMembership({ db, auth, actorUid, targetUid, role, permissions }) {
