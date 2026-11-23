@@ -123,3 +123,8 @@ GitHub branch comparisons report substantial divergence and large changed-file s
 ## Implementation updates after initial audit
 
 The Home feed proposal has been approved and its first layout slice is implemented on the active branch. The Home list now uses full-width media, tighter spacing and a 16:9 fallback; permanent creator/source/action rows were removed and replaced with media overlays and overflow metadata/actions. YouTube OAuth-backed video rating and channel subscription were retained in the overflow menu. Live Home cards suppress like/dislike/save actions so Pulse remains the only live audience expression. Relevant commits: `c4c1704cbb910290f63694c9ed83cd3f17543675`, `fef0443f401ffde98481ea4bd0fbffefd1132309`, `2e7d04665adca285609c940d7583ceecee3db94c`, `e5157a1ddc8a893349fb1ad896026d5fc991c5ca`.
+
+
+## Review-build continuity and product preservation
+
+The Home feed refactor retains the existing YouTube OAuth-backed like/rating and channel subscribe/unsubscribe actions in the overflow menu. Non-YouTube cards no longer present the old device-local SharedPreferences follow toggle as a Mobster server relationship. Existing playback routing, player instances, Pulse provider identity, download action, share action, source/license links, and creator-channel links remain wired in the updated card source. This is static source inspection only; compile and device behavior remain unverified.
