@@ -326,7 +326,7 @@ object MobsterApi {
             "audio/ogg", "audio/opus", "audio/wav", "audio/webm", "audio/x-wav")
         require(contentType in allowed) { "Only audio files can be attached to Mobster posts." }
         val postId = UUID.randomUUID().toString()
-        val path = "userPosts/\${user.uid}/$postId/media"
+        val path = "userPosts/${user.uid}/$postId/media"
         val metadata = StorageMetadata.Builder()
             .setContentType(contentType)
             .setCustomMetadata("ownerUid", user.uid)
@@ -352,7 +352,7 @@ object MobsterApi {
             append("?limit=").append(limit)
             if (!cursor.isNullOrBlank()) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
         }
-        val data = request("GET", "/v1/profiles/\${usernamePath(username)}/posts$query")
+        val data = request("GET", "/v1/profiles/${usernamePath(username)}/posts$query")
         val profile = data.optJSONObject("profile") ?: JSONObject()
         val array = data.optJSONArray("posts") ?: JSONArray()
         val items = (0 until array.length()).mapNotNull { index ->
@@ -375,7 +375,7 @@ object MobsterApi {
     }
 
     suspend fun deletePost(postId: String) {
-        request("DELETE", "/v1/me/posts/\${URLEncoder.encode(postId, "UTF-8")}")
+        request("DELETE", "/v1/me/posts/${URLEncoder.encode(postId, "UTF-8")}")
     }
 
     suspend fun followInbox(): MobsterFollowInbox {
