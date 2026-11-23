@@ -1228,11 +1228,11 @@ private fun FeedVideoCard(
         playerOverlayInteractionRevision += 1
     }
 
-    LaunchedEffect(isPlaying, playerIsActuallyPlaying, playerOverlayVisible, playerOverlayInteractionRevision) {
+    LaunchedEffect(isPlaying, playerIsActuallyPlaying, playerOverlayVisible, playerOverlayInteractionRevision, moreExpanded) {
         if (!isPlaying) {
             playerIsActuallyPlaying = false
             playerOverlayVisible = true
-        } else if (!playerIsActuallyPlaying) {
+        } else if (!playerIsActuallyPlaying || moreExpanded) {
             playerOverlayVisible = true
         } else if (playerOverlayVisible) {
             delay(3_000)
