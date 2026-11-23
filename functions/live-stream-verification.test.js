@@ -1,0 +1,68 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  createLiveStreamVerifier,
+  normalizeProvider,
+  normalizeNativeStreamId
+} = require("./live-stream-verification");
+
+test("normalizes provider and native broadcast identifiers", () => {
+  assert.equal(normalizeProvider(" YouTube "), "youtube");
+  assert.equal(normalizeProvider("bad/provider"), null);
+  assert.equal(normalizeNativeStreamId(" abc "), "abc");
+  assert.equal(normalizeNativeStreamId(" "), null);
+});
+
+test("fails closed when no official provider adapter is configured", async () => {
+  const verifier = createLiveStreamVerifier();
+  const response = await verifier.verify({
+    provider: "youtube",
+    providerStreamId: "broadcast-123"
+  });
+  assert.equal(response.status, "unverifiable");
+});
+
+test("does not treat malformed adapter responses as live", async () => {
+  const verifier = createLiveStreamVerifier({
+    adapters: { example: { verify: async () => ({ status: "maybe_live" }) } }
+  });
+  const response = await verifier.verify({
+    provider: "example",
+    providerStreamId: "broadcast-123"
+  });
+  assert.equal(response.status, "unverifiable");
+});
+
+test("caches confirmed status only for a bounded interval", async () => {
+  let now = 1_000;
+  let calls = 0;
+  const verifier = createLiveStreamVerifier({
+    clock: () => now,
+    cacheTtlMs: 10_000,
+    adapters: { example: { verify: async () => {
+      calls += 1;
+      return { status: "live" };
+    } } }
+  });
+  const input = { provider: "example", providerStreamId: "broadcast-123" };
+  assert.equal((await verifier.verify(input)).status, "live");
+  assert.equal((await verifier.verify(input)).status, "live");
+  assert.equal(calls, 1);
+  now += 10_001;
+  assert.equal((await verifier.verify(input)).status, "live");
+  assert.equal(calls, 2);
+});
+
+test("maps adapter exceptions and timeouts to unverifiable", async () => {
+  const verifier = createLiveStreamVerifier({
+    timeoutMs: 100,
+    adapters: { example: { verify: async () => {
+      throw new Error("provider unavailable");
+    } } }
+  });
+  const response = await verifier.verify({
+    provider: "example",
+    providerStreamId: "broadcast-123"
+  });
+  assert.equal(response.status, "unverifiable");
+});
