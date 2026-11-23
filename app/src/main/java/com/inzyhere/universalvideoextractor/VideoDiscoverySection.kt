@@ -1219,6 +1219,26 @@ private fun FeedVideoCard(
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
+    var playerIsActuallyPlaying by remember(video.url) { mutableStateOf(false) }
+    var playerOverlayVisible by remember(video.url) { mutableStateOf(true) }
+    var playerOverlayInteractionRevision by remember(video.url) { mutableIntStateOf(0) }
+
+    fun revealPlayerOverlay() {
+        playerOverlayVisible = true
+        playerOverlayInteractionRevision += 1
+    }
+
+    LaunchedEffect(isPlaying, playerIsActuallyPlaying, playerOverlayVisible, playerOverlayInteractionRevision) {
+        if (!isPlaying) {
+            playerIsActuallyPlaying = false
+            playerOverlayVisible = true
+        } else if (!playerIsActuallyPlaying) {
+            playerOverlayVisible = true
+        } else if (playerOverlayVisible) {
+            delay(3_000)
+            playerOverlayVisible = false
+        }
+    }
 
     LaunchedEffect(accountToken, accountProfileRevision, video.channelId, video.url) {
         if (video.platform.contains("youtube", true)) {
@@ -1313,6 +1333,7 @@ private fun FeedVideoCard(
                     ))
                 }
                 val downloadAction = {
+                    revealPlayerOverlay()
                     onFullscreenChange(false)
                     onDownload()
                 }
@@ -1329,11 +1350,13 @@ private fun FeedVideoCard(
                             modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                             onPlaybackStarted = playbackStarted,
                             isFullscreen = isFullscreen,
-                            onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
+                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
                             onDownload = downloadAction,
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
                             autoplayMuted = true,
-                            shouldPlay = isPlaying
+                            shouldPlay = isPlaying,
+                            onPlayingChanged = { playerIsActuallyPlaying = it },
+                            onUserInteraction = ::revealPlayerOverlay
                         )
                     } else {
                         ResolvedMediaPlayer(
@@ -1347,10 +1370,12 @@ private fun FeedVideoCard(
                             platform = video.platform,
                             recommendationSurface = "home",
                             isFullscreen = isFullscreen,
-                            onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
+                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
                             onDownload = downloadAction,
-                            onPlaybackStarted = playbackStarted
+                            onPlaybackStarted = playbackStarted,
+                            onPlayingChanged = { playerIsActuallyPlaying = it },
+                            onUserInteraction = ::revealPlayerOverlay
                         )
                     }
                     if (!pulseStreamId.isNullOrBlank()) {
@@ -1363,7 +1388,7 @@ private fun FeedVideoCard(
                     }
                     FeedVideoOverflowMenu(
                         expanded = moreExpanded,
-                        onExpandedChange = { moreExpanded = it },
+                        onExpandedChange = { moreExpanded = it; if (it) revealPlayerOverlay() },
                         video = video,
                         liked = liked,
                         disliked = disliked,
@@ -1380,45 +1405,48 @@ private fun FeedVideoCard(
                         onCopy = onCopy,
                         modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
                     )
-                    Column(
-                        Modifier.align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .background(Color.Black.copy(alpha = 0.58f))
-                            .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
-                    ) {
-                        Text(
-                            video.title,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                    if (playerOverlayVisible) {
+                        Column(
+                            Modifier.align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .background(Color.Black.copy(alpha = 0.58f))
+                                .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
                         ) {
-                            if (!video.isLive) {
-                                IconButton(onClick = { setLiked(!liked) }) {
-                                    Icon(
-                                        if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                        contentDescription = if (liked) "Unlike" else "Like",
-                                        tint = if (liked) Color(0xFFFF315D) else Color.White
-                                    )
+                            Text(
+                                video.title,
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                            ) {
+                                if (!video.isLive) {
+                                    IconButton(onClick = { revealPlayerOverlay(); setLiked(!liked) }) {
+                                        Icon(
+                                            if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                            contentDescription = if (liked) "Unlike" else "Like",
+                                            tint = if (liked) Color(0xFFFF315D) else Color.White
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = downloadAction) {
+                                    Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
+                                }
+                                IconButton(onClick = { revealPlayerOverlay(); shareFeedVideo(context, video) }) {
+                                    Icon(Icons.Outlined.Share, contentDescription = "Share", tint = Color.White)
+                                }
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = onClosePlayer) {
+                                    Text("Close", color = Color.White)
                                 }
                             }
-                            IconButton(onClick = downloadAction) {
-                                Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
-                            }
-                            IconButton(onClick = { shareFeedVideo(context, video) }) {
-                                Icon(Icons.Outlined.Share, contentDescription = "Share", tint = Color.White)
-                            }
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = onClosePlayer) {
-                                Text("Close", color = Color.White)
-                            }
                         }
+    
                     }
                 }
             } else {
