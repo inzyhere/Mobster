@@ -1058,8 +1058,14 @@ private fun ShortVideoPage(
 
 @OptIn(UnstableApi::class)
 private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) {
-    val available = player.currentTracks.groups.any { group ->
-        group.type == androidx.media3.common.C.TRACK_TYPE_TEXT && group.isSupported && group.length > 0
+    val available = runCatching {
+        player.currentTracks.groups.any { group ->
+            group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
+                group.isSupported && group.length > 0
+        }
+    }.getOrElse {
+        android.util.Log.w("MobsterShorts", "Could not inspect subtitle tracks on the active player", it)
+        false
     }
     if (!available) {
         Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
@@ -1071,7 +1077,7 @@ private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) 
         ).build().show()
     }.onFailure {
         android.util.Log.e("MobsterShorts", "Could not open subtitle selector", it)
-        Toast.makeText(context, "Couldn't open subtitle options.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
     }
 }
 
