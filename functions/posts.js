@@ -133,6 +133,7 @@ async function createPost({ db, bucket, uid, type, text = "", postId, mediaPath 
       mediaSize: mediaMetadata ? mediaMetadata.size : null,
       mediaContentType: mediaMetadata ? mediaMetadata.contentType : null,
       status: "published",
+      likeCount: 0,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp()
     });
@@ -176,16 +177,20 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
   const snapshot = await query.get();
   const hasMore = snapshot.docs.length > pageSize;
   const docs = snapshot.docs.slice(0, pageSize);
+  const likeSnapshots = docs.length ? await db.getAll(...docs.map(doc =>
+    db.collection("postLikes").doc(doc.id + "__" + uid))) : [];
   return {
     profile: {
       username: target.profile.username,
       displayName: target.profile.displayName || "",
       photoPath: target.profile.photoPath || ""
     },
-    posts: docs.map(doc => {
+    posts: docs.map((doc, index) => {
       const row = doc.data();
       return {
         postId: doc.id,
+        likeCount: Number.isSafeInteger(row.likeCount) ? Math.max(0, row.likeCount) : 0,
+        likedByViewer: likeSnapshots[index]?.exists === true,
         type: row.type,
         text: row.text || "",
         mediaPath: row.mediaPath || null,
@@ -322,11 +327,15 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
     b.createdAt.nanoseconds - a.createdAt.nanoseconds ||
     (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   const page = rows.slice(0, pageSize);
+  const likeSnapshots = page.length ? await db.getAll(...page.map(item =>
+    db.collection("postLikes").doc(item.id + "__" + uid))) : [];
   return {
-    posts: page.map(({ id, row, createdAt }) => {
+    posts: page.map(({ id, row, createdAt }, index) => {
       const author = authorByUid.get(row.authorUid);
       return {
         postId: id,
+        likeCount: Number.isSafeInteger(row.likeCount) ? Math.max(0, row.likeCount) : 0,
+        likedByViewer: likeSnapshots[index]?.exists === true,
         type: row.type,
         text: row.text || "",
         mediaPath: row.mediaPath || null,
@@ -346,6 +355,75 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
   };
 }
 
+
+async function setPostLike({ db, uid, postId, liked }) {
+  if (!uid) throw fail("unauthenticated", "Sign in is required.");
+  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
+    throw fail("post_not_found", "Post not found.");
+  }
+  if (typeof liked !== "boolean") {
+    throw fail("invalid_post_like", "Choose whether the post is liked.");
+  }
+  const postRef = db.collection("posts").doc(postId);
+  const likeRef = db.collection("postLikes").doc(postId + "__" + uid);
+  return db.runTransaction(async tx => {
+    const [viewerDeletion, post, existingLike] = await Promise.all([
+      tx.get(db.collection("accountDeletionJobs").doc(uid)),
+      tx.get(postRef),
+      tx.get(likeRef)
+    ]);
+    if (viewerDeletion.exists && activeDeletion(viewerDeletion.data())) {
+      throw fail("account_deletion_in_progress", "This account is being deleted.");
+    }
+    if (!post.exists || post.data().status !== "published") {
+      throw fail("post_not_found", "Post not found.");
+    }
+    const row = post.data();
+    const authorUid = row.authorUid;
+    if (typeof authorUid !== "string" || !authorUid) {
+      throw fail("post_not_found", "Post not found.");
+    }
+    const [authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
+      tx.get(db.collection("accountDeletionJobs").doc(authorUid)),
+      tx.get(db.collection("publicProfiles").doc(authorUid)),
+      tx.get(db.collection("blockEdges").doc(uid + "__" + authorUid)),
+      tx.get(db.collection("blockEdges").doc(authorUid + "__" + uid)),
+      tx.get(db.collection("followEdges").doc(uid + "__" + authorUid))
+    ]);
+    const owner = uid === authorUid;
+    if ((authorDeletion.exists && activeDeletion(authorDeletion.data())) || !profile.exists) {
+      throw fail("post_not_found", "Post not found.");
+    }
+    const author = profile.data();
+    if (!owner && (viewerBlock.exists || authorBlock.exists || author.discoverable !== true ||
+        (author.visibility !== "public" && !follow.exists))) {
+      throw fail("post_not_found", "Post not found.");
+    }
+
+    const count = Number.isSafeInteger(row.likeCount) ? Math.max(0, row.likeCount) : 0;
+    let nextCount = count;
+    let nextLiked = existingLike.exists;
+    if (liked && !existingLike.exists) {
+      tx.create(likeRef, {
+        postId,
+        authorUid,
+        actorUid: uid,
+        createdAt: FieldValue.serverTimestamp()
+      });
+      nextCount = count + 1;
+      nextLiked = true;
+    } else if (!liked && existingLike.exists) {
+      tx.delete(likeRef);
+      nextCount = Math.max(0, count - 1);
+      nextLiked = false;
+    }
+    if (nextCount !== count) {
+      tx.update(postRef, { likeCount: nextCount, updatedAt: FieldValue.serverTimestamp() });
+    }
+    return { postId, liked: nextLiked, likeCount: nextCount };
+  });
+}
+
 async function deletePost({ db, bucket, uid, postId }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
   if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) {
@@ -362,6 +440,14 @@ async function deletePost({ db, bucket, uid, postId }) {
     mediaPath = post.data().mediaPath || null;
     tx.delete(ref);
   });
+  let likes = await db.collection("postLikes").where("postId", "==", postId).limit(400).get();
+  while (!likes.empty) {
+    const batch = db.batch();
+    likes.docs.forEach(doc => batch.delete(doc.ref));
+    await batch.commit();
+    if (likes.size < 400) break;
+    likes = await db.collection("postLikes").where("postId", "==", postId).limit(400).get();
+  }
   if (mediaPath && bucket) {
     await bucket.file(mediaPath).delete({ ignoreNotFound: true }).catch(error => {
       // The document is already deleted; a retryable orphan cleanup is safer
@@ -453,4 +539,4 @@ async function getPostAudioUrl({ db, bucket, uid, postId, now = Date.now }) {
   }
 }
 
-module.exports = { createPost, listPosts, listFollowingPosts, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature };
+module.exports = { createPost, listPosts, listFollowingPosts, setPostLike, deletePost, reportPost, getPostAudioUrl, MAX_TEXT_LENGTH, MAX_AUDIO_BYTES, AUDIO_TYPES, hasAudioSignature };
