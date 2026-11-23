@@ -1527,9 +1527,10 @@ fun ResolvedMediaPlayer(
                             if (!hasTextTracks) {
                                 Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
                             } else {
-                                subtitlesEnabled = !subtitlesEnabled
+                                val nextEnabled = !subtitlesEnabled
                                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled).build()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !nextEnabled).build()
+                                subtitlesEnabled = nextEnabled
                             }
                         }.onFailure { error ->
                             android.util.Log.e("MobsterPlayer", "Could not toggle subtitles", error)
