@@ -596,3 +596,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 
 - Updated the README build instructions to distinguish the manual review APK from the later full-validation workflow and to document ARM64/Android 10+ installation requirements. Commit: `feee4d73e42aee69e3cc52bf93f8515418f8d4d9`.
+
+- Additional static build-input review confirmed that the manifest-declared app components resolve to Kotlin declarations across the source tree (including the torrent service classes declared in their service files), the launcher icon resource exists, and the Firebase package identity matches the Android application ID. This is source inspection only; no compiler or Gradle invocation was made.
