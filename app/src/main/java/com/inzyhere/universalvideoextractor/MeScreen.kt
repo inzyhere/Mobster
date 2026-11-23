@@ -1150,11 +1150,7 @@ private fun MobsterSocialSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     myPosts.forEach { post ->
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(MobsterCorners.card),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
+                            MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(MobsterSpacing.md),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(post.type.replaceFirstChar { it.uppercase() },
@@ -1219,11 +1215,7 @@ private fun MobsterSocialSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     followingPosts.forEach { entry ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(MobsterCorners.card),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
+                        MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 Modifier.padding(MobsterSpacing.md),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
