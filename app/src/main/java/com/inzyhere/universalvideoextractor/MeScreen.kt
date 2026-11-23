@@ -976,11 +976,7 @@ private fun MobsterSocialSection(
         }
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(MobsterCorners.panel),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    ) {
+    MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(MobsterSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
             Text("PROFILE & COMMUNITY", style = MaterialTheme.typography.labelSmall,
