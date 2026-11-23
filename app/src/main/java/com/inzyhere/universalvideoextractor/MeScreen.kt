@@ -630,8 +630,12 @@ private fun MobsterSocialSection() {
             status = "Recording voice… tap Stop when finished."
         } catch (error: Exception) {
             isRecordingVoice = false
+            runCatching { recorder?.stop() }
+            runCatching { recorder?.reset() }
             runCatching { recorder?.release() }
             voiceRecorder = null
+            voiceFile?.delete()
+            voiceFile = null
             status = error.localizedMessage ?: "Could not start voice recording."
         }
     }
