@@ -1039,3 +1039,37 @@ test("notification inbox routes authenticate, paginate and restrict mutations to
   assert.equal(removed.statusCode, 200);
   assert.deepEqual(calls[2], ["delete", { uid: "verified-user", notificationId: "notification_0000001" }]);
 });
+
+
+test("device registration and notification preferences use the authenticated account", async () => {
+  const calls = [];
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-user" }),
+    registerDevice: async args => { calls.push(["register", args]); return { deviceId: "a".repeat(64), registered: true }; },
+    unregisterDevice: async args => { calls.push(["unregister", args]); return { deviceId: args.deviceId, deleted: true }; },
+    getNotificationPreferences: async args => { calls.push(["getPreferences", args]); return { pushEnabled: true }; },
+    updateNotificationPreferences: async args => { calls.push(["updatePreferences", args]); return { pushEnabled: false }; }
+  });
+  const registered = await invoke(handler, {
+    method: "POST", path: "/v1/me/devices", headers: { authorization: "Bearer valid-token" },
+    body: { token: "fcm:" + "x".repeat(160), platform: "android" }
+  });
+  assert.equal(registered.statusCode, 201);
+  assert.equal(calls[0][1].uid, "verified-user");
+  const removed = await invoke(handler, {
+    method: "DELETE", path: "/v1/me/devices/" + "a".repeat(64),
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(removed.statusCode, 200);
+  assert.equal(calls[1][1].uid, "verified-user");
+  const preferences = await invoke(handler, {
+    path: "/v1/me/notification-preferences", headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(preferences.statusCode, 200);
+  const updated = await invoke(handler, {
+    method: "PATCH", path: "/v1/me/notification-preferences",
+    headers: { authorization: "Bearer valid-token" }, body: { pushEnabled: false }
+  });
+  assert.equal(updated.statusCode, 200);
+  assert.deepEqual(calls[3][1], { uid: "verified-user", patch: { pushEnabled: false } });
+});
