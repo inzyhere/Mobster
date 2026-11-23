@@ -1,4 +1,5 @@
 const { FieldValue, FieldPath } = require("firebase-admin/firestore");
+const { createHash } = require("node:crypto");
 const { IdentityError, normalizeUsername } = require("./identity");
 
 const MAX_TEXT_LENGTH = 2000;
@@ -8,6 +9,9 @@ const AUDIO_TYPES = new Set([
   "audio/opus", "audio/wav", "audio/webm", "audio/x-wav"
 ]);
 const POST_ID_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
+function postLikeId(postId, uid) {
+  return createHash("sha256").update(postId + "\0" + uid).digest("hex");
+}
 
 function hasAudioSignature(contentType, header) {
   if (!Buffer.isBuffer(header) || header.length < 4) return false;
@@ -178,7 +182,7 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
   const hasMore = snapshot.docs.length > pageSize;
   const docs = snapshot.docs.slice(0, pageSize);
   const likeSnapshots = docs.length ? await db.getAll(...docs.map(doc =>
-    db.collection("postLikes").doc(doc.id + "__" + uid))) : [];
+    db.collection("postLikes").doc(postLikeId(doc.id, uid)))) : [];
   return {
     profile: {
       username: target.profile.username,
@@ -328,7 +332,7 @@ async function listFollowingPosts({ db, uid, cursor = null, limit = 20 }) {
     (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   const page = rows.slice(0, pageSize);
   const likeSnapshots = page.length ? await db.getAll(...page.map(item =>
-    db.collection("postLikes").doc(item.id + "__" + uid))) : [];
+    db.collection("postLikes").doc(postLikeId(item.id, uid)))) : [];
   return {
     posts: page.map(({ id, row, createdAt }, index) => {
       const author = authorByUid.get(row.authorUid);
@@ -365,7 +369,7 @@ async function setPostLike({ db, uid, postId, liked }) {
     throw fail("invalid_post_like", "Choose whether the post is liked.");
   }
   const postRef = db.collection("posts").doc(postId);
-  const likeRef = db.collection("postLikes").doc(postId + "__" + uid);
+  const likeRef = db.collection("postLikes").doc(postLikeId(postId, uid));
   return db.runTransaction(async tx => {
     const [viewerDeletion, post, existingLike] = await Promise.all([
       tx.get(db.collection("accountDeletionJobs").doc(uid)),
