@@ -31,7 +31,12 @@ async function searchDiscoverableUsers({ db, uid, query: rawQuery, cursor = null
     .limit(limit + 1);
   if (cursor) {
     const cursorSnapshot = await db.collection("publicProfiles").doc(cursor).get();
-    if (!cursorSnapshot.exists) throw fail("invalid_cursor", "The user search cursor is invalid.");
+    const cursorProfile = cursorSnapshot.exists ? cursorSnapshot.data() : null;
+    if (!cursorProfile || cursorProfile.discoverable !== true ||
+        typeof cursorProfile.usernameNormalized !== "string" ||
+        !cursorProfile.usernameNormalized.startsWith(queryText)) {
+      throw fail("invalid_cursor", "The user search cursor is invalid.");
+    }
     search = search.startAfter(cursorSnapshot);
   }
   const snapshot = await search.get();
