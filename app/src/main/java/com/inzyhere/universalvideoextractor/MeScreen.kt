@@ -2097,7 +2097,7 @@ private object MobsterAvatarImageCache {
         loader: suspend () -> androidx.compose.ui.graphics.ImageBitmap?
     ): androidx.compose.ui.graphics.ImageBitmap? {
         cache.get(key)?.let { return it }
-        val lock = loadLocks.computeIfAbsent(key) { Mutex() }
+        val lock = loadLocks[key] ?: Mutex().let { created -> loadLocks.putIfAbsent(key, created) ?: created }
         return lock.withLock {
             cache.get(key)?.let { return@withLock it }
             val loaded = loader()
