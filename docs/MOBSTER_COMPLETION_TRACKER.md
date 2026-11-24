@@ -1135,3 +1135,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Existing identity tests already cover a valid WebP upload and replacement of an old JPEG; they now exercise the corrected regex. No new test file was needed.
 - Commit: `c3e78b8cdb6ef9b271b3d3cbcc808cd4ab7b86c2`.
 - Validation: exact source-character inspection and regex behavior checked independently. The Node test suite has not been executed; no Storage integration or device profile-picture flow has been tested.
+
+
+## Download worker undefined subtitle-result reference (2026-11-24)
+
+- A source audit found that `DownloadWorker.doWork()` referenced `subtitleUris` when building the successful WorkManager result, but no declaration or assignment existed anywhere in the class. This is an unresolved Kotlin symbol and prevents Android compilation.
+- Removed the stale result-field write. This matches the locked policy: subtitles are not downloaded automatically, and no subtitle URI collection is currently produced by the worker.
+- Commit: `5dc7932237e5e39768b516d9ac21d73adfabc611`.
+- Validation: whole-file source scan confirms the dangling identifier is gone. No Kotlin compilation or device download test has been run.
