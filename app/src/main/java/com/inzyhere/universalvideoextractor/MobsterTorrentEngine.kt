@@ -100,30 +100,42 @@ object MobsterTorrentEngine {
 
         override fun alert(alert: Alert<*>) {
             when (alert.type()) {
-                AlertType.ADD_TORRENT -> runCatching {
-                    val handle = (alert as AddTorrentAlert).handle()
-                    if (handle.isValid()) {
-                        val id = handle.infoHash().toHex().lowercase()
-                        // A user may remove a magnet while its metadata is still
-                        // being fetched. Ignore the late add alert instead of
-                        // resurrecting an invisible transfer.
-                        if (!magnets.containsKey(id)) {
-                            runCatching { session?.remove(handle) }
-                            return@runCatching
+                AlertType.ADD_TORRENT -> {
+                    // Libtorrent invokes listeners on its alert thread. Keep all
+                    // native handle/session mutations on the serialized command
+                    // executor so ADD alerts cannot race Pause, Remove or shutdown.
+                    val handle = runCatching { (alert as AddTorrentAlert).handle() }
+                        .getOrElse {
+                            android.util.Log.e("MobsterTorrent", "Unable to read added torrent handle.", it)
+                            return
                         }
-                        handles[id] = handle
-                        // Explicit pause/resume must not be overridden by libtorrent's
-                        // auto-managed queue. Mobster owns this task's lifecycle.
-                        runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED) }
-                        if (pausedIds.contains(id)) {
-                            runCatching { handle.pause() }
-                        } else {
-                            runCatching { handle.resume() }
+                    commands.execute {
+                        runCatching {
+                            if (!handle.isValid()) return@runCatching
+                            val id = handle.infoHash().toHex().lowercase()
+                            // A user may remove a magnet while its metadata is still
+                            // being fetched. Ignore the late add alert instead of
+                            // resurrecting an invisible transfer.
+                            if (!magnets.containsKey(id)) {
+                                runCatching { session?.remove(handle) }
+                                return@runCatching
+                            }
+                            handles[id] = handle
+                            // Explicit pause/resume must not be overridden by libtorrent's
+                            // auto-managed queue. Mobster owns this task's lifecycle.
+                            runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED) }
+                            if (pausedIds.contains(id)) {
+                                runCatching { handle.pause() }
+                            } else {
+                                runCatching { handle.resume() }
+                            }
+                            refreshSnapshots()
+                        }.onFailure {
+                            android.util.Log.e("MobsterTorrent", "Unable to apply added torrent state.", it)
                         }
-                        refreshSnapshots()
                     }
                 }
-                AlertType.TORRENT_FINISHED -> refreshSnapshots()
+                AlertType.TORRENT_FINISHED -> commands.execute { refreshSnapshots() }
                 AlertType.SAVE_RESUME_DATA -> {
                     try {
                         val resumeAlert = alert as SaveResumeDataAlert
