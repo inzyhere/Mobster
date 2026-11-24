@@ -78,6 +78,10 @@ object MobsterTorrentEngine {
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val magnets = ConcurrentHashMap<String, String>()
     private val sequentialIds = ConcurrentHashMap.newKeySet<String>()
+    // Resume alerts arrive on libtorrent's alert thread. Serialize checkpoint
+    // writes with task removal so a late alert cannot recreate a deleted task's
+    // resume file after the removal command has already cleaned it up.
+    private val resumeDataLock = Any()
     private val mutableDownloads = MutableStateFlow<List<MobsterTorrentSnapshot>>(emptyList())
     val downloads: StateFlow<List<MobsterTorrentSnapshot>> = mutableDownloads
     private val mutableHasSavedTasks = MutableStateFlow(false)
@@ -125,11 +129,15 @@ object MobsterTorrentEngine {
                 AlertType.SAVE_RESUME_DATA -> {
                     try {
                         val resumeAlert = alert as SaveResumeDataAlert
-                        val handle = resumeAlert.handle()
-                        if (handle.isValid()) {
-                            val id = torrentIdentity(handle)
+                        // Resume params carry the full v1/v2 identity. Avoid the
+                        // legacy SHA-1-only handle accessor for pure-v2 torrents.
+                        val params = resumeAlert.params()
+                        val id = params.getInfoHashes().getBest().toHex().lowercase()
+                        val bytes = AddTorrentParams.writeResumeDataBuf(params)
+                        synchronized(resumeDataLock) {
+                            // Re-check under the same lock used by removal. If
+                            // removal won the race, this late alert is discarded.
                             if (magnets.containsKey(id)) {
-                                val bytes = AddTorrentParams.writeResumeDataBuf(resumeAlert.params())
                                 if (bytes.isEmpty()) {
                                     android.util.Log.e("MobsterTorrent", "Libtorrent returned empty resume data for $id.")
                                 } else if (!writeAtomically(resumeFile(id), bytes)) {
@@ -457,7 +465,12 @@ object MobsterTorrentEngine {
                     source.removePrefix(TORRENT_FILE_PREFIX)
                 )?.delete()
             }
-            File(torrentDirectory(app), "$id$RESUME_SUFFIX").delete()
+            synchronized(resumeDataLock) {
+                // A SAVE_RESUME_DATA alert may have been queued just before
+                // the task was removed. Keep its final write ordered before
+                // cleanup so deleted tasks cannot leave orphaned checkpoints.
+                File(torrentDirectory(app), "$id$RESUME_SUFFIX").delete()
+            }
             refreshSnapshots()
 
             if (magnets.isEmpty()) {
