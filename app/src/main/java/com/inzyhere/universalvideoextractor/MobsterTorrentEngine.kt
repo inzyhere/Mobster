@@ -112,7 +112,7 @@ object MobsterTorrentEngine {
                     commands.execute {
                         runCatching {
                             if (!handle.isValid()) return@runCatching
-                            val id = handle.infoHash().toHex().lowercase()
+                            val id = torrentIdentity(handle)
                             // A user may remove a magnet while its metadata is still
                             // being fetched. Ignore the late add alert instead of
                             // resurrecting an invisible transfer.
@@ -141,7 +141,7 @@ object MobsterTorrentEngine {
                         val resumeAlert = alert as SaveResumeDataAlert
                         val handle = resumeAlert.handle()
                         if (handle.isValid()) {
-                            val id = handle.infoHash().toHex().lowercase()
+                            val id = torrentIdentity(handle)
                             if (magnets.containsKey(id)) {
                                 val bytes = AddTorrentParams.writeResumeDataBuf(resumeAlert.params())
                                 if (bytes.isEmpty()) {
@@ -723,6 +723,19 @@ object MobsterTorrentEngine {
         }
         mutableHasSavedTasks.value = values.isNotEmpty()
         return true
+    }
+
+    /**
+     * Prefer the full v1/v2 identity exposed by TorrentInfo. The legacy
+     * TorrentHandle.infoHash() accessor is SHA-1-only and truncates/loses
+     * identity for v2-only torrents.
+     */
+    private fun torrentIdentity(handle: TorrentHandle): String {
+        val metadataIdentity = runCatching {
+            handle.torrentFile()?.infoHashes()?.getBest()?.toHex()?.lowercase()
+        }.getOrNull()
+        return metadataIdentity?.takeIf { it.isNotBlank() }
+            ?: handle.infoHash().toHex().lowercase()
     }
 
     private fun refreshSnapshots() {
