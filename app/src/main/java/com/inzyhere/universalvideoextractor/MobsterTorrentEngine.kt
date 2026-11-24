@@ -275,12 +275,20 @@ object MobsterTorrentEngine {
 
     fun pause(id: String) {
         commands.execute {
+            if (!magnets.containsKey(id)) return@execute
+            val wasPaused = pausedIds.contains(id)
+            pausedIds.add(id)
+            val app = appContext
+            if (app == null || !persistTasks(app)) {
+                if (!wasPaused) pausedIds.remove(id)
+                refreshSnapshots()
+                android.util.Log.e("MobsterTorrent", "Could not pause $id because its paused state could not be persisted.")
+                return@execute
+            }
             handles[id]?.takeIf { it.isValid() }?.let {
-                it.pause()
+                runCatching { it.pause() }
                 runCatching { it.saveResumeData() }
             }
-            pausedIds.add(id)
-            appContext?.let(::persistTasks)
             refreshSnapshots()
         }
     }
@@ -293,9 +301,15 @@ object MobsterTorrentEngine {
         commands.execute {
             val app = context.applicationContext
             ensureStarted(app)
-            pausedIds.remove(id)
-            handles[id]?.takeIf { it.isValid() }?.resume()
-            persistTasks(app)
+            if (!magnets.containsKey(id)) return@execute
+            val wasPaused = pausedIds.remove(id)
+            if (!persistTasks(app)) {
+                if (wasPaused) pausedIds.add(id)
+                refreshSnapshots()
+                android.util.Log.e("MobsterTorrent", "Could not resume $id because its runnable state could not be persisted.")
+                return@execute
+            }
+            handles[id]?.takeIf { it.isValid() }?.let { runCatching { it.resume() } }
             refreshSnapshots()
         }
     }
@@ -306,11 +320,17 @@ object MobsterTorrentEngine {
         commands.execute {
             val app = context.applicationContext
             ensureStarted(app)
+            val previousPaused = pausedIds.toSet()
             pausedIds.clear()
+            if (!persistTasks(app)) {
+                pausedIds.addAll(previousPaused)
+                refreshSnapshots()
+                android.util.Log.e("MobsterTorrent", "Could not resume all torrents because the task registry update failed.")
+                return@execute
+            }
             handles.values.forEach { handle ->
                 if (handle.isValid()) runCatching { handle.resume() }
             }
-            persistTasks(app)
             refreshSnapshots()
         }
     }
@@ -321,14 +341,21 @@ object MobsterTorrentEngine {
         appContext = app
         commands.execute {
             ensureStarted(app)
+            val previousPaused = pausedIds.toSet()
+            pausedIds.addAll(magnets.keys)
+            if (!persistTasks(app)) {
+                pausedIds.clear()
+                pausedIds.addAll(previousPaused)
+                refreshSnapshots()
+                android.util.Log.e("MobsterTorrent", "Could not pause all torrents because the task registry update failed.")
+                return@execute
+            }
             magnets.keys.toList().forEach { id ->
-                pausedIds.add(id)
                 handles[id]?.takeIf { it.isValid() }?.let { handle ->
                     runCatching { handle.pause() }
                     runCatching { handle.saveResumeData() }
                 }
             }
-            persistTasks(app)
             refreshSnapshots()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 MobsterTorrentTransferJobService.cancel(app)
