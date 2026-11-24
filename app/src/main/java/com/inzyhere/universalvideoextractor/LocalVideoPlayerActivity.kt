@@ -5,7 +5,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -120,24 +120,27 @@ class LocalVideoPlayerActivity : ComponentActivity() {
                 }
 
                 Surface(Modifier.fillMaxSize(), color = Color.Black) {
-                    Box(
-                        Modifier.fillMaxSize().pointerInput(player) {
-                            detectTapGestures(onTap = {
-                                controlsVisible = !controlsVisible
-                                controlsRevision++
-                            })
-                        }
-                    ) {
+                    Box(Modifier.fillMaxSize()) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { viewContext ->
                                 PlayerView(viewContext).apply {
                                     useController = false
                                     setShutterBackgroundColor(android.graphics.Color.BLACK)
+                                    setOnClickListener {
+                                        controlsVisible = !controlsVisible
+                                        controlsRevision++
+                                    }
                                     this.player = player
                                 }
                             },
-                            update = { it.player = player }
+                            update = {
+                                it.player = player
+                                it.setOnClickListener {
+                                    controlsVisible = !controlsVisible
+                                    controlsRevision++
+                                }
+                            }
                         )
 
                         if (controlsVisible) {
