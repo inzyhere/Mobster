@@ -605,7 +605,7 @@ async function readPostAccess({ db, uid, postId }) {
   const post = postSnapshot.data();
   const authorUid = post.authorUid;
   if (typeof authorUid !== "string" || !authorUid) throw fail("post_not_found", "Post not found.");
-  const [authorDeletion, profile, viewerBlock, authorBlock, follow, actorProfile] = await Promise.all([
+  const [authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
     db.collection("accountDeletionJobs").doc(authorUid).get(),
     db.collection("publicProfiles").doc(authorUid).get(),
     db.collection("blockEdges").doc(uid + "__" + authorUid).get(),
