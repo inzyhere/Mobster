@@ -842,7 +842,7 @@ async function setPostLike({ db, uid, postId, liked }) {
     if (typeof authorUid !== "string" || !authorUid) {
       throw fail("post_not_found", "Post not found.");
     }
-    const [authorDeletion, profile, viewerBlock, authorBlock, follow] = await Promise.all([
+    const [authorDeletion, profile, viewerBlock, authorBlock, follow, actorProfile] = await Promise.all([
       tx.get(db.collection("accountDeletionJobs").doc(authorUid)),
       tx.get(db.collection("publicProfiles").doc(authorUid)),
       tx.get(db.collection("blockEdges").doc(uid + "__" + authorUid)),
