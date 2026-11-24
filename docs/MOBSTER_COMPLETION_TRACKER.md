@@ -1156,3 +1156,23 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Follow-up privacy hardening: the delivery-claim transaction now also reads the actor's account-deletion job. If the actor's deletion lease is active, push copy is built with actor identifiers and preview removed, even before the asynchronous account cleanup reaches inbox anonymization. This closes the window where a delayed push could expose actor identity while deletion was still running.
 - Commits: `996453faf871165570cb6b474d9380e0296f3533` (fix), `76d4349c7b0eeec450da0a8aef30c1cc99a16bc4` (regression test).
 - Validation: source review only; the new Node test and FCM/deletion concurrency test have not been executed.
+
+
+## Six-branch reconciliation and Home aspect-ratio implementation (2026-11-24)
+
+- Reconciled all six branch heads and recursive path inventories. The refreshed snapshot is recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md`; it includes exact heads, tree counts, compare commit counts, changed paths, unique paths, compare links and selective-port decisions.
+- The active branch contained 163 tracked files and 26 docs at head `6c48410a3b70b673a44a7a077698ce93ba24d087`. Historical-only commit counts versus active: playback/Shorts 78, main 1, browser/search 8, recovery 29 (the first 29 of the playback/Shorts history), research 6. No branches were merged, deleted, reset or force-updated.
+- Selectively ported the main branch's deployment-source selection and exact SHA recording into the guarded manual workflow. The free-form source ref is not interpolated into shell text. Commit: `6c48410a3b70b673a44a7a077698ce93ba24d087`. No deployment was run.
+- Home feed aspect-ratio slice: Python discovery results now expose provider dimensions, including Wikimedia Commons and PeerTube where supplied. Android discovery result handoff and account-scoped Home cache retain width/height. Player and thumbnail containers use a validated source ratio (0.45:1–2.4:1) with 16:9 fallback; thumbnail rendering uses fit to avoid forced cropping. Commit: `32a1a97782a76163c57472dee0ab7fb2d053f5c9`.
+- Documentation updated: `MOBSTER_HOME_VIDEO_FEED_UX_PROPOSAL.md` records the ratio behavior and pending validation; `MOBSTER_FIREBASE_DEPLOYMENT.md` now documents source-ref/SHA verification; this tracker and the reconciliation audit record the branch inventory and evidence.
+- PR #4 snapshot at the time of the reconciliation refresh: open, draft, base `main`, head `6c48410a3b70b673a44a7a077698ce93ba24d087`, 3,013 commits, 144 changed files, +49,454/−713 lines, not mergeable. Keep it draft.
+- Validation boundary: static source inspection only. No tests, builds, emulator checks, APK build, device validation, billing enablement or deployment were performed. This implementation is not yet at the final staged validation gate.
+
+### Next implementation priorities
+
+1. Continue the high-risk same-path review of the playback/Shorts/download historical diffs; only port fixes that are still missing and compatible with current Mobster contracts.
+2. Finish the approved Android Home/search/Shorts/Live/Pulse, authentication/profile/social, notification and download acceptance surfaces without replacing current downloader/player behavior.
+3. Close Pulse provider-verification, privacy, expiry and aggregation-scale gaps; do not claim sharding until it exists.
+4. Complete the remaining cross-platform and staff-panel API/client scope in the approved roadmap.
+5. Once implementation is genuinely ready, run staged automated validation, Android build and physical-device acceptance, record exact evidence, then notify the user. Do not deploy production resources without explicit owner approval.
+

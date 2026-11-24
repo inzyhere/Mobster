@@ -186,3 +186,68 @@ The main documentation ambiguity identified in this pass was the missing explici
 Profile-screen integration was extended: the Me header now displays the authenticated username when available, and profile metadata/photo responses are guarded against Firebase account changes. Commit: `e848b6acb49453c6fb71ce1eddac134c1bda704e`. This remains source-only until compiled and device-tested.
 
 Authentication/profile UX received a small integration improvement: signed-out users now have a visible “Sign in to Mobster” quick action in Me, leading to the existing Google/Firebase account section. The profile header displays the public username when available and guards account-switch responses. Commits: `e848b6acb49453c6fb71ce1eddac134c1bda704e`, `a32b5efb387cb78dd2f6805e60d1113353cf075e`.
+
+
+## Six-branch reconciliation refresh — 2026-11-24
+
+This refresh supersedes the earlier branch-head snapshot above. The inventory was taken at active-branch head `6c48410a3b70b673a44a7a077698ce93ba24d087`, immediately before this audit-ledger commit.
+
+### Branch heads, trees and divergence
+
+| Branch | Head | Tracked files | Docs | Commits only on this historical branch vs active | Commits only on active vs historical | Changed paths | Paths unique to branch |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `feature/mobster-discovery-feed` | `6c48410a3b70b673a44a7a077698ce93ba24d087` | 163 | 26 | 0 | 0 | 0 | 0 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | 8 | 78 | 2,093 | 26 | 3 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | 1 | 1 | 3,013 | 1 | 0 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | 1 | 8 | 3,013 | 4 | 0 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 83 | 8 | 29 | 2,093 | 21 | 1 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 48 | 2 | 6 | 2,873 | 2 | 1 |
+
+Counts come from each exact recursive Git tree and GitHub's `active...historical` compare. “Commits only on historical” is not a count of missing product features. The recovery branch head is exactly the 29th commit in the 78-commit playback/Shorts history; those 29 commits are a prefix of `fix/playback-shorts-stability`, not another independent implementation line.
+
+Exact commit/path comparisons:
+- [Active vs playback/Shorts stability](https://github.com/inzyhere/UniversalVideoExtractor/compare/6c48410a3b70b673a44a7a077698ce93ba24d087...bf049a5c32b3f52259ab696f90e3f4b6b8dde805) — 78 historical commits, 26 changed paths.
+- [Active vs main](https://github.com/inzyhere/UniversalVideoExtractor/compare/6c48410a3b70b673a44a7a077698ce93ba24d087...b7241d1e0caded26442caf4c60f2dae78d034686) — one historical commit, one changed path.
+- [Active vs browser/search experiment](https://github.com/inzyhere/UniversalVideoExtractor/compare/6c48410a3b70b673a44a7a077698ce93ba24d087...22e39d7d3853c9a65ddc67383a23a43f2ff0868a) — eight historical commits, four changed paths.
+- [Active vs playlist/playback recovery](https://github.com/inzyhere/UniversalVideoExtractor/compare/6c48410a3b70b673a44a7a077698ce93ba24d087...16252b78d6ae833ade1b1a61cd94b477ad8a0255) — 29 historical commits, 21 changed paths.
+- [Active vs VidMate research](https://github.com/inzyhere/UniversalVideoExtractor/compare/6c48410a3b70b673a44a7a077698ce93ba24d087...59084da5a9b98f8f3ada0abc667d33c7affba146) — six historical commits, two changed paths.
+
+### Changed-path inventory
+
+- **`fix/playback-shorts-stability` (26):** `.github/workflows/android.yml`; `app/src/main/AndroidManifest.xml`; `app/src/main/java/com/inzyhere/universalvideoextractor/CreatorSubscriptions.kt`; `DiscoverySearchActivity.kt`; `DownloadOptionsSheet.kt`; `DownloadRecommendationWorker.kt`; `DownloadTaskManager.kt`; `DownloadWorker.kt`; `FeedEngagement.kt`; `HomeDashboard.kt`; `MainActivity.kt`; `MobsterDesignSystem.kt`; `MobsterPlaybackService.kt`; `SearchBrowserActivities.kt`; `ShortsFeedScreen.kt`; `ShortsPlayerActivity.kt`; `VideoDiscoverySection.kt`; `VideoPlayerActivity.kt`; `VidzapScreens.kt`; `VidzapTheme.kt`; `YouTubeAccountClient.kt`; `app/src/main/python/feed_bridge.py`; `app/src/main/python/ytdlp_bridge.py`; `docs/MOBSTER_VISUAL_SYSTEM.md`; `scripts/build-apk.sh`; `tests/test_feed_engine.py`.
+- **`main` (1):** `.github/workflows/firebase-deploy.yml`.
+- **`mobster/browser-search-v1` (4):** `app/src/main/AndroidManifest.xml`; `app/src/main/java/com/inzyhere/universalvideoextractor/BrowserActivity.kt`; `HomeDashboard.kt`; `MainActivity.kt`.
+- **`recovery/f8bc40a-playlist-playback` (21):** `.github/workflows/android.yml`; `app/src/main/AndroidManifest.xml`; `DiscoverySearchActivity.kt`; `DownloadOptionsSheet.kt`; `DownloadTaskManager.kt`; `DownloadWorker.kt`; `HomeDashboard.kt`; `MainActivity.kt`; `MobsterDesignSystem.kt`; `MobsterPlaybackService.kt`; `SearchBrowserActivities.kt`; `ShortsFeedScreen.kt`; `VideoDiscoverySection.kt`; `VideoPlayerActivity.kt`; `VidzapScreens.kt`; `VidzapTheme.kt`; `app/src/main/python/feed_bridge.py`; `app/src/main/python/ytdlp_bridge.py`; `docs/MOBSTER_VISUAL_SYSTEM.md`; `scripts/build-apk.sh`; `tests/test_feed_engine.py`.
+- **`research/vidmate-apk-analysis` (2):** `.github/workflows/vidmate-analysis.yml`; `docs/vidmate-reverse-engineering.md`.
+
+### Unique-path decisions and selective ports
+
+| Branch-only path | Decision |
+|---|---|
+| `CreatorSubscriptions.kt` on playback/Shorts branch | Rejected: it creates device-local follow state, duplicating and desynchronizing Mobster's server-authoritative relationship graph. |
+| `ShortsPlayerActivity.kt` on playback/Shorts branch | Rejected: active source already has `ShortsSearchPlayerActivity.kt` and its current routing; adding a second immersive player activity would duplicate ownership. |
+| `scripts/build-apk.sh` on playback/Shorts and recovery branches | Retained historically, not ported: old Codespaces/Linux script is superseded by `scripts/build-android-termux.sh`. |
+| `.github/workflows/vidmate-analysis.yml` on research branch | Kept isolated: reverse-engineering workflow is not app runtime code or required Mobster CI. |
+| No unique paths on main/browser branches | Same-path content was reviewed separately; see below. |
+
+The 78-commit playback/Shorts history covers feed and player fixes, the earlier warm palette/navigation experiment, download-thumbnail propagation, Shorts gesture/caption/player work, YouTube OAuth rating/subscription changes, discovery pagination, build diagnostics and follow-up compile fixes. The 29-commit recovery line is its prefix. High-signal source areas were checked against the active implementation. No historical branch was merged, reset, deleted or force-updated.
+
+The browser/search branch's earlier `HomeDashboard.kt` is a 280-line standalone dashboard that routes its search field into the browser. Active `HomeDashboard.kt` is a 29-line shell around `VideoDiscoverySection`, and Home search opens the dedicated `DiscoverySearchActivity`; the built-in browser remains separately available. The older browser file is 299 lines versus 346 lines in the active implementation, which includes the current media-detection/player/download handoff. The older search-to-browser routing was intentionally not ported because it would replace the approved discovery/search experience.
+
+The research branch's `docs/vidmate-reverse-engineering.md` is 155 lines; the active copy is 345 lines and includes the later browser-context, playlist, download, player, torrent and limitation analysis. No documentation content from the shorter branch was needed. Its APK-analysis workflow remains isolated.
+
+The one useful main-branch change was selectively ported. Commit `6c48410a3b70b673a44a7a077698ce93ba24d087` adds an explicit `source_ref` input to the already guarded manual Firebase deployment workflow and records the resolved commit SHA before deployment. The historical workflow's direct interpolation of the free-form input into a shell command was not copied; the active workflow passes it through an environment variable and quotes it. `confirm_production_deploy` remains required, the workflow remains manual, and no deployment was run.
+
+The Home feed's approved full-length media direction was preserved. The historical commit that mixed short-form discovery into Home was not ported; Shorts remains a separate destination. The old local-only creator-follow experiment was likewise not ported.
+
+### Current Mobster implementation slices from this refresh
+
+- `32a1a97782a76163c57472dee0ab7fb2d053f5c9` — provider width/height now flow from discovery adapters through Android search handoff and account-scoped Home cache; Home player/thumbnail containers use a validated source ratio and a 16:9 fallback; thumbnails use fit rather than crop.
+- `6c48410a3b70b673a44a7a077698ce93ba24d087` — manual Firebase workflow can select a tested branch/commit and records the exact resolved SHA; deployment doc aligned.
+
+### Pull request and validation snapshot
+
+Immediately after the two implementation commits and before this audit-ledger commit, PR #4 was open and draft against `main`, with head `6c48410a3b70b673a44a7a077698ce93ba24d087`, 3,013 commits, 144 changed files, +49,454/−713 lines, and GitHub reported `mergeable=false`. Keep it draft; do not merge until the branch is coherent and actual validation evidence exists.
+
+No tests, builds, emulator checks, APK build or device validation were run for these slices. The source edits received static inspection only. The Mobster implementation is not ready for the final staged validation sequence: remaining work includes the rest of the approved Android acceptance review, exhaustive high-risk same-path review, provider/liveness reliability, Pulse aggregation scale and operational/security readiness. No Firebase project, billing, production credentials or deployment were changed by this work.
+
