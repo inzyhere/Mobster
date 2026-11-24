@@ -44,9 +44,33 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val downloadRoot = applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: applicationContext.filesDir
         val root = File(downloadRoot, "mobster_jobs")
+        val requestedJobPath = inputData.getString(KEY_JOB_DIR)
+            ?: File(root, id.toString()).absolutePath
+        val jobDir = runCatching { File(requestedJobPath).canonicalFile }.getOrNull()
+            ?: return Result.failure()
+        val allowedJobRoots = listOfNotNull(
+            applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+            applicationContext.filesDir
+        ).flatMap { storageRoot ->
+            listOf("mobster_jobs", "vidzap_jobs").map { File(storageRoot, it).canonicalFile }
+        }
+        // WorkManager input and persisted metadata are not trusted path sources.
+        // Every task must be one direct child of an app-owned download workspace.
+        if (jobDir.parentFile !in allowedJobRoots || jobDir.name.isBlank()) {
+            android.util.Log.w("MobsterDownload", "Rejected download job path outside app-owned storage.")
+            return Result.failure()
+        }
+        val headersPath = inputData.getString(KEY_HEADERS_FILE)
+        val headersFile = headersPath?.let { path ->
+            runCatching { File(path).canonicalFile }.getOrNull()
+                ?.takeIf { it.parentFile == jobDir && it.name.isNotBlank() }
+        }
+        if (headersPath != null && headersFile == null) {
+            android.util.Log.w("MobsterDownload", "Rejected request-header path outside its download task.")
+            return Result.failure()
+        }
         if (!root.exists()) root.mkdirs()
-        val jobDir = File(inputData.getString(KEY_JOB_DIR) ?: File(root, id.toString()).absolutePath).apply { mkdirs() }
-        val headersFile = inputData.getString(KEY_HEADERS_FILE)?.let(::File)
+        if (!jobDir.exists() && !jobDir.mkdirs()) return Result.failure()
         val headersJson = runCatching { MediaRequestHeaders.readPersisted(headersFile) }.getOrDefault("{}")
         var removeHeadersAfterFinish = false
         val progressFile = File(jobDir, "progress.json")
