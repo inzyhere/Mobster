@@ -241,7 +241,9 @@ object MobsterTorrentEngine {
         }
         val app = context.applicationContext
         val descriptor = File(torrentDirectory(app), "$id.torrent")
-        writeAtomically(descriptor, bytes)
+        if (!writeAtomically(descriptor, bytes)) {
+            throw IllegalStateException("Could not safely store the selected .torrent descriptor.")
+        }
         ensureService(app)
         startEngine(app)
         commands.execute {
@@ -572,10 +574,12 @@ object MobsterTorrentEngine {
         writeAtomically(File(torrentDirectory(appContext ?: return), "session.state"), bytes)
     }
 
-    private fun writeAtomically(target: File, bytes: ByteArray) {
-        runCatching {
-            target.parentFile?.mkdirs()
-            val temporary = File(target.parentFile, target.name + ".tmp")
+    private fun writeAtomically(target: File, bytes: ByteArray): Boolean {
+        val temporary = File(target.parentFile, target.name + ".tmp")
+        return runCatching {
+            check(target.parentFile?.isDirectory == true || target.parentFile?.mkdirs() == true) {
+                "Could not create the torrent storage directory."
+            }
             FileOutputStream(temporary).use { stream ->
                 stream.write(bytes)
                 stream.fd.sync()
@@ -584,9 +588,11 @@ object MobsterTorrentEngine {
             // Deleting the destination first creates a crash window with no
             // valid resume file if the process dies before the rename.
             android.system.Os.rename(temporary.absolutePath, target.absolutePath)
+            true
         }.onFailure {
+            runCatching { temporary.delete() }
             android.util.Log.e("MobsterTorrent", "Unable to persist ${target.name}", it)
-        }
+        }.getOrDefault(false)
     }
 
     fun stopEngine(onStopped: (() -> Unit)? = null) {
