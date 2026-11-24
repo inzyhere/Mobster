@@ -46,8 +46,13 @@ class MobsterTorrentService : Service() {
                 stopping.compareAndSet(false, true)
             ) {
                 MobsterTorrentEngine.stopEngine {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    // A fresh Add/Resume request may arrive while the native
+                    // session is checkpointing. Do not let this older start
+                    // request stop a service instance that has since received
+                    // a newer startId.
+                    if (stopSelfResult(startId)) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                    }
                 }
             }
         }, STARTUP_GRACE_SECONDS, MONITOR_INTERVAL_SECONDS, TimeUnit.SECONDS)
@@ -61,6 +66,7 @@ class MobsterTorrentService : Service() {
         monitorTask?.cancel(false)
         // Android 15 allows only a few seconds after this callback. Stop the
         // foreground service immediately; the engine checkpoints asynchronously.
+        stopping.set(true)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
         MobsterTorrentEngine.stopEngine()
@@ -69,7 +75,10 @@ class MobsterTorrentService : Service() {
     override fun onDestroy() {
         monitorTask?.cancel(false)
         monitorTask = null
-        MobsterTorrentEngine.stopEngine()
+        // The idle monitor and Android 15 timeout already requested an
+        // orderly checkpoint. Avoid enqueueing a second stop behind a newly
+        // accepted Add/Resume command during service teardown.
+        if (!stopping.get()) MobsterTorrentEngine.stopEngine()
         super.onDestroy()
     }
 
