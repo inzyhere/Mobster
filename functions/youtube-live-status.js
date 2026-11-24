@@ -6,7 +6,7 @@ function createYouTubeLiveStatusAdapter({
   timeoutMs = 3_500
 } = {}) {
   return {
-    async verify({ providerStreamId }) {
+    async verify({ providerStreamId, signal: upstreamSignal }) {
       let credential;
       try {
         credential = typeof apiKey === "function" ? apiKey() : apiKey;
@@ -21,6 +21,9 @@ function createYouTubeLiveStatusAdapter({
       url.searchParams.set("id", providerStreamId);
       url.searchParams.set("key", credential);
       const controller = new AbortController();
+      const abortFromUpstream = () => controller.abort();
+      if (upstreamSignal?.aborted) controller.abort();
+      else upstreamSignal?.addEventListener("abort", abortFromUpstream, { once: true });
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const response = await fetchImpl(url, {
@@ -42,6 +45,7 @@ function createYouTubeLiveStatusAdapter({
         return { status: "unverifiable" };
       } finally {
         clearTimeout(timeout);
+        upstreamSignal?.removeEventListener("abort", abortFromUpstream);
       }
     }
   };
