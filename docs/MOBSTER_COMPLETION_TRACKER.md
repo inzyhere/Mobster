@@ -54,6 +54,12 @@ Status key: `USER-CONFIRMED` = user reported working; `IMPLEMENTED / UNVERIFIED`
 - A physical-device-only check must remain explicitly unverified until the user or an authorized test device confirms it.
 - Remind the user when all acceptance criteria are genuinely complete; do not send a premature completion notification.
 
+## BitTorrent resume-checkpoint race hardening (2026-11-24)
+
+- Resume-data alerts now derive the full v1/v2 identity from the alert's `AddTorrentParams.getInfoHashes()` payload instead of calling the legacy SHA-1-only handle accessor.
+- Resume checkpoint writes and task checkpoint deletion now share a lock and re-check task ownership inside it. This closes a race where a late libtorrent save alert could recreate a `.resume` file after the user removed the torrent.
+- Status: **implemented in source; Kotlin compilation, alert/removal concurrency tests and device recovery tests pending**. Commit: `8e1f2ffbcdd2bb32c1fd7e8782034183384296e6`.
+
 ## Private download cleanup hardening (2026-11-23)
 
 - Multi-format queue submission now handles each selected format independently. A failed request rolls back its own private job directory and persisted metadata while already-enqueued formats remain intact; the UI reports partial success instead of presenting the whole batch as failed. **Android compilation and WorkManager failure-path testing pending.** Commit: `60dfa2b6d81a8534adc705c013bb752cc49aeedd`.
