@@ -1010,3 +1010,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - This closes the remaining persisted-descriptor read/delete path that was not covered by the download-worker path hardening.
 - Commit: `952acd9895791ee124d45c2396e73bcce2f283f9`.
 - Validation: source-level path-flow inspection only. No Kotlin compile, filesystem adversarial tests, libtorrent integration test, or device regression test has been run.
+
+
+## Torrent descriptor persistence failure handling (2026-11-24)
+
+- `writeAtomically` now returns an explicit success/failure result, creates its parent directory safely, and removes a temporary file after failed writes or renames.
+- `addTorrentFile` now rejects the import before starting the transfer lifecycle if the descriptor cannot be durably stored. Previously the helper swallowed write failures, allowing a task record to point to a missing descriptor.
+- Resume-data and session-state checkpoints remain best-effort, but failures are logged by the shared helper.
+- Commit: `dfcb5b9d7bbc7c35f6b43d4ac44341acec231665`.
+- Validation: source review only; Kotlin compilation, filesystem failure-injection, libtorrent integration and device tests remain pending.
