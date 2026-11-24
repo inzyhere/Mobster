@@ -363,32 +363,39 @@ object MobsterTorrentEngine {
     /** Removes the task but intentionally leaves completed and partial payload files. */
     fun remove(id: String) {
         commands.execute {
+            val source = magnets.remove(id) ?: return@execute
+            val wasPaused = pausedIds.remove(id)
+            val wasSequential = sequentialIds.remove(id)
+
+            // Commit the recovery-registry removal before touching native state
+            // or deleting descriptor/resume files. If storage is unavailable,
+            // restore the in-memory record and leave the transfer recoverable.
+            val app = appContext
+            if (app == null || !persistTasks(app)) {
+                magnets[id] = source
+                if (wasPaused) pausedIds.add(id)
+                if (wasSequential) sequentialIds.add(id)
+                refreshSnapshots()
+                android.util.Log.e("MobsterTorrent", "Could not remove torrent $id because its registry update failed.")
+                return@execute
+            }
+
             val handle = handles.remove(id)
             if (handle != null && handle.isValid()) {
                 runCatching { session?.remove(handle) }
+                    .onFailure { android.util.Log.w("MobsterTorrent", "Native removal failed for $id", it) }
             }
-            pausedIds.remove(id)
-            val source = magnets.remove(id)
-            if (source?.startsWith(TORRENT_FILE_PREFIX) == true) {
-                appContext?.let { context ->
-                    ownedTorrentDescriptor(
-                        context,
-                        id,
-                        source.removePrefix(TORRENT_FILE_PREFIX)
-                    )?.delete()
-                }
+            if (source.startsWith(TORRENT_FILE_PREFIX)) {
+                ownedTorrentDescriptor(
+                    app,
+                    id,
+                    source.removePrefix(TORRENT_FILE_PREFIX)
+                )?.delete()
             }
-            sequentialIds.remove(id)
-            appContext?.let(::persistTasks)
-            // Removal can be requested before the engine has initialized
-            // its application context. Do not let a missing context abort the
-            // remaining cleanup and leave the UI/service in a half-updated state.
-            appContext?.let { context ->
-                File(torrentDirectory(context), "$id$RESUME_SUFFIX").delete()
-            }
+            File(torrentDirectory(app), "$id$RESUME_SUFFIX").delete()
             refreshSnapshots()
-            val app = appContext
-            if (magnets.isEmpty() && app != null) {
+
+            if (magnets.isEmpty()) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     MobsterTorrentTransferJobService.cancel(app)
                 } else {
