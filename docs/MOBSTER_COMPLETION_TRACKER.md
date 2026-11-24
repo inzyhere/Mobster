@@ -1054,3 +1054,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - A failed checkpoint is no longer silently treated as successful; the log makes clear that the next startup must recheck payload files. This does not claim resume data was saved when storage failed.
 - Commit: `1ea16b25e8fc33ddbefc67c44498bfdd0cd73fff`.
 - Validation: source-level review only; Kotlin compilation, injected storage failures, libtorrent alert integration and interrupted-shutdown device tests remain pending.
+
+
+## BitTorrent fast-resume identity validation (2026-11-24)
+
+- On startup, decoded libtorrent fast-resume data is now checked against the task registry's expected info hash before it can be asynchronously re-added to the session.
+- A mismatched/corrupt resume record is rejected and removed; the existing recovery path then re-adds the original magnet or validated app-private descriptor so libtorrent can recheck the payload instead of restoring a different swarm under the task's identity.
+- Commits: `146de47f306c4d8e4aeac23ffdd856f790aa5fbd` (identity check), `17e6a689e265dfbe33f27e7707d66423198e5ea2` (libtorrent Java accessor correction).
+- Validation: API signature checked against libtorrent4j's `AddTorrentParams.getInfoHashes().getBest()` wrapper; source-level review only. Kotlin compilation, crafted mismatched-resume tests, libtorrent integration and device recovery tests remain pending.
