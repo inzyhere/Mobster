@@ -115,18 +115,9 @@ object DownloadTaskManager {
     }
 
     /**
-     * Permanently discards a paused task and its private working directory.
-     * Paused workers are already terminal, so deleting their temporary files
-     * cannot race an active extractor or publisher.
-     */
-    /**
-     * Delete only a task directory that is a direct child of this app's
-     * Mobster jobs directory. Never trust a persisted path for recursive deletion.
-     */
-    /**
      * Resolve persisted job paths only when they are direct children of one of
-     * Mobster's app-owned job roots. Control-marker writes and worker restarts
-     * must use the same boundary as recursive cleanup.
+     * Mobster's app-owned job roots. Control-marker writes, worker restarts and
+     * recursive cleanup must all enforce the same ownership boundary.
      */
     private fun ownedJobDirectory(context: Context, path: String): File? {
         if (path.isBlank()) return null
@@ -266,7 +257,9 @@ object DownloadTaskManager {
             (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused") ||
                 ((it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.CANCELLED) &&
                     runCatching {
-                        val dir = dataFor(it, context).getString(DownloadWorker.KEY_JOB_DIR) ?: return@runCatching false
+                        val path = dataFor(it, context).getString(DownloadWorker.KEY_JOB_DIR)
+                            ?: return@runCatching false
+                        val dir = ownedJobDirectory(context, path) ?: return@runCatching false
                         File(dir, "control").readText().trim() == "pause"
                     }.getOrDefault(false))
         }.forEach { resume(context, it) }
