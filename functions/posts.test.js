@@ -460,7 +460,8 @@ test("post likes are idempotent and update the published post counter transactio
     "posts/post_identifier_001": {
       authorUid: "author", status: "published", likeCount: 0
     },
-    "publicProfiles/author": { discoverable: true, visibility: "public" }
+    "publicProfiles/author": { discoverable: true, visibility: "public" },
+    "publicProfiles/viewer": { username: "viewer_name", displayName: "Viewer Name" }
   };
   const db = fakeLikeDb(rows);
   const first = await setPostLike({
@@ -468,8 +469,11 @@ test("post likes are idempotent and update the published post counter transactio
   });
   assert.deepEqual(first, { postId: "post_identifier_001", liked: true, likeCount: 1 });
   assert.equal(rows["postLikes/" + postLikeId("post_identifier_001", "viewer")].actorUid, "viewer");
-  assert.equal(rows["notifications/undefined"].recipientUid, "author");
-  assert.equal(rows["notifications/undefined"].type, "post_like");
+  const notification = Object.values(rows).find(row => row && row.type === "post_like");
+  assert.equal(notification.recipientUid, "author");
+  assert.equal(notification.actorUid, "viewer");
+  assert.equal(notification.actorUsername, "viewer_name");
+  assert.equal(notification.actorDisplayName, "Viewer Name");
   const repeated = await setPostLike({
     db, uid: "viewer", postId: "post_identifier_001", liked: true
   });
