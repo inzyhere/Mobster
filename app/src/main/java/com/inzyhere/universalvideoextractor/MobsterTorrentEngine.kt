@@ -20,6 +20,7 @@ import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
+import org.libtorrent4j.alerts.MetadataReceivedAlert
 import org.libtorrent4j.alerts.SaveResumeDataAlert
 import org.libtorrent4j.alerts.SaveResumeDataFailedAlert
 import org.libtorrent4j.swig.error_code
@@ -93,6 +94,7 @@ object MobsterTorrentEngine {
     private val alerts = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
             AlertType.ADD_TORRENT.swig(),
+            AlertType.METADATA_RECEIVED.swig(),
             AlertType.TORRENT_FINISHED.swig(),
             AlertType.SAVE_RESUME_DATA.swig(),
             AlertType.SAVE_RESUME_DATA_FAILED.swig()
@@ -109,31 +111,15 @@ object MobsterTorrentEngine {
                             android.util.Log.e("MobsterTorrent", "Unable to read added torrent handle.", it)
                             return
                         }
-                    commands.execute {
-                        runCatching {
-                            if (!handle.isValid()) return@runCatching
-                            val id = torrentIdentity(handle)
-                            // A user may remove a magnet while its metadata is still
-                            // being fetched. Ignore the late add alert instead of
-                            // resurrecting an invisible transfer.
-                            if (!magnets.containsKey(id)) {
-                                runCatching { session?.remove(handle) }
-                                return@runCatching
-                            }
-                            handles[id] = handle
-                            // Explicit pause/resume must not be overridden by libtorrent's
-                            // auto-managed queue. Mobster owns this task's lifecycle.
-                            runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED) }
-                            if (pausedIds.contains(id)) {
-                                runCatching { handle.pause() }
-                            } else {
-                                runCatching { handle.resume() }
-                            }
-                            refreshSnapshots()
-                        }.onFailure {
-                            android.util.Log.e("MobsterTorrent", "Unable to apply added torrent state.", it)
+                    commands.execute { processAddedTorrentHandle(handle, metadataReceived = false) }
+                }
+                AlertType.METADATA_RECEIVED -> {
+                    val handle = runCatching { (alert as MetadataReceivedAlert).handle() }
+                        .getOrElse {
+                            android.util.Log.e("MobsterTorrent", "Unable to read torrent metadata handle.", it)
+                            return
                         }
-                    }
+                    commands.execute { processAddedTorrentHandle(handle, metadataReceived = true) }
                 }
                 AlertType.TORRENT_FINISHED -> commands.execute { refreshSnapshots() }
                 AlertType.SAVE_RESUME_DATA -> {
@@ -167,6 +153,37 @@ object MobsterTorrentEngine {
                 }
                 else -> Unit
             }
+        }
+    }
+
+    /**
+     * Register an added torrent only after its identity can be matched to the
+     * durable task registry. V2-only magnets do not have a SHA-1 identity while
+     * metadata is still being fetched; keep their handle pending until the
+     * METADATA_RECEIVED alert supplies the full SHA-256 identity.
+     */
+    private fun processAddedTorrentHandle(handle: TorrentHandle, metadataReceived: Boolean) {
+        runCatching {
+            if (!handle.isValid()) return
+            val id = torrentIdentity(handle)
+            if (!magnets.containsKey(id)) {
+                val hasMetadata = metadataReceived || runCatching { handle.torrentFile() != null }.getOrDefault(false)
+                if (!hasMetadata) {
+                    android.util.Log.d("MobsterTorrent", "Waiting for metadata before resolving torrent identity.")
+                    return
+                }
+                // A user may remove a magnet while metadata is being fetched.
+                // A metadata-backed identity mismatch is safe to discard.
+                runCatching { session?.remove(handle) }
+                return
+            }
+            handles[id] = handle
+            runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED) }
+            if (pausedIds.contains(id)) runCatching { handle.pause() }
+            else runCatching { handle.resume() }
+            refreshSnapshots()
+        }.onFailure {
+            android.util.Log.e("MobsterTorrent", "Unable to apply added torrent state.", it)
         }
     }
 
