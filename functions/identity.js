@@ -312,7 +312,7 @@ async function setProfilePicture({ db, bucket, uid, objectPath }) {
     const filename = typeof objectPath === "string" && objectPath.startsWith(prefix)
       ? objectPath.slice(prefix.length) : "";
     if (!filename || filename.includes("/") ||
-        !/^[A-Za-z0-9_-]{16,80}\\.(?:jpg|jpeg|png|webp)$/i.test(filename)) {
+        !/^[A-Za-z0-9_-]{16,80}\.(?:jpg|jpeg|png|webp)$/i.test(filename)) {
       throw new IdentityError("invalid_profile_picture", "Upload a supported image to your own profile-picture folder first.");
     }
     if (!bucket || typeof bucket.file !== "function") {
@@ -382,7 +382,7 @@ async function setProfilePicture({ db, bucket, uid, objectPath }) {
   const previousFilename = previousPhotoPath.startsWith(ownedPrefix)
     ? previousPhotoPath.slice(ownedPrefix.length)
     : "";
-  if (/^[A-Za-z0-9_-]{16,80}\\.(?:jpg|jpeg|png|webp)$/i.test(previousFilename) &&
+  if (/^[A-Za-z0-9_-]{16,80}\.(?:jpg|jpeg|png|webp)$/i.test(previousFilename) &&
       previousPhotoPath !== photoPath && bucket && typeof bucket.file === "function") {
     await bucket.file(previousPhotoPath).delete({ ignoreNotFound: true }).catch(error => {
       console.error("Mobster profile picture was updated but the previous image could not be removed.", {
