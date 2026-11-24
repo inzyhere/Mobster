@@ -498,7 +498,7 @@ object MobsterTorrentEngine {
             }
             val id = encoded.substring(0, separator)
             val source = encoded.substring(separator + 1)
-            if (!id.matches(Regex("[0-9a-f]{40}"))) {
+            if (!id.matches(Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})"))) {
                 android.util.Log.w("MobsterTorrent", "Ignoring saved torrent with invalid identity")
                 return@forEach
             }
@@ -690,7 +690,7 @@ object MobsterTorrentEngine {
      */
     private fun ownedTorrentDescriptor(context: Context, id: String, path: String): File? =
         runCatching {
-            if (!id.matches(Regex("[0-9a-f]{40}"))) return@runCatching null
+            if (!id.matches(Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})"))) return@runCatching null
             val root = torrentDirectory(context).canonicalFile
             val candidate = File(path).canonicalFile
             if (candidate.parentFile != root ||
@@ -774,7 +774,7 @@ object MobsterTorrentEngine {
             ) {
                 // BEP 52 SHA-256 multihash: 0x12 (sha2-256), 0x20 (32-byte digest).
                 if (raw.matches(Regex("1220[0-9a-fA-F]{64}"))) {
-                    v2Fallback = raw.substring(4, 44).lowercase()
+                    v2Fallback = raw.substring(4).lowercase()
                     continue
                 }
                 // Some magnet producers encode the 34-byte multihash as base32.
@@ -783,7 +783,7 @@ object MobsterTorrentEngine {
                     (decoded[0].toInt() and 0xff) == 0x12 &&
                     (decoded[1].toInt() and 0xff) == 0x20
                 ) {
-                    v2Fallback = decoded.copyOfRange(2, 22).toHexString()
+                    v2Fallback = decoded.copyOfRange(2, 34).toHexString()
                 }
             }
         }
