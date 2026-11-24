@@ -1027,3 +1027,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Android 15 foreground-service timeout marks shutdown as already requested, and `onDestroy` no longer queues a duplicate native-session stop after the idle monitor/timeout has initiated orderly shutdown. This avoids a stale teardown command being queued behind a newer transfer start.
 - Commit: `ed925308db428a009761e2bc5cd5765761be2ca5`.
 - Validation: source-level lifecycle review only; Android compilation, JobScheduler/Service lifecycle tests, process-death recovery and physical-device transfer tests remain pending.
+
+
+## Torrent removal registry ordering (2026-11-24)
+
+- Torrent removal now commits the task-registry change before removing the native handle or deleting descriptor/resume recovery files.
+- If the durable registry write fails, the in-memory source/paused/sequential state is restored and the transfer remains recoverable instead of leaving preferences pointing to deleted recovery data.
+- Native removal failures are logged; descriptor deletion still uses canonical ownership validation.
+- Commit: `9c07e6f0a2eaba49dc7563a03cacf8bcbdd6c13b`.
+- Validation: source-level ordering review only; Kotlin compilation, SharedPreferences failure injection, libtorrent integration and device recovery tests remain pending.
