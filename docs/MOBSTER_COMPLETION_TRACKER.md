@@ -1125,3 +1125,5 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - The viewer profile is now included in the destructuring, and the regression test verifies the generated notification carries the acting user's UID, username and display name.
 - Commits: `099971538aa816871059e2bb2be921942494e5bb` (backend fix), `5ed759fba981e14dbb9cbb960d98a8faee22fc94` (regression test).
 - Validation: source-level control-flow review only. The Node test has been authored but not executed; no deployment or live like/notification test has run.
+
+- Follow-up source hygiene: removed an unused `actorProfile` binding from `readPostAccess`; that lookup fetched only five snapshots, so the sixth destructured value was always undefined and served no purpose. Commit: `98c7d9518707f3a8b366e301ce4c34bf68f79ca9`.
