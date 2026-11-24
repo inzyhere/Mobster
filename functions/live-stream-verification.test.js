@@ -67,6 +67,24 @@ test("maps adapter exceptions and timeouts to unverifiable", async () => {
   assert.equal(response.status, "unverifiable");
 });
 
+test("aborts a provider request when the verifier deadline expires", async () => {
+  let observedSignal;
+  const verifier = createLiveStreamVerifier({
+    timeoutMs: 100,
+    adapters: { example: { verify: async ({ signal }) => {
+      observedSignal = signal;
+      return new Promise(() => {});
+    } } }
+  });
+  const response = await verifier.verify({
+    provider: "example",
+    providerStreamId: "slow-broadcast"
+  });
+  assert.equal(response.status, "unverifiable");
+  assert.equal(observedSignal instanceof AbortSignal, true);
+  assert.equal(observedSignal.aborted, true);
+});
+
 test("bounds cache cardinality when callers submit many unique stream IDs", async () => {
   let calls = 0;
   const verifier = createLiveStreamVerifier({
