@@ -560,7 +560,7 @@ object MobsterTorrentEngine {
             // Resume files are local recovery inputs, not trusted task identity.
             // A stale/misplaced file must never attach a different swarm under
             // this task's registry key or receive its pause/sequential policy.
-            val restoredId = params.infoHashes().getBest().toHex().lowercase()
+            val restoredId = params.getInfoHashes().getBest().toHex().lowercase()
             if (restoredId != id) {
                 throw IllegalStateException("Resume data info hash does not match task $id.")
             }
