@@ -969,3 +969,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - `YouTubeAccountClient.saveRecommendationProfile` and `clearRecommendationProfile` now accept the initiating account UID explicitly. Me passes the captured UID rather than resolving whichever Firebase user happens to be current at the instant a delayed callback writes preferences.
 - This closes the remaining check-then-switch window in recommendation-profile writes and disconnect/authorization failure cleanup.
 - Status: static source assertions passed; runtime auth-race and Android build verification remain pending.
+
+
+## Local downloaded-player visual consistency (2026-11-24)
+
+- Replaced Media3's default local-player control panel with a transparent, icon-led overlay: back/title, 10-second skip controls, play/pause, and a seek bar with elapsed/total time.
+- Controls auto-hide after playback resumes and can be toggled by tapping the video surface. The local player still pauses on Activity `ON_STOP` and releases ExoPlayer on disposal.
+- This aligns downloaded-media playback with the locked player visual direction; it does not change the main streaming player or add a new background-playback path.
+- Commits: `158da99a088c3d10ca2b175db32711b458128054` (overlay implementation), `95256db6676147340e5abfb1c3ac9021dc09560d` (touch handling/import correction).
+- Validation: source review only. Android compilation, local file playback, seek/skip accuracy, control auto-hide/tap behaviour, and background pause still require device verification. No APK was built.
