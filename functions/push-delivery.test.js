@@ -2,9 +2,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { deliverNotificationPush, pushCopy } = require("./push-delivery");
 
-function fakeDb(notification, preferences = {}, devices = []) {
+function fakeDb(notification, preferences = {}, devices = [], deletionJobs = {}) {
   const rows = new Map(devices.map((device, index) => ["pushDevices/device-" + index, device]));
   rows.set("notifications/nid", notification);
+  Object.entries(deletionJobs).forEach(([uid, job]) => rows.set("accountDeletionJobs/" + uid, job));
   const notificationRef = {
     id: "nid",
     async update(patch) { rows.set("notifications/nid", { ...rows.get("notifications/nid"), ...patch }); }
@@ -13,7 +14,7 @@ function fakeDb(notification, preferences = {}, devices = []) {
     rows,
     collection(name) {
       if (name === "notifications") return { doc: () => notificationRef };
-      if (name === "accountDeletionJobs") return { doc: () => ({ key: "accountDeletionJobs/alice" }) };
+      if (name === "accountDeletionJobs") return { doc: uid => ({ key: "accountDeletionJobs/" + uid }) };
       if (name === "notificationPreferences") return { doc: () => ({ get: async () => ({
         exists: Object.keys(preferences).length > 0, data: () => preferences
       }) }) };
@@ -32,7 +33,9 @@ function fakeDb(notification, preferences = {}, devices = []) {
     async runTransaction(callback) {
       return callback({
         async get(ref) {
-          if (ref.key === "accountDeletionJobs/alice") return { exists: false, data: () => undefined };
+          if (ref.key?.startsWith("accountDeletionJobs/")) {
+            const value = rows.get(ref.key); return { exists: !!value, data: () => value };
+          }
           const value = rows.get("notifications/nid"); return { exists: !!value, data: () => value };
         },
         update(ref, patch) { rows.set("notifications/nid", { ...rows.get("notifications/nid"), ...patch }); }
@@ -133,4 +136,34 @@ test("push delivery uses the current anonymized notification instead of a stale 
   assert.equal(result.status, "sent");
   assert.equal(payload.notification.body, "Someone liked your post.");
   assert.equal(payload.notification.body.includes("Deleted User"), false);
+});
+
+test("push delivery suppresses actor identity while account deletion is still running", async () => {
+  const notification = {
+    recipientUid: "alice",
+    actorUid: "actor-1",
+    actorDisplayName: "Private Actor",
+    actorUsername: "private_actor",
+    type: "post_like"
+  };
+  const db = fakeDb(
+    notification,
+    {},
+    [{ uid: "alice", token: "valid-token" }],
+    { "actor-1": { status: "in_progress", leaseUntil: new Date(Date.now() + 60_000) } }
+  );
+  let payload;
+  await deliverNotificationPush({
+    db,
+    messaging: {
+      async sendEachForMulticast(value) {
+        payload = value;
+        return { successCount: 1, failureCount: 0, responses: [{ success: true }] };
+      }
+    },
+    notificationId: "nid",
+    notification
+  });
+  assert.equal(payload.notification.body, "Someone liked your post.");
+  assert.equal(payload.notification.body.includes("Private Actor"), false);
 });
