@@ -222,8 +222,19 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (subtitleUris.isNotEmpty()) result.putString("subtitle_uris", subtitleUris.joinToString("\n"))
             return Result.success(result.build())
         } catch (e: kotlinx.coroutines.CancellationException) {
-            // Keep request headers and partial transfer files so an interrupted
-            // task can be resumed from its persisted metadata.
+            // WorkManager can cancel a worker because the OS is reclaiming its
+            // execution window, even when the user did not request deletion.
+            // Signal the Python/yt-dlp progress hooks to stop as a pause so they
+            // retain resumable fragments and range manifests. Never translate
+            // coroutine cancellation into a destructive cancel command.
+            runCatching {
+                controlFile.parentFile?.mkdirs()
+                controlFile.writeText("pause")
+            }.onFailure {
+                android.util.Log.w("MobsterDownload", "Could not signal the extractor to checkpoint before worker cancellation.", it)
+            }
+            // Keep request headers and partial transfer files so a later
+            // WorkManager retry/requeue can continue from the saved state.
             throw e
         } catch (e: Exception) {
             val controlCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
