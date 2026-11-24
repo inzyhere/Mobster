@@ -77,9 +77,10 @@ object DownloadTaskManager {
             work.state != WorkInfo.State.ENQUEUED &&
             work.state != WorkInfo.State.BLOCKED
         ) return
-        val dir = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR) ?: return
+        val dir = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR)
+            ?.let { ownedJobDirectory(context, it) } ?: return
         val markerWritten = runCatching {
-            File(dir).mkdirs()
+            dir.mkdirs()
             File(dir, "control").writeText("pause")
             true
         }.getOrDefault(false)
@@ -95,8 +96,9 @@ object DownloadTaskManager {
 
     fun cancel(context: Context, work: WorkInfo) {
         val dir = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR)
-        if (!dir.isNullOrBlank()) runCatching {
-            File(dir).mkdirs()
+            ?.let { ownedJobDirectory(context, it) }
+        if (dir != null) runCatching {
+            dir.mkdirs()
             File(dir, "control").writeText("cancel")
         }
         // Let a running worker observe the marker and stop its extractor/FFmpeg
@@ -117,8 +119,14 @@ object DownloadTaskManager {
      * Delete only a task directory that is a direct child of this app's
      * Mobster jobs directory. Never trust a persisted path for recursive deletion.
      */
-    private fun deleteOwnedJobDirectory(context: Context, directory: File): Boolean {
-        val canonical = runCatching { directory.canonicalFile }.getOrNull() ?: return false
+    /**
+     * Resolve persisted job paths only when they are direct children of one of
+     * Mobster's app-owned job roots. Control-marker writes and worker restarts
+     * must use the same boundary as recursive cleanup.
+     */
+    private fun ownedJobDirectory(context: Context, path: String): File? {
+        if (path.isBlank()) return null
+        val canonical = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
         val roots = listOfNotNull(
             context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS),
             context.filesDir
@@ -127,7 +135,11 @@ object DownloadTaskManager {
                 runCatching { File(root, directoryName).canonicalFile }.getOrNull()
             }
         }
-        if (roots.none { canonical.parentFile == it } || canonical.name.isBlank()) return false
+        return canonical.takeIf { it.parentFile in roots && it.name.isNotBlank() }
+    }
+
+    private fun deleteOwnedJobDirectory(context: Context, directory: File): Boolean {
+        val canonical = ownedJobDirectory(context, directory.path) ?: return false
         return !canonical.exists() || canonical.deleteRecursively()
     }
 
@@ -144,7 +156,7 @@ object DownloadTaskManager {
         ) return
         val data = dataFor(work, context)
         val path = data.getString(DownloadWorker.KEY_JOB_DIR) ?: return
-        val directory = File(path)
+        val directory = ownedJobDirectory(context, path) ?: return
         val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
         if (headerPath != null) {
             val header = File(headerPath)
@@ -160,7 +172,8 @@ object DownloadTaskManager {
 
     fun resume(context: Context, work: WorkInfo) {
         val data = dataFor(work, context)
-        val dir = data.getString(DownloadWorker.KEY_JOB_DIR) ?: return
+        val dir = data.getString(DownloadWorker.KEY_JOB_DIR)
+            ?.let { ownedJobDirectory(context, it) } ?: return
         val control = File(dir, "control")
         if (work.state == WorkInfo.State.ENQUEUED) {
             if (runCatching { control.readText().trim() }.getOrNull() == "pause") control.delete()
@@ -178,7 +191,7 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
             .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
             .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
-            .putString(DownloadWorker.KEY_JOB_DIR, dir)
+            .putString(DownloadWorker.KEY_JOB_DIR, dir.path)
             .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
             .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
@@ -193,21 +206,22 @@ object DownloadTaskManager {
             .build()
         record(context, request.id, requestData)
         WorkManager.getInstance(context).enqueueUniqueWork(
-            DownloadWorker.uniqueName(File(dir).name), ExistingWorkPolicy.REPLACE, request
+            DownloadWorker.uniqueName(dir.name), ExistingWorkPolicy.REPLACE, request
         )
     }
 
     fun restartQueued(context: Context, work: WorkInfo) {
         if (work.state != WorkInfo.State.ENQUEUED) return
         val data = dataFor(work, context)
-        val dir = data.getString(DownloadWorker.KEY_JOB_DIR) ?: return
+        val dir = data.getString(DownloadWorker.KEY_JOB_DIR)
+            ?.let { ownedJobDirectory(context, it) } ?: return
         val control = File(dir, "control")
         if (runCatching { control.readText().trim() }.getOrNull() == "pause") control.delete()
         val requestData = Data.Builder()
             .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
             .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
             .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
-            .putString(DownloadWorker.KEY_JOB_DIR, dir)
+            .putString(DownloadWorker.KEY_JOB_DIR, dir.path)
             .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
             .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
@@ -222,7 +236,7 @@ object DownloadTaskManager {
             .build()
         record(context, request.id, requestData)
         WorkManager.getInstance(context).enqueueUniqueWork(
-            DownloadWorker.uniqueName(File(dir).name), ExistingWorkPolicy.REPLACE, request
+            DownloadWorker.uniqueName(dir.name), ExistingWorkPolicy.REPLACE, request
         )
     }
 
