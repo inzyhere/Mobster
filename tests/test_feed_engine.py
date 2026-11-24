@@ -1504,10 +1504,10 @@ class DiscoveryFanoutTests(unittest.TestCase):
                 "extractor_key": "Youtube",
             }]
 
-        with patch.object(feed_bridge, "_provider_is_cooling_down", return_value=False), \\
-             patch.object(feed_bridge, "_record_provider_result"), \\
-             patch.object(feed_bridge, "_candidate_was_seen", return_value=False), \\
-             patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+        with patch.object(feed_bridge, "_provider_is_cooling_down", return_value=False), \
+                patch.object(feed_bridge, "_record_provider_result"), \
+                patch.object(feed_bridge, "_candidate_was_seen", return_value=False), \
+                patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
             result = json.loads(feed_bridge.search_videos(
                 "portrait aspect ratio metadata test", 8, 0, "{}", "home"
             ))
