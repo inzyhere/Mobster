@@ -978,3 +978,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - This aligns downloaded-media playback with the locked player visual direction; it does not change the main streaming player or add a new background-playback path.
 - Commits: `158da99a088c3d10ca2b175db32711b458128054` (overlay implementation), `95256db6676147340e5abfb1c3ac9021dc09560d` (touch handling/import correction).
 - Validation: source review only. Android compilation, local file playback, seek/skip accuracy, control auto-hide/tap behaviour, and background pause still require device verification. No APK was built.
+
+
+## Download queue persisted-path boundary hardening (2026-11-24)
+
+- A focused security review found that pause/cancel control-marker writes trusted the persisted job-directory path, and queue restart could pass a persisted request-header path back into a worker without verifying its ownership.
+- Added canonical path validation requiring each job directory to be a direct child of the app-owned `mobster_jobs` or legacy `vidzap_jobs` root (external app-specific storage or internal fallback).
+- Pause/cancel marker writes, paused-task discard, resume/restart, and persisted request-header cleanup/reuse now enforce that boundary. Header files must be direct children of the validated task directory; untrusted paths are rejected instead of being written, deleted, or passed to a replacement worker.
+- Commits: `def7e101e7c51a62738a0a585012d35d84aaca74` (job-directory validation), `1644134d056f39fc6979043eb1bd00886c008fb2` (header-file validation).
+- Validation: static source assertions and manual path-flow review passed. No Kotlin compilation, WorkManager state-transition tests, filesystem adversarial tests, or device download regression has been run.
