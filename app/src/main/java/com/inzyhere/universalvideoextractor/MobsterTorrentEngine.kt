@@ -368,7 +368,13 @@ object MobsterTorrentEngine {
             pausedIds.remove(id)
             val source = magnets.remove(id)
             if (source?.startsWith(TORRENT_FILE_PREFIX) == true) {
-                File(source.removePrefix(TORRENT_FILE_PREFIX)).delete()
+                appContext?.let { context ->
+                    ownedTorrentDescriptor(
+                        context,
+                        id,
+                        source.removePrefix(TORRENT_FILE_PREFIX)
+                    )?.delete()
+                }
             }
             sequentialIds.remove(id)
             appContext?.let(::persistTasks)
@@ -445,8 +451,11 @@ object MobsterTorrentEngine {
                 val flags = if (sequentialIds.contains(id)) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
                 val readded = runCatching {
                     if (source.startsWith(TORRENT_FILE_PREFIX)) {
-                        val descriptor = File(source.removePrefix(TORRENT_FILE_PREFIX))
-                        if (!descriptor.isFile) throw IllegalStateException("Saved .torrent descriptor is missing.")
+                        val descriptor = ownedTorrentDescriptor(
+                            context,
+                            id,
+                            source.removePrefix(TORRENT_FILE_PREFIX)
+                        ) ?: throw IllegalStateException("Saved .torrent descriptor is missing or outside app storage.")
                         manager.download(TorrentInfo(descriptor), saveDir, null, null, null, flags)
                     } else {
                         if (!source.startsWith("magnet:", ignoreCase = true)) {
@@ -605,6 +614,23 @@ object MobsterTorrentEngine {
 
     private fun torrentDirectory(context: Context): File =
         File(context.filesDir, "torrents").apply { mkdirs() }
+
+    /**
+     * Persisted .torrent paths are recovery metadata, not trusted filesystem
+     * authority. Only read/delete the exact descriptor owned by this task in
+     * the app-private torrent directory.
+     */
+    private fun ownedTorrentDescriptor(context: Context, id: String, path: String): File? =
+        runCatching {
+            if (!id.matches(Regex("[0-9a-f]{40}"))) return@runCatching null
+            val root = torrentDirectory(context).canonicalFile
+            val candidate = File(path).canonicalFile
+            if (candidate.parentFile != root ||
+                candidate.name != "$id.torrent" ||
+                !candidate.isFile
+            ) return@runCatching null
+            candidate
+        }.getOrNull()
 
     private fun resumeFile(id: String): File {
         val context = appContext ?: throw IllegalStateException("Torrent engine context is not initialized")
