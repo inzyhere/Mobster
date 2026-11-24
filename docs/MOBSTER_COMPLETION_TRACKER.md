@@ -886,6 +886,7 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Automatic subtitle sidecar downloading has been removed from the worker completion path. The worker now publishes only the selected media output; the unused Python `download_subtitles` helper was removed so no accidental caller can trigger a bulk subtitle fetch. This does not remove subtitle track playback for sources that provide captions during streaming.
 - Successful download notifications now open an internal Mobster local-media player using the published content URI and title. Added `LocalVideoPlayerActivity`, registered it in the manifest, and sized the embedded Media3 PlayerView to the remaining screen area.
 - Saved files remain displayed as a two-column thumbnail grid. Each card now has a three-dot overflow menu with text-only `Play` and `Delete` actions; video playback opens the internal player, while other file types use Android's appropriate viewer. Delete tries ContentResolver first and DocumentFile for user-selected folders, then refreshes the grid.
+- The local player now uses the custom transparent overlay described in the later `Local downloaded-player visual consistency` entry; the older standard-controls statement below is historical and superseded.
 - Commits: `b77397519b1bc67420151d0f06532a23f9454632` (no auto subtitles + notification intent), `f4cf10358d34948356a3dc2499064f8832df0299` (local player), `d89b410ccb2b8f630f0dd686e8eb177368f3fa9b` (manifest), `b0eb5776c01d41042a002cb9ed8bd74e30ad9ece` (saved-file grid actions), `1009347ada7ebdfd8c6799667d545681ddb0080e` (player layout), `f1120d60a20cf6fbc9676fcc0785e78e670252e6` (remove unused subtitle helper).
 - Validation: source review only. No Gradle build, unit test, notification tap test, MediaStore/SAF deletion test, or device playback test has been run yet. The local player currently uses Media3's standard controls; no custom player overlay has been claimed for this separate local-media activity.
 
@@ -992,3 +993,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Follow-up worker-boundary audit: `DownloadWorker.doWork()` also consumed WorkManager's persisted job and request-header paths before validation. It now canonicalizes both and rejects jobs outside direct children of the app-owned Mobster/legacy Vidzap job roots, and rejects header files outside the validated task directory before creating files or reading headers.
 - Commit: `775d793c35312da38f1fff6c94b7a2d64bcb1e33`.
 - Validation: static source inspection only; malformed-path, symlink, legacy-job migration and normal worker execution tests remain pending.
+
+
+## Resume All persisted-path validation (2026-11-24)
+
+- The Resume All eligibility check previously read a `control` marker using the raw persisted job-directory path before the normal resume method validated it. It now resolves that path through the same canonical app-owned job-directory check first, so every queue control-path read follows the ownership boundary.
+- Removed overlapping KDoc blocks around the shared path-validation helpers and consolidated the ownership contract.
+- Commit: `e78937f3d15f0cdeeae477fc43489185bf83cece`.
+- Validation: source-level path-flow inspection only; Kotlin compilation and WorkManager queue tests remain pending.
