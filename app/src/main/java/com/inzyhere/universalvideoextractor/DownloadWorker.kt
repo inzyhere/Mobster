@@ -219,7 +219,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             postCompletionNotification(title, uri)
             removeHeadersAfterFinish = true
             val result = jobResult("completed", 100).putString("uri", uri.toString())
-            if (subtitleUris.isNotEmpty()) result.putString("subtitle_uris", subtitleUris.joinToString("\n"))
             return Result.success(result.build())
         } catch (e: kotlinx.coroutines.CancellationException) {
             // WorkManager can cancel a worker because the OS is reclaiming its
