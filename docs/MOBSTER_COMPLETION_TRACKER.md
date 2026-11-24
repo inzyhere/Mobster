@@ -1087,3 +1087,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - ADD_TORRENT and resume-data alert identity resolution now prefers the full metadata identity and falls back to the legacy handle accessor only while metadata is unavailable.
 - Commit: 91d7ff4271ec4fab9390cb4c7ad5854f855702f9.
 - Validation: pinned Java API source inspected and source-level checks only; pure-v2 alert timing, runtime metadata availability, Kotlin compilation and device transfers remain untested.
+
+
+## V2-only magnet metadata timing (2026-11-24)
+
+- Found a follow-on edge case in the v2 identity work: libtorrent's ADD_TORRENT alert can arrive before magnet metadata. At that point the handle's legacy SHA-1 accessor cannot identify a v2-only task; treating the mismatch as stale would remove a valid transfer.
+- Added the pinned libtorrent4j METADATA_RECEIVED alert and defer unmatched metadata-less handles. Once metadata arrives, Mobster resolves the full v2 identity and registers the handle, or removes it if its durable task was actually removed.
+- Commit: 3a8afab9140ccfd63c34fd6ac647ce731ce8463a.
+- Validation: exact AlertType and MetadataReceivedAlert API verified against pinned libtorrent4j 2.1.0-39; no Kotlin compile or live v2 magnet transfer test has run.
