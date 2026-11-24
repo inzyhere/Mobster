@@ -54,6 +54,13 @@ Status key: `USER-CONFIRMED` = user reported working; `IMPLEMENTED / UNVERIFIED`
 - A physical-device-only check must remain explicitly unverified until the user or an authorized test device confirms it.
 - Remind the user when all acceptance criteria are genuinely complete; do not send a premature completion notification.
 
+## Pulse provider-verification cancellation (2026-11-24)
+
+- The shared live-stream verifier now gives provider adapters an `AbortSignal` and aborts it when the server-side verification deadline expires.
+- The YouTube Data API adapter propagates that cancellation to its fetch request and removes the abort listener on completion. This avoids leaving timed-out provider HTTP requests running after the API has already failed closed.
+- Added a regression test asserting the provider signal is aborted at the verifier deadline.
+- Status: **implemented in source; Node test suite not executed, deployed Functions behavior not verified**. Commits: `d3f7ce4`, `894dd26`, `e4872d5`.
+
 ## BitTorrent resume-checkpoint race hardening (2026-11-24)
 
 - Resume-data alerts now derive the full v1/v2 identity from the alert's `AddTorrentParams.getInfoHashes()` payload instead of calling the legacy SHA-1-only handle accessor.
