@@ -1117,3 +1117,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Request headers and task metadata remain available for a later retry/requeue.
 - Commit: 82ce0c0143003ec958289ddd03bb7e7b5f0fa828.
 - Validation: Python control-marker paths inspected; no forced WorkManager cancellation integration test or Android build has run.
+
+
+## Post-like notification actor identity fix (2026-11-24)
+
+- Fixed a production-path runtime error in `setPostLike`: the transaction fetched the viewer's public profile as its sixth read but destructured only five values. A first like on another user's post therefore reached notification creation with an undefined `actorProfile` and failed before the transaction could commit.
+- The viewer profile is now included in the destructuring, and the regression test verifies the generated notification carries the acting user's UID, username and display name.
+- Commits: `099971538aa816871059e2bb2be921942494e5bb` (backend fix), `5ed759fba981e14dbb9cbb960d98a8faee22fc94` (regression test).
+- Validation: source-level control-flow review only. The Node test has been authored but not executed; no deployment or live like/notification test has run.
