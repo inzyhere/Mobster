@@ -125,16 +125,25 @@ object MobsterTorrentEngine {
                 }
                 AlertType.TORRENT_FINISHED -> refreshSnapshots()
                 AlertType.SAVE_RESUME_DATA -> {
-                    runCatching {
+                    try {
                         val resumeAlert = alert as SaveResumeDataAlert
                         val handle = resumeAlert.handle()
                         if (handle.isValid()) {
                             val id = handle.infoHash().toHex().lowercase()
-                            val bytes = AddTorrentParams.writeResumeDataBuf(resumeAlert.params())
-                            if (bytes.isNotEmpty()) writeAtomically(resumeFile(id), bytes)
+                            if (magnets.containsKey(id)) {
+                                val bytes = AddTorrentParams.writeResumeDataBuf(resumeAlert.params())
+                                if (bytes.isEmpty()) {
+                                    android.util.Log.e("MobsterTorrent", "Libtorrent returned empty resume data for $id.")
+                                } else if (!writeAtomically(resumeFile(id), bytes)) {
+                                    android.util.Log.e("MobsterTorrent", "Could not persist resume data for $id; next startup must recheck payload files.")
+                                }
+                            }
                         }
+                    } catch (error: Throwable) {
+                        android.util.Log.e("MobsterTorrent", "Unable to process torrent resume-data alert.", error)
+                    } finally {
+                        shutdownResumeLatch?.countDown()
                     }
-                    shutdownResumeLatch?.countDown()
                 }
                 AlertType.SAVE_RESUME_DATA_FAILED -> {
                     runCatching {
