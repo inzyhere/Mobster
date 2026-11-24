@@ -1071,3 +1071,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Resume-data alert persistence remains on the alert thread intentionally: shutdown waits for those callbacks while the command executor is synchronously awaiting the checkpoint latch, so queueing checkpoint writes there would deadlock until timeout.
 - Commit: 57366036cfde5c8a6d5ee08ab31e3ec29f066441.
 - Validation: source-level control-flow review only; no Kotlin compilation, alert-thread integration test, libtorrent runtime test or device transfer test has run.
+
+
+## BitTorrent v2 identity preservation (2026-11-24)
+
+- Corrected BEP 52 magnet parsing to retain the full 32-byte SHA-256 digest rather than truncating it to 20 bytes.
+- The torrent task registry and app-private descriptor ownership checks now accept canonical 40-character v1/hybrid identities and 64-character v2 identities. This prevents valid v2-only descriptor tasks from being rejected during restoration and descriptor cleanup.
+- Commit: f13dc90e376c444b9483c488082e18d354cd516b.
+- Validation: static source assertions only; v2 magnet fixtures, libtorrent metadata alerts, Kotlin compilation and real transfers remain untested.
