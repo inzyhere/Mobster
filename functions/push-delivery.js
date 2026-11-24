@@ -34,13 +34,18 @@ async function deliverNotificationPush({ db, messaging, notificationId, notifica
   const notificationRef = db.collection("notifications").doc(notificationId);
   const leaseUntil = new Date(Date.now() + 90_000);
   const claimedNotification = await db.runTransaction(async tx => {
-    const [current, deletion] = await Promise.all([
-      tx.get(notificationRef),
-      tx.get(db.collection("accountDeletionJobs").doc(notification.recipientUid))
-    ]);
+    const current = await tx.get(notificationRef);
     if (!current.exists) return null;
     const data = current.data() || {};
-    if (deletion.exists && (deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true)) {
+    const actorUid = typeof data.actorUid === "string" ? data.actorUid : null;
+    const [recipientDeletion, actorDeletion] = await Promise.all([
+      tx.get(db.collection("accountDeletionJobs").doc(data.recipientUid || notification.recipientUid)),
+      actorUid
+        ? tx.get(db.collection("accountDeletionJobs").doc(actorUid))
+        : Promise.resolve({ exists: false, data: () => null })
+    ]);
+    if (recipientDeletion.exists &&
+        (recipientDeletion.data().status !== "retryable" || recipientDeletion.data().recoveryFailed === true)) {
       tx.update(notificationRef, {
         pushStatus: "skipped",
         pushSkipReason: "account_deletion_in_progress",
@@ -62,8 +67,19 @@ async function deliverNotificationPush({ db, messaging, notificationId, notifica
       pushAttempts: (Number.isSafeInteger(data.pushAttempts) ? data.pushAttempts : 0) + 1
     });
     // Use the current Firestore document, not the trigger's potentially stale
-    // event snapshot. Account deletion can anonymize the actor after creation
-    // but before this at-least-once trigger is delivered.
+    // event snapshot. Also suppress actor identity as soon as the actor's
+    // deletion lease begins, even if the account cleanup has not anonymized
+    // this notification document yet.
+    if (actorDeletion.exists &&
+        (actorDeletion.data().status !== "retryable" || actorDeletion.data().recoveryFailed === true)) {
+      return {
+        ...data,
+        actorUid: null,
+        actorUsername: null,
+        actorDisplayName: null,
+        preview: null
+      };
+    }
     return data;
   });
   if (!claimedNotification) return { status: "skipped", reason: "already_processed" };
