@@ -1490,6 +1490,33 @@ class ShortsFilteringTests(unittest.TestCase):
 
 
 class DiscoveryFanoutTests(unittest.TestCase):
+    def test_home_search_preserves_source_video_dimensions(self):
+        def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
+            if label != "YouTube":
+                return []
+            return [{
+                "id": "portrait-ratio-test",
+                "webpage_url": "https://www.youtube.com/watch?v=portrait-ratio-test",
+                "title": "Portrait source video",
+                "duration": 60,
+                "width": 1080,
+                "height": 1920,
+                "extractor_key": "Youtube",
+            }]
+
+        with patch.object(feed_bridge, "_provider_is_cooling_down", return_value=False), \\
+             patch.object(feed_bridge, "_record_provider_result"), \\
+             patch.object(feed_bridge, "_candidate_was_seen", return_value=False), \\
+             patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
+            result = json.loads(feed_bridge.search_videos(
+                "portrait aspect ratio metadata test", 8, 0, "{}", "home"
+            ))
+
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(len(result["videos"]), 1)
+        self.assertEqual(result["videos"][0]["width"], 1080)
+        self.assertEqual(result["videos"][0]["height"], 1920)
+
     def test_generic_home_fans_out_and_returns_more_than_one_provider_page(self):
         calls = []
 
