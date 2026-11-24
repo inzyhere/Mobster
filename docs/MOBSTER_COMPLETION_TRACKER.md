@@ -1151,3 +1151,8 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Push delivery now returns the current notification data from the transaction that claims the delivery and builds copy/data fields from that current document. A stale event snapshot is no longer used as the payload source.
 - Commits: `bac5c605ba55b3f75d9d76ce1cc6da3918a5bfda` (fix), `21fd3850724f5b2b53678bd1086b0699f462fb49` (regression test).
 - Validation: source review only. The Node test has been authored but not executed; FCM integration and deletion/push race testing remain unrun.
+
+
+- Follow-up privacy hardening: the delivery-claim transaction now also reads the actor's account-deletion job. If the actor's deletion lease is active, push copy is built with actor identifiers and preview removed, even before the asynchronous account cleanup reaches inbox anonymization. This closes the window where a delayed push could expose actor identity while deletion was still running.
+- Commits: `996453faf871165570cb6b474d9380e0296f3533` (fix), `76d4349c7b0eeec450da0a8aef30c1cc99a16bc4` (regression test).
+- Validation: source review only; the new Node test and FCM/deletion concurrency test have not been executed.
