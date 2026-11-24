@@ -122,3 +122,12 @@ First Android implementation slice committed on `feature/mobster-discovery-feed`
 - Commits: `c4c1704cbb910290f63694c9ed83cd3f17543675`, `fef0443f401ffde98481ea4bd0fbffefd1132309`.
 
 **Still in progress:** overlay auto-hide/reveal and interaction state, source-aspect-ratio preservation beyond the 16:9 fallback, accessibility review, responsive/device review, and Android compilation. This source change is not yet build- or device-verified.
+
+
+## Source aspect-ratio preservation (2026-11-24)
+
+- Public discovery metadata now carries provider-supplied video width and height through the Python feed result, Android search-result handoff and account-scoped Home feed cache.
+- Home player and thumbnail containers use a validated source aspect ratio when dimensions are available (accepted ratio range 0.45:1 through 2.4:1); missing, invalid or implausible dimensions retain the 16:9 fallback.
+- Home thumbnails now use fit rather than crop, so portrait, square and non-16:9 previews are not forcibly cropped into a landscape card.
+- Wikimedia Commons and PeerTube discovery adapters also preserve dimensions when their public metadata provides them.
+- Status: source-only implementation. Automated checks, Android compilation and physical-device layout/playback verification remain pending.

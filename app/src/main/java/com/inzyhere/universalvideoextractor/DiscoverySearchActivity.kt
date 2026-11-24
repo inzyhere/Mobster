@@ -101,7 +101,9 @@ private data class DiscoverySearchResult(
     val channelUrl: String = "",
     val creatorAvatar: String = "",
     val isLive: Boolean = false,
-    val liveStatus: String = ""
+    val liveStatus: String = "",
+    val width: Int = 0,
+    val height: Int = 0
 )
 
 private data class DiscoveryPlaylistResult(
@@ -228,7 +230,8 @@ private fun DiscoverySearchScreen(
                     .put("like_count", item.likeCount).put("channel_follower_count", item.creatorFollowers)
                     .put("channel_id", item.channelId).put("channel_url", item.channelUrl)
                     .put("creator_avatar", item.creatorAvatar)
-                    .put("is_live", item.isLive).put("live_status", item.liveStatus))
+                    .put("is_live", item.isLive).put("live_status", item.liveStatus)
+                    .put("width", item.width).put("height", item.height))
             }
         }
         onReturnResults(query, payload.toString())
@@ -348,7 +351,9 @@ private fun DiscoverySearchScreen(
                                 item.optString("channel_url"),
                                 item.optString("creator_avatar"),
                                 item.optBoolean("is_live"),
-                                item.optString("live_status")
+                                item.optString("live_status"),
+                                item.optInt("width"),
+                                item.optInt("height")
                             ))
                         }
                     }

@@ -117,8 +117,18 @@ private data class FeedVideo(
     val license: String = "",
     val licenseUrl: String = "",
     val isLive: Boolean = false,
-    val liveStatus: String = ""
-)
+    val liveStatus: String = "",
+    val width: Int = 0,
+    val height: Int = 0
+) {
+    /** Preserve a reliable provider ratio; fall back safely for indexed/legacy entries. */
+    val aspectRatio: Float
+        get() {
+            if (width !in 1..16384 || height !in 1..16384) return 16f / 9f
+            val ratio = width.toFloat() / height.toFloat()
+            return if (ratio.isFinite() && ratio in 0.45f..2.4f) ratio else 16f / 9f
+        }
+}
 
 private data class FeedPlaylist(
     val id: String,
@@ -268,7 +278,7 @@ fun VideoDiscoverySection(
                             item.optLong("channel_follower_count"), item.optString("channel_id"),
                             item.optString("channel_url"), item.optString("creator_avatar"), item.optString("source_url"),
                             item.optString("license"), item.optString("license_url"),
-                            item.optBoolean("is_live"), item.optString("live_status")))
+                            item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height")))
                     }
                 }
             }.distinctBy { it.url }
@@ -300,7 +310,8 @@ fun VideoDiscoverySection(
                             .put("creator_avatar", item.creatorAvatar)
                             .put("source_url", item.sourceUrl).put("license", item.license)
                             .put("license_url", item.licenseUrl)
-                            .put("is_live", item.isLive).put("live_status", item.liveStatus))
+                            .put("is_live", item.isLive).put("live_status", item.liveStatus)
+                            .put("width", item.width).put("height", item.height))
                     }
                 }
                 mobsterAccountPreferences(context, "mobster_discovery").edit()
@@ -360,7 +371,7 @@ fun VideoDiscoverySection(
                                         item.optLong("channel_follower_count"), item.optString("channel_id"),
                                 item.optString("channel_url"), item.optString("creator_avatar"), item.optString("source_url"),
                             item.optString("license"), item.optString("license_url"),
-                                        item.optBoolean("is_live"), item.optString("live_status"))
+                                        item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height"))
                                 )
                             }
                         }
@@ -476,7 +487,7 @@ fun VideoDiscoverySection(
                             item.optString("channel_id"), item.optString("channel_url"),
                             item.optString("creator_avatar"), item.optString("source_url"),
                             item.optString("license"), item.optString("license_url"),
-                            item.optBoolean("is_live"), item.optString("live_status")
+                            item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height")
                         ))
                     }
                 }
@@ -562,7 +573,8 @@ fun VideoDiscoverySection(
                                 .put("creator_avatar", item.creatorAvatar)
                             .put("source_url", item.sourceUrl).put("license", item.license)
                             .put("license_url", item.licenseUrl)
-                            .put("is_live", item.isLive).put("live_status", item.liveStatus))
+                            .put("is_live", item.isLive).put("live_status", item.liveStatus)
+                            .put("width", item.width).put("height", item.height))
                         }
                     }
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
@@ -643,7 +655,7 @@ fun VideoDiscoverySection(
                             item.optString("channel_id"), item.optString("channel_url"),
                             item.optString("creator_avatar"), item.optString("source_url"),
                             item.optString("license"), item.optString("license_url"),
-                            item.optBoolean("is_live"), item.optString("live_status")
+                            item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height")
                         ))
                     }
                 }
@@ -1349,7 +1361,7 @@ private fun FeedVideoCard(
                     if (officialYouTubeId != null) {
                         YouTubeCustomPlayer(
                             videoId = officialYouTubeId,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(video.aspectRatio),
                             onPlaybackStarted = playbackStarted,
                             isFullscreen = isFullscreen,
                             onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
@@ -1365,7 +1377,7 @@ private fun FeedVideoCard(
                             pageUrl = video.url,
                             mediaTitle = video.title,
                             requestHeadersJson = headers,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(video.aspectRatio),
                             thumbnailUrl = video.thumbnail,
                             autoplayMuted = false,
                             uploader = video.uploader,
@@ -1440,7 +1452,7 @@ private fun FeedVideoCard(
                     AsyncImage(
                         model = video.thumbnail.ifBlank { null },
                         contentDescription = video.title,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                        modifier = Modifier.fillMaxWidth().aspectRatio(video.aspectRatio)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .pointerInput(video.url, liked) {
                                 detectTapGestures(
@@ -1448,11 +1460,11 @@ private fun FeedVideoCard(
                                     onDoubleTap = { if (!video.isLive) setLiked(true) }
                                 )
                             },
-                        contentScale = ContentScale.Crop
+                        contentScale = ContentScale.Fit
                     )
                     if (video.thumbnail.isBlank()) {
                         Box(
-                            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                            Modifier.fillMaxWidth().aspectRatio(video.aspectRatio)
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .pointerInput(video.url, liked) {
                                     detectTapGestures(onTap = { onPlay() })

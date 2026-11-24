@@ -1069,6 +1069,10 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
                 except (TypeError, ValueError, OverflowError):
                     height = 0
                 try:
+                    width = int(derivative.get("width") or 0)
+                except (TypeError, ValueError, OverflowError):
+                    width = 0
+                try:
                     bandwidth = int(derivative.get("bandwidth") or 0)
                 except (TypeError, ValueError, OverflowError):
                     bandwidth = 0
@@ -1086,6 +1090,7 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
                     media_url,
                     derivative_type,
                     height,
+                    width,
                 ))
         original_url = _commons_https_media_url(info.get("url"))
         if original_url:
@@ -1094,12 +1099,12 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
                 # Keep the original as a last-resort known-public file,
                 # but prefer an explicit H.264/MPEG4 transcode over VP9.
                 candidates.append((
-                    0, 0, 2, 0, 0, original_url, mime, 0
+                    0, 0, 2, 0, 0, original_url, mime, 0, 0
                 ))
         if not candidates:
             continue
         candidates.sort()
-        _, _, _, _, _, media_url, selected_mime, height = candidates[0]
+        _, _, _, _, _, media_url, selected_mime, height, width = candidates[0]
         extmetadata = info.get("extmetadata") or {}
         if not isinstance(extmetadata, dict):
             extmetadata = {}
@@ -1137,6 +1142,7 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
             "license_url": license_url,
             "category": "Wikimedia Commons",
             "mime_type": selected_mime,
+            "width": width,
             "height": height,
             "_indexed_result": True,
         })
@@ -1220,6 +1226,8 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
             "uploader": str(account.get("displayName") or account.get("name") or
                             channel.get("displayName") or channel.get("name") or ""),
             "duration": _safe_nonnegative_int(item.get("duration")),
+            "width": _safe_nonnegative_int(item.get("width")),
+            "height": _safe_nonnegative_int(item.get("height")),
             "is_live": is_live,
             "live_status": live_status or ("is_live" if is_live else "not_live"),
             "upload_date": str(item.get("publishedAt") or item.get("createdAt") or ""),
@@ -1724,6 +1732,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                             "_indexed_result": bool(entry.get("_indexed_result")),
                             "uploader": entry.get("uploader") or entry.get("channel") or "",
                             "duration": _safe_nonnegative_int(entry.get("duration")),
+                            "width": _safe_nonnegative_int(entry.get("width")),
+                            "height": _safe_nonnegative_int(entry.get("height")),
                             "is_live": _explicit_true(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live",
                             "live_status": str(entry.get("live_status") or ""),
                             "upload_date": entry.get("upload_date") or "",
