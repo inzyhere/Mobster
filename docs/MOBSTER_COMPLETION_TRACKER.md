@@ -1127,3 +1127,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Validation: source-level control-flow review only. The Node test has been authored but not executed; no deployment or live like/notification test has run.
 
 - Follow-up source hygiene: removed an unused `actorProfile` binding from `readPostAccess`; that lookup fetched only five snapshots, so the sixth destructured value was always undefined and served no purpose. Commit: `98c7d9518707f3a8b366e301ce4c34bf68f79ca9`.
+
+
+## Profile-picture filename extension validation (2026-11-24)
+
+- Fixed both profile-picture filename checks in `functions/identity.js`. The extension regex had an over-escaped dot, so ordinary uploaded filenames such as `1234567890abcdef.webp` and prior `.jpg` objects did not match the intended extension pattern. This blocked valid profile-picture uploads and prevented cleanup of superseded images.
+- Existing identity tests already cover a valid WebP upload and replacement of an old JPEG; they now exercise the corrected regex. No new test file was needed.
+- Commit: `c3e78b8cdb6ef9b271b3d3cbcc808cd4ab7b86c2`.
+- Validation: exact source-character inspection and regex behavior checked independently. The Node test suite has not been executed; no Storage integration or device profile-picture flow has been tested.
