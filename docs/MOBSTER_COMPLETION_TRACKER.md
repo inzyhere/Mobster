@@ -1019,3 +1019,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Resume-data and session-state checkpoints remain best-effort, but failures are logged by the shared helper.
 - Commit: `dfcb5b9d7bbc7c35f6b43d4ac44341acec231665`.
 - Validation: source review only; Kotlin compilation, filesystem failure-injection, libtorrent integration and device tests remain pending.
+
+
+## Torrent foreground-service shutdown race hardening (2026-11-24)
+
+- The legacy foreground-service idle monitor now uses `stopSelfResult(startId)` after the native session checkpoint completes. An older start request therefore cannot stop a service instance that has since received a newer Add/Resume start request.
+- Android 15 foreground-service timeout marks shutdown as already requested, and `onDestroy` no longer queues a duplicate native-session stop after the idle monitor/timeout has initiated orderly shutdown. This avoids a stale teardown command being queued behind a newer transfer start.
+- Commit: `ed925308db428a009761e2bc5cd5765761be2ca5`.
+- Validation: source-level lifecycle review only; Android compilation, JobScheduler/Service lifecycle tests, process-death recovery and physical-device transfer tests remain pending.
