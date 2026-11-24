@@ -1079,3 +1079,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - The torrent task registry and app-private descriptor ownership checks now accept canonical 40-character v1/hybrid identities and 64-character v2 identities. This prevents valid v2-only descriptor tasks from being rejected during restoration and descriptor cleanup.
 - Commit: f13dc90e376c444b9483c488082e18d354cd516b.
 - Validation: static source assertions only; v2 magnet fixtures, libtorrent metadata alerts, Kotlin compilation and real transfers remain untested.
+
+
+## Torrent-handle v2 identity alignment (2026-11-24)
+
+- The pinned libtorrent4j 2.1.0-39 API confirms `TorrentHandle.infoHash()` returns the legacy SHA-1 accessor, while `TorrentInfo.infoHashes().getBest()` exposes the full v1/v2 identity.
+- ADD_TORRENT and resume-data alert identity resolution now prefers the full metadata identity and falls back to the legacy handle accessor only while metadata is unavailable.
+- Commit: 91d7ff4271ec4fab9390cb4c7ad5854f855702f9.
+- Validation: pinned Java API source inspected and source-level checks only; pure-v2 alert timing, runtime metadata availability, Kotlin compilation and device transfers remain untested.
