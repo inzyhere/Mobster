@@ -987,3 +987,8 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Pause/cancel marker writes, paused-task discard, resume/restart, and persisted request-header cleanup/reuse now enforce that boundary. Header files must be direct children of the validated task directory; untrusted paths are rejected instead of being written, deleted, or passed to a replacement worker.
 - Commits: `def7e101e7c51a62738a0a585012d35d84aaca74` (job-directory validation), `1644134d056f39fc6979043eb1bd00886c008fb2` (header-file validation).
 - Validation: static source assertions and manual path-flow review passed. No Kotlin compilation, WorkManager state-transition tests, filesystem adversarial tests, or device download regression has been run.
+
+
+- Follow-up worker-boundary audit: `DownloadWorker.doWork()` also consumed WorkManager's persisted job and request-header paths before validation. It now canonicalizes both and rejects jobs outside direct children of the app-owned Mobster/legacy Vidzap job roots, and rejects header files outside the validated task directory before creating files or reading headers.
+- Commit: `775d793c35312da38f1fff6c94b7a2d64bcb1e33`.
+- Validation: static source inspection only; malformed-path, symlink, legacy-job migration and normal worker execution tests remain pending.
