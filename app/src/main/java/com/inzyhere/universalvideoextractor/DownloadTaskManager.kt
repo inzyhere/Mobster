@@ -95,7 +95,8 @@ object DownloadTaskManager {
     }
 
     fun cancel(context: Context, work: WorkInfo) {
-        val dir = dataFor(work, context).getString(DownloadWorker.KEY_JOB_DIR)
+        val data = dataFor(work, context)
+        val dir = data.getString(DownloadWorker.KEY_JOB_DIR)
             ?.let { ownedJobDirectory(context, it) }
         if (dir != null) runCatching {
             dir.mkdirs()
@@ -104,8 +105,11 @@ object DownloadTaskManager {
         // Let a running worker observe the marker and stop its extractor/FFmpeg
         // operation cleanly. Cancelling the CoroutineWorker directly can leave its Python IO thread alive while WorkManager marks the task cancelled.
         if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED) {
-            dataFor(work, context).getString(DownloadWorker.KEY_HEADERS_FILE)
-                ?.let { MediaRequestHeaders.deletePersisted(File(it)) }
+            dir?.let {
+                data.getString(DownloadWorker.KEY_HEADERS_FILE)
+                    ?.let { headerPath -> ownedHeaderFile(it, headerPath) }
+                    ?.let(MediaRequestHeaders::deletePersisted)
+            }
             WorkManager.getInstance(context).cancelWorkById(work.id)
         }
     }
@@ -138,6 +142,14 @@ object DownloadTaskManager {
         return canonical.takeIf { it.parentFile in roots && it.name.isNotBlank() }
     }
 
+    private fun ownedHeaderFile(directory: File, path: String): File? {
+        val canonicalDirectory = runCatching { directory.canonicalFile }.getOrNull() ?: return null
+        val canonicalHeader = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
+        return canonicalHeader.takeIf {
+            it.parentFile == canonicalDirectory && it.name.isNotBlank()
+        }
+    }
+
     private fun deleteOwnedJobDirectory(context: Context, directory: File): Boolean {
         val canonical = ownedJobDirectory(context, directory.path) ?: return false
         return !canonical.exists() || canonical.deleteRecursively()
@@ -159,11 +171,7 @@ object DownloadTaskManager {
         val directory = ownedJobDirectory(context, path) ?: return
         val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
         if (headerPath != null) {
-            val header = File(headerPath)
-            val sameDirectory = runCatching {
-                header.canonicalFile.parentFile == directory.canonicalFile
-            }.getOrDefault(false)
-            if (!sameDirectory) return
+            val header = ownedHeaderFile(directory, headerPath) ?: return
             MediaRequestHeaders.deletePersisted(header)
         }
         if (!deleteOwnedJobDirectory(context, directory)) return
@@ -174,6 +182,9 @@ object DownloadTaskManager {
         val data = dataFor(work, context)
         val dir = data.getString(DownloadWorker.KEY_JOB_DIR)
             ?.let { ownedJobDirectory(context, it) } ?: return
+        val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
+        val headerFile = headerPath?.let { ownedHeaderFile(dir, it) }
+        if (headerPath != null && headerFile == null) return
         val control = File(dir, "control")
         if (work.state == WorkInfo.State.ENQUEUED) {
             if (runCatching { control.readText().trim() }.getOrNull() == "pause") control.delete()
@@ -192,7 +203,7 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
             .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
             .putString(DownloadWorker.KEY_JOB_DIR, dir.path)
-            .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
+            .putString(DownloadWorker.KEY_HEADERS_FILE, headerFile?.path)
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
             .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
             .build()
@@ -215,6 +226,9 @@ object DownloadTaskManager {
         val data = dataFor(work, context)
         val dir = data.getString(DownloadWorker.KEY_JOB_DIR)
             ?.let { ownedJobDirectory(context, it) } ?: return
+        val headerPath = data.getString(DownloadWorker.KEY_HEADERS_FILE)
+        val headerFile = headerPath?.let { ownedHeaderFile(dir, it) }
+        if (headerPath != null && headerFile == null) return
         val control = File(dir, "control")
         if (runCatching { control.readText().trim() }.getOrNull() == "pause") control.delete()
         val requestData = Data.Builder()
@@ -222,7 +236,7 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
             .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
             .putString(DownloadWorker.KEY_JOB_DIR, dir.path)
-            .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
+            .putString(DownloadWorker.KEY_HEADERS_FILE, headerFile?.path)
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
             .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
             .build()
