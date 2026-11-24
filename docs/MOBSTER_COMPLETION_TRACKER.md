@@ -1036,3 +1036,21 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Native removal failures are logged; descriptor deletion still uses canonical ownership validation.
 - Commit: `9c07e6f0a2eaba49dc7563a03cacf8bcbdd6c13b`.
 - Validation: source-level ordering review only; Kotlin compilation, SharedPreferences failure injection, libtorrent integration and device recovery tests remain pending.
+
+
+## Torrent pause/resume persistence ordering (2026-11-24)
+
+- Individual Pause now persists the paused flag before pausing the native handle; if the registry commit fails, the previous in-memory state is restored and the native transfer is left running.
+- Individual Resume and Resume All now persist the runnable state before resuming native handles; on commit failure, the prior paused set is restored.
+- Pause All now persists all paused IDs before pausing handles or cancelling the background transfer lifecycle; on commit failure, the prior paused set is restored and the lifecycle remains active.
+- Unknown task IDs are ignored by individual Pause/Resume rather than creating orphan paused-state entries.
+- Commit: `43ad68bc888a3207eea6e25555a2d73924efe06a`.
+- Validation: source-level ordering review only; SharedPreferences failure injection, queue state tests, Kotlin compilation and device tests remain pending.
+
+
+## Torrent resume-data checkpoint observability (2026-11-24)
+
+- Resume-data alert handling now checks that the torrent is still registered before writing a checkpoint, reports empty libtorrent payloads and failed atomic writes, and always releases the shutdown checkpoint latch in a `finally` block.
+- A failed checkpoint is no longer silently treated as successful; the log makes clear that the next startup must recheck payload files. This does not claim resume data was saved when storage failed.
+- Commit: `1ea16b25e8fc33ddbefc67c44498bfdd0cd73fff`.
+- Validation: source-level review only; Kotlin compilation, injected storage failures, libtorrent alert integration and interrupted-shutdown device tests remain pending.
