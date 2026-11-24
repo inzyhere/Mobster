@@ -1095,3 +1095,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Added the pinned libtorrent4j METADATA_RECEIVED alert and defer unmatched metadata-less handles. Once metadata arrives, Mobster resolves the full v2 identity and registers the handle, or removes it if its durable task was actually removed.
 - Commit: 3a8afab9140ccfd63c34fd6ac647ce731ce8463a.
 - Validation: exact AlertType and MetadataReceivedAlert API verified against pinned libtorrent4j 2.1.0-39; no Kotlin compile or live v2 magnet transfer test has run.
+
+
+## Download worker cancellation checkpoint signal (2026-11-24)
+
+- When Android/WorkManager cancels a running CoroutineWorker for lifecycle or execution-window reasons, the Kotlin coroutine now writes the non-destructive `pause` control marker before rethrowing cancellation.
+- The Python yt-dlp and segmented-download progress hooks already recognise this marker and preserve resumable fragments/range manifests. The worker deliberately does not write `cancel`, which would mean user-requested deletion.
+- Request headers and task metadata remain available for a later retry/requeue.
+- Commit: 82ce0c0143003ec958289ddd03bb7e7b5f0fa828.
+- Validation: Python control-marker paths inspected; no forced WorkManager cancellation integration test or Android build has run.
