@@ -33,12 +33,12 @@ async function deliverNotificationPush({ db, messaging, notificationId, notifica
   }
   const notificationRef = db.collection("notifications").doc(notificationId);
   const leaseUntil = new Date(Date.now() + 90_000);
-  const claimed = await db.runTransaction(async tx => {
+  const claimedNotification = await db.runTransaction(async tx => {
     const [current, deletion] = await Promise.all([
       tx.get(notificationRef),
       tx.get(db.collection("accountDeletionJobs").doc(notification.recipientUid))
     ]);
-    if (!current.exists) return false;
+    if (!current.exists) return null;
     const data = current.data() || {};
     if (deletion.exists && (deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true)) {
       tx.update(notificationRef, {
@@ -46,31 +46,37 @@ async function deliverNotificationPush({ db, messaging, notificationId, notifica
         pushSkipReason: "account_deletion_in_progress",
         pushUpdatedAt: FieldValue.serverTimestamp()
       });
-      return false;
+      return null;
     }
-    if (data.pushStatus === "sent" || data.pushStatus === "skipped") return false;
+    if (data.pushStatus === "sent" || data.pushStatus === "skipped") return null;
     if (data.pushStatus === "sending" && data.pushLeaseUntil &&
         data.pushLeaseUntil.toMillis?.() > Date.now()) {
       const error = new Error("Push delivery is already in progress.");
       error.code = "push_delivery_in_progress";
       throw error;
     }
+    if (typeof data.recipientUid !== "string" || !data.recipientUid) return null;
     tx.update(notificationRef, {
       pushStatus: "sending",
       pushLeaseUntil: leaseUntil,
       pushAttempts: (Number.isSafeInteger(data.pushAttempts) ? data.pushAttempts : 0) + 1
     });
-    return true;
+    // Use the current Firestore document, not the trigger's potentially stale
+    // event snapshot. Account deletion can anonymize the actor after creation
+    // but before this at-least-once trigger is delivered.
+    return data;
   });
-  if (!claimed) return { status: "skipped", reason: "already_processed" };
+  if (!claimedNotification) return { status: "skipped", reason: "already_processed" };
+  const deliveryNotification = claimedNotification;
+  const recipientUid = deliveryNotification.recipientUid;
 
   try {
     const [preferenceSnapshot, devices] = await Promise.all([
-      db.collection("notificationPreferences").doc(notification.recipientUid).get(),
-      db.collection("pushDevices").where("uid", "==", notification.recipientUid).limit(100).get()
+      db.collection("notificationPreferences").doc(recipientUid).get(),
+      db.collection("pushDevices").where("uid", "==", recipientUid).limit(100).get()
     ]);
     const preferences = preferenceSnapshot.exists ? preferenceSnapshot.data() : {};
-    const preferenceKey = PREFERENCE_BY_TYPE[notification.type];
+    const preferenceKey = PREFERENCE_BY_TYPE[deliveryNotification.type];
     if (preferences.pushEnabled === false || (preferenceKey && preferences[preferenceKey] === false)) {
       await notificationRef.update({
         pushStatus: "skipped",
@@ -91,14 +97,14 @@ async function deliverNotificationPush({ db, messaging, notificationId, notifica
       return { status: "skipped", reason: "no_registered_devices" };
     }
 
-    const copy = pushCopy(notification);
+    const copy = pushCopy(deliveryNotification);
     const payload = {
       tokens: rows.map(doc => doc.data().token),
       notification: copy,
       data: {
         notificationId: String(notificationId),
-        type: String(notification.type || "unknown"),
-        entityId: String(notification.entityId || "")
+        type: String(deliveryNotification.type || "unknown"),
+        entityId: String(deliveryNotification.entityId || "")
       },
       android: { priority: "high", notification: { channelId: "mobster_notifications" } },
       apns: { payload: { aps: { sound: "default" } } },
