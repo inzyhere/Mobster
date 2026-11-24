@@ -81,11 +81,19 @@ function createLiveStreamVerifier({
     if (!request) {
       request = (async () => {
         let timeout;
+        const controller = new AbortController();
         try {
           const response = await Promise.race([
-            Promise.resolve().then(() => adapter.verify({ providerStreamId })),
+            Promise.resolve().then(() => adapter.verify({
+              provider,
+              providerStreamId,
+              signal: controller.signal
+            })),
             new Promise((_, reject) => {
-              timeout = setTimeout(() => reject(new Error("provider_timeout")), safeTimeout);
+              timeout = setTimeout(() => {
+                controller.abort();
+                reject(new Error("provider_timeout"));
+              }, safeTimeout);
             })
           ]);
           const status = response && ALLOWED_STATUSES.has(response.status)
