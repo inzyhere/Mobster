@@ -1176,3 +1176,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 4. Complete the remaining cross-platform and staff-panel API/client scope in the approved roadmap.
 5. Once implementation is genuinely ready, run staged automated validation, Android build and physical-device acceptance, record exact evidence, then notify the user. Do not deploy production resources without explicit owner approval.
 
+
+
+## Home aspect-ratio regression coverage added (2026-11-24)
+
+- Added `DiscoveryFanoutTests.test_home_search_preserves_source_video_dimensions` in `tests/test_feed_engine.py`. It feeds a synthetic 1080×1920 provider result through `search_videos` and asserts both dimensions survive in the public discovery payload.
+- Commits: `907f514f78dc0a227f82e6cc42952055275d1897` (test added), `be4ea3692f4503e97402dcf26eef97f511b94f61` (corrected the Python context-manager continuation in the test).
+- The regression test has **not been run**. It is added coverage, not a passing test result. Android compilation and physical-device aspect-ratio/playback verification also remain pending.
+- Active branch head at this checkpoint: `be4ea3692f4503e97402dcf26eef97f511b94f61`.
+
