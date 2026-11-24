@@ -1143,3 +1143,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Removed the stale result-field write. This matches the locked policy: subtitles are not downloaded automatically, and no subtitle URI collection is currently produced by the worker.
 - Commit: `5dc7932237e5e39768b516d9ac21d73adfabc611`.
 - Validation: whole-file source scan confirms the dangling identifier is gone. No Kotlin compilation or device download test has been run.
+
+
+## Push payload freshness after actor account deletion (2026-11-24)
+
+- The Firestore push trigger was using its creation-time event snapshot for notification copy even after the current notification document had been anonymized by account deletion. A delayed/retried trigger could therefore send the deleted actor's old display name or username to another user's device after the inbox record had been scrubbed.
+- Push delivery now returns the current notification data from the transaction that claims the delivery and builds copy/data fields from that current document. A stale event snapshot is no longer used as the payload source.
+- Commits: `bac5c605ba55b3f75d9d76ce1cc6da3918a5bfda` (fix), `21fd3850724f5b2b53678bd1086b0699f462fb49` (regression test).
+- Validation: source review only. The Node test has been authored but not executed; FCM integration and deletion/push race testing remain unrun.
