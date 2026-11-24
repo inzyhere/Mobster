@@ -3,6 +3,11 @@ name: Deploy Mobster Firebase backend
 on:
   workflow_dispatch:
     inputs:
+      source_ref:
+        description: "Branch or commit to deploy (use the tested Mobster feature branch)"
+        required: true
+        type: string
+        default: feature/mobster-discovery-feed
       confirm_production_deploy:
         description: "Deploy Functions, Firestore rules/indexes and Storage rules to the configured Firebase project"
         required: true
@@ -22,8 +27,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Check out source
+      - name: Check out selected source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+
+      - name: Record exact source revision
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          printf 'Deploying source ref: %s\\n' "$SOURCE_REF"
+          git rev-parse HEAD
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

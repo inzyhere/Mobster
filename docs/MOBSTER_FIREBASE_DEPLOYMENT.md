@@ -19,10 +19,11 @@ The Firebase project must have the required billing plan, APIs, Functions runtim
 2. Confirm the selected source branch has passing backend tests and Android validation.
 3. Open **Actions → Deploy Mobster Firebase backend → Run workflow**. The workflow entry point is installed on the default `main` branch so GitHub can dispatch it.
 4. Set `source_ref` to the tested source branch (currently `feature/mobster-discovery-feed`).
-5. Explicitly enable `confirm_production_deploy` only after reviewing the target project and source revision.
-6. Review the workflow result and Firebase deployment output.
+5. Confirm the workflow's “Record exact source revision” step prints the intended commit SHA.
+6. Explicitly enable `confirm_production_deploy` only after reviewing the target project and exact source revision.
+7. Review the workflow result and Firebase deployment output.
 
-The workflow re-installs dependencies, runs syntax checks and backend tests, authenticates using the repository secret, then deploys Functions, Firestore rules/indexes, and Storage rules.
+The workflow checks out the selected branch or commit, records the resolved SHA, re-installs dependencies, runs syntax checks and backend tests, authenticates using the repository secret, then deploys Functions, Firestore rules/indexes, and Storage rules. The source-ref value is passed to the checkout action rather than interpolated into a shell command.
 
 ## Current rollout gate
 
