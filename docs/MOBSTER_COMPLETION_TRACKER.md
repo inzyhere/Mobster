@@ -1062,3 +1062,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - A mismatched/corrupt resume record is rejected and removed; the existing recovery path then re-adds the original magnet or validated app-private descriptor so libtorrent can recheck the payload instead of restoring a different swarm under the task's identity.
 - Commits: `146de47f306c4d8e4aeac23ffdd856f790aa5fbd` (identity check), `17e6a689e265dfbe33f27e7707d66423198e5ea2` (libtorrent Java accessor correction).
 - Validation: API signature checked against the repository's pinned `org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39` source (`AddTorrentParams.getInfoHashes().getBest()`); source-level review only. Kotlin compilation, crafted mismatched-resume tests, libtorrent integration and device recovery tests remain pending.
+
+
+## Torrent alert-thread command serialization (2026-11-24)
+
+- The libtorrent alert listener previously changed native session/handle state directly on libtorrent's alert thread when a torrent was added, including removing late-added torrents and applying pause/resume flags. This bypassed the engine's single-thread command serialization and could race user Pause/Remove or session shutdown.
+- ADD_TORRENT handling now captures the alert handle and enqueues identity validation, stale-handle removal, handle registration, AUTO_MANAGED clearing, pause/resume application and snapshot refresh on the engine command executor. TORRENT_FINISHED snapshot refresh is also serialized through that executor.
+- Resume-data alert persistence remains on the alert thread intentionally: shutdown waits for those callbacks while the command executor is synchronously awaiting the checkpoint latch, so queueing checkpoint writes there would deadlock until timeout.
+- Commit: 57366036cfde5c8a6d5ee08ab31e3ec29f066441.
+- Validation: source-level control-flow review only; no Kotlin compilation, alert-thread integration test, libtorrent runtime test or device transfer test has run.
