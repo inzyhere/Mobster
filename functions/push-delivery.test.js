@@ -102,3 +102,35 @@ test("push copy has a safe generic fallback", () => {
     title: "Mobster notification", body: "You have a new notification."
   });
 });
+
+test("push delivery uses the current anonymized notification instead of a stale trigger snapshot", async () => {
+  const current = {
+    recipientUid: "alice",
+    type: "post_like",
+    actorAccountDeleted: true,
+    entityId: "post-1"
+  };
+  const staleTriggerSnapshot = {
+    recipientUid: "alice",
+    type: "post_like",
+    actorDisplayName: "Deleted User",
+    actorUsername: "deleted_user",
+    entityId: "post-1"
+  };
+  const db = fakeDb(current, {}, [{ uid: "alice", token: "valid-token" }]);
+  let payload;
+  const result = await deliverNotificationPush({
+    db,
+    messaging: {
+      async sendEachForMulticast(value) {
+        payload = value;
+        return { successCount: 1, failureCount: 0, responses: [{ success: true }] };
+      }
+    },
+    notificationId: "nid",
+    notification: staleTriggerSnapshot
+  });
+  assert.equal(result.status, "sent");
+  assert.equal(payload.notification.body, "Someone liked your post.");
+  assert.equal(payload.notification.body.includes("Deleted User"), false);
+});
