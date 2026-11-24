@@ -121,7 +121,7 @@ First Android implementation slice committed on `feature/mobster-discovery-feed`
 - Active-player title/actions are shown as a compact bottom overlay; thumbnail actions are available through overflow.
 - Commits: `c4c1704cbb910290f63694c9ed83cd3f17543675`, `fef0443f401ffde98481ea4bd0fbffefd1132309`.
 
-**Still in progress:** overlay auto-hide/reveal and interaction state, source-aspect-ratio preservation beyond the 16:9 fallback, accessibility review, responsive/device review, and Android compilation. This source change is not yet build- or device-verified.
+**Still in progress:** overlay auto-hide/reveal and interaction state, accessibility review, responsive/device review, and Android compilation. Source-aspect-ratio preservation is now implemented in the section below, but remains unverified.
 
 
 ## Source aspect-ratio preservation (2026-11-24)
@@ -130,5 +130,5 @@ First Android implementation slice committed on `feature/mobster-discovery-feed`
 - Home player and thumbnail containers use a validated source aspect ratio when dimensions are available (accepted ratio range 0.45:1 through 2.4:1); missing, invalid or implausible dimensions retain the 16:9 fallback.
 - Home thumbnails now use fit rather than crop, so portrait, square and non-16:9 previews are not forcibly cropped into a landscape card.
 - Wikimedia Commons and PeerTube discovery adapters also preserve dimensions when their public metadata provides them.
-- Added a Python regression test that verifies provider width/height survive the discovery search payload (`tests/test_feed_engine.py`; commits `907f514f78dc0a227f82e6cc42952055275d1897`, `be4ea3692f4503e97402dcf26eef97f511b94f61)). The test has not been run.
+- Added a Python regression test that verifies provider width/height survive the discovery search payload (`tests/test_feed_engine.py`; commits `907f514f78dc0a227f82e6cc42952055275d1897`, `be4ea3692f4503e97402dcf26eef97f511b94f61`). The test has not been run.
 - Status: source-only implementation. Automated checks, Android compilation and physical-device layout/playback verification remain pending.
