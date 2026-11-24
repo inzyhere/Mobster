@@ -1001,3 +1001,12 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Removed overlapping KDoc blocks around the shared path-validation helpers and consolidated the ownership contract.
 - Commit: `e78937f3d15f0cdeeae477fc43489185bf83cece`.
 - Validation: source-level path-flow inspection only; Kotlin compilation and WorkManager queue tests remain pending.
+
+
+## BitTorrent descriptor path ownership (2026-11-24)
+
+- Persisted `.torrent` descriptor paths are now canonicalized and accepted only when they resolve to the exact `<info-hash>.torrent` file directly inside Mobster's app-private torrent directory.
+- Torrent restoration refuses a missing or out-of-root descriptor instead of opening an arbitrary persisted path. Removing a torrent deletes its descriptor only after the same ownership check.
+- This closes the remaining persisted-descriptor read/delete path that was not covered by the download-worker path hardening.
+- Commit: `952acd9895791ee124d45c2396e73bcce2f283f9`.
+- Validation: source-level path-flow inspection only. No Kotlin compile, filesystem adversarial tests, libtorrent integration test, or device regression test has been run.
