@@ -81,9 +81,9 @@ fun MeScreen(
     val liked by MobsterCloudInteractions.likedFlow.collectAsState()
     val history by MobsterCloudInteractions.historyFlow.collectAsState()
     val auth = remember { FirebaseAuth.getInstance() }
-    var signedInUid by remember { mutableStateOf(auth.currentUser?.uid) }
+    var signedInUid by remember { mutableStateOf(auth.currentUser?.takeUnless { it.isAnonymous }?.uid) }
     DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { signedInUid = it.currentUser?.uid }
+        val listener = FirebaseAuth.AuthStateListener { signedInUid = it.currentUser?.currentUser?.takeUnless { user -> user.isAnonymous }?.uid }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
@@ -423,7 +423,7 @@ fun MeScreen(
                             }
                             Button(onClick = {
                                 context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
-                            }) { Text("Account") }
+                            }) { Text("Sign in") }
                         }
                     }
                 } else {
