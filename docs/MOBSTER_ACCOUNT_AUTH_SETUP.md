@@ -13,7 +13,7 @@ Configure the existing Firebase project used by google-services.json:
 2. Authentication → Settings → SMS region policy:
    - Allow the countries in which Mobster will send OTPs. Configure India (+91) deliberately and monitor SMS abuse/cost.
 3. Authentication → Settings → Multi-factor authentication:
-   - Enable SMS as a second factor if the Firebase project and region support it.
+   - Enable SMS as a second factor if the Firebase project and region support it. Firebase also requires users to have a verified email address; the synthetic Mobster username alias cannot be used for this.
    - Confirm the project's billing/identity requirements and SMS quota before production rollout.
    - Define a verified support recovery process before enabling MFA for production users: Firebase SMS MFA does not provide Mobster-managed backup codes in this implementation.
 4. Android app verification:
@@ -28,7 +28,7 @@ Configure the existing Firebase project used by google-services.json:
 - Username/password is linked to that same UID using a SHA-256-derived internal Firebase email alias (<digest>@auth.mobster.app). This alias is not a deliverable email and must never be displayed as a contact address.
 - Forgot-password uses a fresh phone OTP sign-in, then updates the password on that authenticated account.
 - Google is an optional linked provider. Google-created accounts are required to verify a phone before completing username/password setup.
-- Firebase SMS MFA is an optional additional factor and is challenged during username/password, Google, or phone-based sign-in/recovery when Firebase requires it. Enrollment uses a separate phone number from the account's primary phone sign-in credential.
+- Firebase SMS MFA is an optional additional factor, but Firebase requires a verified email address before enrollment. The internal `<digest>@auth.mobster.app` username/password alias is non-deliverable and does not satisfy this requirement. The UI therefore blocks enrollment unless Firebase reports a genuinely verified non-alias email. A verified-email enrollment path must be completed before claiming SMS MFA is available to every account. When enrolled, Firebase challenges username/password, Google, or phone-based sign-in/recovery as required. Enrollment uses a separate phone number from the account's primary phone sign-in credential.
 - YouTube OAuth remains a separate optional connection; it is not Mobster authentication.
 - If a phone number or Google credential is already attached to a different Firebase UID, Firebase rejects linking it to the current account. Automatic account merging is not implemented; users must sign in to the existing account rather than silently combining identities.
 
