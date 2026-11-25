@@ -1203,6 +1203,9 @@ private fun FeedVideoCard(
     }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    val cloudLiked by MobsterCloudInteractions.likedFlow.collectAsState()
+    val cloudDisliked by MobsterCloudInteractions.dislikedFlow.collectAsState()
+    val cloudSaved by MobsterCloudInteractions.savedFlow.collectAsState()
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     var playerIsActuallyPlaying by remember(video.url) { mutableStateOf(false) }
     var playerOverlayVisible by remember(video.url) { mutableStateOf(true) }
@@ -1238,6 +1241,15 @@ private fun FeedVideoCard(
                 liked = FeedEngagement.isLiked(context, video.url)
             }
         }
+    }
+
+    LaunchedEffect(cloudLiked, cloudDisliked, cloudSaved, accountToken, video.url) {
+        val cloudLikeSelected = cloudLiked.any { it.url == video.url }
+        liked = if (video.platform.contains("youtube", true) && accountToken != null) {
+            cloudLikeSelected || YouTubeAccountClient.isVideoLiked(context, video.url)
+        } else cloudLikeSelected
+        disliked = cloudDisliked.any { it.url == video.url }
+        saved = cloudSaved.any { it.url == video.url }
     }
 
     fun setLiked(next: Boolean) {
