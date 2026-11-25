@@ -149,7 +149,7 @@ fun MobsterOwnProfileScreen(
                     Icon(Icons.Outlined.Edit, contentDescription = null)
                     Text("  Edit profile")
                 }
-                Text("Posts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                Text("Posts · ${posts.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs))
             }
             if (posts.isEmpty()) {
