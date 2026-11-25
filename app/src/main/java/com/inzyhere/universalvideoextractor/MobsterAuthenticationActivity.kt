@@ -509,9 +509,9 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                                 MobsterApi.exchangeUsernamePassword(clean, password)
                             } catch (serverFailure: Exception) {
                                 val message = serverFailure.localizedMessage.orEmpty()
-                                if (message.contains("second-factor", ignoreCase = true) ||
-                                    message.contains("Too many sign-in attempts", ignoreCase = true)) throw serverFailure
-                                // Legacy accounts remain on their existing Firebase alias until they migrate.
+                                // Only an un-enrolled legacy account receives the generic credential failure.
+                                // Network, throttling, MFA and server errors must never fall back silently.
+                                if (!message.equals("Username or password is incorrect.", ignoreCase = true)) throw serverFailure
                                 null
                             }
                             if (customToken != null) {
