@@ -151,7 +151,8 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
       refs.forEach((ref, index) => tx.set(ref, {
         count: states[index].count + 1,
         windowStartedAt: states[index].startedAt,
-        uid: uid || null,\n        expiresAt: new Date(now + RATE_WINDOW_MS)
+        uid: uid || null,
+        expiresAt: new Date(now + RATE_WINDOW_MS)
       }));
       return true;
     });
