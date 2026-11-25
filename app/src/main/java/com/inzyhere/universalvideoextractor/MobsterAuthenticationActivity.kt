@@ -609,6 +609,9 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                         else -> runTask {
                             val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired.")
                             user.updatePassword(resetPassword).await()
+                            runCatching {
+                                MobsterApi.updateUsernamePasswordCredential(resetPassword, expectedUid = user.uid)
+                            }
                             runCatching { MobsterPushRegistration.registerCurrentToken(context) }
                             onComplete()
                         }
