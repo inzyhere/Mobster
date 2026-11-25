@@ -746,7 +746,13 @@ object MobsterCloudInteractions {
         if (!validVideoUrl(entry.url)) return
         val (uid, account) = accountFor(context, requireLogin = false) ?: return
         val now = System.currentTimeMillis()
-        val updated = entry.copy(watchedAt = now)
+        val updated = entry.copy(
+            title = entry.title.take(300),
+            thumbnail = entry.thumbnail.take(2048),
+            uploader = entry.uploader.take(200),
+            platform = entry.platform.take(80),
+            watchedAt = now
+        )
         val previous = history[entry.url]
         history[entry.url] = updated
         publishHistory()
@@ -763,11 +769,15 @@ object MobsterCloudInteractions {
                     .get()
                     .addOnSuccessListener { snapshot ->
                         if (auth.currentUser?.uid != uid || snapshot.size() <= MAX_HISTORY_ENTRIES) return@addOnSuccessListener
-                        snapshot.documents.drop(MAX_HISTORY_ENTRIES).chunked(400).forEach { oldDocuments ->
+                        val commits = snapshot.documents.drop(MAX_HISTORY_ENTRIES).chunked(400).map { oldDocuments ->
                             val batch = db.batch()
                             oldDocuments.forEach { batch.delete(it.reference) }
                             batch.commit()
                         }
+                        com.google.android.gms.tasks.Tasks.whenAll(commits)
+                            .addOnFailureListener { error ->
+                                Log.w(TAG, "Could not prune old watch history.", error)
+                            }
                     }
             }
         }.addOnFailureListener { error ->
