@@ -82,6 +82,12 @@ object MobsterCloudInteractions {
     fun start(context: Context? = null) {
         if (context != null) appContext = context.applicationContext
         if (authListener != null) return
+        // These legacy global stores predate Mobster accounts and cannot be
+        // safely attributed to one UID. Do not leak them into the first account.
+        appContext?.getSharedPreferences("mobster_search", Context.MODE_PRIVATE)
+            ?.edit()?.remove("history")?.apply()
+        appContext?.getSharedPreferences("mobster_creator_follows", Context.MODE_PRIVATE)
+            ?.edit()?.remove("followed")?.apply()
         authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             bindAccount(firebaseAuth.currentUser?.uid)
         }.also(auth::addAuthStateListener)
