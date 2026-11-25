@@ -216,6 +216,7 @@ fun MeScreen(
                         }
                     ) }
                     item { MobsterAccountSection(displayName) }
+                    item { MobsterTwoFactorSection() }
                     item { MobsterSocialSection(
                         initialLookup = profileLookupTarget,
                         lookupSequence = profileLookupSequence,
