@@ -1196,3 +1196,11 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Home UX documentation alignment: `b990cbcd743db3b8b5c182b1b778b25b7832ab04`.
 - Status: source diff inspected and documentation reconciled. Automated tests, Android compilation, emulator checks and physical-device verification have not been run; the review-build gate remains closed.
 - Branch inventory immediately before this tracker update: head `b990cbcd743db3b8b5c182b1b778b25b7832ab04`, 163 tracked files and 26 files under `docs/`. The tracker write itself advances the branch head.
+
+
+## Reconciliation evidence refresh (2026-11-25)
+
+- Refreshed the six live branch refs, recursive tree inventories, merge-base comparison counts, and exact historical-only/active-only path sets. The audit records all six heads and the selective-port decisions.
+- Reconciliation audit commit: `f6dcbf626d1377849a344cfd2cec77cf091dfd87`.
+- Confirmed PR #4 remains open/draft against `main`, points at the active branch, and is not mergeable.
+- No historical branch was modified; no tests, builds, device checks, billing enablement or deployment were performed.
