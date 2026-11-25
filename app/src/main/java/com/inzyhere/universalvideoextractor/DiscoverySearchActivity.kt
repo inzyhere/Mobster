@@ -167,8 +167,9 @@ private fun DiscoverySearchScreen(
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
+    val engagementEventsRevision by MobsterCloudInteractions.engagementEventsRevisionFlow.collectAsState()
     var history by remember { mutableStateOf(FeedEngagement.searchHistory(context)) }
-    LaunchedEffect(signedInUid) {
+    LaunchedEffect(signedInUid, engagementEventsRevision) {
         MobsterCloudInteractions.awaitEngagementEvents()
         history = FeedEngagement.searchHistory(context)
     }
