@@ -29,7 +29,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -267,6 +267,7 @@ private fun PlayerScreen(
                     // playback when YouTube permits its embed player.
                     YouTubeCustomPlayer(
                         videoId = youtubeId,
+                        mediaTitle = title,
                         modifier = Modifier.fillMaxSize(),
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
@@ -387,6 +388,8 @@ private fun PlayerScreen(
 @Composable
 internal fun YouTubeCustomPlayer(
     videoId: String,
+    mediaTitle: String = "",
+    showPlayerMenu: Boolean = true,
     modifier: Modifier = Modifier,
     onPlaybackStarted: () -> Unit,
     isFullscreen: Boolean,
@@ -495,7 +498,23 @@ internal fun YouTubeCustomPlayer(
         }
     }
 
-    Box(modifier.fillMaxSize()) {
+    Box(
+        modifier.fillMaxSize().then(
+            if (isFullscreen) Modifier.pointerInput(isFullscreen, onToggleFullscreen) {
+                var downwardDistance = 0f
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        downwardDistance += dragAmount
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        if (downwardDistance > size.height * 0.16f) onToggleFullscreen()
+                    },
+                    onDragCancel = { downwardDistance = 0f }
+                )
+            } else Modifier
+        )
+    ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { viewContext ->
@@ -647,6 +666,17 @@ internal fun YouTubeCustomPlayer(
             update = { webView = it }
         )
 
+        if (isFullscreen && mediaTitle.isNotBlank()) {
+            Text(
+                mediaTitle,
+                modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
+                color = androidx.compose.ui.graphics.Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+        }
         if (!playerReady) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.CircularProgressIndicator(
@@ -722,45 +752,50 @@ internal fun YouTubeCustomPlayer(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            Box {
-                IconButton(onClick = { revealFullscreenControls(); playerMenuExpanded = true }) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
-                        tint = androidx.compose.ui.graphics.Color.White)
-                }
-                DropdownMenu(
-                    expanded = playerMenuExpanded,
-                    onDismissRequest = { playerMenuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(if (muted) "Unmute" else "Mute") },
-                        leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
-                        onClick = {
-                            playerMenuExpanded = false
-                            webView?.evaluateJavascript("mobsterToggleMute()") { value ->
-                                muted = value.trim() == "true"
-                            }
-                        }
-                    )
-                    if (isFullscreen) {
+            if (showPlayerMenu) {
+                Box {
+                    IconButton(onClick = { revealFullscreenControls(); playerMenuExpanded = true }) {
+                        Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
+                            tint = androidx.compose.ui.graphics.Color.White)
+                    }
+                    DropdownMenu(
+                        expanded = playerMenuExpanded,
+                        onDismissRequest = { playerMenuExpanded = false }
+                    ) {
                         DropdownMenuItem(
-                            text = { Text("Download") },
-                            leadingIcon = { Icon(Icons.Outlined.Download, null) },
-                            onClick = { playerMenuExpanded = false; onDownload() }
+                            text = { Text(if (muted) "Unmute" else "Mute") },
+                            leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
+                            onClick = {
+                                playerMenuExpanded = false
+                                webView?.evaluateJavascript("mobsterToggleMute()") { value ->
+                                    muted = value.trim() == "true"
+                                }
+                            }
                         )
+                        if (isFullscreen) {
+                            DropdownMenuItem(
+                                text = { Text("Download") },
+                                leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                                onClick = { playerMenuExpanded = false; onDownload() }
+                            )
+                        }
                     }
                 }
-            }
-            if (showFullscreenButton) {
-                IconButton(onClick = { revealFullscreenControls(); onToggleFullscreen() }) {
-                    Icon(
-                        Icons.Outlined.FullscreenExit,
-                        contentDescription = "Exit fullscreen",
-                        tint = androidx.compose.ui.graphics.Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
-            }
         }
+        }
+        if (showFullscreenButton && (!isFullscreen || fullscreenControlsVisible)) {
+            IconButton(
+                onClick = { revealFullscreenControls(); onToggleFullscreen() },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
+            ) {
+                Icon(
+                    if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                    tint = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         AnimatedVisibility(
             visible = playbackFeedback == "seek_forward" || playbackFeedback == "seek_backward",
@@ -865,6 +900,7 @@ fun ResolvedMediaPlayer(
     uploader: String = "",
     platform: String = "",
     recommendationSurface: String = "home",
+    showPlayerMenu: Boolean = true,
     onPlaybackStarted: () -> Unit,
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
@@ -1381,6 +1417,17 @@ fun ResolvedMediaPlayer(
                 }
             }
             Box(surfaceModifier) {
+                if (isFullscreen && mediaTitle.isNotBlank()) {
+                    Text(
+                        mediaTitle,
+                        modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
+                        color = androidx.compose.ui.graphics.Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
                 if (isLiveStream) {
                     Surface(
                         modifier = Modifier.align(Alignment.TopStart).padding(12.dp).then(
@@ -1429,55 +1476,44 @@ fun ResolvedMediaPlayer(
                 }
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
-                        .pointerInput(player, onDoubleTapLike, isFullscreen) {
-                            var startX = 0f
-                            var totalX = 0f
-                            var totalY = 0f
-                            var startVolume = 0
-                            var startBrightness = 0.5f
-                            detectDragGestures(
-                                onDragStart = { point ->
-                                    startX = point.x
-                                    totalX = 0f
-                                    totalY = 0f
-                                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                                    startVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                    startBrightness = (context as? Activity)?.window?.attributes?.screenBrightness
-                                        ?.takeIf { it >= 0f } ?: 0.5f
-                                },
-                                onDragEnd = {
-                                    if (abs(totalX) > abs(totalY) && abs(totalX) > 24f) {
-                                        val delta = (totalX / size.width * 120_000L).toLong()
-                                        player.seekTo((player.currentPosition + delta).coerceAtLeast(0L))
-                                    }
-                                },
-                                onDragCancel = {},
-                                onDrag = { change, amount ->
-                                    totalX += amount.x
-                                    totalY += amount.y
-                                    if (abs(totalY) > 12f && abs(totalY) > abs(totalX)) {
-                                        if (startX < size.width / 2f) {
-                                            val next = (startBrightness - totalY / size.height).coerceIn(0.02f, 1f)
-                                            (context as? Activity)?.window?.let { window ->
-                                                val attrs = window.attributes
-                                                attrs.screenBrightness = next
-                                                window.attributes = attrs
+                        .pointerInput(player, isFullscreen, onToggleFullscreen) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                var totalX = 0f
+                                var totalY = 0f
+                                var lastPosition = down.position
+                                var horizontalDrag = false
+                                var fullscreenDismissDrag = false
+                                var released = false
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    val delta = change.position - lastPosition
+                                    totalX += delta.x
+                                    totalY += delta.y
+                                    lastPosition = change.position
+                                    if (!horizontalDrag && !fullscreenDismissDrag) {
+                                        val slop = viewConfiguration.touchSlop
+                                        if (kotlin.math.abs(totalX) > slop || kotlin.math.abs(totalY) > slop) {
+                                            if (kotlin.math.abs(totalX) > kotlin.math.abs(totalY)) {
+                                                horizontalDrag = true
+                                            } else if (isFullscreen && totalY > 0f) {
+                                                fullscreenDismissDrag = true
                                             }
-                                            gestureMessage = "Brightness ${(next * 100).roundToInt()}%"
-                                        } else {
-                                            val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                                            val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                            val next = (startVolume - (totalY / size.height * maxVolume))
-                                                .roundToInt().coerceIn(0, maxVolume)
-                                            audio.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                            gestureMessage = "Volume ${next * 100 / maxVolume}%"
                                         }
                                     }
-                                    change.consume()
+                                    if (horizontalDrag || fullscreenDismissDrag) change.consume()
+                                    released = !change.pressed
+                                } while (!released)
+                                if (horizontalDrag && kotlin.math.abs(totalX) > 24f) {
+                                    val seekDelta = (totalX / size.width * 120_000L).toLong()
+                                    player.seekTo((player.currentPosition + seekDelta).coerceAtLeast(0L))
+                                } else if (fullscreenDismissDrag && totalY > size.height * 0.16f) {
+                                    onToggleFullscreen()
                                 }
-                            )
+                            }
                         },
-                    factory = { ctx -> PlayerView(ctx).apply {
+                                        factory = { ctx -> PlayerView(ctx).apply {
                         this.player = player
                         configureMobsterSubtitleStyle(18f)
                         useController = false
@@ -1589,53 +1625,61 @@ fun ResolvedMediaPlayer(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    Box {
-                        IconButton(onClick = { revealFullscreenControls(); playerMenuExpanded = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
-                                tint = androidx.compose.ui.graphics.Color.White)
-                        }
-                        DropdownMenu(
-                            expanded = playerMenuExpanded,
-                            onDismissRequest = { playerMenuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(if (muted) "Unmute" else "Mute") },
-                                leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
-                                onClick = {
-                                    playerMenuExpanded = false
-                                    muted = !muted
-                                    player.volume = if (muted) 0f else 1f
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Choose subtitle track") },
-                                leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
-                                onClick = {
-                                    playerMenuExpanded = false
-                                    showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                                        Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Video quality") },
-                                onClick = {
-                                    playerMenuExpanded = false
-                                    showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality") {
-                                        Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            )
-                            if (isFullscreen) {
+                    if (showPlayerMenu) {
+                        Box {
+                            IconButton(onClick = { revealFullscreenControls(); playerMenuExpanded = true }) {
+                                Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
+                                    tint = androidx.compose.ui.graphics.Color.White)
+                            }
+                            DropdownMenu(
+                                expanded = playerMenuExpanded,
+                                onDismissRequest = { playerMenuExpanded = false }
+                            ) {
                                 DropdownMenuItem(
-                                    text = { Text("Download") },
-                                    leadingIcon = { Icon(Icons.Outlined.Download, null) },
-                                    onClick = { playerMenuExpanded = false; onDownload() }
+                                    text = { Text(if (muted) "Unmute" else "Mute") },
+                                    leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
+                                    onClick = {
+                                        playerMenuExpanded = false
+                                        muted = !muted
+                                        player.volume = if (muted) 0f else 1f
+                                    }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Choose subtitle track") },
+                                    leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
+                                    onClick = {
+                                        playerMenuExpanded = false
+                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Video quality") },
+                                    onClick = {
+                                        playerMenuExpanded = false
+                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality") {
+                                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
+                                if (isFullscreen) {
+                                    DropdownMenuItem(
+                                        text = { Text("Download") },
+                                        leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                                        onClick = { playerMenuExpanded = false; onDownload() }
+                                    )
+                                }
                             }
                         }
-                    }
-                    IconButton(onClick = { revealFullscreenControls(); onToggleFullscreen() }) {
+                        }
+                }
+                }
+                if (!isFullscreen || fullscreenControlsVisible) {
+                    IconButton(
+                        onClick = { revealFullscreenControls(); onToggleFullscreen() },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
+                    ) {
                         Icon(
                             if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                             contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
@@ -1643,7 +1687,6 @@ fun ResolvedMediaPlayer(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                }
                 }
                 if (playbackFeedback.isNotBlank()) {
                     Box(
