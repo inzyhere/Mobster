@@ -577,58 +577,72 @@ object MobsterCloudInteractions {
 
     fun setLiked(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
         val (uid, account) = accountFor(context) ?: return false
-        val ref = account.collection("likedVideos").document(key(entry.url))
+        val likedRef = account.collection("likedVideos").document(key(entry.url))
+        val dislikedRef = account.collection("dislikedVideos").document(key(entry.url))
+        val previousLiked = liked[entry.url]
+        val previousDisliked = disliked[entry.url]
+        val batch = db.batch()
         if (selected) {
             disliked.remove(entry.url)
             publishDisliked()
-            account.collection("dislikedVideos").document(key(entry.url)).delete()
             liked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
             publishLiked()
-            ref.set(mapOf(
+            batch.delete(dislikedRef)
+            batch.set(likedRef, mapOf(
                 "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
                 "platform" to entry.platform, "thumbnail" to entry.thumbnail,
                 "likedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                 "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-            )).addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) { liked.remove(entry.url); publishLiked() }
-                Log.w(TAG, "Could not like video in account.", error)
-            }
+            ))
         } else {
             liked.remove(entry.url)
             publishLiked()
-            ref.delete().addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) { liked[entry.url] = entry; publishLiked() }
-                Log.w(TAG, "Could not remove video like from account.", error)
+            batch.delete(likedRef)
+        }
+        batch.commit().addOnFailureListener { error ->
+            if (auth.currentUser?.uid == uid) {
+                if (previousLiked == null) liked.remove(entry.url) else liked[entry.url] = previousLiked
+                if (previousDisliked == null) disliked.remove(entry.url) else disliked[entry.url] = previousDisliked
+                publishLiked()
+                publishDisliked()
             }
+            Log.w(TAG, "Could not update account video reaction.", error)
         }
         return selected
     }
 
     fun setDisliked(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
         val (uid, account) = accountFor(context) ?: return false
-        val ref = account.collection("dislikedVideos").document(key(entry.url))
+        val likedRef = account.collection("likedVideos").document(key(entry.url))
+        val dislikedRef = account.collection("dislikedVideos").document(key(entry.url))
+        val previousLiked = liked[entry.url]
+        val previousDisliked = disliked[entry.url]
+        val batch = db.batch()
         if (selected) {
             liked.remove(entry.url)
             publishLiked()
-            account.collection("likedVideos").document(key(entry.url)).delete()
             disliked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
             publishDisliked()
-            ref.set(mapOf(
+            batch.delete(likedRef)
+            batch.set(dislikedRef, mapOf(
                 "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
                 "platform" to entry.platform, "thumbnail" to entry.thumbnail,
                 "dislikedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                 "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-            )).addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) { disliked.remove(entry.url); publishDisliked() }
-                Log.w(TAG, "Could not dislike video in account.", error)
-            }
+            ))
         } else {
             disliked.remove(entry.url)
             publishDisliked()
-            ref.delete().addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) { disliked[entry.url] = entry; publishDisliked() }
-                Log.w(TAG, "Could not remove video dislike from account.", error)
+            batch.delete(dislikedRef)
+        }
+        batch.commit().addOnFailureListener { error ->
+            if (auth.currentUser?.uid == uid) {
+                if (previousLiked == null) liked.remove(entry.url) else liked[entry.url] = previousLiked
+                if (previousDisliked == null) disliked.remove(entry.url) else disliked[entry.url] = previousDisliked
+                publishLiked()
+                publishDisliked()
             }
+            Log.w(TAG, "Could not update account video reaction.", error)
         }
         return selected
     }
