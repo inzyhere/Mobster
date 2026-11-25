@@ -78,7 +78,7 @@ test("username password enrollment uses the UID reservation and exchanges only v
   const emailKey = "verified-email-key";
   await db.seed("usernameReservations/creator_01", { uid: "u1" });
   await db.seed("users/u1/private/contact", { email: "owner@example.com", emailKey, verifiedAt: new Date() });
-  await service.enrollUsernamePassword({ uid: "u1", username: "creator_01", password: "a-long-unique-password" });
+  await service.enrollUsernamePassword({ uid: "u1", username: "creator_01", password: "a-long-unique-password", verifiedEmail: "owner@example.com" });
   const result = await service.exchangeUsernamePassword({
     username: "creator_01", password: "a-long-unique-password", clientAddress: "127.0.0.1"
   });
@@ -98,7 +98,7 @@ test("username password exchange refuses to bypass enrolled Firebase MFA", async
   const service = createVerifiedEmailAuthService({ db, auth });
   await db.seed("usernameReservations/creator_02", { uid: "u2" });
   await db.seed("users/u2/private/contact", { email: "owner2@example.com", emailKey: "key-2", verifiedAt: new Date() });
-  await service.enrollUsernamePassword({ uid: "u2", username: "creator_02", password: "another-long-password" });
+  await service.enrollUsernamePassword({ uid: "u2", username: "creator_02", password: "another-long-password", verifiedEmail: "owner2@example.com" });
   await assert.rejects(
     service.exchangeUsernamePassword({
       username: "creator_02", password: "another-long-password", clientAddress: "127.0.0.2"
@@ -116,7 +116,7 @@ test("username changes move the private login index without changing the UID", a
   });
   await db.seed("usernameReservations/creator_old", { uid: "u3" });
   await db.seed("users/u3/private/contact", { email: "owner3@example.com", emailKey: "key-3", verifiedAt: new Date() });
-  await service.enrollUsernamePassword({ uid: "u3", username: "creator_old", password: "another-unique-password" });
+  await service.enrollUsernamePassword({ uid: "u3", username: "creator_old", password: "another-unique-password", verifiedEmail: "owner3@example.com" });
   await db.seed("usernameReservations/creator_new", { uid: "u3" });
   await db.collection("usernameReservations").doc("creator_old").delete();
   await service.syncUsernameCredentialUsername({ uid: "u3", username: "creator_new" });
