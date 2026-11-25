@@ -415,7 +415,10 @@ object MobsterCloudInteractions {
         creator: String = "",
         platform: String = "",
         thumbnail: String = "",
-        surface: String = "home"
+        surface: String = "home",
+        creatorKey: String = "",
+        creatorName: String = "",
+        creatorUrl: String = ""
     ): Boolean {
         start(context)
         if (auth.currentUser?.uid != null) {
@@ -430,6 +433,9 @@ object MobsterCloudInteractions {
             .putExtra("mobster.pending.platform", platform)
             .putExtra("mobster.pending.thumbnail", thumbnail)
             .putExtra("mobster.pending.surface", surface)
+            .putExtra("mobster.pending.creator_key", creatorKey)
+            .putExtra("mobster.pending.creator_name", creatorName)
+            .putExtra("mobster.pending.creator_url", creatorUrl)
         if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
         return false
@@ -452,6 +458,14 @@ object MobsterCloudInteractions {
             "dislike" -> setDisliked(context, entry, true)
             "satisfaction_positive" -> setSatisfaction(context, url, intent.getStringExtra("mobster.pending.surface").orEmpty().ifBlank { "home" }, "positive")
             "satisfaction_negative" -> setSatisfaction(context, url, intent.getStringExtra("mobster.pending.surface").orEmpty().ifBlank { "home" }, "negative")
+            "creator_follow", "creator_unfollow" -> setCreatorFollow(
+                context,
+                intent.getStringExtra("mobster.pending.creator_key").orEmpty(),
+                intent.getStringExtra("mobster.pending.creator_name").orEmpty(),
+                intent.getStringExtra("mobster.pending.platform").orEmpty(),
+                intent.getStringExtra("mobster.pending.creator_url").orEmpty(),
+                action == "creator_follow"
+            )
         }
     }
 
