@@ -58,6 +58,9 @@ fun MobsterOwnProfileScreen(
     val uid = FirebaseAuth.getInstance().currentUser?.uid
     var profile by remember(uid) { mutableStateOf<org.json.JSONObject?>(null) }
     var posts by remember(uid) { mutableStateOf<List<MobsterPost>>(emptyList()) }
+    var postCount by remember(uid) { mutableStateOf(0L) }
+    var followerCount by remember(uid) { mutableStateOf(0L) }
+    var followingCount by remember(uid) { mutableStateOf(0L) }
     var nextCursor by remember(uid) { mutableStateOf<String?>(null) }
     var loadingMore by remember(uid) { mutableStateOf(false) }
     var loadMoreFailure by remember(uid) { mutableStateOf<String?>(null) }
@@ -71,6 +74,9 @@ fun MobsterOwnProfileScreen(
     LaunchedEffect(uid) {
         profile = null
         posts = emptyList()
+        postCount = 0L
+        followerCount = 0L
+        followingCount = 0L
         nextCursor = null
         loadingMore = false
         loadMoreFailure = null
@@ -90,6 +96,9 @@ fun MobsterOwnProfileScreen(
             if (username.isNotBlank()) {
                 val postPage = MobsterApi.posts(username, limit = 30, expectedUid = uid)
                 posts = postPage.posts
+                postCount = postPage.postCount
+                followerCount = postPage.followerCount
+                followingCount = postPage.followingCount
                 nextCursor = postPage.nextCursor
             }
             val photoPath = loadedProfile.optString("photoPath")
@@ -151,6 +160,23 @@ fun MobsterOwnProfileScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = MobsterSpacing.md, bottom = MobsterSpacing.xs),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    listOf(
+                        postCount to "Posts",
+                        followerCount to "Followers",
+                        followingCount to "Following"
+                    ).forEach { (count, label) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(count.toString(), style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold)
+                            Text(label, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
                 if (!data?.optString("bio").isNullOrBlank()) {
                     Text(data?.optString("bio").orEmpty(),
                         Modifier.fillMaxWidth().padding(top = MobsterSpacing.sm),
@@ -160,7 +186,7 @@ fun MobsterOwnProfileScreen(
                     Icon(Icons.Outlined.Edit, contentDescription = null)
                     Text("  Edit profile")
                 }
-                Text("Posts · ${posts.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                Text("Posts · $postCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs))
             }
             if (posts.isEmpty()) {
