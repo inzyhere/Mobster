@@ -63,6 +63,7 @@ object MobsterCloudInteractions {
     private val engagementEventsReadyState = MutableStateFlow(false)
     private val creatorFollowsReadyState = MutableStateFlow(false)
     private val accountInteractionsReadyState = MutableStateFlow(false)
+    private val engagementEventsRevisionState = MutableStateFlow(0)
     private val loadedInitialCollections = mutableSetOf<String>()
     private val requiredInitialCollections = setOf("saved", "liked", "disliked", "feedback", "history", "creatorFollows", "engagementEvents")
 
@@ -71,12 +72,14 @@ object MobsterCloudInteractions {
     val dislikedFlow: StateFlow<List<WatchHistoryEntry>> = dislikedState
     val historyFlow: StateFlow<List<WatchHistoryEntry>> = historyState
     val creatorFollowsFlow: StateFlow<Set<String>> = creatorFollowsState
+    val engagementEventsRevisionFlow: StateFlow<Int> = engagementEventsRevisionState
 
     private fun publishSaved() { savedState.value = saved.values.sortedByDescending { it.watchedAt } }
     private fun publishLiked() { likedState.value = liked.values.sortedByDescending { it.watchedAt } }
     private fun publishDisliked() { dislikedState.value = disliked.values.sortedByDescending { it.watchedAt } }
     private fun publishHistory() { historyState.value = history.values.sortedByDescending { it.watchedAt } }
     private fun publishCreatorFollows() { creatorFollowsState.value = creatorFollows.keys.toSet() }
+    private fun publishEngagementEvents() { engagementEventsRevisionState.value += 1 }
     fun engagementEventRows(): List<JSONObject> = engagementEvents.values.sortedBy { it.optLong("at") }.map { JSONObject(it.toString()) }
     fun creatorFollowKeys(): List<String> = creatorFollows.keys.toList()
     fun creatorFollowNames(): List<String> = creatorFollows.values.mapNotNull { it["creatorName"] as? String }.filter(String::isNotBlank).distinct()
@@ -152,6 +155,7 @@ object MobsterCloudInteractions {
         history.clear()
         creatorFollows.clear()
         engagementEvents.clear()
+        publishEngagementEvents()
         eventWritesSincePrune = 0
         engagementEventsReadyState.value = uid.isNullOrBlank()
         creatorFollowsReadyState.value = uid.isNullOrBlank()
@@ -256,6 +260,7 @@ object MobsterCloudInteractions {
                     engagementEvents[document.id] = json
                 }
                 engagementEventsReadyState.value = true
+                publishEngagementEvents()
                 markInitialCollectionReady(uid, "engagementEvents")
             }
         creatorFollowsListener = account.collection("creatorFollows").addSnapshotListener { snapshot, error ->
@@ -300,11 +305,13 @@ object MobsterCloudInteractions {
         )
         val eventJson = JSONObject(event.toString())
         val previousEvent = engagementEvents.put(eventId, eventJson)
+        publishEngagementEvents()
         account.collection("engagementEvents").document(eventId).set(row)
             .addOnFailureListener { error ->
                 if (auth.currentUser?.uid == uid) {
                     if (previousEvent == null) engagementEvents.remove(eventId)
                     else engagementEvents[eventId] = previousEvent
+                    publishEngagementEvents()
                     Log.w(TAG, "Could not sync recommendation event.", error)
                 }
             }
@@ -333,6 +340,7 @@ object MobsterCloudInteractions {
             .filter { (_, event) -> event.optString("type") == "search" && event.optString("title") == term }
             .associate { (id, event) -> id to JSONObject(event.toString()) }
         removedEvents.keys.forEach(engagementEvents::remove)
+        publishEngagementEvents()
         account.collection("engagementEvents").whereEqualTo("type", "search").get()
             .addOnSuccessListener { snapshot ->
                 if (auth.currentUser?.uid != uid) return@addOnSuccessListener
@@ -344,12 +352,12 @@ object MobsterCloudInteractions {
                     }
                 com.google.android.gms.tasks.Tasks.whenAll(commits)
                     .addOnFailureListener { error ->
-                        if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
+                        if (auth.currentUser?.uid == uid) { engagementEvents.putAll(removedEvents); publishEngagementEvents() }
                         Log.w(TAG, "Could not remove search history.", error)
                     }
             }
             .addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
+                if (auth.currentUser?.uid == uid) { engagementEvents.putAll(removedEvents); publishEngagementEvents() }
                 Log.w(TAG, "Could not load search history for removal.", error)
             }
     }
@@ -360,6 +368,7 @@ object MobsterCloudInteractions {
             .filter { (_, event) -> event.optString("type") == "search" }
             .associate { (id, event) -> id to JSONObject(event.toString()) }
         removedEvents.keys.forEach(engagementEvents::remove)
+        publishEngagementEvents()
         account.collection("engagementEvents").whereEqualTo("type", "search").get()
             .addOnSuccessListener { snapshot ->
                 if (auth.currentUser?.uid != uid) return@addOnSuccessListener
@@ -370,12 +379,12 @@ object MobsterCloudInteractions {
                 }
                 com.google.android.gms.tasks.Tasks.whenAll(commits)
                     .addOnFailureListener { error ->
-                        if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
+                        if (auth.currentUser?.uid == uid) { engagementEvents.putAll(removedEvents); publishEngagementEvents() }
                         Log.w(TAG, "Could not clear all search history.", error)
                     }
             }
             .addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
+                if (auth.currentUser?.uid == uid) { engagementEvents.putAll(removedEvents); publishEngagementEvents() }
                 Log.w(TAG, "Could not load search history for clearing.", error)
             }
     }
@@ -732,6 +741,7 @@ object MobsterCloudInteractions {
             }
             .associate { (id, event) -> id to JSONObject(event.toString()) }
         removedEvents.keys.forEach(engagementEvents::remove)
+        publishEngagementEvents()
         val query = if (url.isNullOrBlank()) account.collection("engagementEvents")
             else account.collection("engagementEvents").whereEqualTo("url", url)
         query.get().addOnSuccessListener { snapshot ->
@@ -744,11 +754,11 @@ object MobsterCloudInteractions {
                 }
             com.google.android.gms.tasks.Tasks.whenAll(commits)
                 .addOnFailureListener { error ->
-                    if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
+                    if (auth.currentUser?.uid == uid) { engagementEvents.putAll(removedEvents); publishEngagementEvents() }
                     Log.w(TAG, "Could not delete all matching watch activity events.", error)
                 }
         }.addOnFailureListener { error ->
-            if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
+            if (auth.currentUser?.uid == uid) { engagementEvents.putAll(removedEvents); publishEngagementEvents() }
             Log.w(TAG, "Could not clear matching watch activity events.", error)
         }
     }
@@ -792,6 +802,7 @@ object MobsterCloudInteractions {
                     engagementEvents.entries.removeIf { (_, event) ->
                         event.optString("type") in WATCH_EVENT_TYPES
                     }
+                    publishEngagementEvents()
                 }
                 .addOnFailureListener { error ->
                     Log.w(TAG, "Could not clear all account watch history.", error)
