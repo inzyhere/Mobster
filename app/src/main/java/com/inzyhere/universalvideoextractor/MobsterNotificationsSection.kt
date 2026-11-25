@@ -94,8 +94,8 @@ internal fun MobsterNotificationsSection(
         }
     }
 
-    LaunchedEffect(initialNotificationId, launchSequence) {
-        if (!initialNotificationId.isNullOrBlank()) loadFirstPage()
+    LaunchedEffect(initialNotificationId, launchSequence, startExpanded) {
+        if (startExpanded || !initialNotificationId.isNullOrBlank()) loadFirstPage()
     }
 
     fun updatePreference(next: MobsterNotificationPreferences) {
