@@ -530,7 +530,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                             val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired. Sign in again.")
                             // Reserve the public username first so a failed credential link
                             // never leaves an unclaimed username alias attached to this UID.
-                            MobsterApi.claimUsername(clean)
+                            MobsterApi.claimUsername(clean, expectedUid = user.uid)
                             val credential = EmailAuthProvider.getCredential(usernameAuthAlias(clean), password)
                             if (user.providerData.none { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
                                 user.linkWithCredential(credential).await()
