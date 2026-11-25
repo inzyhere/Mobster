@@ -983,7 +983,6 @@ fun VideoDiscoverySection(
                     }
                 },
                 onClosePlayer = {
-                    fullscreenPlayerUrl = ""
                     context.startService(Intent(context, MobsterPlaybackService::class.java).setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
                     manuallyClosedVideo = activePlayer?.url.orEmpty()
                     activePlayer = null
