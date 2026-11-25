@@ -9,7 +9,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap\nimport kotlinx.coroutines.flow.MutableStateFlow\nimport kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Account-owned video interactions. Firestore is the source of truth; the
@@ -27,7 +29,18 @@ object MobsterCloudInteractions {
 
     private val saved = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val liked = ConcurrentHashMap<String, WatchHistoryEntry>()
-    private val history = ConcurrentHashMap<String, WatchHistoryEntry>()\n    private val savedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())\n    private val likedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())\n    private val historyState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())\n\n    val savedFlow: StateFlow<List<WatchHistoryEntry>> = savedState\n    val likedFlow: StateFlow<List<WatchHistoryEntry>> = likedState\n    val historyFlow: StateFlow<List<WatchHistoryEntry>> = historyState\n\n    private fun publishSaved() { savedState.value = saved.values.sortedByDescending { it.watchedAt } }\n    private fun publishLiked() { likedState.value = liked.values.sortedByDescending { it.watchedAt } }\n    private fun publishHistory() { historyState.value = history.values.sortedByDescending { it.watchedAt } }
+    private val history = ConcurrentHashMap<String, WatchHistoryEntry>()
+    private val savedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
+    private val likedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
+    private val historyState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
+
+    val savedFlow: StateFlow<List<WatchHistoryEntry>> = savedState
+    val likedFlow: StateFlow<List<WatchHistoryEntry>> = likedState
+    val historyFlow: StateFlow<List<WatchHistoryEntry>> = historyState
+
+    private fun publishSaved() { savedState.value = saved.values.sortedByDescending { it.watchedAt } }
+    private fun publishLiked() { likedState.value = liked.values.sortedByDescending { it.watchedAt } }
+    private fun publishHistory() { historyState.value = history.values.sortedByDescending { it.watchedAt } }
 
     private fun key(url: String): String = MessageDigest.getInstance("SHA-256")
         .digest(url.trim().toByteArray(Charsets.UTF_8))
@@ -53,7 +66,8 @@ object MobsterCloudInteractions {
         activeUid = uid
         saved.clear()
         liked.clear()
-        history.clear()\n        publishHistory()
+        history.clear()
+        publishHistory()
         if (uid.isNullOrBlank()) return
 
         val account = db.collection("users").document(uid)
@@ -126,7 +140,8 @@ object MobsterCloudInteractions {
         val (uid, account) = accountFor(context) ?: return false
         val ref = account.collection("savedVideos").document(key(entry.url))
         if (selected) {
-            saved[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())\n            publishSaved()
+            saved[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
+            publishSaved()
             ref.set(mapOf(
                 "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
                 "platform" to entry.platform, "thumbnail" to entry.thumbnail,
@@ -137,7 +152,8 @@ object MobsterCloudInteractions {
                 Log.w(TAG, "Could not save video to account.", error)
             }
         } else {
-            saved.remove(entry.url)\n            publishSaved()
+            saved.remove(entry.url)
+            publishSaved()
             ref.delete().addOnFailureListener { error ->
                 if (auth.currentUser?.uid == uid) { saved[entry.url] = entry; publishSaved() }
                 Log.w(TAG, "Could not remove saved video from account.", error)
@@ -150,7 +166,8 @@ object MobsterCloudInteractions {
         val (uid, account) = accountFor(context) ?: return false
         val ref = account.collection("likedVideos").document(key(entry.url))
         if (selected) {
-            liked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())\n            publishLiked()
+            liked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
+            publishLiked()
             ref.set(mapOf(
                 "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
                 "platform" to entry.platform, "thumbnail" to entry.thumbnail,
@@ -161,7 +178,8 @@ object MobsterCloudInteractions {
                 Log.w(TAG, "Could not like video in account.", error)
             }
         } else {
-            liked.remove(entry.url)\n            publishLiked()
+            liked.remove(entry.url)
+            publishLiked()
             ref.delete().addOnFailureListener { error ->
                 if (auth.currentUser?.uid == uid) { liked[entry.url] = entry; publishLiked() }
                 Log.w(TAG, "Could not remove video like from account.", error)
@@ -174,7 +192,8 @@ object MobsterCloudInteractions {
         val (uid, account) = accountFor(context, requireLogin = false) ?: return
         val now = System.currentTimeMillis()
         val updated = entry.copy(watchedAt = now)
-        history[entry.url] = updated\n        publishHistory()
+        history[entry.url] = updated
+        publishHistory()
         account.collection("history").document(key(entry.url)).set(mapOf(
             "url" to entry.url, "title" to entry.title, "thumbnail" to entry.thumbnail,
             "uploader" to entry.uploader, "platform" to entry.platform,
@@ -188,7 +207,8 @@ object MobsterCloudInteractions {
 
     fun removeHistory(context: Context, url: String) {
         val (uid, account) = accountFor(context) ?: return
-        val previous = history.remove(url)\n        publishHistory()
+        val previous = history.remove(url)
+        publishHistory()
         account.collection("history").document(key(url)).delete().addOnFailureListener { error ->
             if (auth.currentUser?.uid == uid && previous != null) { history[url] = previous; publishHistory() }
             Log.w(TAG, "Could not remove history entry.", error)
@@ -199,6 +219,7 @@ object MobsterCloudInteractions {
         val (uid, account) = accountFor(context) ?: return
         val entries = history.values.toList()
         history.clear()
+        publishHistory()
         entries.chunked(400).forEach { chunk ->
             val batch = db.batch()
             chunk.forEach { entry ->
