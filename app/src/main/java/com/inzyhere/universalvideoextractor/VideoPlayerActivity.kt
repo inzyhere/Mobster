@@ -11,7 +11,6 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.view.View
 import android.net.Uri
-import android.media.AudioManager
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Toast
@@ -503,6 +502,7 @@ internal fun YouTubeCustomPlayer(
             if (isFullscreen) Modifier.pointerInput(isFullscreen, onToggleFullscreen) {
                 var downwardDistance = 0f
                 detectVerticalDragGestures(
+                    onDragStart = { downwardDistance = 0f },
                     onVerticalDrag = { change, dragAmount ->
                         downwardDistance += dragAmount
                         change.consume()
