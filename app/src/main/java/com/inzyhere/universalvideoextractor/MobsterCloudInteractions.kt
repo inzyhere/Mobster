@@ -931,7 +931,7 @@ object MobsterCloudInteractions {
             val at = event.optLong("at", System.currentTimeMillis()).coerceAtLeast(0L)
             val surface = event.optString("surface", "home").ifBlank { "home" }
             val url = event.optString("url")
-            val eventId = key("$type|$surface|$url|$at")
+            val eventId = key("$type|$surface|$url|$at|$i")
             writes.add(Pair("engagementEvents", mapOf<String, Any>(
                 "eventId" to eventId,
                 "type" to type.take(40),
