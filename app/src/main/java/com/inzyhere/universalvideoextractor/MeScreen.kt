@@ -72,6 +72,7 @@ fun MeScreen(
     val context = LocalContext.current
     val saved by MobsterCloudInteractions.savedFlow.collectAsState()
     val liked by MobsterCloudInteractions.likedFlow.collectAsState()
+    val history by MobsterCloudInteractions.historyFlow.collectAsState()
     val auth = remember { FirebaseAuth.getInstance() }
     var signedInUid by remember { mutableStateOf(auth.currentUser?.uid) }
     DisposableEffect(auth) {
@@ -236,8 +237,8 @@ fun MeScreen(
         }
         showLibrary -> {
             val sourceEntries = if (libraryTab == "Watch later") saved else liked
-            val historyThumbnails = remember(saved, liked) {
-                WatchHistoryStore.all(context).associate { it.url to it.thumbnail }
+            val historyThumbnails = remember(history) {
+                history.associate { it.url to it.thumbnail }
             }
             val entries = sourceEntries.map { entry ->
                 if (entry.thumbnail.isNotBlank()) entry
