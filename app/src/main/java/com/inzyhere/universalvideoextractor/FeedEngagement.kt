@@ -555,8 +555,7 @@ object FeedEngagement {
 
     fun isLiked(context: Context, url: String): Boolean = MobsterCloudInteractions.isLiked(url)
 
-    fun isDisliked(context: Context, url: String): Boolean =
-        stateStore(context).optJSONObject(url)?.optBoolean("disliked", false) == true
+    fun isDisliked(context: Context, url: String): Boolean = MobsterCloudInteractions.isDisliked(url)
 
     fun isSaved(context: Context, url: String): Boolean = MobsterCloudInteractions.isSaved(url)
 
@@ -595,19 +594,14 @@ object FeedEngagement {
                        surface: String = "home", duration: Long = 0L, position: Int = -1,
                        thumbnail: String = ""): Boolean {
         require(type == "like" || type == "dislike")
-        if (type == "like" && !MobsterCloudInteractions.ensureSignedIn(context)) return false
+        if (!MobsterCloudInteractions.ensureSignedIn(context)) return false
         val old = stateStore(context).optJSONObject(url) ?: JSONObject()
         val wasSelected = if (type == "like") MobsterCloudInteractions.isLiked(url)
             else old.optBoolean("disliked", false)
         val selected = !wasSelected
-        if (type == "like") {
-            MobsterCloudInteractions.setLiked(context, WatchHistoryEntry(
-                url, title, thumbnail, creator, platform
-            ), selected)
-        } else {
-            writeState(context, url, title, creator, platform, false, selected,
-                old.optBoolean("saved", false), thumbnail)
-        }
+        val entry = WatchHistoryEntry(url, title, thumbnail, creator, platform)
+        if (type == "like") MobsterCloudInteractions.setLiked(context, entry, selected)
+        else MobsterCloudInteractions.setDisliked(context, entry, selected)
         if (selected) record(context, type, url, title, creator, platform, topic,
             duration = duration, surface = surface, position = position, thumbnail = thumbnail)
         else record(context, "un$type", url, title, creator, platform, topic,
