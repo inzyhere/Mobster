@@ -1,5 +1,6 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { createApiHandler } = require("./api");
 const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
@@ -44,6 +45,23 @@ const allowedWebOrigins = String(process.env.MOBSTER_ALLOWED_WEB_ORIGINS || "")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+
+// Remove expired username sign-in throttles. Account-linked buckets are also
+// deleted synchronously during account deletion; IP-only buckets expire here.
+exports.cleanupMobsterUsernameLoginRateLimits = onSchedule("every 24 hours", async () => {
+  const now = new Date();
+  for (let page = 0; page < 20; page += 1) {
+    const snapshot = await db.collection("usernameLoginRateLimits")
+      .where("expiresAt", "<=", now)
+      .limit(400)
+      .get();
+    if (snapshot.empty) break;
+    const batch = db.batch();
+    snapshot.docs.forEach(document => batch.delete(document.ref));
+    await batch.commit();
+    if (snapshot.size < 400) break;
+  }
+});
 
 exports.deliverMobsterNotificationPush = onDocumentCreated(
   { document: "notifications/{notificationId}", retry: true },
