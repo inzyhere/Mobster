@@ -26,7 +26,7 @@ service cloud.firestore {
         && (!('uploader' in data) || (data.uploader is string && data.uploader.size() <= 200))
         && data.platform is string && data.platform.size() <= 80
         && data.thumbnail is string && data.thumbnail.size() <= 2048
-        && data[timestampField] is timestamp
+        && data.get(timestampField, null) is timestamp
         && data.updatedAt is timestamp
         && (!('savedAt' in data) || data.savedAt is timestamp)
         && (!('likedAt' in data) || data.likedAt is timestamp)
