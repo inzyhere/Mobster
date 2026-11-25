@@ -7,6 +7,7 @@
 - Non-YouTube creator follows now use `users/{uid}/creatorFollows`, with an owner-scoped Firestore rule, live state flow, and migration of the legacy account-scoped local follow set. YouTube subscriptions continue to use the official YouTube account/API rather than being duplicated as Mobster follows.
 - Signed-out save/like/dislike/feedback actions can be resumed after authentication. The Me account entry routes signed-out users to authentication and signed-in users to their own profile/posts.
 - Local theme, downloads, playback caches, device settings, and bounded ranker-model/training caches remain device-local. Feed/search/playback interaction events now use a private UID-scoped Firestore stream capped at 1,000 records; anonymous browsing events are session-memory-only. Aggregate recommendation-model synchronization remains explicitly consent-gated and sends model weights/metrics, not raw event logs.
+- Background download suggestions now read the authenticated user's Firestore engagement stream directly, including in a fresh WorkManager process; no removed local event-log dependency remains. Search/watch-history removal and account history clearing also remove the corresponding cloud learning events.
 - Status: **source implementation only; no build, automated tests, Firebase deployment, or device tests have been run in this work phase.** Do not mark account acceptance as verified until the separate validation phase succeeds.
 
 ## Review APK release gate — 2026-11-24
