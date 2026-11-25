@@ -147,7 +147,6 @@ internal fun MobsterBottomBar(
     val destinations = listOf(
         Destination(0, "Home", Icons.Outlined.Home),
         Destination(2, "Shorts", Icons.Outlined.SmartDisplay),
-        Destination(6, "Search", Icons.Outlined.Search),
         Destination(7, "Notifications", Icons.Outlined.Notifications),
         Destination(5, "Me", Icons.Outlined.PersonOutline)
     )
