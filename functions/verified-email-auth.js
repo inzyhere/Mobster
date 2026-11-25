@@ -195,6 +195,33 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     return { customToken };
   }
 
+  async function syncUsernameCredentialUsername({ uid, username: rawUsername }) {
+    const username = normalizeUsername(rawUsername);
+    const credentialRef = db.collection("usernameLoginCredentials").doc(uid);
+    const reservationRef = db.collection("usernameReservations").doc(username);
+    const nextIndexRef = db.collection("usernameLoginIndex").doc(username);
+    await db.runTransaction(async tx => {
+      const [credential, reservation, nextIndex] = await Promise.all([
+        tx.get(credentialRef), tx.get(reservationRef), tx.get(nextIndexRef)
+      ]);
+      if (!credential.exists) return;
+      if (!reservation.exists || reservation.data().uid !== uid) {
+        throw new VerifiedEmailAuthError("username_mismatch", "The username reservation does not belong to this account.");
+      }
+      if (nextIndex.exists && nextIndex.data().uid !== uid) {
+        throw new VerifiedEmailAuthError("username_unavailable", "That username is not available for password sign-in.");
+      }
+      const previousUsername = credential.data().username;
+      const previousIndexRef = previousUsername && previousUsername !== username
+        ? db.collection("usernameLoginIndex").doc(previousUsername) : null;
+      const previousIndex = previousIndexRef ? await tx.get(previousIndexRef) : null;
+      if (previousIndex && previousIndex.exists && previousIndex.data().uid === uid) tx.delete(previousIndexRef);
+      tx.set(nextIndexRef, { uid, updatedAt: new Date(clock()) });
+      tx.set(credentialRef, { username, updatedAt: new Date(clock()) }, { merge: true });
+    });
+    return { updated: true, username };
+  }
+
   async function getUsernamePasswordStatus({ uid }) {
     const snap = await db.collection("usernameLoginCredentials").doc(uid).get();
     if (!snap.exists) return { enrolled: false, username: null };
@@ -239,7 +266,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     return { removed: true };
   }
 
-  return { bindVerifiedContactEmail, getContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, removeAccountAuthData };
+  return { bindVerifiedContactEmail, getContactEmail, enrollUsernamePassword, syncUsernameCredentialUsername, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, removeAccountAuthData };
 }
 
 module.exports = { VerifiedEmailAuthError, createVerifiedEmailAuthService, normalizeUsername, normalizeEmail };
