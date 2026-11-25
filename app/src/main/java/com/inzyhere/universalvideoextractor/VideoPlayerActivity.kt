@@ -28,7 +28,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -500,18 +499,28 @@ internal fun YouTubeCustomPlayer(
     Box(
         modifier.fillMaxSize().then(
             if (isFullscreen) Modifier.pointerInput(isFullscreen, onToggleFullscreen) {
-                var downwardDistance = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { downwardDistance = 0f },
-                    onVerticalDrag = { change, dragAmount ->
-                        downwardDistance += dragAmount
-                        change.consume()
-                    },
-                    onDragEnd = {
-                        if (downwardDistance > size.height * 0.16f) onToggleFullscreen()
-                    },
-                    onDragCancel = { downwardDistance = 0f }
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var totalX = 0f
+                    var totalY = 0f
+                    var lastPosition = down.position
+                    var downwardDrag = false
+                    var released = false
+                    do {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val delta = change.position - lastPosition
+                        totalX += delta.x
+                        totalY += delta.y
+                        lastPosition = change.position
+                        if (!downwardDrag && totalY > viewConfiguration.touchSlop &&
+                            totalY > kotlin.math.abs(totalX) * 1.2f
+                        ) downwardDrag = true
+                        if (downwardDrag) change.consume()
+                        released = !change.pressed
+                    } while (!released)
+                    if (downwardDrag && totalY > size.height * 0.16f) onToggleFullscreen()
+                }
             } else Modifier
         )
     ) {
@@ -1430,7 +1439,9 @@ fun ResolvedMediaPlayer(
                 }
                 if (isLiveStream) {
                     Surface(
-                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp).then(
+                        modifier = Modifier.align(
+                            if (isFullscreen) Alignment.TopEnd else Alignment.TopStart
+                        ).padding(12.dp).then(
                             if (canSeekToLive) Modifier.clickable { player.seekToDefaultPosition() }
                             else Modifier
                         ),
