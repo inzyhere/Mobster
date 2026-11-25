@@ -75,8 +75,7 @@ fun MeScreen(
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
-    val preferences = remember(signedInUid) { mobsterAccountPreferences(context, "mobster_profile") }
-    var displayName by remember(preferences) { mutableStateOf(preferences.getString("display_name", "Mobster user") ?: "Mobster user") }
+    var displayName by remember(signedInUid) { mutableStateOf(auth.currentUser?.displayName?.takeIf(String::isNotBlank) ?: "Mobster user") }
     var showEditName by remember { mutableStateOf(false) }
     var nameDraft by remember(displayName) { mutableStateOf(displayName) }
     var showSettings by remember { mutableStateOf(false) }
@@ -122,6 +121,7 @@ fun MeScreen(
             val profile = MobsterApi.myProfile(expectedUid = expectedUid)
             if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@runCatching
             profileUsername = profile.optString("username").trim()
+            displayName = profile.optString("displayName").trim().ifBlank { auth.currentUser?.displayName ?: "Mobster user" }
             val path = profile.optString("photoPath")
             if (path.isNotBlank()) {
                 val bytes = withContext(Dispatchers.IO) { MobsterProfilePictureStorage.loadBytes(path) }
@@ -514,7 +514,6 @@ fun MeScreen(
                                 )
                                 if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
                                 displayName = clean
-                                preferences.edit().putString("display_name", clean).apply()
                                 showEditName = false
                                 Toast.makeText(context, "Display name updated.", Toast.LENGTH_SHORT).show()
                             } catch (error: Exception) {
