@@ -109,54 +109,6 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
     var passwordVisible by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    fun sendOtp(forReset: Boolean) {
-        val host = activity
-        if (host == null) { error = "Authentication is unavailable in this screen."; return }
-        val normalized = phone.filter { it.isDigit() || it == '+' }
-        if (!normalized.matches(Regex("^\\+[1-9][0-9]{7,14}$"))) {
-            error = "Enter a valid phone number with country code."
-            return
-        }
-        busy = true
-        error = null
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                scope.launch {
-                    try {
-                        if (linkPhoneMode) {
-                            linkVerifiedPhone(credential)
-                        } else {
-                            try { completePhoneSignIn(credential, forReset) }
-                            catch (mfa: FirebaseAuthMultiFactorException) {
-                                mfaResetMode = forReset
-                                beginMfaChallenge(mfa)
-                            }
-                        }
-                    } catch (failure: Exception) {
-                        error = failure.localizedMessage ?: "Phone verification failed."
-                    } finally { busy = false }
-                }
-            }
-            override fun onVerificationFailed(exception: com.google.firebase.FirebaseException) {
-                busy = false
-                error = exception.localizedMessage ?: "Could not send a verification code."
-            }
-            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
-                verificationId = id
-                resendToken = token
-                page = if (forReset) AuthPage.RESET_OTP else if (linkPhoneMode) AuthPage.LINK_PHONE_OTP else AuthPage.OTP
-                busy = false
-            }
-        }
-        val builder = PhoneAuthOptions.newBuilder(auth)
-            .setPhoneNumber(normalized)
-            .setTimeout(60L, TimeUnit.SECONDS)
-            .setActivity(host)
-            .setCallbacks(callbacks)
-        if (resendToken != null) builder.setForceResendingToken(resendToken!!)
-        PhoneAuthProvider.verifyPhoneNumber(builder.build())
-    }
-
     suspend fun finishAuthenticatedUser() {
         val user = auth.currentUser ?: throw IllegalStateException("Firebase did not return an authenticated account.")
         MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
@@ -270,6 +222,54 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 error = failure.localizedMessage ?: "The verification code is invalid or expired."
             } finally { busy = false }
         }
+    }
+
+    fun sendOtp(forReset: Boolean) {
+        val host = activity
+        if (host == null) { error = "Authentication is unavailable in this screen."; return }
+        val normalized = phone.filter { it.isDigit() || it == '+' }
+        if (!normalized.matches(Regex("^\\+[1-9][0-9]{7,14}$"))) {
+            error = "Enter a valid phone number with country code."
+            return
+        }
+        busy = true
+        error = null
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                scope.launch {
+                    try {
+                        if (linkPhoneMode) {
+                            linkVerifiedPhone(credential)
+                        } else {
+                            try { completePhoneSignIn(credential, forReset) }
+                            catch (mfa: FirebaseAuthMultiFactorException) {
+                                mfaResetMode = forReset
+                                beginMfaChallenge(mfa)
+                            }
+                        }
+                    } catch (failure: Exception) {
+                        error = failure.localizedMessage ?: "Phone verification failed."
+                    } finally { busy = false }
+                }
+            }
+            override fun onVerificationFailed(exception: com.google.firebase.FirebaseException) {
+                busy = false
+                error = exception.localizedMessage ?: "Could not send a verification code."
+            }
+            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                verificationId = id
+                resendToken = token
+                page = if (forReset) AuthPage.RESET_OTP else if (linkPhoneMode) AuthPage.LINK_PHONE_OTP else AuthPage.OTP
+                busy = false
+            }
+        }
+        val builder = PhoneAuthOptions.newBuilder(auth)
+            .setPhoneNumber(normalized)
+            .setTimeout(60L, TimeUnit.SECONDS)
+            .setActivity(host)
+            .setCallbacks(callbacks)
+        if (resendToken != null) builder.setForceResendingToken(resendToken!!)
+        PhoneAuthProvider.verifyPhoneNumber(builder.build())
     }
 
     fun runTask(block: suspend () -> Unit) {
