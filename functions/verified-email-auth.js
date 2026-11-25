@@ -136,7 +136,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     return { username, enrolled: true };
   }
 
-  async function consumeLoginAttempt(key) {
+  async function consumeLoginAttempt(key, uid) {
     const keys = [digest(key), digest(key.split("|")[0])];
     const refs = keys.map(value => db.collection("usernameLoginRateLimits").doc(value));
     const now = clock();
@@ -151,7 +151,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
       refs.forEach((ref, index) => tx.set(ref, {
         count: states[index].count + 1,
         windowStartedAt: states[index].startedAt,
-        expiresAt: new Date(now + RATE_WINDOW_MS)
+        uid: uid || null,\n        expiresAt: new Date(now + RATE_WINDOW_MS)
       }));
       return true;
     });
@@ -165,13 +165,11 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     if (typeof password !== "string" || password.length > 128 || !password.length) {
       throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     }
-    const allowed = await consumeLoginAttempt(username + "|" + String(clientAddress).slice(0, 128));
-    if (!allowed) throw new VerifiedEmailAuthError("rate_limited", "Too many sign-in attempts. Wait a while and try again.");
     const indexSnap = await db.collection("usernameLoginIndex").doc(username).get();
-    if (!indexSnap.exists || typeof indexSnap.data().uid !== "string") {
-      throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
-    }
-    const uid = indexSnap.data().uid;
+    const uid = indexSnap.exists && typeof indexSnap.data().uid === "string" ? indexSnap.data().uid : null;
+    const allowed = await consumeLoginAttempt(username + "|" + String(clientAddress).slice(0, 128), uid);
+    if (!allowed) throw new VerifiedEmailAuthError("rate_limited", "Too many sign-in attempts. Wait a while and try again.");
+    if (!uid) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     const credentialSnap = await db.collection("usernameLoginCredentials").doc(uid).get();
     if (!credentialSnap.exists) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     const record = credentialSnap.data();
