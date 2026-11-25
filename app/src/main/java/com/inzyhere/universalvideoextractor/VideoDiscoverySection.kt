@@ -1335,6 +1335,8 @@ private fun FeedVideoCard(
                     if (officialYouTubeId != null) {
                         YouTubeCustomPlayer(
                             videoId = officialYouTubeId,
+                            mediaTitle = video.title,
+                            showPlayerMenu = false,
                             modifier = Modifier.fillMaxWidth().aspectRatio(video.aspectRatio),
                             onPlaybackStarted = playbackStarted,
                             isFullscreen = isFullscreen,
@@ -1357,6 +1359,7 @@ private fun FeedVideoCard(
                             uploader = video.uploader,
                             platform = video.platform,
                             recommendationSurface = "home",
+                            showPlayerMenu = false,
                             isFullscreen = isFullscreen,
                             onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
