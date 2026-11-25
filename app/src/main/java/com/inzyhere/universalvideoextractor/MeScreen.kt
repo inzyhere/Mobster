@@ -735,7 +735,7 @@ private fun MobsterAccountSection(displayName: String) {
                                 busy = true
                                 message = null
                                 try {
-                                    MobsterBackend.linkGoogle(context)
+                                    user = MobsterBackend.linkGoogle(context)
                                     message = "Google connected to this Mobster account."
                                 } catch (error: Exception) {
                                     message = error.localizedMessage ?: "Could not connect Google."
