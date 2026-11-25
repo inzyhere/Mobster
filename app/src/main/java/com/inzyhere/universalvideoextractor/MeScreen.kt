@@ -162,7 +162,9 @@ fun MeScreen(
         showOwnProfile -> {
             MobsterOwnProfileScreen(
                 onBack = { showOwnProfile = false },
-                onEditProfile = { showOwnProfile = false; showSettings = true }
+                onEditProfile = { showOwnProfile = false; showSettings = true },
+                onChangeAvatar = { if (!profilePhotoBusy) profilePhotoPicker.launch("image/*") },
+                avatarBitmap = profilePhoto
             )
         }
         showDiscoverUsers -> {
