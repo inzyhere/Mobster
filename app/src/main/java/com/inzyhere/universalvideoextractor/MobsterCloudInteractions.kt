@@ -680,6 +680,29 @@ object MobsterCloudInteractions {
         }
     }
 
+    private val WATCH_EVENT_TYPES = setOf("watch_start", "watch_duration", "watch_complete", "replay")
+
+    private fun removeWatchEvents(context: Context, url: String? = null) {
+        val (uid, account) = accountFor(context, requireLogin = false) ?: return
+        engagementEvents.entries.removeIf { (_, event) ->
+            event.optString("type") in WATCH_EVENT_TYPES &&
+                (url == null || event.optString("url") == url)
+        }
+        val query = if (url.isNullOrBlank()) account.collection("engagementEvents")
+            else account.collection("engagementEvents").whereEqualTo("url", url)
+        query.get().addOnSuccessListener { snapshot ->
+            if (auth.currentUser?.uid != uid) return@addOnSuccessListener
+            snapshot.documents.filter { it.getString("type") in WATCH_EVENT_TYPES }
+                .chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit()
+                }
+        }.addOnFailureListener { error ->
+            Log.w(TAG, "Could not clear matching watch activity events.", error)
+        }
+    }
+
     fun removeHistory(context: Context, url: String) {
         val (uid, account) = accountFor(context) ?: return
         val previous = history.remove(url)
@@ -688,12 +711,14 @@ object MobsterCloudInteractions {
             if (auth.currentUser?.uid == uid && previous != null) { history[url] = previous; publishHistory() }
             Log.w(TAG, "Could not remove history entry.", error)
         }
+        removeWatchEvents(context, url)
     }
 
     fun clearHistory(context: Context) {
         val (uid, account) = accountFor(context) ?: return
         history.clear()
         publishHistory()
+        removeWatchEvents(context)
         account.collection("history").get().addOnSuccessListener { snapshot ->
             if (auth.currentUser?.uid != uid) return@addOnSuccessListener
             snapshot.documents.chunked(400).forEach { chunk ->
