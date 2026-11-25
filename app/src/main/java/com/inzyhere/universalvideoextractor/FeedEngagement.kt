@@ -595,6 +595,7 @@ object FeedEngagement {
                        surface: String = "home", duration: Long = 0L, position: Int = -1,
                        thumbnail: String = ""): Boolean {
         require(type == "like" || type == "dislike")
+        if (type == "like" && !MobsterCloudInteractions.ensureSignedIn(context)) return false
         val old = stateStore(context).optJSONObject(url) ?: JSONObject()
         val wasSelected = if (type == "like") MobsterCloudInteractions.isLiked(url)
             else old.optBoolean("disliked", false)
@@ -618,6 +619,7 @@ object FeedEngagement {
                     creator: String = "", platform: String = "", topic: String = "",
                     surface: String = "home", duration: Long = 0L, position: Int = -1,
                     thumbnail: String = ""): Boolean {
+        if (!MobsterCloudInteractions.ensureSignedIn(context)) return false
         val saved = !MobsterCloudInteractions.isSaved(url)
         MobsterCloudInteractions.setSaved(context, WatchHistoryEntry(
             url, title, thumbnail, creator, platform
