@@ -1353,3 +1353,25 @@ test("username password changes require recent authentication and pass only the 
   assert.equal(result.statusCode, 200);
   assert.deepEqual(received, { uid: "account-6", password: "a-new-unique-password" });
 });
+
+
+test("username credential enrollment uses the authenticated UID and verified email claim", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({
+      uid: "account-7", email: "verified@example.com", email_verified: true,
+      auth_time: Math.floor(Date.now() / 1000)
+    }),
+    enrollUsernamePassword: async args => { received = args; return { enrolled: true }; }
+  });
+  const result = await invoke(handler, {
+    method: "POST", path: "/v1/me/username-credential",
+    headers: { authorization: "Bearer firebase-token" },
+    body: { username: "creator_07", password: "a-very-long-password" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(received, {
+    uid: "account-7", username: "creator_07",
+    password: "a-very-long-password", verifiedEmail: "verified@example.com"
+  });
+});
