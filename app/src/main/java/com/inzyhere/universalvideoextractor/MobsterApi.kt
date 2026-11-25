@@ -250,8 +250,8 @@ object MobsterApi {
         expectedUid = expectedUid
     )
 
-    suspend fun claimUsername(username: String): JSONObject =
-        request("POST", "/v1/me/username", JSONObject().put("username", username))
+    suspend fun claimUsername(username: String, expectedUid: String? = null): JSONObject =
+        request("POST", "/v1/me/username", JSONObject().put("username", username), expectedUid = expectedUid)
 
     suspend fun myProfile(expectedUid: String? = null): JSONObject =
         request("GET", "/v1/me/profile", expectedUid = expectedUid)
