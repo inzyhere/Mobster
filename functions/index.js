@@ -65,6 +65,7 @@ exports.mobsterApiV1 = onRequest(
     getContactEmail: args => verifiedEmailAuth.getContactEmail(args),
     bindVerifiedContactEmail: args => verifiedEmailAuth.bindVerifiedContactEmail(args),
     enrollUsernamePassword: args => verifiedEmailAuth.enrollUsernamePassword(args),
+    updateUsernamePassword: args => verifiedEmailAuth.updateUsernamePassword(args),
     exchangeUsernamePassword: args => verifiedEmailAuth.exchangeUsernamePassword(args),
     isAccountDeletionInProgress: async uid => {
       const job = await db.collection("accountDeletionJobs").doc(uid).get();
