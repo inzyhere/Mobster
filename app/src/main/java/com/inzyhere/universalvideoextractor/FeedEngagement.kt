@@ -19,6 +19,10 @@ object FeedEngagement {
     private const val PREFS = "mobster_engagement"
     private val anonymousEvents = mutableListOf<JSONObject>()
 
+    fun clearAnonymousSessionEvents() {
+        synchronized(anonymousEvents) { anonymousEvents.clear() }
+    }
+
     private fun currentEventRows(): JSONArray {
         val rows = JSONArray()
         if (FirebaseAuth.getInstance().currentUser != null) {
