@@ -338,6 +338,7 @@ object MobsterCloudInteractions {
             }
         } else {
             disliked.remove(entry.url)
+            publishDisliked()
             ref.delete().addOnFailureListener { error ->
                 if (auth.currentUser?.uid == uid) { disliked[entry.url] = entry; publishDisliked() }
                 Log.w(TAG, "Could not remove video dislike from account.", error)
