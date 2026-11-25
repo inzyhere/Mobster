@@ -48,7 +48,7 @@ Configure the existing Firebase project used by google-services.json:
 
 ## Important production checks
 
-- Verify OTP delivery, resend throttling, account recovery, provider linking, MFA enrollment/challenge, account switching, and sign-out on physical devices.
+- Verify OTP delivery, resend throttling, account recovery, provider linking, MFA enrollment/challenge, account deletion reauthentication with and without MFA, account switching, and sign-out on physical devices.
 - Verify the Firestore rules are deployed before enabling the new cloud interaction screens.
 - Review SMS abuse protections and Firebase quotas.
 - The username-derived email alias is an internal Firebase credential identifier. Do not add email-verification or email-reset links for this alias; recovery is phone-based.
