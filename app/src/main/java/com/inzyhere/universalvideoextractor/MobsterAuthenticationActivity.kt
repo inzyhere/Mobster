@@ -199,11 +199,12 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
             }
             override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
                 verificationId = id
+                resendToken = token
                 page = AuthPage.MFA_OTP
                 busy = false
             }
         }
-        val options = PhoneAuthOptions.newBuilder(auth)
+        val optionsBuilder = PhoneAuthOptions.newBuilder(auth)
             .setMultiFactorHint(hint)
             .setMultiFactorSession(resolver.session)
             .setTimeout(60L, TimeUnit.SECONDS)
@@ -251,8 +252,8 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
             .setTimeout(60L, TimeUnit.SECONDS)
             .setActivity(host)
             .setCallbacks(callbacks)
-            .build()
-        PhoneAuthProvider.verifyPhoneNumber(options)
+        resendToken?.let(optionsBuilder::setForceResendingToken)
+        PhoneAuthProvider.verifyPhoneNumber(optionsBuilder.build())
     }
 
     fun verifyOtp(forReset: Boolean) {
