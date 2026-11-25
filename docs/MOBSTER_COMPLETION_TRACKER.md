@@ -1216,3 +1216,13 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Reconciliation audit commit: `f6dcbf626d1377849a344cfd2cec77cf091dfd87`.
 - Confirmed PR #4 remains open/draft against `main`, points at the active branch, and is not mergeable.
 - No historical branch was modified; no tests, builds, device checks, billing enablement or deployment were performed.
+
+## Account authentication and cloud-interaction completion follow-ups (2026-11-26)
+
+- Account-owned save/like/dislike/satisfaction, watch history, creator follows, search history, and bounded feed/search/playback learning events use UID-scoped Firestore collections. The Android in-memory maps are reactive UI caches; anonymous learning events remain session-memory-only. Device preferences and bounded ranker/model caches remain local by design.
+- Background download suggestions read the signed-in account's Firestore engagement stream directly, including in a fresh WorkManager process.
+- Search history supports per-term removal and clear-all; watch history removal/clear also removes the associated watch-learning events. Failed multi-batch cleanup restores the affected in-memory learning events.
+- Authentication includes phone OTP, username/password linked to the canonical Firebase UID, Google sign-in/linking, phone-based password recovery, SMS MFA enrollment/challenge/resend, and account-deletion reauthentication with MFA challenge handling. Pending gated save/like/dislike/feedback actions resume after authentication and are recorded in the cloud learning stream.
+- Signed-in Me navigation opens the dedicated own-profile screen with profile picture, bio, post/follower/following counts, paginated posts and edit-profile access.
+- Security hardening: account-deletion reauthentication and MFA continuation are bound to the UID that initiated deletion, preventing an account switch during the challenge from redirecting the destructive action.
+- Firebase Console configuration, deployment of the updated Functions and Firestore rules, Android compilation, automated test execution, Firebase emulator checks, real SMS/MFA delivery, provider collision recovery, account-switch testing and physical-device UX remain outstanding. No tests/builds/deployments are claimed as completed.
