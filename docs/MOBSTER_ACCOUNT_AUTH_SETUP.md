@@ -29,6 +29,7 @@ Configure the existing Firebase project used by google-services.json:
 - Google is an optional linked provider. Google-created accounts are required to verify a phone before completing username/password setup.
 - Firebase SMS MFA is an optional additional factor and is challenged during username/password or Google sign-in.
 - YouTube OAuth remains a separate optional connection; it is not Mobster authentication.
+- If a phone number or Google credential is already attached to a different Firebase UID, Firebase rejects linking it to the current account. Automatic account merging is not implemented; users must sign in to the existing account rather than silently combining identities.
 
 ## Data ownership
 
