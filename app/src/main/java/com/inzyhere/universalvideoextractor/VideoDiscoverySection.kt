@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -178,7 +179,8 @@ fun VideoDiscoverySection(
     onOpenDownloads: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
-    onOpenShorts: () -> Unit = {}
+    onOpenShorts: () -> Unit = {},
+    onToggleTheme: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
@@ -898,8 +900,32 @@ fun VideoDiscoverySection(
         }
     )
     Box(modifier.fillMaxSize().pullRefresh(pullRefreshState)) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+                }
+            }
+            Text(
+                "Mobster",
+                modifier = Modifier.padding(start = MobsterSpacing.sm).weight(1f),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            IconButton(onClick = onSearch) {
+                Icon(Icons.Outlined.Search, contentDescription = "Search")
+            }
+            IconButton(onClick = onToggleTheme) {
+                Icon(Icons.Outlined.DarkMode, contentDescription = "Toggle light and dark theme")
+            }
+        }
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
         state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 0.dp, top = 0.dp, end = 0.dp, bottom = MobsterSpacing.xl
@@ -1079,6 +1105,7 @@ fun VideoDiscoverySection(
                 }
             }
         }
+    }
     }
     if (refreshing) {
         androidx.compose.material3.LinearProgressIndicator(
