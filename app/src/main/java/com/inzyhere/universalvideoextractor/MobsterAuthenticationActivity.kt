@@ -179,6 +179,12 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
         } else {
             refreshed.updatePassword(password).await()
         }
+        val credentialUser = auth.currentUser
+            ?: throw IllegalStateException("Your account session expired. Sign in again.")
+        credentialUser.reload().await()
+        if (auth.currentUser?.providerData?.none { it.providerId == EmailAuthProvider.PROVIDER_ID } != false) {
+            throw IllegalStateException("Firebase could not enable email/password sign-in. Sign in again and retry account setup.")
+        }
         auth.currentUser?.getIdToken(true)?.await()
         val clean = username.trim().removePrefix("@").lowercase()
         MobsterApi.claimUsername(clean, expectedUid = refreshed.uid)
