@@ -430,6 +430,7 @@ fun VideoDiscoverySection(
                             .onFailure { android.util.Log.w("MobsterFeed", "Optional recommendation sync unavailable; continuing locally", it) }
                     }
                 }
+                MobsterCloudInteractions.awaitEngagementEvents()
                 val profile = FeedEngagement.profile(context)
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
                 Python.getInstance().getModule("feed_bridge")
