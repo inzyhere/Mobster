@@ -44,55 +44,19 @@ data class WatchHistoryEntry(
 )
 
 object WatchHistoryStore {
-    private const val PREFS = "mobster_watch_history"
-    private const val KEY = "entries"
-    private const val MAX_ENTRIES = 500
-
-    private fun historyPrefs(context: Context) = mobsterAccountPreferences(context, PREFS)
-
-    fun all(context: Context): List<WatchHistoryEntry> {
-        val raw = historyPrefs(context).getString(KEY, "[]") ?: "[]"
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val url = item.optString("url")
-                    if (!url.startsWith("https://") && !url.startsWith("http://")) continue
-                    add(WatchHistoryEntry(
-                        url, item.optString("title", "Video"), item.optString("thumbnail"),
-                        item.optString("uploader"), item.optString("platform", "Video"),
-                        item.optLong("watchedAt", 0L)
-                    ))
-                }
-            }.sortedByDescending { it.watchedAt }
-        }.getOrDefault(emptyList())
-    }
+    /** Account history is synchronized from Firestore; no local history file is maintained. */
+    fun all(context: Context): List<WatchHistoryEntry> = MobsterCloudInteractions.historyEntries()
 
     fun record(context: Context, entry: WatchHistoryEntry) {
-        val saved = entry.copy(watchedAt = System.currentTimeMillis())
-        val updated = all(context).filterNot { it.url == saved.url }.toMutableList()
-        updated.add(0, saved)
-        save(context, updated.take(MAX_ENTRIES))
+        MobsterCloudInteractions.recordHistory(context, entry)
     }
 
     fun remove(context: Context, url: String) {
-        save(context, all(context).filterNot { it.url == url })
+        MobsterCloudInteractions.removeHistory(context, url)
     }
 
     fun clear(context: Context) {
-        historyPrefs(context).edit().remove(KEY).apply()
-    }
-
-    private fun save(context: Context, entries: List<WatchHistoryEntry>) {
-        val array = JSONArray()
-        entries.forEach { e ->
-            array.put(JSONObject().apply {
-                put("url", e.url); put("title", e.title); put("thumbnail", e.thumbnail)
-                put("uploader", e.uploader); put("platform", e.platform); put("watchedAt", e.watchedAt)
-            })
-        }
-        historyPrefs(context).edit().putString(KEY, array.toString()).apply()
+        MobsterCloudInteractions.clearHistory(context)
     }
 }
 
