@@ -83,6 +83,8 @@ fun MeScreen(
     var showDiscoverUsers by remember { mutableStateOf(false) }
     var profileLookupTarget by remember { mutableStateOf<String?>(null) }
     var profileLookupSequence by remember { mutableIntStateOf(0) }
+    var pendingNotificationPostId by remember { mutableStateOf<String?>(null) }
+    var notificationPostSequence by remember { mutableIntStateOf(0) }
     var showLibrary by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
@@ -199,30 +201,11 @@ fun MeScreen(
                             } else if (notification.type in setOf("post_comment", "post_like") &&
                                 !notification.entityId.isNullOrBlank()
                             ) {
-                                // Open the exact post referenced by the notification instead of
-                                // merely dropping the user on the generic settings/social screen.
-                                showSettings = false
-                                val requestUid = signedInUid
-                                val postId = notification.entityId
-                                highlightedPostId = postId
+                                // Hand the post ID to the social section, where its post state lives.
+                                showSettings = true
+                                pendingNotificationPostId = notification.entityId
+                                notificationPostSequence += 1
                                 profileLookupTarget = null
-                                profileLookupSequence += 1
-                                scope.launch {
-                                    if (requestUid == null ||
-                                        FirebaseAuth.getInstance().currentUser?.uid != requestUid
-                                    ) return@launch
-                                    runCatching {
-                                        MobsterApi.myPost(postId, expectedUid = requestUid)
-                                    }.onSuccess { post ->
-                                        if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
-                                            myPosts = listOf(post) + myPosts.filterNot { it.postId == post.postId }
-                                        }
-                                    }.onFailure { error ->
-                                        if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
-                                            status = error.localizedMessage ?: "Could not open the post."
-                                        }
-                                    }
-                                }
                             } else {
                                 showSettings = true
                             }
@@ -231,7 +214,9 @@ fun MeScreen(
                     item { MobsterAccountSection(displayName) }
                     item { MobsterSocialSection(
                         initialLookup = profileLookupTarget,
-                        lookupSequence = profileLookupSequence
+                        lookupSequence = profileLookupSequence,
+                        notificationPostId = pendingNotificationPostId,
+                        notificationPostSequence = notificationPostSequence
                     ) }
                     item { YouTubeAccountSection() }
                     item { FeedPersonalizationCard() }
@@ -731,7 +716,9 @@ private fun MobsterAccountSection(displayName: String) {
 @Composable
 private fun MobsterSocialSection(
     initialLookup: String? = null,
-    lookupSequence: Int = 0
+    lookupSequence: Int = 0,
+    notificationPostId: String? = null,
+    notificationPostSequence: Int = 0
 ) {
     val context = LocalContext.current
     val auth = remember { FirebaseAuth.getInstance() }
@@ -769,6 +756,23 @@ private fun MobsterSocialSection(
     var myPostsCursor by remember { mutableStateOf<String?>(null) }
     var myPostsBusy by remember { mutableStateOf(false) }
     var myPostsRequestToken by remember { mutableStateOf(0) }
+
+    LaunchedEffect(notificationPostId, notificationPostSequence, user?.uid) {
+        val postId = notificationPostId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+        val requestUid = user?.uid ?: return@LaunchedEffect
+        highlightedPostId = postId
+        status = null
+        try {
+            val post = MobsterApi.myPost(postId, expectedUid = requestUid)
+            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                myPosts = listOf(post) + myPosts.filterNot { it.postId == post.postId }
+            }
+        } catch (error: Exception) {
+            if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                status = error.localizedMessage ?: "Could not open the post."
+            }
+        }
+    }
     var followingPosts by remember { mutableStateOf<List<MobsterFeedPost>>(emptyList()) }
     var followingCursor by remember { mutableStateOf<String?>(null) }
     var followingFeedBusy by remember { mutableStateOf(false) }
