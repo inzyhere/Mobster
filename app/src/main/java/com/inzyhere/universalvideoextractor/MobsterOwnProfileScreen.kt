@@ -175,13 +175,15 @@ fun MobsterOwnProfileScreen(
                                 verticalArrangement = Arrangement.SpaceBetween) {
                                 Text(post.text.ifBlank {
                                     when (post.type) {
-                                        "audio" -> "Voice post"
-                                        "image" -> "Photo post"
-                                        "video" -> "Video post"
+                                        "voice" -> "Voice post"
+                                        "audio" -> "Audio post"
                                         else -> "Mobster post"
                                     }
                                 }, maxLines = 5, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodyMedium)
+                                if (post.mediaPath != null) {
+                                    MobsterPostAudioPlayer(post.postId, uid)
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Outlined.PlayArrow, null, modifier = Modifier.size(16.dp))
                                     Text("${post.likeCount} likes · ${post.commentCount} comments",
