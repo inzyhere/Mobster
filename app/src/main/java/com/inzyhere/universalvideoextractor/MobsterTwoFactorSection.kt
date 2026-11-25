@@ -33,8 +33,13 @@ fun MobsterTwoFactorSection() {
     var observedUser by remember { mutableStateOf(auth.currentUser) }
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { observedUser = it.currentUser }
+        val tokenListener = FirebaseAuth.IdTokenListener { observedUser = it.currentUser }
         auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
+        auth.addIdTokenListener(tokenListener)
+        onDispose {
+            auth.removeAuthStateListener(listener)
+            auth.removeIdTokenListener(tokenListener)
+        }
     }
     val uid = observedUser?.uid
     val user = observedUser
