@@ -43,6 +43,10 @@ service cloud.firestore {
         allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
+      match /engagementEvents/{eventId} {
+        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
+      }
+
       match /private/{documentId} {
         allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
