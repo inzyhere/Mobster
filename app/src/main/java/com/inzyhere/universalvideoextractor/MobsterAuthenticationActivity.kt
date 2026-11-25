@@ -102,6 +102,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
     var resetPassword by remember { mutableStateOf("") }
     var verificationId by remember { mutableStateOf<String?>(null) }
     var mfaResolver by remember { mutableStateOf<MultiFactorResolver?>(null) }
+    var mfaResetMode by remember { mutableStateOf(false) }
     var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
     var linkPhoneMode by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -122,8 +123,15 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
             override fun onVerificationCompleted(credential: PhoneAuthCredential) {
                 scope.launch {
                     try {
-                        if (linkPhoneMode) linkVerifiedPhone(credential)
-                        else completePhoneSignIn(credential, forReset)
+                        if (linkPhoneMode) {
+                            linkVerifiedPhone(credential)
+                        } else {
+                            try { completePhoneSignIn(credential, forReset) }
+                            catch (mfa: FirebaseAuthMultiFactorException) {
+                                mfaResetMode = forReset
+                                beginMfaChallenge(mfa)
+                            }
+                        }
                     } catch (failure: Exception) {
                         error = failure.localizedMessage ?: "Phone verification failed."
                     } finally { busy = false }
@@ -185,6 +193,16 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
         finishAuthenticatedUser()
     }
 
+    suspend fun finishMfaResolvedSignIn() {
+        mfaResolver = null
+        if (mfaResetMode) {
+            mfaResetMode = false
+            page = AuthPage.RESET_PASSWORD
+        } else {
+            finishAuthenticatedUser()
+        }
+    }
+
     fun beginMfaChallenge(exception: FirebaseAuthMultiFactorException) {
         val resolver = auth.getMultiFactorResolver(exception)
         val hint = resolver.hints.filterIsInstance<PhoneMultiFactorInfo>().firstOrNull()
@@ -202,8 +220,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                         val activeResolver = mfaResolver
                             ?: throw IllegalStateException("The security challenge expired. Sign in again.")
                         activeResolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
-                        mfaResolver = null
-                        finishAuthenticatedUser()
+                        finishMfaResolvedSignIn()
                     } catch (failure: Exception) {
                         error = failure.localizedMessage ?: "Second-factor verification failed."
                     } finally { busy = false }
@@ -240,8 +257,15 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
         scope.launch {
             try {
                 val credential = PhoneAuthProvider.getCredential(id, otp.trim())
-                if (linkPhoneMode) linkVerifiedPhone(credential)
-                else completePhoneSignIn(credential, forReset)
+                if (linkPhoneMode) {
+                    linkVerifiedPhone(credential)
+                } else {
+                    try { completePhoneSignIn(credential, forReset) }
+                    catch (mfa: FirebaseAuthMultiFactorException) {
+                        mfaResetMode = forReset
+                        beginMfaChallenge(mfa)
+                    }
+                }
             } catch (failure: Exception) {
                 error = failure.localizedMessage ?: "The verification code is invalid or expired."
             } finally { busy = false }
@@ -367,8 +391,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                         } else runTask {
                             val credential = PhoneAuthProvider.getCredential(id, otp.trim())
                             resolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
-                            mfaResolver = null
-                            finishAuthenticatedUser()
+                            finishMfaResolvedSignIn()
                         }
                     } else verifyOtp(page == AuthPage.RESET_OTP)
                 },
