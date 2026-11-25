@@ -204,7 +204,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                 busy = false
             }
         }
-        val optionsBuilder = PhoneAuthOptions.newBuilder(auth)
+        val options = PhoneAuthOptions.newBuilder(auth)
             .setMultiFactorHint(hint)
             .setMultiFactorSession(resolver.session)
             .setTimeout(60L, TimeUnit.SECONDS)
@@ -246,7 +246,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                 busy = false
             }
         }
-        val options = PhoneAuthOptions.newBuilder(auth)
+        val optionsBuilder = PhoneAuthOptions.newBuilder(auth)
             .setMultiFactorHint(hint)
             .setMultiFactorSession(resolver.session)
             .setTimeout(60L, TimeUnit.SECONDS)
