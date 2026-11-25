@@ -273,6 +273,14 @@ object MobsterCloudInteractions {
         return uid to db.collection("users").document(uid)
     }
 
+    fun clearLocalAccountCaches(context: Context, uid: String) {
+        if (uid.isBlank()) return
+        listOf("mobster_engagement", "mobster_watch_history", "mobster_creator_follows", "mobster_profile")
+            .forEach { namespace ->
+                mobsterAccountPreferences(context, namespace, uid).edit().clear().commit()
+            }
+    }
+
     fun ensureSignedIn(
         context: Context,
         pendingAction: String? = null,
