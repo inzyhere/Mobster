@@ -28,7 +28,7 @@ Configure the existing Firebase project used by google-services.json:
 - Username/password is linked to that same UID using a SHA-256-derived internal Firebase email alias (<digest>@auth.mobster.app). This alias is not a deliverable email and must never be displayed as a contact address.
 - Forgot-password uses a fresh phone OTP sign-in, then updates the password on that authenticated account.
 - Google is an optional linked provider. Google-created accounts are required to verify a phone before completing username/password setup.
-- Firebase SMS MFA is an optional additional factor and is challenged during username/password or Google sign-in.
+- Firebase SMS MFA is an optional additional factor and is challenged during username/password, Google, or phone-based sign-in/recovery when Firebase requires it.
 - YouTube OAuth remains a separate optional connection; it is not Mobster authentication.
 - If a phone number or Google credential is already attached to a different Firebase UID, Firebase rejects linking it to the current account. Automatic account merging is not implemented; users must sign in to the existing account rather than silently combining identities.
 
@@ -40,7 +40,7 @@ Configure the existing Firebase project used by google-services.json:
 - users/{uid}/videoFeedback/{videoId} stores per-surface satisfaction feedback.
 - users/{uid}/creatorFollows/{creatorId} stores Mobster follows for non-YouTube creators; YouTube subscriptions remain owned by the connected YouTube account and YouTube API.
 - users/{uid}/engagementEvents/{eventId} stores a bounded private stream of feed/search/playback learning signals for the account. The latest 1,000 events are retained; anonymous browsing signals stay in session memory only. Search history is derived from these records and can be removed from the account.
-- users/{uid}/history/{videoId} stores the latest watch-history entry per video.
+- users/{uid}/history/{videoId} stores the latest watch-history entry per video; the account retains at most 500 entries.
 - Firestore rules restrict these collections to the authenticated UID and block access while account deletion is active. Write rules also enforce per-collection field allowlists, URL/metadata size bounds, valid reaction values, and required timestamps. The download-suggestion worker reads the same cloud event stream directly so background recommendations do not depend on a retired local event log.
 - Existing UID-scoped local saved/liked/history records, recommendation events, and non-YouTube creator-follow keys are migrated with deterministic document IDs. Legacy keys are removed only after all cloud batches succeed.
 - Unattributed pre-account global/anonymous search, watch-history, creator-follow, profile-cache, YouTube-recommendation and engagement-event stores are cleared rather than assigned to the first account. Account-scoped legacy records are migrated only into their matching UID.
