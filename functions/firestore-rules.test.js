@@ -49,6 +49,10 @@ test("private user data access is blocked while account deletion is in progress"
   assert.match(rules, /allow get, list: if !accountDeletionInProgress\(uid\)/);
 });
 
+test("recommendation event records are private to the owning account and blocked during deletion", () => {
+  assert.match(rules, /match \/engagementEvents\/\{eventId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
+});
+
 test("creator follows are private to the owning account and blocked during account deletion", () => {
   assert.match(rules, /match \/creatorFollows\/\{creatorId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
 });
