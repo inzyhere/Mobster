@@ -566,18 +566,6 @@ internal fun ShortsFeedScreen(
 private fun shortsCreatorKey(video: ShortFeedVideo): String =
     "${video.platform}:" + video.channelId.ifBlank { video.channelUrl }.ifBlank { video.uploader }
 
-private fun isShortsCreatorFollowed(context: Context, key: String): Boolean =
-    key.isNotBlank() && mobsterAccountPreferences(context, "mobster_creator_follows")
-        .getStringSet("followed", mutableSetOf<String>()).orEmpty().contains(key)
-
-private fun setShortsCreatorFollowed(context: Context, key: String, followed: Boolean) {
-    if (key.isBlank()) return
-    val prefs = mobsterAccountPreferences(context, "mobster_creator_follows")
-    val values = prefs.getStringSet("followed", mutableSetOf<String>()).orEmpty().toMutableSet()
-    if (followed) values.add(key) else values.remove(key)
-    prefs.edit().putStringSet("followed", values).apply()
-}
-
 @OptIn(UnstableApi::class)
 @Composable
 private fun ShortVideoPage(
@@ -591,16 +579,22 @@ private fun ShortVideoPage(
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
     val creatorKey = shortsCreatorKey(video)
+    val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
     var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
     var creatorFollowed by remember(creatorKey) {
         mutableStateOf(
             if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
                 YouTubeAccountClient.isSubscribed(context, video.channelId)
-            else isShortsCreatorFollowed(context, creatorKey)
+            else mobsterCreatorFollows.contains(creatorKey)
         )
     }
     var liked by remember(video.url) {
         mutableStateOf(FeedEngagement.isLiked(context, video.url))
+    }
+    LaunchedEffect(mobsterCreatorFollows, creatorKey, video.platform) {
+        if (!video.platform.contains("youtube", true)) {
+            creatorFollowed = mobsterCreatorFollows.contains(creatorKey)
+        }
     }
     LaunchedEffect(accountToken, accountProfileRevision, creatorKey, video.url) {
         if (video.platform.contains("youtube", true)) {
@@ -880,9 +874,18 @@ private fun ShortVideoPage(
                                 }
                             }
                         }
-                    } else {
-                        creatorFollowed = !creatorFollowed
-                        setShortsCreatorFollowed(context, creatorKey, creatorFollowed)
+                    } else if (!creatorActionBusy) {
+                        if (!MobsterCloudInteractions.ensureSignedIn(context)) {
+                            Toast.makeText(context, "Sign in to follow creators across your devices.", Toast.LENGTH_LONG).show()
+                        } else {
+                            val next = !creatorFollowed
+                            if (MobsterCloudInteractions.setCreatorFollow(
+                                    context, creatorKey, video.uploader, video.platform,
+                                    video.channelUrl, next
+                                )) {
+                                creatorFollowed = next
+                            }
+                        }
                     }
                 }, enabled = video.uploader.isNotBlank() && !creatorActionBusy,
                     shape = RoundedCornerShape(50),
