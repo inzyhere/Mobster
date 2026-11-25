@@ -167,7 +167,17 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
         if (!refreshed.isEmailVerified || !refreshed.email.equals(normalizedEmail, ignoreCase = true)) {
             throw IllegalStateException("Your email is not verified yet. Open the verification message, then try again.")
         }
-        refreshed.getIdToken(true).await()
+        val emailCredential = EmailAuthProvider.getCredential(normalizedEmail, password)
+        if (refreshed.providerData.none { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
+            try {
+                refreshed.linkWithCredential(emailCredential).await()
+            } catch (linkFailure: Exception) {
+                refreshed.updatePassword(password).await()
+            }
+        } else {
+            refreshed.updatePassword(password).await()
+        }
+        auth.currentUser?.getIdToken(true)?.await()
         MobsterApi.bindVerifiedContactEmail(expectedUid = refreshed.uid)
         val clean = username.trim().removePrefix("@").lowercase()
         MobsterApi.claimUsername(clean, expectedUid = refreshed.uid)
@@ -526,7 +536,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                                 null
                             }
                             if (customToken != null) {
-                                auth.signInWithCustomToken(customToken).await().user
+                                auth.signInWithEmailAndPassword(customToken, password).await().user
                                     ?: throw IllegalStateException("Could not sign in.")
                             } else {
                                 auth.signInWithEmailAndPassword(usernameAuthAlias(clean), password).await().user
@@ -640,8 +650,8 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                         resetPassword != confirmResetPassword -> error = "Passwords do not match."
                         else -> runTask {
                             val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired.")
-                            val serverCredentialUpdated = MobsterApi.updateUsernamePasswordCredential(resetPassword, expectedUid = user.uid)
-                            if (!serverCredentialUpdated) user.updatePassword(resetPassword).await()
+                            MobsterApi.updateUsernamePasswordCredential(resetPassword, expectedUid = user.uid)
+                            user.updatePassword(resetPassword).await()
                             runCatching { MobsterPushRegistration.registerCurrentToken(context) }
                             onComplete()
                         }
