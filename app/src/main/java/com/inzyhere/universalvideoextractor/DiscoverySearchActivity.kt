@@ -286,7 +286,8 @@ private fun DiscoverySearchScreen(
             try {
                 val raw = withContext(Dispatchers.IO) {
                     ensureVidzapPython(context)
-                    val profile = FeedEngagement.profile(context)
+                    MobsterCloudInteractions.awaitEngagementEvents()
+                val profile = FeedEngagement.profile(context)
                     profile.put("seen_urls", JSONArray(results.map { it.url }))
                     Python.getInstance().getModule("feed_bridge")
                         .callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
