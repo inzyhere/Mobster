@@ -180,6 +180,10 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
       throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     }
+    const deletion = await db.collection("accountDeletionJobs").doc(uid).get();
+    if (deletion.exists && (
+      deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true
+    )) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     const user = await auth.getUser(uid);
     if (user.disabled) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     // Firebase custom-token sign-in does not perform the normal Firebase MFA challenge.
