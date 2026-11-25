@@ -181,7 +181,7 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
       targetAccountDeleted: true
     }));
 
-    // Remove every reservation owned by this UID, including stale legacy claims.
+    // Remove private verified-email and username-password authentication records.\n    const credential = await db.collection("usernameLoginCredentials").doc(uid).get();\n    if (credential.exists && credential.data().username) {\n      await db.collection("usernameLoginIndex").doc(credential.data().username).delete();\n    }\n    await db.collection("usernameLoginCredentials").doc(uid).delete();\n    await deleteMatchingDocuments(db, "usernameLoginIndex", "uid", uid);\n    await deleteMatchingDocuments(db, "contactEmailReservations", "uid", uid);\n    await deleteMatchingDocuments(db, "usernameLoginRateLimits", "uid", uid);\n\n    // Remove every reservation owned by this UID, including stale legacy claims.
     await deleteMatchingDocuments(db, "usernameReservations", "uid", uid);
 
     await Promise.all([
