@@ -526,7 +526,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                         error = "Enter a valid username and password."
                     } else runTask {
                         val user = try {
-                            val customToken = try {
+                            val firebaseEmail = try {
                                 MobsterApi.exchangeUsernamePassword(clean, password)
                             } catch (serverFailure: Exception) {
                                 val message = serverFailure.localizedMessage.orEmpty()
@@ -535,8 +535,8 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                                 if (!message.equals("Username or password is incorrect.", ignoreCase = true)) throw serverFailure
                                 null
                             }
-                            if (customToken != null) {
-                                auth.signInWithEmailAndPassword(customToken, password).await().user
+                            if (firebaseEmail != null) {
+                                auth.signInWithEmailAndPassword(firebaseEmail, password).await().user
                                     ?: throw IllegalStateException("Could not sign in.")
                             } else {
                                 auth.signInWithEmailAndPassword(usernameAuthAlias(clean), password).await().user
