@@ -568,12 +568,21 @@ object MobsterCloudInteractions {
             uploader = intent.getStringExtra("mobster.pending.creator").orEmpty(),
             platform = intent.getStringExtra("mobster.pending.platform").orEmpty().ifBlank { "Video" }
         )
+        val surface = intent.getStringExtra("mobster.pending.surface").orEmpty().ifBlank { "home" }
+        val eventType = when (action) {
+            "save" -> "save"
+            "like" -> "like"
+            "dislike" -> "dislike"
+            "satisfaction_positive" -> "satisfied"
+            "satisfaction_negative" -> "not_satisfied"
+            else -> null
+        }
         when (action) {
             "save" -> setSaved(context, entry, true)
             "like" -> setLiked(context, entry, true)
             "dislike" -> setDisliked(context, entry, true)
-            "satisfaction_positive" -> setSatisfaction(context, url, intent.getStringExtra("mobster.pending.surface").orEmpty().ifBlank { "home" }, "positive")
-            "satisfaction_negative" -> setSatisfaction(context, url, intent.getStringExtra("mobster.pending.surface").orEmpty().ifBlank { "home" }, "negative")
+            "satisfaction_positive" -> setSatisfaction(context, url, surface, "positive")
+            "satisfaction_negative" -> setSatisfaction(context, url, surface, "negative")
             "creator_follow", "creator_unfollow" -> setCreatorFollow(
                 context,
                 intent.getStringExtra("mobster.pending.creator_key").orEmpty(),
@@ -581,6 +590,12 @@ object MobsterCloudInteractions {
                 intent.getStringExtra("mobster.pending.platform").orEmpty(),
                 intent.getStringExtra("mobster.pending.creator_url").orEmpty(),
                 action == "creator_follow"
+            )
+        }
+        if (eventType != null) {
+            FeedEngagement.record(
+                context, eventType, url, entry.title, entry.uploader, entry.platform,
+                surface = surface, thumbnail = entry.thumbnail
             )
         }
     }
