@@ -618,7 +618,18 @@ private fun ShortVideoPage(
     }
     var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
     var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
-    var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url, "shorts")) }
+    val cloudLiked by MobsterCloudInteractions.likedFlow.collectAsState()
+    val cloudDisliked by MobsterCloudInteractions.dislikedFlow.collectAsState()
+    val cloudSaved by MobsterCloudInteractions.savedFlow.collectAsState()
+    LaunchedEffect(cloudLiked, cloudDisliked, cloudSaved, accountToken, video.url) {
+        val cloudLikeSelected = cloudLiked.any { it.url == video.url }
+        liked = if (video.platform.contains("youtube", true) && accountToken != null) {
+            cloudLikeSelected || YouTubeAccountClient.isVideoLiked(context, video.url)
+        } else cloudLikeSelected
+        disliked = cloudDisliked.any { it.url == video.url }
+        saved = cloudSaved.any { it.url == video.url }
+    }
+        var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url, "shorts")) }
     var showSatisfactionDialog by remember(video.url) { mutableStateOf(false) }
     var muted by remember(video.url) { mutableStateOf(false) }
     var subtitlesEnabled by remember(video.url) { mutableStateOf(false) }
