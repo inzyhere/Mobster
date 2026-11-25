@@ -37,6 +37,17 @@ object MobsterBackend {
         return user
     }
 
+    suspend fun linkGoogle(context: Context): FirebaseUser {
+        val current = auth.currentUser
+            ?: throw IllegalStateException("Sign in to your Mobster account before connecting Google.")
+        val googleToken = obtainGoogleIdToken(context)
+        val credential = GoogleAuthProvider.getCredential(googleToken.idToken, null)
+        val linked = current.linkWithCredential(credential).await().user
+            ?: throw IllegalStateException("Google could not be connected to this Mobster account.")
+        require(auth.currentUser?.uid == current.uid) { "The signed-in account changed." }
+        return linked
+    }
+
     /**
      * Credential Manager's account-filtered Google ID option can report
      * NoCredentialException on devices where the Google sign-in UI is still
