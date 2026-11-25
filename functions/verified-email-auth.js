@@ -68,7 +68,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
         const previous = await tx.get(previousRef);
         if (previous.exists && previous.data().uid === uid) tx.delete(previousRef);
       }
-      tx.set(reservationRef, { uid, createdAt: contactSnap.exists ? contactSnap.data().createdAt : new Date(clock()) });
+      tx.set(reservationRef, { uid, createdAt: contactSnap.exists && contactSnap.data().createdAt ? contactSnap.data().createdAt : new Date(clock()) });
       tx.set(contactRef, {
         email: normalizedEmail,
         emailKey,
@@ -195,6 +195,15 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     return { customToken };
   }
 
+  async function getUsernamePasswordStatus({ uid }) {
+    const snap = await db.collection("usernameLoginCredentials").doc(uid).get();
+    if (!snap.exists) return { enrolled: false, username: null };
+    return {
+      enrolled: true,
+      username: typeof snap.data().username === "string" ? snap.data().username : null
+    };
+  }
+
   async function updateUsernamePassword({ uid, password }) {
     if (!validPassword(password)) throw new VerifiedEmailAuthError("weak_password", "Use a password between 10 and 128 characters.");
     const credentialRef = db.collection("usernameLoginCredentials").doc(uid);
@@ -230,7 +239,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     return { removed: true };
   }
 
-  return { bindVerifiedContactEmail, getContactEmail, enrollUsernamePassword, exchangeUsernamePassword, updateUsernamePassword, removeAccountAuthData };
+  return { bindVerifiedContactEmail, getContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, removeAccountAuthData };
 }
 
 module.exports = { VerifiedEmailAuthError, createVerifiedEmailAuthService, normalizeUsername, normalizeEmail };
