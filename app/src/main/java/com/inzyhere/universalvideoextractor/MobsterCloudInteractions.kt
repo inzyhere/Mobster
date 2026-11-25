@@ -15,6 +15,9 @@ import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Date
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -36,18 +39,22 @@ object MobsterCloudInteractions {
     private var feedbackListener: ListenerRegistration? = null
     private var historyListener: ListenerRegistration? = null
     private var creatorFollowsListener: ListenerRegistration? = null
+    private var engagementListener: ListenerRegistration? = null
 
     private val saved = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val liked = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val disliked = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val history = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val creatorFollows = ConcurrentHashMap<String, Map<String, Any>>()
+    private val engagementEvents = ConcurrentHashMap<String, JSONObject>()
+    private var eventWritesSincePrune = 0
     private val feedback = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val savedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val likedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val dislikedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val historyState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val creatorFollowsState = MutableStateFlow<Set<String>>(emptySet())
+    private val engagementEventsReadyState = MutableStateFlow(false)
 
     val savedFlow: StateFlow<List<WatchHistoryEntry>> = savedState
     val likedFlow: StateFlow<List<WatchHistoryEntry>> = likedState
@@ -60,6 +67,11 @@ object MobsterCloudInteractions {
     private fun publishDisliked() { dislikedState.value = disliked.values.sortedByDescending { it.watchedAt } }
     private fun publishHistory() { historyState.value = history.values.sortedByDescending { it.watchedAt } }
     private fun publishCreatorFollows() { creatorFollowsState.value = creatorFollows.keys.toSet() }
+    fun engagementEventRows(): List<JSONObject> = engagementEvents.values.sortedBy { it.optLong("at") }.map { JSONObject(it.toString()) }
+    suspend fun awaitEngagementEvents(timeoutMs: Long = 4_000L) {
+        if (auth.currentUser == null) return
+        withTimeoutOrNull(timeoutMs) { engagementEventsReadyState.first { it } }
+    }
 
     private fun key(url: String): String = MessageDigest.getInstance("SHA-256")
         .digest(url.trim().toByteArray(Charsets.UTF_8))
@@ -83,12 +95,14 @@ object MobsterCloudInteractions {
         feedbackListener?.remove()
         historyListener?.remove()
         creatorFollowsListener?.remove()
+        engagementListener?.remove()
         savedListener = null
         likedListener = null
         dislikedListener = null
         feedbackListener = null
         historyListener = null
         creatorFollowsListener = null
+        engagementListener = null
         activeUid = uid
         saved.clear()
         liked.clear()
@@ -96,6 +110,9 @@ object MobsterCloudInteractions {
         feedback.clear()
         history.clear()
         creatorFollows.clear()
+        engagementEvents.clear()
+        eventWritesSincePrune = 0
+        engagementEventsReadyState.value = uid.isNullOrBlank()
         publishCreatorFollows()
         publishSaved()
         publishLiked()
@@ -157,6 +174,39 @@ object MobsterCloudInteractions {
             }
             publishHistory()
         }
+        engagementListener = account.collection("engagementEvents")
+            .orderBy("at", Query.Direction.ASCENDING)
+            .limit(MAX_HISTORY_ENTRIES.toLong())
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w(TAG, "Recommendation event sync failed.", error)
+                    engagementEventsReadyState.value = true
+                    return@addSnapshotListener
+                }
+                if (auth.currentUser?.uid != uid) return@addSnapshotListener
+                engagementEvents.clear()
+                snapshot?.documents?.forEach { document ->
+                    val row = document.data ?: return@forEach
+                    val at = document.getTimestamp("at")?.toDate()?.time
+                        ?: document.getLong("at") ?: 0L
+                    val json = JSONObject()
+                        .put("type", row["type"]?.toString().orEmpty())
+                        .put("url", row["url"]?.toString().orEmpty())
+                        .put("title", row["title"]?.toString().orEmpty())
+                        .put("creator", row["creator"]?.toString().orEmpty())
+                        .put("platform", row["platform"]?.toString().orEmpty())
+                        .put("topic", row["topic"]?.toString().orEmpty())
+                        .put("query", row["query"]?.toString().orEmpty())
+                        .put("value", (row["value"] as? Number)?.toLong() ?: 0L)
+                        .put("duration", (row["duration"] as? Number)?.toLong() ?: 0L)
+                        .put("surface", row["surface"]?.toString().orEmpty().ifBlank { "home" })
+                        .put("position", (row["position"] as? Number)?.toInt() ?: -1)
+                        .put("thumbnail", row["thumbnail"]?.toString().orEmpty())
+                        .put("at", at)
+                    engagementEvents[document.id] = json
+                }
+                engagementEventsReadyState.value = true
+            }
         creatorFollowsListener = account.collection("creatorFollows").addSnapshotListener { snapshot, error ->
             if (error != null) { Log.w(TAG, "Creator follows sync failed.", error); return@addSnapshotListener }
             if (auth.currentUser?.uid != uid) return@addSnapshotListener
@@ -168,6 +218,58 @@ object MobsterCloudInteractions {
             publishCreatorFollows()
         }
         appContext?.let { migrateLegacyInteractions(it, uid); migrateLegacyCreatorFollows(it, uid) }
+    }
+
+    fun recordEngagementEvent(context: Context, event: JSONObject): Boolean {
+        val (uid, account) = accountFor(context, requireLogin = false) ?: return false
+        val type = event.optString("type")
+        val url = event.optString("url")
+        val surface = event.optString("surface", "home")
+        if (type.isBlank()) return false
+        val eventId = if (type == "watch_duration") key("$type|$surface|$url")
+            else UUID.randomUUID().toString()
+        val at = event.optLong("at", System.currentTimeMillis()).coerceAtLeast(0L)
+        val row = mapOf<String, Any>(
+            "type" to type.take(40),
+            "url" to url.take(2048),
+            "title" to event.optString("title").take(300),
+            "creator" to event.optString("creator").take(200),
+            "platform" to event.optString("platform").take(80),
+            "topic" to event.optString("topic").take(300),
+            "query" to event.optString("query").take(300),
+            "value" to event.optLong("value").coerceAtLeast(0L),
+            "duration" to event.optLong("duration").coerceAtLeast(0L),
+            "surface" to surface.take(32),
+            "position" to event.optInt("position").coerceAtLeast(-1),
+            "thumbnail" to event.optString("thumbnail").take(2048),
+            "at" to Date(at),
+            "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+        )
+        engagementEvents[eventId] = JSONObject(event.toString())
+        account.collection("engagementEvents").document(eventId).set(row)
+            .addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) {
+                    engagementEvents.remove(eventId)
+                    Log.w(TAG, "Could not sync recommendation event.", error)
+                }
+            }
+        eventWritesSincePrune += 1
+        if (eventWritesSincePrune >= 50) {
+            eventWritesSincePrune = 0
+            account.collection("engagementEvents")
+                .orderBy("at", Query.Direction.DESCENDING)
+                .limit((MAX_HISTORY_ENTRIES + 1).toLong())
+                .get()
+                .addOnSuccessListener { snapshot ->
+                    if (auth.currentUser?.uid != uid || snapshot.size() <= MAX_HISTORY_ENTRIES) return@addOnSuccessListener
+                    snapshot.documents.drop(MAX_HISTORY_ENTRIES).chunked(400).forEach { oldDocuments ->
+                        val batch = db.batch()
+                        oldDocuments.forEach { batch.delete(it.reference) }
+                        batch.commit()
+                    }
+                }
+        }
+        return true
     }
 
     fun setCreatorFollow(
