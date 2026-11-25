@@ -167,6 +167,8 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
         if (!refreshed.isEmailVerified || !refreshed.email.equals(normalizedEmail, ignoreCase = true)) {
             throw IllegalStateException("Your email is not verified yet. Open the verification message, then try again.")
         }
+        refreshed.getIdToken(true).await()
+        MobsterApi.bindVerifiedContactEmail(expectedUid = refreshed.uid)
         val emailCredential = EmailAuthProvider.getCredential(normalizedEmail, password)
         if (refreshed.providerData.none { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
             try {
@@ -178,7 +180,6 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
             refreshed.updatePassword(password).await()
         }
         auth.currentUser?.getIdToken(true)?.await()
-        MobsterApi.bindVerifiedContactEmail(expectedUid = refreshed.uid)
         val clean = username.trim().removePrefix("@").lowercase()
         MobsterApi.claimUsername(clean, expectedUid = refreshed.uid)
         MobsterApi.enrollUsernamePassword(clean, password, expectedUid = refreshed.uid)
