@@ -919,4 +919,11 @@ object MobsterApi {
         }
     }
 
+    /** Keep the server-mediated password verifier in sync after phone-verified recovery. */
+    suspend fun updateUsernamePasswordCredential(password: String, expectedUid: String? = null) {
+        require(password.length in 10..128)
+        request("PUT", "/v1/me/username-credential",
+            JSONObject().put("password", password), expectedUid = expectedUid)
+    }
+
 }
