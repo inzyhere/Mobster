@@ -707,11 +707,15 @@ object MobsterCloudInteractions {
         val (uid, account) = accountFor(context) ?: return
         val previous = history.remove(url)
         publishHistory()
-        account.collection("history").document(key(url)).delete().addOnFailureListener { error ->
-            if (auth.currentUser?.uid == uid && previous != null) { history[url] = previous; publishHistory() }
-            Log.w(TAG, "Could not remove history entry.", error)
-        }
-        removeWatchEvents(context, url)
+        account.collection("history").document(key(url))
+            .delete()
+            .addOnSuccessListener {
+                if (auth.currentUser?.uid == uid) removeWatchEvents(context, url)
+            }
+            .addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid && previous != null) { history[url] = previous; publishHistory() }
+                Log.w(TAG, "Could not remove history entry.", error)
+            }
     }
 
     fun clearHistory(context: Context) {
