@@ -27,11 +27,12 @@ const { FieldValue } = require("firebase-admin/firestore");
 const { defineSecret } = require("firebase-functions/params");
 
 const youtubeDataApiKey = defineSecret("YOUTUBE_DATA_API_KEY");
+const contactEmailHmacKey = defineSecret("MOBSTER_CONTACT_EMAIL_HMAC_KEY");
 
 initializeApp();
 const db = getFirestore();
 const bucket = getStorage().bucket();
-const verifiedEmailAuth = createVerifiedEmailAuthService({ db, auth: getAuth() });
+const verifiedEmailAuth = createVerifiedEmailAuthService({ db, auth: getAuth(), emailDigestKey: () => contactEmailHmacKey.value() });
 const liveStreamVerifier = createLiveStreamVerifier({
   adapters: { youtube: createYouTubeLiveStatusAdapter({ apiKey: () => youtubeDataApiKey.value() }) }
 });
@@ -77,7 +78,7 @@ exports.deliverMobsterNotificationPush = onDocumentCreated(
 );
 
 exports.mobsterApiV1 = onRequest(
-  { cors: false, timeoutSeconds: 120, memory: "512MiB", secrets: [youtubeDataApiKey] },
+  { cors: false, timeoutSeconds: 120, memory: "512MiB", secrets: [youtubeDataApiKey, contactEmailHmacKey] },
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
     getContactEmail: args => verifiedEmailAuth.getContactEmail(args),
