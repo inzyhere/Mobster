@@ -67,6 +67,8 @@ object MobsterCloudInteractions {
         saved.clear()
         liked.clear()
         history.clear()
+        publishSaved()
+        publishLiked()
         publishHistory()
         if (uid.isNullOrBlank()) return
 
@@ -78,6 +80,7 @@ object MobsterCloudInteractions {
             snapshot?.documents?.forEach { document ->
                 parseEntry(document)?.let { saved[it.url] = it }
             }
+            publishSaved()
         }
         likedListener = account.collection("likedVideos").addSnapshotListener { snapshot, error ->
             if (error != null) { Log.w(TAG, "Liked videos sync failed.", error); return@addSnapshotListener }
@@ -86,6 +89,7 @@ object MobsterCloudInteractions {
             snapshot?.documents?.forEach { document ->
                 parseEntry(document)?.let { liked[it.url] = it }
             }
+            publishLiked()
         }
         historyListener = account.collection("history").addSnapshotListener { snapshot, error ->
             if (error != null) { Log.w(TAG, "Watch history sync failed.", error); return@addSnapshotListener }
@@ -94,6 +98,7 @@ object MobsterCloudInteractions {
             snapshot?.documents?.forEach { document ->
                 parseEntry(document)?.let { history[it.url] = it }
             }
+            publishHistory()
         }
     }
 
