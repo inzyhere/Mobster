@@ -699,10 +699,13 @@ object MobsterCloudInteractions {
 
     private fun removeWatchEvents(context: Context, url: String? = null) {
         val (uid, account) = accountFor(context, requireLogin = false) ?: return
-        engagementEvents.entries.removeIf { (_, event) ->
-            event.optString("type") in WATCH_EVENT_TYPES &&
-                (url == null || event.optString("url") == url)
-        }
+        val removedEvents = engagementEvents.entries
+            .filter { (_, event) ->
+                event.optString("type") in WATCH_EVENT_TYPES &&
+                    (url == null || event.optString("url") == url)
+            }
+            .associate { (id, event) -> id to JSONObject(event.toString()) }
+        removedEvents.keys.forEach(engagementEvents::remove)
         val query = if (url.isNullOrBlank()) account.collection("engagementEvents")
             else account.collection("engagementEvents").whereEqualTo("url", url)
         query.get().addOnSuccessListener { snapshot ->
@@ -715,9 +718,11 @@ object MobsterCloudInteractions {
                 }
             com.google.android.gms.tasks.Tasks.whenAll(commits)
                 .addOnFailureListener { error ->
+                    if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
                     Log.w(TAG, "Could not delete all matching watch activity events.", error)
                 }
         }.addOnFailureListener { error ->
+            if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
             Log.w(TAG, "Could not clear matching watch activity events.", error)
         }
     }
