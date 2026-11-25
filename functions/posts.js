@@ -329,6 +329,17 @@ async function createPost({ db, bucket, uid, type, text = "", title = "", artist
   return { postId, type, text: text.trim(), title: title.trim(), artist: artist.trim(), rightsConfirmed: type === "audio", mediaPath: mediaMetadata ? mediaPath : null, mediaContentType: mediaMetadata ? mediaMetadata.contentType : null, mediaSize: mediaMetadata ? mediaMetadata.size : null, status: "published" };
 }
 
+async function safeCount(query) {
+  try {
+    if (!query || typeof query.count !== "function") return 0;
+    const snapshot = await query.count().get();
+    const count = snapshot.data()?.count;
+    return Number.isSafeInteger(count) && count >= 0 ? count : 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20, type = null }) {
   if (!uid) throw fail("unauthenticated", "Sign in is required.");
   if (type !== null && type !== undefined && !POST_TYPES.has(type)) throw fail("invalid_post_filter", "Choose text, voice or audio posts.");
@@ -349,6 +360,13 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
   if (!own && target.profile.visibility !== "public" && !follow.exists) {
     throw fail("profile_not_found", "Profile not found.");
   }
+
+  const [postCount, followerCount, followingCount] = await Promise.all([
+    safeCount(db.collection("posts").where("authorUid", "==", target.uid)
+      .where("status", "==", "published")),
+    safeCount(db.collection("followEdges").where("followedUid", "==", target.uid)),
+    safeCount(db.collection("followEdges").where("followerUid", "==", target.uid))
+  ]);
 
   const pageSize = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 20, 30));
   let query = db.collection("posts").where("authorUid", "==", target.uid)
@@ -375,7 +393,10 @@ async function listPosts({ db, uid, requestedUsername, cursor = null, limit = 20
     profile: {
       username: target.profile.username,
       displayName: target.profile.displayName || "",
-      photoPath: target.profile.photoPath || ""
+      photoPath: target.profile.photoPath || "",
+      postCount,
+      followerCount,
+      followingCount
     },
     posts: docs.map((doc, index) => {
       const row = doc.data();
