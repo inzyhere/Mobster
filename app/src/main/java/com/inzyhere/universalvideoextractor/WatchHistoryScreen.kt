@@ -63,21 +63,13 @@ object WatchHistoryStore {
 @Composable
 fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var entries by remember { mutableStateOf(WatchHistoryStore.all(context)) }
-    var savedEntries by remember { mutableStateOf(FeedEngagement.savedEntries(context)) }
-    var likedEntries by remember { mutableStateOf(FeedEngagement.likedEntries(context)) }
+    val entries by MobsterCloudInteractions.historyFlow.collectAsState()
+    val savedEntries by MobsterCloudInteractions.savedFlow.collectAsState()
+    val likedEntries by MobsterCloudInteractions.likedFlow.collectAsState()
     var collection by remember { mutableStateOf("history") }
     var query by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) { entries = WatchHistoryStore.all(context); savedEntries = FeedEngagement.savedEntries(context); likedEntries = FeedEngagement.likedEntries(context) }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
     val sourceEntries = when (collection) {
         "liked" -> likedEntries
         "saved" -> savedEntries
@@ -173,11 +165,10 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear watch history?") },
-            text = { Text("This removes all videos from Mobster's local watch history. This can't be undone.") },
+            text = { Text("This removes your Mobster watch history from your account. This can't be undone.") },
             confirmButton = {
                 TextButton(onClick = {
                     WatchHistoryStore.clear(context)
-                    entries = emptyList()
                     confirmClear = false
                 }) { Text("Clear history") }
             },
