@@ -19,7 +19,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, exchangeUsernamePassword, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, exchangeUsernamePassword, updateUsernamePassword, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -153,7 +153,26 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           return json(res, status, { error: { code: error.code || "credential_setup_failed", message: error.message || "Username sign-in could not be set up." } });
         }
       }
-      res.set("Allow", "POST, OPTIONS");
+      if (req.method === "PUT") {
+        const body = req.body;
+        if (!body || typeof body !== "object" || Array.isArray(body) ||
+            Object.keys(body).some(key => key !== "password") || typeof body.password !== "string") {
+          return json(res, 400, { error: { code: "invalid_request", message: "Provide a new password." } });
+        }
+        if (!updateUsernamePassword) return json(res, 503, { error: { code: "unavailable", message: "Password update is unavailable." } });
+        const authTime = Number(claims.auth_time);
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        if (!Number.isFinite(authTime) || authTime <= 0 || authTime > nowSeconds + 60 || nowSeconds - authTime > 300) {
+          return json(res, 401, { error: { code: "recent_login_required", message: "Sign in again before changing your password." } });
+        }
+        try {
+          const data = await updateUsernamePassword({ uid: claims.uid, password: body.password });
+          return json(res, 200, { data });
+        } catch (error) {
+          return json(res, 400, { error: { code: error.code || "password_update_failed", message: error.message || "Password could not be updated." } });
+        }
+      }
+      res.set("Allow", "POST, PUT, OPTIONS");
       return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
     }
 
