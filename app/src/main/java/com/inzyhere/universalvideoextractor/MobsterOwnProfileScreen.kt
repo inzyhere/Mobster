@@ -48,7 +48,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun MobsterOwnProfileScreen(
     onBack: () -> Unit,
-    onEditProfile: () -> Unit
+    onEditProfile: () -> Unit,
+    onChangeAvatar: () -> Unit,
+    avatarBitmap: androidx.compose.ui.graphics.ImageBitmap?
 ) {
     val context = LocalContext.current
     val uid = FirebaseAuth.getInstance().currentUser?.uid
@@ -119,10 +121,11 @@ fun MobsterOwnProfileScreen(
                     Surface(
                         modifier = Modifier.size(88.dp),
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        onClick = onChangeAvatar
                     ) {
-                        if (avatar != null) {
-                            Image(avatar!!, "Profile picture", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        if (avatarBitmap != null || avatar != null) {
+                            Image(avatarBitmap ?: avatar!!, "Profile picture", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         } else {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.Person, null, modifier = Modifier.size(40.dp))
