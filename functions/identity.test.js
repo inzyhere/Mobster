@@ -159,14 +159,14 @@ test("private account sync stores only verified contact data and strips unknown 
   ].sort());
 });
 
-test("private account sync accepts email only when the verified token claim is true", async () => {
+test("private account sync never duplicates contact email in the root account profile", async () => {
   const { syncPrivateAccountProfile } = require("./identity");
   const db = fakeDb({});
   await syncPrivateAccountProfile({
     db, uid: "user-2",
     claims: { uid: "user-2", email: "verified@example.invalid", email_verified: true }
   });
-  assert.equal(db.documents.get("users/user-2").email, "verified@example.invalid");
+  assert.equal(db.documents.get("users/user-2").email, "");
 });
 
 test("username normalization is case-insensitive and accepts an optional @ prefix", () => {
