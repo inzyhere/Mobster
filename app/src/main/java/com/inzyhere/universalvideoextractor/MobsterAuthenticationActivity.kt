@@ -43,6 +43,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.auth.FirebaseAuthMultiFactorException
+import com.google.firebase.auth.MultiFactorResolver
+import com.google.firebase.auth.PhoneMultiFactorGenerator
+import com.google.firebase.auth.PhoneMultiFactorInfo
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.security.MessageDigest
@@ -70,7 +74,7 @@ class MobsterAuthenticationActivity : ComponentActivity() {
     }
 }
 
-private enum class AuthPage { HOME, PHONE, OTP, USERNAME, SETUP, LINK_PHONE, LINK_PHONE_OTP, RESET_PHONE, RESET_OTP, RESET_PASSWORD }
+private enum class AuthPage { HOME, PHONE, OTP, USERNAME, SETUP, LINK_PHONE, LINK_PHONE_OTP, RESET_PHONE, RESET_OTP, RESET_PASSWORD, MFA_OTP }
 
 private fun usernameAuthAlias(username: String): String {
     val normalized = username.trim().removePrefix("@").lowercase()
@@ -96,6 +100,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
     var displayName by remember { mutableStateOf("") }
     var resetPassword by remember { mutableStateOf("") }
     var verificationId by remember { mutableStateOf<String?>(null) }
+    var mfaResolver by remember { mutableStateOf<MultiFactorResolver?>(null) }
     var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
     var linkPhoneMode by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -179,6 +184,50 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
         finishAuthenticatedUser()
     }
 
+    fun beginMfaChallenge(exception: FirebaseAuthMultiFactorException) {
+        val resolver = auth.getMultiFactorResolver(exception)
+        val hint = resolver.hints.filterIsInstance<PhoneMultiFactorInfo>().firstOrNull()
+        val host = activity
+        if (hint == null || host == null) {
+            error = "This account requires a second factor that this app cannot verify."
+            return
+        }
+        mfaResolver = resolver
+        busy = true
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                scope.launch {
+                    try {
+                        val activeResolver = mfaResolver
+                            ?: throw IllegalStateException("The security challenge expired. Sign in again.")
+                        activeResolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
+                        mfaResolver = null
+                        finishAuthenticatedUser()
+                    } catch (failure: Exception) {
+                        error = failure.localizedMessage ?: "Second-factor verification failed."
+                    } finally { busy = false }
+                }
+            }
+            override fun onVerificationFailed(exception: com.google.firebase.FirebaseException) {
+                busy = false
+                error = exception.localizedMessage ?: "Could not send the security code."
+            }
+            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                verificationId = id
+                page = AuthPage.MFA_OTP
+                busy = false
+            }
+        }
+        val options = PhoneAuthOptions.newBuilder(auth)
+            .setMultiFactorHint(hint)
+            .setMultiFactorSession(resolver.session)
+            .setTimeout(60L, TimeUnit.SECONDS)
+            .setActivity(host)
+            .setCallbacks(callbacks)
+            .build()
+        PhoneAuthProvider.verifyPhoneNumber(options)
+    }
+
     fun verifyOtp(forReset: Boolean) {
         val id = verificationId
         if (id.isNullOrBlank() || otp.length !in 4..8) {
@@ -227,6 +276,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                     AuthPage.RESET_PHONE -> AuthPage.USERNAME
                     AuthPage.RESET_OTP -> AuthPage.RESET_PHONE
                     AuthPage.RESET_PASSWORD -> AuthPage.RESET_OTP
+                    AuthPage.MFA_OTP -> AuthPage.USERNAME
                 }
                 if (page == AuthPage.HOME) onCancel()
             }) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
@@ -244,6 +294,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 AuthPage.RESET_PHONE -> "Recover your account"
                 AuthPage.RESET_OTP -> "Verify it's you"
                 AuthPage.RESET_PASSWORD -> "Choose a new password"
+                AuthPage.MFA_OTP -> "Verify your sign-in"
             },
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
@@ -258,6 +309,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 AuthPage.LINK_PHONE, AuthPage.LINK_PHONE_OTP -> "Verify a mobile number so you can recover your account if you forget your password."
                 AuthPage.RESET_PHONE -> "Enter the verified phone number connected to your account."
                 AuthPage.RESET_PASSWORD -> "Your phone is verified. Set a new password for your account."
+                AuthPage.MFA_OTP -> "Enter the second-factor code sent to your enrolled phone number."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -271,7 +323,12 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 }
                 OutlinedButton(onClick = {
                     runTask {
-                        val user = MobsterBackend.signIn(context)
+                        val user = try {
+                            MobsterBackend.signIn(context)
+                        } catch (mfa: FirebaseAuthMultiFactorException) {
+                            beginMfaChallenge(mfa)
+                            return@runTask
+                        }
                         MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
                         val profile = try {
                             MobsterApi.myProfile(expectedUid = user.uid)
@@ -297,10 +354,23 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 Button(onClick = { linkPhoneMode = page == AuthPage.LINK_PHONE; sendOtp(page == AuthPage.RESET_PHONE) },
                     modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Send verification code") }
             }
-            AuthPage.OTP, AuthPage.RESET_OTP, AuthPage.LINK_PHONE_OTP -> {
+            AuthPage.OTP, AuthPage.RESET_OTP, AuthPage.LINK_PHONE_OTP, AuthPage.MFA_OTP -> {
                 OutlinedTextField(otp, { otp = it.filter(Char::isDigit).take(8) },
                     modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Verification code") })
-                Button(onClick = { verifyOtp(page == AuthPage.RESET_OTP) },
+                Button(onClick = {
+                    if (page == AuthPage.MFA_OTP) {
+                        val id = verificationId
+                        val resolver = mfaResolver
+                        if (id.isNullOrBlank() || resolver == null || otp.length !in 4..8) {
+                            error = "Enter the second-factor verification code."
+                        } else runTask {
+                            val credential = PhoneAuthProvider.getCredential(id, otp.trim())
+                            resolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
+                            mfaResolver = null
+                            finishAuthenticatedUser()
+                        }
+                    } else verifyOtp(page == AuthPage.RESET_OTP)
+                },
                     modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Verify and continue") }
                 TextButton(onClick = { sendOtp(page == AuthPage.RESET_OTP) }, enabled = !busy) { Text("Resend code") }
             }
@@ -318,8 +388,13 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                     if (!clean.matches(Regex("^[a-z0-9][a-z0-9_]{1,18}[a-z0-9]$")) || password.isBlank()) {
                         error = "Enter a valid username and password."
                     } else runTask {
-                        val user = auth.signInWithEmailAndPassword(usernameAuthAlias(clean), password).await().user
-                            ?: throw IllegalStateException("Could not sign in.")
+                        val user = try {
+                            auth.signInWithEmailAndPassword(usernameAuthAlias(clean), password).await().user
+                                ?: throw IllegalStateException("Could not sign in.")
+                        } catch (mfa: FirebaseAuthMultiFactorException) {
+                            beginMfaChallenge(mfa)
+                            return@runTask
+                        }
                         MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
                         val profile = try {
                             MobsterApi.myProfile(expectedUid = user.uid)
