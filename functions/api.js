@@ -155,7 +155,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           return json(res, 401, { error: { code: "recent_login_required", message: "Verify your contact email again, then retry account setup." } });
         }
         try {
-          const data = await enrollUsernamePassword({ uid: claims.uid, username: body.username, password: body.password });
+          const data = await enrollUsernamePassword({ uid: claims.uid, username: body.username, password: body.password, verifiedEmail: claims.email });
           return json(res, 200, { data });
         } catch (error) {
           const status = error.code === "username_unavailable" ? 409 : 400;
