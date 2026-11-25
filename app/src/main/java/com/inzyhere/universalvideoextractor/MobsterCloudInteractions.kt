@@ -10,6 +10,10 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONArray
+import org.json.JSONObject
+import com.google.android.gms.tasks.Task
+import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -23,6 +27,7 @@ object MobsterCloudInteractions {
     private val db by lazy { FirebaseFirestore.getInstance() }
     private var authListener: FirebaseAuth.AuthStateListener? = null
     private var activeUid: String? = null
+    private var appContext: Context? = null
     private var savedListener: ListenerRegistration? = null
     private var likedListener: ListenerRegistration? = null
     private var historyListener: ListenerRegistration? = null
@@ -47,7 +52,8 @@ object MobsterCloudInteractions {
         .joinToString("") { "%02x".format(it) }
 
     @Synchronized
-    fun start() {
+    fun start(context: Context? = null) {
+        if (context != null) appContext = context.applicationContext
         if (authListener != null) return
         authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             bindAccount(firebaseAuth.currentUser?.uid)
@@ -100,6 +106,7 @@ object MobsterCloudInteractions {
             }
             publishHistory()
         }
+        appContext?.let { migrateLegacyInteractions(it, uid) }
     }
 
     private fun parseEntry(document: DocumentSnapshot): WatchHistoryEntry? {
@@ -122,7 +129,7 @@ object MobsterCloudInteractions {
     }
 
     private fun accountFor(context: Context, requireLogin: Boolean = true): Pair<String, com.google.firebase.firestore.DocumentReference>? {
-        start()
+        start(context)
         val uid = auth.currentUser?.uid
         if (uid.isNullOrBlank()) {
             if (requireLogin) runCatching {
@@ -236,4 +243,69 @@ object MobsterCloudInteractions {
             }
         }
     }
+    /**
+     * One-time, idempotent migration of the previous UID-isolated local save,
+     * like and history records. Legacy keys are cleared only after every cloud
+     * batch commits successfully for the same authenticated UID.
+     */
+    private fun migrateLegacyInteractions(context: Context, uid: String) {
+        if (auth.currentUser?.uid != uid) return
+        val historyPrefs = mobsterAccountPreferences(context, "mobster_watch_history", uid)
+        val engagementPrefs = mobsterAccountPreferences(context, "mobster_engagement", uid)
+        val historyRows = runCatching {
+            JSONArray(historyPrefs.getString("entries", "[]") ?: "[]")
+        }.getOrElse { JSONArray() }
+        val states = runCatching {
+            JSONObject(engagementPrefs.getString("video_states", "{}") ?: "{}")
+        }.getOrElse { JSONObject() }
+        val writes = mutableListOf<Pair<String, Map<String, Any>>>()
+        for (i in 0 until historyRows.length()) {
+            val item = historyRows.optJSONObject(i) ?: continue
+            val url = item.optString("url")
+            if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+            val at = item.optLong("watchedAt", System.currentTimeMillis()).coerceAtLeast(0L)
+            writes += "history" to mapOf(
+                "url" to url, "title" to item.optString("title", "Video"),
+                "thumbnail" to item.optString("thumbnail"), "uploader" to item.optString("uploader"),
+                "platform" to item.optString("platform", "Video"), "watchedAt" to Date(at),
+                "updatedAt" to Date(at)
+            )
+        }
+        val keys = states.keys()
+        while (keys.hasNext()) {
+            val url = keys.next()
+            if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+            val item = states.optJSONObject(url) ?: continue
+            val base = mapOf(
+                "url" to url, "title" to item.optString("title", "Video"),
+                "creator" to item.optString("creator"), "platform" to item.optString("platform", "Video"),
+                "thumbnail" to item.optString("thumbnail")
+            )
+            if (item.optBoolean("saved")) writes += "savedVideos" to base + ("savedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))
+            if (item.optBoolean("liked")) writes += "likedVideos" to base + ("likedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))
+        }
+        val account = db.collection("users").document(uid)
+        val tasks = writes.chunked(400).map { chunk ->
+            val batch = db.batch()
+            chunk.forEach { (collection, fields) ->
+                val url = fields["url"] as? String ?: return@forEach
+                batch.set(account.collection(collection).document(key(url)), fields, SetOptions.merge())
+            }
+            batch.commit()
+        }
+        if (tasks.isEmpty()) {
+            historyPrefs.edit().remove("entries").apply()
+            engagementPrefs.edit().remove("video_states").apply()
+            return
+        }
+        com.google.android.gms.tasks.Tasks.whenAll(tasks).addOnSuccessListener {
+            if (auth.currentUser?.uid == uid) {
+                historyPrefs.edit().remove("entries").apply()
+                engagementPrefs.edit().remove("video_states").apply()
+            }
+        }.addOnFailureListener { error ->
+            Log.w(TAG, "Legacy interaction migration will retry after the next account sync.", error)
+        }
+    }
+
 }
