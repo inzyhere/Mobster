@@ -24,9 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -149,9 +146,9 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                             },
                             onRemove = {
                                 when (collection) {
-                                    "liked" -> { FeedEngagement.removeLike(context, entry.url); likedEntries = FeedEngagement.likedEntries(context) }
-                                    "saved" -> { FeedEngagement.removeSaved(context, entry.url); savedEntries = FeedEngagement.savedEntries(context) }
-                                    else -> { WatchHistoryStore.remove(context, entry.url); entries = entries.filterNot { it.url == entry.url } }
+                                    "liked" -> FeedEngagement.removeLike(context, entry.url)
+                                    "saved" -> FeedEngagement.removeSaved(context, entry.url)
+                                    else -> WatchHistoryStore.remove(context, entry.url)
                                 }
                             },
                             removeLabel = when (collection) { "liked" -> "Remove like"; "saved" -> "Remove from Watch later"; else -> "Remove from watch history" }
