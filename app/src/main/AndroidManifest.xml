@@ -127,6 +127,7 @@
                 <data android:scheme="mobster" android:host="capture" />
             </intent-filter>
         </activity>
+        <activity android:name=".MobsterAuthenticationActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".MainActivity" android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden"
