@@ -775,12 +775,16 @@ object MobsterCloudInteractions {
             val base = mutableMapOf<String, Any>(
                 "url" to url, "title" to item.optString("title", "Video"),
                 "creator" to item.optString("creator"), "platform" to item.optString("platform", "Video"),
-                "thumbnail" to item.optString("thumbnail")
+                "thumbnail" to item.optString("thumbnail"),
+                "updatedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis()).coerceAtLeast(0L))
             )
             if (item.optBoolean("saved")) writes.add(Pair("savedVideos", base + mapOf("savedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
             if (item.optBoolean("liked")) writes.add(Pair("likedVideos", base + mapOf("likedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
             if (item.optBoolean("disliked")) writes.add(Pair("dislikedVideos", base + mapOf("dislikedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
-            val feedbackFields = mutableMapOf<String, Any>("url" to url)
+            val feedbackFields = mutableMapOf<String, Any>(
+                "url" to url,
+                "updatedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis()).coerceAtLeast(0L))
+            )
             listOf("home", "shorts").forEach { surface ->
                 val value = item.optString("satisfaction_$surface")
                 if (value == "positive" || value == "negative") feedbackFields["satisfaction_$surface"] = value
