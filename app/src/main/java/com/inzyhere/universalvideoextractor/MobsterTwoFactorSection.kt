@@ -134,7 +134,7 @@ fun MobsterTwoFactorSection() {
             when {
                 uid == null -> "Sign in to manage two-factor authentication."
                 enabled -> "A second verification step is enabled for this account."
-                !hasVerifiedContactEmail -> "Firebase requires a verified contact email for SMS two-factor authentication. The Mobster username alias cannot receive email. Connect Google in Account & settings; enrollment is available only if Firebase recognizes its email as verified."
+                !hasVerifiedContactEmail -> "Firebase requires a verified email for SMS two-factor authentication. Add and verify your private contact email in Account & settings; the old Mobster username alias cannot receive email."
                 else -> "Add a second verification step to protect your account."
             },
             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
