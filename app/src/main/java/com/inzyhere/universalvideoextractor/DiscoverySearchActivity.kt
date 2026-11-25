@@ -506,8 +506,17 @@ private fun DiscoverySearchScreen(
                 }
             }
             if (history.isNotEmpty()) {
-                Text("Recent searches", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.lg, bottom = MobsterSpacing.xs),
-                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = MobsterSpacing.md, end = MobsterSpacing.sm, top = MobsterSpacing.lg),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Recent searches", style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = {
+                        history = FeedEngagement.clearSearchHistory(context)
+                    }) { Text("Clear all") }
+                }
                 history.take(8).forEach { term ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { runSearch(term) }
