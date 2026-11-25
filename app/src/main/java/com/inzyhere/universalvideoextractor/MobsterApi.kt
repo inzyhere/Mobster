@@ -241,11 +241,12 @@ object MobsterApi {
         request("POST", "/v1/me/account-profile", expectedUid = expectedUid)
 
     /** Permanently deletes the signed-in Mobster account after server-verified recent reauthentication. */
-    suspend fun deleteAccount(): JSONObject = request(
+    suspend fun deleteAccount(expectedUid: String? = null): JSONObject = request(
         "DELETE",
         "/v1/me/account",
         forceRefreshToken = true,
-        readTimeoutMs = 130_000
+        readTimeoutMs = 130_000,
+        expectedUid = expectedUid
     )
 
     suspend fun claimUsername(username: String): JSONObject =
