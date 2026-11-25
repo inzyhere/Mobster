@@ -339,7 +339,7 @@ object MobsterCloudInteractions {
         val removedEvents = engagementEvents.entries
             .filter { (_, event) -> event.optString("type") == "search" && event.optString("title") == term }
             .associate { (id, event) -> id to JSONObject(event.toString()) }
-        removedEvents.keys.forEach(engagementEvents::remove)
+        removedEvents.keys.forEach { engagementEvents.remove(it) }
         publishEngagementEvents()
         account.collection("engagementEvents").whereEqualTo("type", "search").get()
             .addOnSuccessListener { snapshot ->
@@ -367,7 +367,7 @@ object MobsterCloudInteractions {
         val removedEvents = engagementEvents.entries
             .filter { (_, event) -> event.optString("type") == "search" }
             .associate { (id, event) -> id to JSONObject(event.toString()) }
-        removedEvents.keys.forEach(engagementEvents::remove)
+        removedEvents.keys.forEach { engagementEvents.remove(it) }
         publishEngagementEvents()
         account.collection("engagementEvents").whereEqualTo("type", "search").get()
             .addOnSuccessListener { snapshot ->
@@ -740,7 +740,7 @@ object MobsterCloudInteractions {
                     (url == null || event.optString("url") == url)
             }
             .associate { (id, event) -> id to JSONObject(event.toString()) }
-        removedEvents.keys.forEach(engagementEvents::remove)
+        removedEvents.keys.forEach { engagementEvents.remove(it) }
         publishEngagementEvents()
         val query = if (url.isNullOrBlank()) account.collection("engagementEvents")
             else account.collection("engagementEvents").whereEqualTo("url", url)
