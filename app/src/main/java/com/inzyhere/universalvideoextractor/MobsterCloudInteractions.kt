@@ -31,12 +31,14 @@ object MobsterCloudInteractions {
     private var savedListener: ListenerRegistration? = null
     private var likedListener: ListenerRegistration? = null
     private var dislikedListener: ListenerRegistration? = null
+    private var feedbackListener: ListenerRegistration? = null
     private var historyListener: ListenerRegistration? = null
 
     private val saved = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val liked = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val disliked = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val history = ConcurrentHashMap<String, WatchHistoryEntry>()
+    private val feedback = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val savedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val likedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val historyState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
@@ -68,15 +70,18 @@ object MobsterCloudInteractions {
         savedListener?.remove()
         likedListener?.remove()
         dislikedListener?.remove()
+        feedbackListener?.remove()
         historyListener?.remove()
         savedListener = null
         likedListener = null
         dislikedListener = null
+        feedbackListener = null
         historyListener = null
         activeUid = uid
         saved.clear()
         liked.clear()
         disliked.clear()
+        feedback.clear()
         history.clear()
         publishSaved()
         publishLiked()
@@ -108,6 +113,20 @@ object MobsterCloudInteractions {
             disliked.clear()
             snapshot?.documents?.forEach { document ->
                 parseEntry(document)?.let { disliked[it.url] = it }
+            }
+        }
+        feedbackListener = account.collection("videoFeedback").addSnapshotListener { snapshot, error ->
+            if (error != null) { Log.w(TAG, "Video feedback sync failed.", error); return@addSnapshotListener }
+            if (auth.currentUser?.uid != uid) return@addSnapshotListener
+            feedback.clear()
+            snapshot?.documents?.forEach { document ->
+                val url = document.getString("url") ?: return@forEach
+                val values = ConcurrentHashMap<String, String>()
+                listOf("home", "shorts").forEach { surface ->
+                    val value = document.getString("satisfaction_$surface").orEmpty()
+                    if (value == "positive" || value == "negative") values[surface] = value
+                }
+                if (values.isNotEmpty()) feedback[url] = values
             }
         }
         historyListener = account.collection("history").addSnapshotListener { snapshot, error ->
@@ -160,6 +179,33 @@ object MobsterCloudInteractions {
     fun isSaved(url: String): Boolean = saved.containsKey(url)
     fun isLiked(url: String): Boolean = liked.containsKey(url)
     fun isDisliked(url: String): Boolean = disliked.containsKey(url)
+    fun satisfaction(url: String, surface: String): String =
+        feedback[url]?.get(surface).orEmpty()
+
+    fun setSatisfaction(context: Context, url: String, surface: String, selected: String): String {
+        if (surface !in setOf("home", "shorts") || selected !in setOf("positive", "negative")) return ""
+        val (uid, account) = accountFor(context) ?: return ""
+        val previous = satisfaction(url, surface)
+        val next = if (previous == selected) "" else selected
+        val values = feedback.getOrPut(url) { ConcurrentHashMap() }
+        if (next.isBlank()) values.remove(surface) else values[surface] = next
+        if (values.isEmpty()) feedback.remove(url)
+        account.collection("videoFeedback").document(key(url)).set(
+            mapOf(
+                "url" to url,
+                "satisfaction_$surface" to next.ifBlank { null },
+                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        ).addOnFailureListener { error ->
+            if (auth.currentUser?.uid == uid) {
+                if (previous.isBlank()) values.remove(surface) else values[surface] = previous
+                if (values.isEmpty()) feedback.remove(url)
+            }
+            Log.w(TAG, "Could not sync video feedback.", error)
+        }
+        return next
+    }
     fun savedEntries(): List<WatchHistoryEntry> = saved.values.sortedByDescending { it.watchedAt }
     fun likedEntries(): List<WatchHistoryEntry> = liked.values.sortedByDescending { it.watchedAt }
     fun historyEntries(): List<WatchHistoryEntry> = history.values.sortedByDescending { it.watchedAt }
