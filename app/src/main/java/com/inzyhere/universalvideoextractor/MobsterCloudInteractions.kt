@@ -1,0 +1,213 @@
+package com.inzyhere.universalvideoextractor
+
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Account-owned video interactions. Firestore is the source of truth; the
+ * in-memory maps are only a live UI cache and are discarded on account change.
+ */
+object MobsterCloudInteractions {
+    private const val TAG = "MobsterCloudData"
+    private val auth by lazy { FirebaseAuth.getInstance() }
+    private val db by lazy { FirebaseFirestore.getInstance() }
+    private var authListener: FirebaseAuth.AuthStateListener? = null
+    private var activeUid: String? = null
+    private var savedListener: ListenerRegistration? = null
+    private var likedListener: ListenerRegistration? = null
+    private var historyListener: ListenerRegistration? = null
+
+    private val saved = ConcurrentHashMap<String, WatchHistoryEntry>()
+    private val liked = ConcurrentHashMap<String, WatchHistoryEntry>()
+    private val history = ConcurrentHashMap<String, WatchHistoryEntry>()
+
+    private fun key(url: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(url.trim().toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
+    @Synchronized
+    fun start() {
+        if (authListener != null) return
+        authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            bindAccount(firebaseAuth.currentUser?.uid)
+        }.also(auth::addAuthStateListener)
+    }
+
+    @Synchronized
+    private fun bindAccount(uid: String?) {
+        if (uid == activeUid) return
+        savedListener?.remove()
+        likedListener?.remove()
+        historyListener?.remove()
+        savedListener = null
+        likedListener = null
+        historyListener = null
+        activeUid = uid
+        saved.clear()
+        liked.clear()
+        history.clear()
+        if (uid.isNullOrBlank()) return
+
+        val account = db.collection("users").document(uid)
+        savedListener = account.collection("savedVideos").addSnapshotListener { snapshot, error ->
+            if (error != null) { Log.w(TAG, "Saved videos sync failed.", error); return@addSnapshotListener }
+            if (auth.currentUser?.uid != uid) return@addSnapshotListener
+            saved.clear()
+            snapshot?.documents?.forEach { document ->
+                parseEntry(document)?.let { saved[it.url] = it }
+            }
+        }
+        likedListener = account.collection("likedVideos").addSnapshotListener { snapshot, error ->
+            if (error != null) { Log.w(TAG, "Liked videos sync failed.", error); return@addSnapshotListener }
+            if (auth.currentUser?.uid != uid) return@addSnapshotListener
+            liked.clear()
+            snapshot?.documents?.forEach { document ->
+                parseEntry(document)?.let { liked[it.url] = it }
+            }
+        }
+        historyListener = account.collection("history").addSnapshotListener { snapshot, error ->
+            if (error != null) { Log.w(TAG, "Watch history sync failed.", error); return@addSnapshotListener }
+            if (auth.currentUser?.uid != uid) return@addSnapshotListener
+            history.clear()
+            snapshot?.documents?.forEach { document ->
+                parseEntry(document)?.let { history[it.url] = it }
+            }
+        }
+    }
+
+    private fun parseEntry(document: DocumentSnapshot): WatchHistoryEntry? {
+        val url = document.getString("url")?.takeIf {
+            it.startsWith("https://") || it.startsWith("http://")
+        } ?: return null
+        val timestamp = document.getTimestamp("updatedAt")?.toDate()?.time
+            ?: document.getTimestamp("watchedAt")?.toDate()?.time
+            ?: document.getTimestamp("savedAt")?.toDate()?.time
+            ?: document.getLong("watchedAt")
+            ?: 0L
+        return WatchHistoryEntry(
+            url = url,
+            title = document.getString("title") ?: "Video",
+            thumbnail = document.getString("thumbnail") ?: "",
+            uploader = document.getString("creator") ?: document.getString("uploader") ?: "",
+            platform = document.getString("platform") ?: "Video",
+            watchedAt = timestamp
+        )
+    }
+
+    private fun accountFor(context: Context): Pair<String, com.google.firebase.firestore.CollectionReference>? {
+        start()
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            runCatching {
+                context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            return null
+        }
+        if (activeUid != uid) bindAccount(uid)
+        return uid to db.collection("users").document(uid)
+    }
+
+    fun isSaved(url: String): Boolean = saved.containsKey(url)
+    fun isLiked(url: String): Boolean = liked.containsKey(url)
+    fun savedEntries(): List<WatchHistoryEntry> = saved.values.sortedByDescending { it.watchedAt }
+    fun likedEntries(): List<WatchHistoryEntry> = liked.values.sortedByDescending { it.watchedAt }
+    fun historyEntries(): List<WatchHistoryEntry> = history.values.sortedByDescending { it.watchedAt }
+
+    fun setSaved(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
+        val (uid, account) = accountFor(context) ?: return false
+        val ref = account.collection("savedVideos").document(key(entry.url))
+        if (selected) {
+            saved[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
+            ref.set(mapOf(
+                "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
+                "platform" to entry.platform, "thumbnail" to entry.thumbnail,
+                "savedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            )).addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) saved.remove(entry.url)
+                Log.w(TAG, "Could not save video to account.", error)
+            }
+        } else {
+            saved.remove(entry.url)
+            ref.delete().addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) saved[entry.url] = entry
+                Log.w(TAG, "Could not remove saved video from account.", error)
+            }
+        }
+        return selected
+    }
+
+    fun setLiked(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
+        val (uid, account) = accountFor(context) ?: return false
+        val ref = account.collection("likedVideos").document(key(entry.url))
+        if (selected) {
+            liked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
+            ref.set(mapOf(
+                "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
+                "platform" to entry.platform, "thumbnail" to entry.thumbnail,
+                "likedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            )).addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) liked.remove(entry.url)
+                Log.w(TAG, "Could not like video in account.", error)
+            }
+        } else {
+            liked.remove(entry.url)
+            ref.delete().addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) liked[entry.url] = entry
+                Log.w(TAG, "Could not remove video like from account.", error)
+            }
+        }
+        return selected
+    }
+
+    fun recordHistory(context: Context, entry: WatchHistoryEntry) {
+        val (uid, account) = accountFor(context) ?: return
+        val now = System.currentTimeMillis()
+        val updated = entry.copy(watchedAt = now)
+        history[entry.url] = updated
+        account.collection("history").document(key(entry.url)).set(mapOf(
+            "url" to entry.url, "title" to entry.title, "thumbnail" to entry.thumbnail,
+            "uploader" to entry.uploader, "platform" to entry.platform,
+            "watchedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+            "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+        ), SetOptions.merge()).addOnFailureListener { error ->
+            if (auth.currentUser?.uid == uid) history.remove(entry.url)
+            Log.w(TAG, "Could not sync watch history.", error)
+        }
+    }
+
+    fun removeHistory(context: Context, url: String) {
+        val (uid, account) = accountFor(context) ?: return
+        val previous = history.remove(url)
+        account.collection("history").document(key(url)).delete().addOnFailureListener { error ->
+            if (auth.currentUser?.uid == uid && previous != null) history[url] = previous
+            Log.w(TAG, "Could not remove history entry.", error)
+        }
+    }
+
+    fun clearHistory(context: Context) {
+        val (uid, account) = accountFor(context) ?: return
+        val entries = history.values.toList()
+        history.clear()
+        entries.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { entry ->
+                batch.delete(account.collection("history").document(key(entry.url)))
+            }
+            batch.commit().addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) chunk.forEach { history[it.url] = it }
+                Log.w(TAG, "Could not clear account watch history.", error)
+            }
+        }
+    }
+}
