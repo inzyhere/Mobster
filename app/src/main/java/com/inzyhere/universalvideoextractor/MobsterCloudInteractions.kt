@@ -418,7 +418,7 @@ object MobsterCloudInteractions {
 
     fun clearLocalAccountCaches(context: Context, uid: String) {
         if (uid.isBlank()) return
-        listOf("mobster_engagement", "mobster_watch_history", "mobster_creator_follows", "mobster_profile")
+        listOf("mobster_engagement", "mobster_watch_history", "mobster_creator_follows", "mobster_profile", "mobster_youtube_recommendations")
             .forEach { namespace ->
                 mobsterAccountPreferences(context, namespace, uid).edit().clear().commit()
             }
