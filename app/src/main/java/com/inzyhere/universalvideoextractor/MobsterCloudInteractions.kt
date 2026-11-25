@@ -30,10 +30,12 @@ object MobsterCloudInteractions {
     private var appContext: Context? = null
     private var savedListener: ListenerRegistration? = null
     private var likedListener: ListenerRegistration? = null
+    private var dislikedListener: ListenerRegistration? = null
     private var historyListener: ListenerRegistration? = null
 
     private val saved = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val liked = ConcurrentHashMap<String, WatchHistoryEntry>()
+    private val disliked = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val history = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val savedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val likedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
@@ -65,13 +67,16 @@ object MobsterCloudInteractions {
         if (uid == activeUid) return
         savedListener?.remove()
         likedListener?.remove()
+        dislikedListener?.remove()
         historyListener?.remove()
         savedListener = null
         likedListener = null
+        dislikedListener = null
         historyListener = null
         activeUid = uid
         saved.clear()
         liked.clear()
+        disliked.clear()
         history.clear()
         publishSaved()
         publishLiked()
@@ -96,6 +101,14 @@ object MobsterCloudInteractions {
                 parseEntry(document)?.let { liked[it.url] = it }
             }
             publishLiked()
+        }
+        dislikedListener = account.collection("dislikedVideos").addSnapshotListener { snapshot, error ->
+            if (error != null) { Log.w(TAG, "Disliked videos sync failed.", error); return@addSnapshotListener }
+            if (auth.currentUser?.uid != uid) return@addSnapshotListener
+            disliked.clear()
+            snapshot?.documents?.forEach { document ->
+                parseEntry(document)?.let { disliked[it.url] = it }
+            }
         }
         historyListener = account.collection("history").addSnapshotListener { snapshot, error ->
             if (error != null) { Log.w(TAG, "Watch history sync failed.", error); return@addSnapshotListener }
@@ -146,6 +159,7 @@ object MobsterCloudInteractions {
 
     fun isSaved(url: String): Boolean = saved.containsKey(url)
     fun isLiked(url: String): Boolean = liked.containsKey(url)
+    fun isDisliked(url: String): Boolean = disliked.containsKey(url)
     fun savedEntries(): List<WatchHistoryEntry> = saved.values.sortedByDescending { it.watchedAt }
     fun likedEntries(): List<WatchHistoryEntry> = liked.values.sortedByDescending { it.watchedAt }
     fun historyEntries(): List<WatchHistoryEntry> = history.values.sortedByDescending { it.watchedAt }
@@ -197,6 +211,30 @@ object MobsterCloudInteractions {
             ref.delete().addOnFailureListener { error ->
                 if (auth.currentUser?.uid == uid) { liked[entry.url] = entry; publishLiked() }
                 Log.w(TAG, "Could not remove video like from account.", error)
+            }
+        }
+        return selected
+    }
+
+    fun setDisliked(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
+        val (uid, account) = accountFor(context) ?: return false
+        val ref = account.collection("dislikedVideos").document(key(entry.url))
+        if (selected) {
+            disliked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
+            ref.set(mapOf(
+                "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
+                "platform" to entry.platform, "thumbnail" to entry.thumbnail,
+                "dislikedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            )).addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) disliked.remove(entry.url)
+                Log.w(TAG, "Could not dislike video in account.", error)
+            }
+        } else {
+            disliked.remove(entry.url)
+            ref.delete().addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) disliked[entry.url] = entry
+                Log.w(TAG, "Could not remove video dislike from account.", error)
             }
         }
         return selected
@@ -267,12 +305,12 @@ object MobsterCloudInteractions {
             val url = item.optString("url")
             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
             val at = item.optLong("watchedAt", System.currentTimeMillis()).coerceAtLeast(0L)
-            writes += "history" to mapOf(
+            writes += ("history" to mapOf(
                 "url" to url, "title" to item.optString("title", "Video"),
                 "thumbnail" to item.optString("thumbnail"), "uploader" to item.optString("uploader"),
                 "platform" to item.optString("platform", "Video"), "watchedAt" to Date(at),
                 "updatedAt" to Date(at)
-            )
+            ))
         }
         val keys = states.keys()
         while (keys.hasNext()) {
@@ -284,8 +322,9 @@ object MobsterCloudInteractions {
                 "creator" to item.optString("creator"), "platform" to item.optString("platform", "Video"),
                 "thumbnail" to item.optString("thumbnail")
             )
-            if (item.optBoolean("saved")) writes += "savedVideos" to base + ("savedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))
-            if (item.optBoolean("liked")) writes += "likedVideos" to base + ("likedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))
+            if (item.optBoolean("saved")) writes += ("savedVideos" to (base + ("savedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis()))))
+            if (item.optBoolean("liked")) writes += ("likedVideos" to (base + ("likedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
+            if (item.optBoolean("disliked")) writes += ("dislikedVideos" to (base + ("dislikedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
         }
         val account = db.collection("users").document(uid)
         val tasks = writes.chunked(400).map { chunk ->
