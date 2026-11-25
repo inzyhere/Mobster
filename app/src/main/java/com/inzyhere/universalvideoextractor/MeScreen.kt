@@ -645,6 +645,27 @@ private fun MobsterAccountSection(displayName: String) {
                 Text(user?.phoneNumber?.let { "Phone verified · $it" } ?: "Mobster account connected",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (user?.providerData?.any { it.providerId == "google.com" } == true) {
+                    Text("Google connected", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                message = null
+                                try {
+                                    MobsterBackend.linkGoogle(context)
+                                    message = "Google connected to this Mobster account."
+                                } catch (error: Exception) {
+                                    message = error.localizedMessage ?: "Could not connect Google."
+                                } finally { busy = false }
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Connect Google (optional)") }
+                }
                 OutlinedButton(
                     onClick = {
                         scope.launch {
