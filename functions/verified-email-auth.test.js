@@ -91,8 +91,10 @@ test("username password enrollment uses the UID reservation and exchanges only v
 test("username password exchange returns verified email after password proof for MFA-enrolled accounts", async () => {
   const db = createMemoryDb();
   const auth = {
-    getUser: async uid => ({ uid, disabled: false, multiFactor: { enrolledFactors: [{ uid: "factor-1" }] } }),
-    createCustomToken: async () => { throw new Error("Must not mint a token for an MFA account."); }
+    getUser: async uid => ({
+      uid, email: "owner2@example.com", emailVerified: true, disabled: false,
+      multiFactor: { enrolledFactors: [{ uid: "factor-1" }] }
+    })
   };
   const service = createVerifiedEmailAuthService({ db, auth });
   await db.seed("usernameReservations/creator_02", { uid: "u2" });
