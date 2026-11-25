@@ -1,0 +1,48 @@
+# Mobster account authentication setup
+
+This branch introduces Firebase-backed phone authentication, username/password credentials, Google sign-in, SMS password recovery, and Firebase phone multi-factor enrollment/challenges.
+
+## Firebase Console requirements
+
+Configure the existing Firebase project used by google-services.json:
+
+1. Authentication → Sign-in method:
+   - Enable Phone.
+   - Enable Email/Password. Mobster uses a deterministic, non-deliverable Firebase email alias derived from the normalized username for the password credential. It is not the user's contact email.
+   - Keep Google enabled for optional Google sign-in.
+2. Authentication → Settings → SMS region policy:
+   - Allow the countries in which Mobster will send OTPs. Configure India (+91) deliberately and monitor SMS abuse/cost.
+3. Authentication → Settings → Multi-factor authentication:
+   - Enable SMS as a second factor if the Firebase project and region support it.
+   - Confirm the project's billing/identity requirements and SMS quota before production rollout.
+4. Android app verification:
+   - Register the production signing certificate fingerprints required by Firebase Phone Auth / Play Integrity.
+   - Test OTP delivery on a real device. Firebase test phone numbers may be used only for controlled development/testing.
+5. Google: keep the existing Web OAuth client ID and Android OAuth configuration valid.
+6. Deploy the existing Mobster Cloud Functions and Firestore rules after reviewing the branch changes.
+
+## Account model
+
+- Phone OTP creates/signs in the canonical Firebase UID.
+- Username/password is linked to that same UID using a SHA-256-derived internal Firebase email alias (<digest>@auth.mobster.app). This alias is not a deliverable email and must never be displayed as a contact address.
+- Forgot-password uses a fresh phone OTP sign-in, then updates the password on that authenticated account.
+- Google is an optional linked provider. Google-created accounts are required to verify a phone before completing username/password setup.
+- Firebase SMS MFA is an optional additional factor and is challenged during username/password or Google sign-in.
+- YouTube OAuth remains a separate optional connection; it is not Mobster authentication.
+
+## Data ownership
+
+- users/{uid}/savedVideos/{videoId} stores saved videos.
+- users/{uid}/likedVideos/{videoId} stores liked videos.
+- users/{uid}/history/{videoId} stores the latest watch-history entry per video.
+- Firestore rules restrict these collections to the authenticated UID and block access while account deletion is active.
+- Existing UID-scoped local saved/liked/history records are migrated with deterministic document IDs. Legacy keys are removed only after all cloud batches succeed.
+- Theme, downloads, caches, and device-only settings remain local.
+
+## Important production checks
+
+- Verify OTP delivery, resend throttling, account recovery, provider linking, MFA enrollment/challenge, account switching, and sign-out on physical devices.
+- Verify the Firestore rules are deployed before enabling the new cloud interaction screens.
+- Review SMS abuse protections and Firebase quotas.
+- The username-derived email alias is an internal Firebase credential identifier. Do not add email-verification or email-reset links for this alias; recovery is phone-based.
+- If the product later supports changing usernames, update the linked Firebase alias atomically as part of that flow. Do not change the public username alone.
