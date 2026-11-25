@@ -15,6 +15,7 @@ Configure the existing Firebase project used by google-services.json:
 3. Authentication → Settings → Multi-factor authentication:
    - Enable SMS as a second factor if the Firebase project and region support it.
    - Confirm the project's billing/identity requirements and SMS quota before production rollout.
+   - Define a verified support recovery process before enabling MFA for production users: Firebase SMS MFA does not provide Mobster-managed backup codes in this implementation.
 4. Android app verification:
    - Register the production signing certificate fingerprints required by Firebase Phone Auth / Play Integrity.
    - Test OTP delivery on a real device. Firebase test phone numbers may be used only for controlled development/testing.
