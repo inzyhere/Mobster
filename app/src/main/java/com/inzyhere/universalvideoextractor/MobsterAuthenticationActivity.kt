@@ -70,7 +70,7 @@ class MobsterAuthenticationActivity : ComponentActivity() {
     }
 }
 
-private enum class AuthPage { HOME, PHONE, OTP, USERNAME, SETUP, RESET_PHONE, RESET_OTP, RESET_PASSWORD }
+private enum class AuthPage { HOME, PHONE, OTP, USERNAME, SETUP, LINK_PHONE, LINK_PHONE_OTP, RESET_PHONE, RESET_OTP, RESET_PASSWORD }
 
 private fun usernameAuthAlias(username: String): String {
     val normalized = username.trim().removePrefix("@").lowercase()
@@ -97,7 +97,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
     var resetPassword by remember { mutableStateOf("") }
     var verificationId by remember { mutableStateOf<String?>(null) }
     var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
-    var resetMode by remember { mutableStateOf(false) }
+    var resetMode by remember { mutableStateOf(false) }\n    var linkPhoneMode by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -131,7 +131,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
             override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
                 verificationId = id
                 resendToken = token
-                page = if (forReset) AuthPage.RESET_OTP else AuthPage.OTP
+                page = if (forReset) AuthPage.RESET_OTP else if (linkPhoneMode) AuthPage.LINK_PHONE_OTP else AuthPage.OTP
                 busy = false
             }
         }
@@ -159,7 +159,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
         if (profile.optString("username").isBlank()) page = AuthPage.SETUP else onComplete()
     }
 
-    suspend fun completePhoneSignIn(credential: PhoneAuthCredential, forReset: Boolean) {
+    suspend fun linkVerifiedPhone(credential: PhoneAuthCredential) {\n        val user = auth.currentUser ?: throw IllegalStateException("Sign in before linking a phone number.")\n        user.linkWithCredential(credential).await()\n        linkPhoneMode = false\n        page = AuthPage.SETUP\n    }\n\n    suspend fun completePhoneSignIn(credential: PhoneAuthCredential, forReset: Boolean) {
         val result = auth.signInWithCredential(credential).await()
         val isNew = result.additionalUserInfo?.isNewUser == true
         if (forReset) {
@@ -278,14 +278,14 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                     Text("  Log in with username")
                 }
             }
-            AuthPage.PHONE, AuthPage.RESET_PHONE -> {
+            AuthPage.PHONE, AuthPage.RESET_PHONE, AuthPage.LINK_PHONE -> {
                 OutlinedTextField(phone, { phone = it.take(16) }, modifier = Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("Phone number with country code") },
                     placeholder = { Text("+91 9876543210") })
-                Button(onClick = { sendOtp(page == AuthPage.RESET_PHONE) },
+                Button(onClick = { linkPhoneMode = page == AuthPage.LINK_PHONE; sendOtp(page == AuthPage.RESET_PHONE) },
                     modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Send verification code") }
             }
-            AuthPage.OTP, AuthPage.RESET_OTP -> {
+            AuthPage.OTP, AuthPage.RESET_OTP, AuthPage.LINK_PHONE_OTP -> {
                 OutlinedTextField(otp, { otp = it.filter(Char::isDigit).take(8) },
                     modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Verification code") })
                 Button(onClick = { verifyOtp(page == AuthPage.RESET_OTP) },
@@ -342,7 +342,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 Button(onClick = {
                     val clean = username.trim().removePrefix("@").lowercase()
                     when {
-                        !clean.matches(Regex("^[a-z0-9][a-z0-9_]{1,18}[a-z0-9]$")) -> error = "Username must be 3–20 letters, numbers or underscores."
+                        auth.currentUser?.providerData?.none { it.providerId == "phone" } != false -> error = "Verify a phone number before creating your account."\n                        !clean.matches(Regex("^[a-z0-9][a-z0-9_]{1,18}[a-z0-9]$")) -> error = "Username must be 3–20 letters, numbers or underscores."
                         password.length < 8 -> error = "Use a password with at least 8 characters."
                         password != confirmPassword -> error = "Passwords do not match."
                         else -> runTask {
