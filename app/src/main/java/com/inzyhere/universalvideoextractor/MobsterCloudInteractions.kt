@@ -676,8 +676,8 @@ object MobsterCloudInteractions {
             publishLiked()
             batch.delete(dislikedRef)
             batch.set(likedRef, mapOf(
-                "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
-                "platform" to entry.platform, "thumbnail" to entry.thumbnail,
+                "url" to entry.url, "title" to entry.title.take(300), "creator" to entry.uploader.take(200),
+                "platform" to entry.platform.take(80), "thumbnail" to entry.thumbnail.take(2048),
                 "likedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                 "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
             ))
