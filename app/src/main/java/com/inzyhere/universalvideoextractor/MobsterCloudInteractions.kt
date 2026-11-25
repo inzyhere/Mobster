@@ -845,7 +845,7 @@ object MobsterCloudInteractions {
         val keys = states.keys()
         while (keys.hasNext()) {
             val url = keys.next()
-            if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+            if ((!url.startsWith("https://") && !url.startsWith("http://")) || url.length > 2048) continue
             val item = states.optJSONObject(url) ?: continue
             val base = mutableMapOf<String, Any>(
                 "url" to url, "title" to item.optString("title", "Video").take(300),
