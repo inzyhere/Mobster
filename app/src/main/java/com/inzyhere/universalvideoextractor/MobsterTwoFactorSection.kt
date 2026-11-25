@@ -88,7 +88,7 @@ fun MobsterTwoFactorSection() {
                     val normalized = phone.filter { it.isDigit() || it == '+' }
                     if (expectedUid == null || host == null) {
                         failure = "Sign in before enabling two-factor authentication."
-                    } else if (!normalized.matches(Regex("^\+[1-9][0-9]{7,14}$"))) {
+                    } else if (!normalized.matches(Regex("^\\+[1-9][0-9]{7,14}$"))) {
                         failure = "Enter a valid phone number with country code."
                     } else if (normalized == auth.currentUser?.phoneNumber) {
                         failure = "Use a different phone number from the one linked for sign-in."
