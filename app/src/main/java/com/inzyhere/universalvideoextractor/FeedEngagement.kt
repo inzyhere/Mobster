@@ -559,9 +559,8 @@ object FeedEngagement {
                        thumbnail: String = ""): Boolean {
         require(type == "like" || type == "dislike")
         if (!MobsterCloudInteractions.ensureSignedIn(context)) return false
-        val old = stateStore(context).optJSONObject(url) ?: JSONObject()
         val wasSelected = if (type == "like") MobsterCloudInteractions.isLiked(url)
-            else old.optBoolean("disliked", false)
+            else MobsterCloudInteractions.isDisliked(url)
         val selected = !wasSelected
         val entry = WatchHistoryEntry(url, title, thumbnail, creator, platform)
         if (type == "like") MobsterCloudInteractions.setLiked(context, entry, selected)
