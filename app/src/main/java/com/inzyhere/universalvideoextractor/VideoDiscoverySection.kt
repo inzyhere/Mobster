@@ -1028,7 +1028,6 @@ fun VideoDiscoverySection(
                     // before launching the original source and suppress this card's
                     // automatic restart when the user returns to the feed.
                     suppressedAutoPlayUrl = video.url
-                    fullscreenPlayerUrl = ""
                     context.startService(Intent(context, MobsterPlaybackService::class.java)
                         .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
                     activePlayer = null
