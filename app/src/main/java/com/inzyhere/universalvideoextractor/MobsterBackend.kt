@@ -45,7 +45,9 @@ object MobsterBackend {
         val linked = current.linkWithCredential(credential).await().user
             ?: throw IllegalStateException("Google could not be connected to this Mobster account.")
         require(auth.currentUser?.uid == current.uid) { "The signed-in account changed." }
-        return linked
+        linked.reload().await()
+        require(auth.currentUser?.uid == current.uid) { "The signed-in account changed." }
+        return auth.currentUser ?: linked
     }
 
     /**
