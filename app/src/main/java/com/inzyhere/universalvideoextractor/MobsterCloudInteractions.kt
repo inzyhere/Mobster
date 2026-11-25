@@ -336,15 +336,21 @@ object MobsterCloudInteractions {
         account.collection("engagementEvents").whereEqualTo("type", "search").get()
             .addOnSuccessListener { snapshot ->
                 if (auth.currentUser?.uid != uid) return@addOnSuccessListener
-                snapshot.documents.filter { it.getString("title") == term }.chunked(400).forEach { chunk ->
-                    val batch = db.batch()
-                    chunk.forEach { batch.delete(it.reference) }
-                    batch.commit()
-                }
+                val commits = snapshot.documents.filter { it.getString("title") == term }
+                    .chunked(400).map { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { batch.delete(it.reference) }
+                        batch.commit()
+                    }
+                com.google.android.gms.tasks.Tasks.whenAll(commits)
+                    .addOnFailureListener { error ->
+                        if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
+                        Log.w(TAG, "Could not remove search history.", error)
+                    }
             }
             .addOnFailureListener { error ->
                 if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
-                Log.w(TAG, "Could not remove search history.", error)
+                Log.w(TAG, "Could not load search history for removal.", error)
             }
     }
 
@@ -701,11 +707,15 @@ object MobsterCloudInteractions {
             else account.collection("engagementEvents").whereEqualTo("url", url)
         query.get().addOnSuccessListener { snapshot ->
             if (auth.currentUser?.uid != uid) return@addOnSuccessListener
-            snapshot.documents.filter { it.getString("type") in WATCH_EVENT_TYPES }
-                .chunked(400).forEach { chunk ->
+            val commits = snapshot.documents.filter { it.getString("type") in WATCH_EVENT_TYPES }
+                .chunked(400).map { chunk ->
                     val batch = db.batch()
                     chunk.forEach { batch.delete(it.reference) }
                     batch.commit()
+                }
+            com.google.android.gms.tasks.Tasks.whenAll(commits)
+                .addOnFailureListener { error ->
+                    Log.w(TAG, "Could not delete all matching watch activity events.", error)
                 }
         }.addOnFailureListener { error ->
             Log.w(TAG, "Could not clear matching watch activity events.", error)
