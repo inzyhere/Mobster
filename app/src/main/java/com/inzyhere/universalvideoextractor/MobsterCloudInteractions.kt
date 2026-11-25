@@ -42,14 +42,17 @@ object MobsterCloudInteractions {
     private val feedback = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val savedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val likedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
+    private val dislikedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val historyState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
 
     val savedFlow: StateFlow<List<WatchHistoryEntry>> = savedState
     val likedFlow: StateFlow<List<WatchHistoryEntry>> = likedState
+    val dislikedFlow: StateFlow<List<WatchHistoryEntry>> = dislikedState
     val historyFlow: StateFlow<List<WatchHistoryEntry>> = historyState
 
     private fun publishSaved() { savedState.value = saved.values.sortedByDescending { it.watchedAt } }
     private fun publishLiked() { likedState.value = liked.values.sortedByDescending { it.watchedAt } }
+    private fun publishDisliked() { dislikedState.value = disliked.values.sortedByDescending { it.watchedAt } }
     private fun publishHistory() { historyState.value = history.values.sortedByDescending { it.watchedAt } }
 
     private fun key(url: String): String = MessageDigest.getInstance("SHA-256")
@@ -86,6 +89,7 @@ object MobsterCloudInteractions {
         history.clear()
         publishSaved()
         publishLiked()
+        publishDisliked()
         publishHistory()
         if (uid.isNullOrBlank()) return
 
@@ -115,6 +119,7 @@ object MobsterCloudInteractions {
             snapshot?.documents?.forEach { document ->
                 parseEntry(document)?.let { disliked[it.url] = it }
             }
+            publishDisliked()
         }
         feedbackListener = account.collection("videoFeedback").addSnapshotListener { snapshot, error ->
             if (error != null) { Log.w(TAG, "Video feedback sync failed.", error); return@addSnapshotListener }
@@ -289,6 +294,7 @@ object MobsterCloudInteractions {
         val ref = account.collection("likedVideos").document(key(entry.url))
         if (selected) {
             disliked.remove(entry.url)
+            publishDisliked()
             account.collection("dislikedVideos").document(key(entry.url)).delete()
             liked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
             publishLiked()
@@ -320,19 +326,20 @@ object MobsterCloudInteractions {
             publishLiked()
             account.collection("likedVideos").document(key(entry.url)).delete()
             disliked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
+            publishDisliked()
             ref.set(mapOf(
                 "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
                 "platform" to entry.platform, "thumbnail" to entry.thumbnail,
                 "dislikedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                 "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
             )).addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) disliked.remove(entry.url)
+                if (auth.currentUser?.uid == uid) { disliked.remove(entry.url); publishDisliked() }
                 Log.w(TAG, "Could not dislike video in account.", error)
             }
         } else {
             disliked.remove(entry.url)
             ref.delete().addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) disliked[entry.url] = entry
+                if (auth.currentUser?.uid == uid) { disliked[entry.url] = entry; publishDisliked() }
                 Log.w(TAG, "Could not remove video dislike from account.", error)
             }
         }
