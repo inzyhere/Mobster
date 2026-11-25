@@ -208,6 +208,7 @@ object MobsterCloudInteractions {
     }
     fun savedEntries(): List<WatchHistoryEntry> = saved.values.sortedByDescending { it.watchedAt }
     fun likedEntries(): List<WatchHistoryEntry> = liked.values.sortedByDescending { it.watchedAt }
+    fun dislikedEntries(): List<WatchHistoryEntry> = disliked.values.sortedByDescending { it.watchedAt }
     fun historyEntries(): List<WatchHistoryEntry> = history.values.sortedByDescending { it.watchedAt }
 
     fun setSaved(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
