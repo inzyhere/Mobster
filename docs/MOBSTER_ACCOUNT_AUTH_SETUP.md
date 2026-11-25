@@ -37,11 +37,11 @@ Configure the existing Firebase project used by google-services.json:
 - users/{uid}/dislikedVideos/{videoId} stores disliked videos.
 - users/{uid}/videoFeedback/{videoId} stores per-surface satisfaction feedback.
 - users/{uid}/creatorFollows/{creatorId} stores Mobster follows for non-YouTube creators; YouTube subscriptions remain owned by the connected YouTube account and YouTube API.
-- users/{uid}/engagementEvents/{eventId} stores a bounded private stream of feed/search/playback learning signals for the account. The latest 1,000 events are retained; anonymous browsing signals stay in session memory only.
+- users/{uid}/engagementEvents/{eventId} stores a bounded private stream of feed/search/playback learning signals for the account. The latest 1,000 events are retained; anonymous browsing signals stay in session memory only. Search history is derived from these records and can be removed from the account.
 - users/{uid}/history/{videoId} stores the latest watch-history entry per video.
 - Firestore rules restrict these collections to the authenticated UID and block access while account deletion is active.
 - Existing UID-scoped local saved/liked/history records, recommendation events, and non-YouTube creator-follow keys are migrated with deterministic document IDs. Legacy keys are removed only after all cloud batches succeed.
-- Theme, downloads, caches, and device-only settings remain local.
+- Theme, downloads, playback caches, ranker weights/training cache, and device-only settings remain local. Raw feed/search/playback interaction events are private account data and are stored in Firestore after sign-in; anonymous browsing events are session-memory-only.
 
 ## Important production checks
 
