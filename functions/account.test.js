@@ -104,6 +104,10 @@ test("account deletion removes private data, identity, social edges and profile 
     "posts/other-post": { authorUid: "other", status: "published", commentCount: 2 },
     "posts/owned-post": { authorUid: uid, status: "published", commentCount: 1 },
     ["usernameReservations/gone_user"]: { uid },
+    ["usernameLoginCredentials/" + uid]: { uid, username: "gone_user", salt: "salt", passwordHash: "hash" },
+    "usernameLoginIndex/gone_user": { uid },
+    "contactEmailReservations/email-digest": { uid },
+    "usernameLoginRateLimits/account-digest": { uid, count: 2, expiresAt: new Date(Date.now() + 60000) },
     ["recommendationModels/" + uid]: { enabled: true },
     ["staffMemberships/" + uid]: { uid, role: "manager", status: "active", permissions: ["reports:read"] },
     "staffMembershipAudit/acted": { actorUid: uid, targetUid: "other", action: "staff_membership_assigned" },
@@ -146,7 +150,7 @@ test("account deletion removes private data, identity, social edges and profile 
   for (const path of [
     "users/" + uid, "users/" + uid + "/history/event-1",
     "users/" + uid + "/savedVideos/video-1", "publicProfiles/" + uid,
-    "usernameReservations/gone_user", "recommendationModels/" + uid, "staffMemberships/" + uid,
+    "usernameReservations/gone_user", "usernameLoginCredentials/" + uid, "usernameLoginIndex/gone_user", "contactEmailReservations/email-digest", "usernameLoginRateLimits/account-digest", "recommendationModels/" + uid, "staffMemberships/" + uid,
     "followEdges/a", "followEdges/b", "followRequests/a", "followRequests/b",
     "blockEdges/a", "blockEdges/b", "postLikes/by-author", "postLikes/by-actor", "notifications/owned", "pushDevices/device-1", "notificationPreferences/" + uid,
     "postComments/by-author", "postComments/by-post-author", "posts/owned-post"
