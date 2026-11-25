@@ -305,7 +305,7 @@ Same-path changes were compared through the GitHub compare endpoint and reviewed
 - `f1d67eec9aef16bfd6c8e0d7931cb78080992f69`: active Home playback now shows the current video title in a compact transient top overlay, with like (non-live only), download, overflow and close controls. Share remains available inside overflow. The existing three-second visibility state is reused; playback ownership and service lifecycle are unchanged.
 - `b990cbcd743db3b8b5c182b1b778b25b7832ab04`: Home UX proposal corrected to describe the actual top overlay rather than an earlier bottom-overlay description.
 - `548d0da4be58e53b50c2a78d17b70a914a488ec1`: completion tracker updated with the exact implementation/documentation SHAs and the staged-validation gate.
-- Current active branch head: `548d0da4be58e53b50c2a78d17b70a914a488ec1`; recursive tree: 163 tracked blobs, 26 docs.
+- Active branch head at the tree snapshot immediately before the audit-document commit: `548d0da4be58e53b50c2a78d17b70a914a488ec1`; recursive tree: 163 tracked blobs, 26 docs. The audit and subsequent tracker documentation commits advance the branch without changing that tree inventory.
 - PR #4 remains open and draft, targets `main`, points at the current active head, and GitHub reports `mergeable=false`.
 
 No historical branch was merged, deleted, reset, force-updated or rewritten. No tests, builds, emulator checks, APK creation, device checks, billing enablement or production deployment were run. The current implementation remains below the staged-validation readiness gate.
