@@ -145,7 +145,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
     }
 
     suspend fun finishAuthenticatedUser() {
-        val user = auth.currentUser ?: error("Firebase did not return an authenticated account.")
+        val user = auth.currentUser ?: throw IllegalStateException("Firebase did not return an authenticated account.")
         MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
         val profile = MobsterApi.myProfile(expectedUid = user.uid)
         if (profile.optString("username").isBlank()) {
@@ -295,7 +295,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                         error = "Enter a valid username and password."
                     } else runTask {
                         val user = auth.signInWithEmailAndPassword(usernameAuthAlias(clean), password).await().user
-                            ?: error("Could not sign in.")
+                            ?: throw IllegalStateException("Could not sign in.")
                         MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
                         val profile = MobsterApi.myProfile(expectedUid = user.uid)
                         if (profile.optString("username").isBlank()) {
@@ -325,7 +325,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                         password.length < 8 -> error = "Use a password with at least 8 characters."
                         password != confirmPassword -> error = "Passwords do not match."
                         else -> runTask {
-                            val user = auth.currentUser ?: error("Your verified session expired. Sign in again.")
+                            val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired. Sign in again.")
                             val credential = EmailAuthProvider.getCredential(usernameAuthAlias(clean), password)
                             if (user.providerData.none { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
                                 user.linkWithCredential(credential).await()
@@ -351,7 +351,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 Button(onClick = {
                     if (resetPassword.length < 8) error = "Use a password with at least 8 characters."
                     else runTask {
-                        val user = auth.currentUser ?: error("Your verified session expired.")
+                        val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired.")
                         user.updatePassword(resetPassword).await()
                         onComplete()
                     }
