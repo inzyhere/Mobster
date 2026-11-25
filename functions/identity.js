@@ -43,13 +43,15 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
   const userRef = db.collection("users").doc(uid);
   const publicProfileRef = db.collection("publicProfiles").doc(uid);
   const reservationRef = db.collection("usernameReservations").doc(username);
+  const credentialRef = db.collection("usernameLoginCredentials").doc(uid);
 
   return db.runTransaction(async (transaction) => {
-    const [userSnapshot, profileSnapshot, reservationSnapshot, deletionSnapshot] = await Promise.all([
+    const [userSnapshot, profileSnapshot, reservationSnapshot, deletionSnapshot, credentialSnapshot] = await Promise.all([
       transaction.get(userRef),
       transaction.get(publicProfileRef),
       transaction.get(reservationRef),
-      transaction.get(db.collection("accountDeletionJobs").doc(uid))
+      transaction.get(db.collection("accountDeletionJobs").doc(uid)),
+      transaction.get(credentialRef)
     ]);
     const deletionState = deletionSnapshot.exists ? deletionSnapshot.data() : null;
     if (deletionState && (
@@ -86,6 +88,29 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
       previousReservationSnapshot = await transaction.get(previousReservationRef);
     }
 
+    // Keep the server-only username/password lookup in the same transaction
+    // as the public username reservation so a rename cannot strand sign-in.
+    const credentialUsername = credentialSnapshot.exists &&
+      typeof credentialSnapshot.data().username === "string"
+      ? credentialSnapshot.data().username : null;
+    const credentialUsernameChanging = credentialSnapshot.exists && credentialUsername !== username;
+    const nextLoginIndexRef = credentialSnapshot.exists
+      ? db.collection("usernameLoginIndex").doc(username) : null;
+    const previousLoginIndexRef = credentialUsernameChanging && credentialUsername
+      ? db.collection("usernameLoginIndex").doc(credentialUsername) : null;
+    let nextLoginIndexSnapshot = null;
+    let previousLoginIndexSnapshot = null;
+    if (credentialSnapshot.exists) {
+      const reads = [transaction.get(nextLoginIndexRef)];
+      if (previousLoginIndexRef && previousLoginIndexRef.path !== nextLoginIndexRef.path) {
+        reads.push(transaction.get(previousLoginIndexRef));
+      }
+      const results = await Promise.all(reads);
+      nextLoginIndexSnapshot = results[0];
+      previousLoginIndexSnapshot = previousLoginIndexRef && previousLoginIndexRef.path !== nextLoginIndexRef.path
+        ? results[1] : null;
+    }
+
     const serverNow = FieldValue.serverTimestamp();
     // Never copy private account fields into the public profile implicitly.
     // A future profile-edit API must require an explicit user choice.
@@ -118,6 +143,19 @@ async function claimUsername({ db, uid, requestedUsername, now = Date.now }) {
       : (previousProfile.lastUsernameChangeAt || serverNow);
 
     transaction.set(publicProfileRef, publicProfile);
+    if (credentialSnapshot.exists) {
+      if (nextLoginIndexSnapshot && nextLoginIndexSnapshot.exists &&
+          nextLoginIndexSnapshot.data().uid !== uid) {
+        throw new IdentityError("username_taken", "That username is not available for password sign-in.");
+      }
+      if (previousLoginIndexRef && previousLoginIndexRef.path !== nextLoginIndexRef.path &&
+          previousLoginIndexSnapshot && previousLoginIndexSnapshot.exists &&
+          previousLoginIndexSnapshot.data().uid === uid) {
+        transaction.delete(previousLoginIndexRef);
+      }
+      transaction.set(nextLoginIndexRef, { uid, updatedAt: serverNow });
+      transaction.set(credentialRef, { username, updatedAt: serverNow }, { merge: true });
+    }
     return {
       username,
       visibility: publicProfile.visibility,
