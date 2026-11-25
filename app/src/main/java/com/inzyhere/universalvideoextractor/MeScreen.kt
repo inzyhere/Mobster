@@ -1258,7 +1258,7 @@ private fun MobsterSocialSection(
         myPostsBusy = false
         if (requestUid == null) return@LaunchedEffect
 
-        val profileResult = runCatching { MobsterApi.myProfile() }
+        val profileResult = runCatching { MobsterApi.myProfile(expectedUid = requestUid) }
         if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@LaunchedEffect
         profileResult.onSuccess { profile ->
             username = profile.optString("username")
@@ -1381,14 +1381,28 @@ private fun MobsterSocialSection(
                         Switch(checked = discoverable, onCheckedChange = { discoverable = it })
                     }
                     Button(onClick = {
+                        val requestUid = user?.uid ?: return@Button
+                        val requestedName = displayName
+                        val requestedBio = bio
+                        val requestedVisibility = if (isPrivate) "private" else "public"
+                        val requestedDiscoverable = discoverable
                         scope.launch {
                             busy = true; status = null
                             try {
-                                MobsterApi.updateProfile(displayName, bio, if (isPrivate) "private" else "public",
-                                    discoverable)
+                                if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
+                                MobsterApi.updateProfile(
+                                    requestedName, requestedBio, requestedVisibility, requestedDiscoverable,
+                                    expectedUid = requestUid
+                                )
+                                if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                 status = "Profile and privacy settings saved."
-                            } catch (e: Exception) { status = e.localizedMessage ?: "Could not save profile." }
-                            finally { busy = false }
+                            } catch (e: Exception) {
+                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                    status = e.localizedMessage ?: "Could not save profile."
+                                }
+                            } finally {
+                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) busy = false
+                            }
                         }
                     }, enabled = !busy && profileLoaded, modifier = Modifier.fillMaxWidth()) {
                         Text(if (busy) "Saving…" else "Save profile & privacy")
