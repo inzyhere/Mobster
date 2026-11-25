@@ -252,7 +252,7 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
             when (page) {
                 AuthPage.HOME -> "Sign in or create an account to save videos, keep your history and build your profile."
                 AuthPage.PHONE -> "We'll send a one-time verification code by SMS."
-                AuthPage.OTP, AuthPage.RESET_OTP -> "Enter the code sent to $phone."
+                AuthPage.OTP, AuthPage.RESET_OTP, AuthPage.LINK_PHONE_OTP -> "Enter the code sent to $phone."
                 AuthPage.USERNAME -> "Use your Mobster username and password."
                 AuthPage.SETUP -> "Add your username and password. Your verified phone is also used for secure account recovery."
                 AuthPage.LINK_PHONE, AuthPage.LINK_PHONE_OTP -> "Verify a mobile number so you can recover your account if you forget your password."
