@@ -950,6 +950,8 @@ private fun MobsterAccountSection(displayName: String) {
                                 try {
                                     MobsterBackend.reauthenticate(context)
                                     completeAccountDeletionAfterReauth()
+                                } catch (mfa: FirebaseAuthMultiFactorException) {
+                                    sendDeleteMfaChallenge(auth.getMultiFactorResolver(mfa))
                                 } catch (error: Exception) {
                                     message = error.localizedMessage ?: "Account deletion could not be completed. You can retry."
                                 } finally { busy = false }
