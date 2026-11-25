@@ -152,7 +152,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         const authTime = Number(claims.auth_time);
         const nowSeconds = Math.floor(Date.now() / 1000);
         if (!Number.isFinite(authTime) || authTime <= 0 || authTime > nowSeconds + 60 || nowSeconds - authTime > 86400) {
-          return json(res, 401, { error: { code: "recent_login_required", message: "Verify your contact email again, then retry account setup." } });
+          return json(res, 401, { error: { code: "recent_login_required", message: "Sign in again before setting up username and password sign-in." } });
         }
         try {
           const data = await enrollUsernamePassword({ uid: claims.uid, username: body.username, password: body.password, verifiedEmail: claims.email });
