@@ -764,7 +764,7 @@ fun VideoDiscoverySection(
 
     // Select the Home card nearest the viewport centre. Only that card owns
     // the shared player, so scrolling replaces the current source.
-    LaunchedEffect(listState, videos, fullscreenPlayerUrl, videoItemsStartIndex) {
+    LaunchedEffect(listState, videos, videoItemsStartIndex) {
         snapshotFlow {
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
