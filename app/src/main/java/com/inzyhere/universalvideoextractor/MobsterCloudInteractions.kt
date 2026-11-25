@@ -105,6 +105,9 @@ object MobsterCloudInteractions {
         .digest(url.trim().toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
+    private fun validVideoUrl(url: String): Boolean =
+        url.length in 1..2048 && (url.startsWith("https://") || url.startsWith("http://"))
+
     @Synchronized
     fun start(context: Context? = null) {
         if (context != null) appContext = context.applicationContext
@@ -283,7 +286,8 @@ object MobsterCloudInteractions {
         val type = event.optString("type")
         val url = event.optString("url")
         val surface = event.optString("surface", "home")
-        if (type !in ENGAGEMENT_EVENT_TYPES) return false
+        if (type !in ENGAGEMENT_EVENT_TYPES || url.length > 2048 ||
+            (url.isNotBlank() && !validVideoUrl(url))) return false
         val eventId = if (type == "watch_duration") key("$type|$surface|$url")
             else UUID.randomUUID().toString()
         val at = event.optLong("at", System.currentTimeMillis()).coerceAtLeast(0L)
@@ -583,7 +587,7 @@ object MobsterCloudInteractions {
         feedback[url]?.get(surface).orEmpty()
 
     fun setSatisfaction(context: Context, url: String, surface: String, selected: String): String {
-        if (surface !in setOf("home", "shorts") || selected !in setOf("positive", "negative")) return ""
+        if (!validVideoUrl(url) || surface !in setOf("home", "shorts") || selected !in setOf("positive", "negative")) return ""
         val (uid, account) = accountFor(context) ?: return ""
         val previous = satisfaction(url, surface)
         val next = if (previous == selected) "" else selected
@@ -612,6 +616,7 @@ object MobsterCloudInteractions {
     fun historyEntries(): List<WatchHistoryEntry> = history.values.sortedByDescending { it.watchedAt }
 
     fun setSaved(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
+        if (!validVideoUrl(entry.url)) return false
         val (uid, account) = accountFor(context) ?: return false
         val ref = account.collection("savedVideos").document(key(entry.url))
         val previous = saved[entry.url]
@@ -639,6 +644,7 @@ object MobsterCloudInteractions {
     }
 
     fun setLiked(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
+        if (!validVideoUrl(entry.url)) return false
         val (uid, account) = accountFor(context) ?: return false
         val likedRef = account.collection("likedVideos").document(key(entry.url))
         val dislikedRef = account.collection("dislikedVideos").document(key(entry.url))
@@ -675,6 +681,7 @@ object MobsterCloudInteractions {
     }
 
     fun setDisliked(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
+        if (!validVideoUrl(entry.url)) return false
         val (uid, account) = accountFor(context) ?: return false
         val likedRef = account.collection("likedVideos").document(key(entry.url))
         val dislikedRef = account.collection("dislikedVideos").document(key(entry.url))
@@ -711,6 +718,7 @@ object MobsterCloudInteractions {
     }
 
     fun recordHistory(context: Context, entry: WatchHistoryEntry) {
+        if (!validVideoUrl(entry.url)) return
         val (uid, account) = accountFor(context, requireLogin = false) ?: return
         val now = System.currentTimeMillis()
         val updated = entry.copy(watchedAt = now)
@@ -777,6 +785,7 @@ object MobsterCloudInteractions {
     }
 
     fun removeHistory(context: Context, url: String) {
+        if (!validVideoUrl(url)) return
         val (uid, account) = accountFor(context) ?: return
         val previous = history.remove(url)
         publishHistory()
