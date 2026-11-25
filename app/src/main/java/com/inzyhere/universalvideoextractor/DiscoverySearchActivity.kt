@@ -158,7 +158,11 @@ private fun DiscoverySearchScreen(
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
-    var history by remember { mutableStateOf(readSearchHistory(context)) }
+    var history by remember { mutableStateOf(FeedEngagement.searchHistory(context)) }
+    LaunchedEffect(Unit) {
+        MobsterCloudInteractions.awaitEngagementEvents()
+        history = FeedEngagement.searchHistory(context)
+    }
     var loading by remember { mutableStateOf(false) }
     var hasMore by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(0) }
@@ -276,8 +280,8 @@ private fun DiscoverySearchScreen(
             consecutiveEmptyPages = 0
             results = emptyList()
             playlists = emptyList()
-            history = saveSearchHistory(context, clean)
             FeedEngagement.record(context, "search", "", clean, topic = tab.lowercase())
+            history = FeedEngagement.searchHistory(context)
         }
         val requestId = searchGeneration
         loading = true
@@ -504,7 +508,7 @@ private fun DiscoverySearchScreen(
                         Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(term, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
-                        IconButton(onClick = { history = removeSearchHistory(context, term) }) {
+                        IconButton(onClick = { history = FeedEngagement.removeSearchHistory(context, term) }) {
                             Icon(Icons.Outlined.Clear, contentDescription = "Remove search")
                         }
                     }
@@ -846,27 +850,6 @@ private fun fetchDiscoverySuggestions(query: String): List<String> {
     } finally {
         connection?.disconnect()
     }
-}
-
-private fun readSearchHistory(context: Context): List<String> =
-    context.getSharedPreferences("mobster_search", Context.MODE_PRIVATE)
-        .getString("history", "").orEmpty().split("\n").filter { it.isNotBlank() }
-
-private fun saveSearchHistory(context: Context, term: String): List<String> {
-    val rows = readSearchHistory(context).toMutableList()
-    rows.remove(term)
-    rows.add(0, term)
-    val bounded = rows.take(20)
-    context.getSharedPreferences("mobster_search", Context.MODE_PRIVATE)
-        .edit().putString("history", bounded.joinToString("\n")).apply()
-    return bounded
-}
-
-private fun removeSearchHistory(context: Context, term: String): List<String> {
-    val rows = readSearchHistory(context).filterNot { it == term }
-    context.getSharedPreferences("mobster_search", Context.MODE_PRIVATE)
-        .edit().putString("history", rows.joinToString("\n")).apply()
-    return rows
 }
 
 private fun formatSearchDuration(seconds: Int): String {
