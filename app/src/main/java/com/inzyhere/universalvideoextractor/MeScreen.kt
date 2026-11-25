@@ -86,6 +86,7 @@ fun MeScreen(
     var pendingNotificationPostId by remember { mutableStateOf<String?>(null) }
     var notificationPostSequence by remember { mutableIntStateOf(0) }
     var showLibrary by remember { mutableStateOf(false) }
+    var showOwnProfile by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
     var profilePhoto by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
@@ -149,8 +150,9 @@ fun MeScreen(
 
     // Android system Back should unwind nested Me destinations before leaving
     // the parent tab/activity. The handler is disabled on the root profile view.
-    BackHandler(enabled = showDiscoverUsers || showLibrary || showSettings) {
+    BackHandler(enabled = showDiscoverUsers || showLibrary || showSettings || showOwnProfile) {
         when {
+            showOwnProfile -> showOwnProfile = false
             showDiscoverUsers -> showDiscoverUsers = false
             showLibrary -> showLibrary = false
             showSettings -> showSettings = false
@@ -158,6 +160,12 @@ fun MeScreen(
     }
 
     when {
+        showOwnProfile -> {
+            MobsterOwnProfileScreen(
+                onBack = { showOwnProfile = false },
+                onEditProfile = { showOwnProfile = false; showSettings = true }
+            )
+        }
         showDiscoverUsers -> {
             MobsterDiscoverUsersScreen(
                 onBack = { showDiscoverUsers = false },
@@ -361,57 +369,76 @@ fun MeScreen(
                 Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
             ) {
-                MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(MobsterSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(54.dp),
-                        onClick = {
-                            if (!profilePhotoBusy) {
-                                if (signedInUid == null) {
-                                    Toast.makeText(context, "Sign in to add a profile picture.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    profilePhotoPicker.launch("image/*")
+                if (signedInUid == null) {
+                    MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.size(54.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(28.dp))
                                 }
                             }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Your Mobster account", style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold)
+                                Text("Sign in to save videos, sync history and create your profile.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Button(onClick = {
+                                context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
+                            }) { Text("Account") }
                         }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (profilePhoto != null) {
-                                Image(
-                                    bitmap = profilePhoto!!,
-                                    contentDescription = "Change profile picture",
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
+                    }
+                } else {
+                    MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(54.dp),
+                                onClick = { showOwnProfile = true }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (profilePhoto != null) {
+                                        Image(
+                                            bitmap = profilePhoto!!,
+                                            contentDescription = "Open profile",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Text(
+                                            displayName.trim().firstOrNull()?.uppercase() ?: "M",
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            Column(Modifier.weight(1f).padding(start = MobsterSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(displayName, style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    if (profilePhotoBusy) "…" else displayName.trim().firstOrNull()?.uppercase() ?: "M",
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold
+                                    if (profileUsername.isNotBlank()) "@$profileUsername" else "Mobster profile",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                    }
-                    Column(Modifier.weight(1f).padding(start = MobsterSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(displayName, style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                        Text(
-                            if (profileUsername.isNotBlank()) "@$profileUsername" else "Mobster profile",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = { nameDraft = displayName; showEditName = true }) {
-                        Icon(Icons.Outlined.Edit, contentDescription = "Edit profile")
-                    }
                     }
                 }
 
@@ -419,36 +446,40 @@ fun MeScreen(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                 ) {
-                    MeStatTile("Saved", saved.size.toString(), Icons.Outlined.BookmarkBorder,
-                        Modifier.weight(1f)) {
-                        libraryTab = "Watch later"; showLibrary = true
-                    }
-                    MeStatTile("Liked", liked.size.toString(), Icons.Outlined.ThumbUp,
-                        Modifier.weight(1f)) {
-                        libraryTab = "Liked"; showLibrary = true
+                    if (signedInUid != null) {
+                        MeStatTile("Saved", saved.size.toString(), Icons.Outlined.BookmarkBorder,
+                            Modifier.weight(1f)) {
+                            libraryTab = "Watch later"; showLibrary = true
+                        }
+                        MeStatTile("Liked", liked.size.toString(), Icons.Outlined.ThumbUp,
+                            Modifier.weight(1f)) {
+                            libraryTab = "Liked"; showLibrary = true
+                        }
                     }
                     MeStatTile("Downloads", "Open", Icons.Outlined.Download,
                         Modifier.weight(1f), onOpenDownloads)
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                    MeQuickAction(Icons.Outlined.BookmarkBorder, "Watch later",
-                        "Your saved videos") {
-                        libraryTab = "Watch later"; showLibrary = true
-                    }
-                    MeQuickAction(Icons.Outlined.History, "Watch history",
-                        "Pick up where you left off", onOpenHistory)
-                    MeQuickAction(Icons.Outlined.Download, "Downloads",
-                        "Offline videos and transfers", onOpenDownloads)
-                    if (signedInUid == null) {
-                        MeQuickAction(Icons.Outlined.PersonSearch, "Sign in to Mobster",
-                            "Create your profile and connect with people") { showSettings = true }
-                    } else {
+                    if (signedInUid != null) {
+                        MeQuickAction(Icons.Outlined.BookmarkBorder, "Watch later",
+                            "Your saved videos") {
+                            libraryTab = "Watch later"; showLibrary = true
+                        }
+                        MeQuickAction(Icons.Outlined.History, "Watch history",
+                            "Pick up where you left off", onOpenHistory)
                         MeQuickAction(Icons.Outlined.PersonSearch, "Find people",
                             "Discover public and opt-in private profiles") { showDiscoverUsers = true }
+                        MeQuickAction(Icons.Outlined.Settings, "Account & settings",
+                            "Profile, connections and preferences") { showSettings = true }
+                    } else {
+                        MeQuickAction(Icons.Outlined.Person, "Sign in or create account",
+                            "Access your saved videos and profile") {
+                            context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
+                        }
+                        MeQuickAction(Icons.Outlined.Download, "Downloads",
+                            "Offline videos and transfers", onOpenDownloads)
                     }
-                    MeQuickAction(Icons.Outlined.Settings, "Account & settings",
-                        "Profile, connections and preferences") { showSettings = true }
                 }
                 Spacer(Modifier.weight(1f))
                 Text("Your Mobster space", Modifier.fillMaxWidth(),
