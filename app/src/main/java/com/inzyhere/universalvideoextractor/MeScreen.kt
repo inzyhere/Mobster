@@ -66,8 +66,8 @@ fun MeScreen(
     notificationLaunchSequence: Int = 0
 ) {
     val context = LocalContext.current
-    var saved by remember { mutableStateOf(FeedEngagement.savedEntries(context)) }
-    var liked by remember { mutableStateOf(FeedEngagement.likedEntries(context)) }
+    val saved by MobsterCloudInteractions.savedFlow.collectAsState()
+    val liked by MobsterCloudInteractions.likedFlow.collectAsState()
     val auth = remember { FirebaseAuth.getInstance() }
     var signedInUid by remember { mutableStateOf(auth.currentUser?.uid) }
     DisposableEffect(auth) {
@@ -136,10 +136,6 @@ fun MeScreen(
         }
     }
 
-    LaunchedEffect(signedInUid) {
-        saved = FeedEngagement.savedEntries(context)
-        liked = FeedEngagement.likedEntries(context)
-    }
     LaunchedEffect(notificationId, notificationLaunchSequence) {
         if (!notificationId.isNullOrBlank()) {
             showDiscoverUsers = false
@@ -332,7 +328,6 @@ fun MeScreen(
                                                 IconButton(
                                                     onClick = {
                                                         FeedEngagement.removeSaved(context, entry.url)
-                                                        saved = FeedEngagement.savedEntries(context)
                                                     },
                                                     modifier = Modifier.size(36.dp)
                                                 ) {
