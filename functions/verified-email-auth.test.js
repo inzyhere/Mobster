@@ -106,3 +106,21 @@ test("username password exchange refuses to bypass enrolled Firebase MFA", async
     error => error.code === "mfa_required_legacy_signin"
   );
 });
+
+
+test("username changes move the private login index without changing the UID", async () => {
+  const db = createMemoryDb();
+  const service = createVerifiedEmailAuthService({
+    db,
+    auth: { getUser: async uid => ({ uid, disabled: false, multiFactor: { enrolledFactors: [] } }), createCustomToken: async uid => "token-for-" + uid }
+  });
+  await db.seed("usernameReservations/creator_old", { uid: "u3" });
+  await db.seed("users/u3/private/contact", { email: "owner3@example.com", emailKey: "key-3", verifiedAt: new Date() });
+  await service.enrollUsernamePassword({ uid: "u3", username: "creator_old", password: "another-unique-password" });
+  await db.seed("usernameReservations/creator_new", { uid: "u3" });
+  await db.collection("usernameReservations").doc("creator_old").delete();
+  await service.syncUsernameCredentialUsername({ uid: "u3", username: "creator_new" });
+  assert.equal(await db.read("usernameLoginIndex/creator_old"), undefined);
+  assert.equal((await db.read("usernameLoginIndex/creator_new")).uid, "u3");
+  assert.equal((await db.read("usernameLoginCredentials/u3")).username, "creator_new");
+});
