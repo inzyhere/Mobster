@@ -24,6 +24,7 @@ fun HomeDashboard(
         onOpenSettings = onOpenSettings,
         onOpenHistory = onOpenHistory,
         onOpenShorts = onOpenShorts,
-        onToggleTheme = onToggleTheme
+        onToggleTheme = onToggleTheme,
+        darkMode = darkMode
     )
 }
