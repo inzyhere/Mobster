@@ -45,7 +45,7 @@ test("private user data access is blocked while account deletion is in progress"
   assert.match(rules, /allow read: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\)/);
   assert.match(rules, /safeVideoInteraction\(request\.resource\.data, 'savedAt'\)/);
   assert.match(rules, /safeVideoInteraction\(request\.resource\.data, 'watchedAt'\)/);
-  assert.match(rules, /match \/private\/\{documentId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
+  assert.match(rules, /match \/private\/\{documentId\} \{\s*\/\/ Contact email and other security credentials are backend-only\.\s*allow read, write: if documentId != 'contact' && signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
   assert.match(rules, /allow get, list: if !accountDeletionInProgress\(uid\)/);
 });
 
@@ -76,4 +76,13 @@ test("post documents, reactions and moderation reports are server-owned", () => 
   assert.match(rules, /match \/postLikes\/\{likeId\} \{ allow read, write: if false; \}/);
   assert.match(rules, /match \/postComments\/\{commentId\} \{ allow read, write: if false; \}/);
   assert.match(rules, /match \/postReports\/\{reportId\} \{ allow read, write: if false; \}/);
+});
+
+
+test("verified contact email and username credential collections are backend-only", () => {
+  assert.match(rules, /match \/contactEmailReservations\/\{emailKey\} \{ allow read, write: if false; \}/);
+  assert.match(rules, /match \/usernameLoginIndex\/\{username\} \{ allow read, write: if false; \}/);
+  assert.match(rules, /match \/usernameLoginCredentials\/\{uid\} \{ allow read, write: if false; \}/);
+  assert.match(rules, /match \/usernameLoginRateLimits\/\{key\} \{ allow read, write: if false; \}/);
+  assert.match(rules, /documentId != 'contact'/);
 });
