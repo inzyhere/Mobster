@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 class VidzapApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
+        MobsterCloudInteractions.start()
         // The recommendation worker only reads local engagement and posts an
         // occasional suggestion; it never downloads media or uploads history.
         runCatching {
