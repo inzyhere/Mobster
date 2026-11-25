@@ -83,7 +83,7 @@ fun MeScreen(
     val auth = remember { FirebaseAuth.getInstance() }
     var signedInUid by remember { mutableStateOf(auth.currentUser?.takeUnless { it.isAnonymous }?.uid) }
     DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { signedInUid = it.currentUser?.currentUser?.takeUnless { user -> user.isAnonymous }?.uid }
+        val listener = FirebaseAuth.AuthStateListener { signedInUid = it.currentUser?.takeUnless { user -> user.isAnonymous }?.uid }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
