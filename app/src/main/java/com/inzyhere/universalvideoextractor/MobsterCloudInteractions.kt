@@ -14,7 +14,6 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
-import com.google.android.gms.tasks.Task
 import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -432,19 +431,19 @@ object MobsterCloudInteractions {
             val url = item.optString("url")
             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
             val at = item.optLong("watchedAt", System.currentTimeMillis()).coerceAtLeast(0L)
-            writes += ("history" to mapOf(
+            writes.add(Pair("history", mapOf<String, Any>(
                 "url" to url, "title" to item.optString("title", "Video"),
                 "thumbnail" to item.optString("thumbnail"), "uploader" to item.optString("uploader"),
                 "platform" to item.optString("platform", "Video"), "watchedAt" to Date(at),
                 "updatedAt" to Date(at)
-            ))
+            )))
         }
         val keys = states.keys()
         while (keys.hasNext()) {
             val url = keys.next()
             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
             val item = states.optJSONObject(url) ?: continue
-            val base = mapOf(
+            val base = mutableMapOf<String, Any>(
                 "url" to url, "title" to item.optString("title", "Video"),
                 "creator" to item.optString("creator"), "platform" to item.optString("platform", "Video"),
                 "thumbnail" to item.optString("thumbnail")
