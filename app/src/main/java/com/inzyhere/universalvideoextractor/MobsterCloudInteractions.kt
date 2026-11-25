@@ -765,7 +765,8 @@ object MobsterCloudInteractions {
                 "surface" to surface.take(32),
                 "position" to event.optInt("position").coerceAtLeast(-1),
                 "thumbnail" to event.optString("thumbnail").take(2048),
-                "at" to Date(at)
+                "at" to Date(at),
+                "updatedAt" to Date(at)
             )))
         }
         val account = db.collection("users").document(uid)
