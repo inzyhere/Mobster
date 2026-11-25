@@ -367,10 +367,10 @@ object MobsterCloudInteractions {
             if (auth.currentUser?.uid == uid) {
                 account.collection("history")
                     .orderBy("watchedAt", Query.Direction.DESCENDING)
-                    .limit(MAX_HISTORY_ENTRIES.toLong())
+                    .limit((MAX_HISTORY_ENTRIES + 1).toLong())
                     .get()
                     .addOnSuccessListener { snapshot ->
-                        if (auth.currentUser?.uid != uid || snapshot.size() < MAX_HISTORY_ENTRIES) return@addOnSuccessListener
+                        if (auth.currentUser?.uid != uid || snapshot.size() <= MAX_HISTORY_ENTRIES) return@addOnSuccessListener
                         snapshot.documents.drop(MAX_HISTORY_ENTRIES).chunked(400).forEach { oldDocuments ->
                             val batch = db.batch()
                             oldDocuments.forEach { batch.delete(it.reference) }
