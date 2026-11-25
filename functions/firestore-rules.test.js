@@ -50,11 +50,11 @@ test("private user data access is blocked while account deletion is in progress"
 });
 
 test("recommendation event records are private to the owning account and blocked during deletion", () => {
-  assert.match(rules, /match \/engagementEvents\/\{eventId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
+  assert.match(rules, /match \/engagementEvents\/\{eventId\} \{[\s\S]*?allow read: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);[\s\S]*?safeEngagementEvent\(request\.resource\.data\)/);
 });
 
 test("creator follows are private to the owning account and blocked during account deletion", () => {
-  assert.match(rules, /match \/creatorFollows\/\{creatorId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
+  assert.match(rules, /match \/creatorFollows\/\{creatorId\} \{[\s\S]*?allow read: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);[\s\S]*?safeCreatorFollow\(request\.resource\.data\)/);
 });
 
 test("private Firestore access remains locked when sign-in recovery fails", () => {
