@@ -18,7 +18,7 @@ function fakeDb(initial = {}) {
           return { exists: value !== undefined, data: () => value };
         },
         create(documentRef, value) { writes.push({ type: "create", path: documentRef.path, value }); },
-        set(documentRef, value) { writes.push({ type: "set", path: documentRef.path, value }); },
+        set(documentRef, value, options = {}) { writes.push({ type: "set", path: documentRef.path, value, options }); },
         update(documentRef, value) { writes.push({ type: "update", path: documentRef.path, value }); },
         delete(documentRef) { writes.push({ type: "delete", path: documentRef.path }); }
       };
@@ -26,6 +26,7 @@ function fakeDb(initial = {}) {
       for (const write of writes) {
         if (write.type === "delete") documents.delete(write.path);
         else if (write.type === "update") documents.set(write.path, { ...documents.get(write.path), ...write.value });
+        else if (write.type === "set" && write.options && write.options.merge) documents.set(write.path, { ...documents.get(write.path), ...write.value });
         else if (write.type === "create" && documents.has(write.path)) {
           throw new Error("already exists");
         } else documents.set(write.path, write.value);
@@ -435,4 +436,32 @@ test("identity and profile mutations cannot race an active account deletion", as
     }),
     error => error.code === "account_deletion_in_progress"
   );
+});
+
+
+test("username rename atomically moves the server-only password login index", async () => {
+  const now = Date.now();
+  const db = fakeDb({
+    "users/user-rename": { uid: "user-rename" },
+    "publicProfiles/user-rename": {
+      username: "alice_1", usernameNormalized: "alice_1", displayName: "Alice", bio: "",
+      visibility: "private", discoverable: false, photoPath: "",
+      createdAt: new Date(now - 1000000),
+      updatedAt: new Date(now - 1000000),
+      lastUsernameChangeAt: new Date(now - USERNAME_CHANGE_COOLDOWN_MS - 1000)
+    },
+    "usernameReservations/alice_1": { uid: "user-rename" },
+    "usernameLoginCredentials/user-rename": {
+      username: "alice_1", salt: "salt", passwordHash: "hash", algorithm: "scrypt"
+    },
+    "usernameLoginIndex/alice_1": { uid: "user-rename" }
+  });
+  const result = await claimUsername({
+    db, uid: "user-rename", requestedUsername: "alice_2", now: () => now
+  });
+  assert.equal(result.username, "alice_2");
+  assert.equal(db.documents.has("usernameLoginIndex/alice_1"), false);
+  assert.equal(db.documents.get("usernameLoginIndex/alice_2").uid, "user-rename");
+  assert.equal(db.documents.get("usernameLoginCredentials/user-rename").username, "alice_2");
+  assert.equal(db.documents.get("usernameLoginCredentials/user-rename").passwordHash, "hash");
 });
