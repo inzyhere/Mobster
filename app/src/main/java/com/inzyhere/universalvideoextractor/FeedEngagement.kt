@@ -78,6 +78,27 @@ object FeedEngagement {
         if (shouldCheckDownloadSuggestion) DownloadRecommendationWorker.scheduleCheck(context)
     }
 
+    fun searchHistory(context: Context): List<String> {
+        val rows = currentEventRows()
+        val seen = linkedSetOf<String>()
+        for (i in rows.length() - 1 downTo 0) {
+            val event = rows.optJSONObject(i) ?: continue
+            if (event.optString("type") != "search") continue
+            event.optString("title").trim().takeIf(String::isNotBlank)?.let(seen::add)
+            if (seen.size >= 20) break
+        }
+        return seen.toList()
+    }
+
+    fun removeSearchHistory(context: Context, term: String): List<String> {
+        if (FirebaseAuth.getInstance().currentUser != null) {
+            MobsterCloudInteractions.removeSearchHistory(context, term)
+        } else synchronized(anonymousEvents) {
+            anonymousEvents.removeAll { it.optString("type") == "search" && it.optString("title") == term }
+        }
+        return searchHistory(context)
+    }
+
     fun wasWatched(context: Context, url: String): Boolean {
         val rows = currentEventRows()
         for (i in 0 until rows.length()) {
