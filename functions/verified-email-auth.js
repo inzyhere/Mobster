@@ -92,7 +92,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     };
   }
 
-  async function enrollUsernamePassword({ uid, username: rawUsername, password }) {
+  async function enrollUsernamePassword({ uid, username: rawUsername, password, verifiedEmail }) {
     const username = normalizeUsername(rawUsername);
     if (!validPassword(password)) throw new VerifiedEmailAuthError("weak_password", "Use a password between 10 and 128 characters.");
     const reservationRef = db.collection("usernameReservations").doc(username);
@@ -106,8 +106,9 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     if (!reservation.exists || reservation.data().uid !== uid) {
       throw new VerifiedEmailAuthError("username_mismatch", "Your username could not be verified. Refresh your profile and try again.");
     }
-    if (!contact.exists || !contact.data().emailKey || !contact.data().verifiedAt) {
-      throw new VerifiedEmailAuthError("verified_email_required", "Verify a contact email before setting up username and password sign-in.");
+    if (!contact.exists || !contact.data().emailKey || !contact.data().verifiedAt ||
+        normalizeEmail(verifiedEmail) !== contact.data().email) {
+      throw new VerifiedEmailAuthError("verified_email_required", "Refresh your verified contact email before setting up username and password sign-in.");
     }
     const salt = crypto.randomBytes(16).toString("hex");
     const passwordHash = await derivePassword(password, salt);
@@ -176,8 +177,14 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     const allowed = await consumeLoginAttempt(username, clientAddress, uid);
     if (!allowed) throw new VerifiedEmailAuthError("rate_limited", "Too many sign-in attempts. Wait a while and try again.");
     if (!uid) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
-    const credentialSnap = await db.collection("usernameLoginCredentials").doc(uid).get();
-    if (!credentialSnap.exists) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
+    const [reservationSnap, credentialSnap] = await Promise.all([
+      db.collection("usernameReservations").doc(username).get(),
+      db.collection("usernameLoginCredentials").doc(uid).get()
+    ]);
+    if (!reservationSnap.exists || reservationSnap.data().uid !== uid ||
+        !credentialSnap.exists || credentialSnap.data().username !== username) {
+      throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
+    }
     const record = credentialSnap.data();
     const candidate = await derivePassword(password, record.salt);
     const expected = Buffer.from(String(record.passwordHash || ""), "hex");
