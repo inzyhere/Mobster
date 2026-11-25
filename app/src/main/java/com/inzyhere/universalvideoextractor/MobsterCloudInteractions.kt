@@ -503,7 +503,7 @@ object MobsterCloudInteractions {
     fun completePendingAction(context: Context, intent: Intent) {
         val action = intent.getStringExtra("mobster.pending.action") ?: return
         val url = intent.getStringExtra("mobster.pending.url").orEmpty()
-        if (url.isBlank()) return
+        if (url.isBlank() && action !in setOf("creator_follow", "creator_unfollow")) return
         val entry = WatchHistoryEntry(
             url = url,
             title = intent.getStringExtra("mobster.pending.title").orEmpty().ifBlank { "Video" },
