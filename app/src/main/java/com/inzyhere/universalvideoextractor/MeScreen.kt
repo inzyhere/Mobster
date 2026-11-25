@@ -54,6 +54,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -607,11 +610,71 @@ private fun MobsterAccountSection(displayName: String) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var showDeleteOtp by remember { mutableStateOf(false) }
+    var deleteVerificationId by remember { mutableStateOf<String?>(null) }
+    var deleteOtp by remember { mutableStateOf("") }
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { state -> user = state.currentUser }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    suspend fun completeAccountDeletionAfterReauth() {
+        MobsterApi.deleteAccount()
+        mobsterAccountPreferences(context, "mobster_profile").edit().clear().apply()
+        MobsterBackend.signOut(context)
+        message = "Your Mobster account was deleted."
+        showDeleteConfirmation = false
+        showDeleteOtp = false
+    }
+
+    fun finishPhoneReauthentication(credential: PhoneAuthCredential) {
+        scope.launch {
+            busy = true
+            message = null
+            try {
+                val current = FirebaseAuth.getInstance().currentUser
+                    ?: throw IllegalStateException("Sign in again before deleting your account.")
+                current.reauthenticate(credential).await()
+                completeAccountDeletionAfterReauth()
+            } catch (error: Exception) {
+                message = error.localizedMessage ?: "Phone verification failed. Account deletion was not completed."
+            } finally { busy = false }
+        }
+    }
+
+    fun requestPhoneReauthentication() {
+        val current = FirebaseAuth.getInstance().currentUser
+        val host = context as? Activity
+        val phoneNumber = current?.phoneNumber
+        if (current == null || host == null || phoneNumber.isNullOrBlank()) {
+            message = "A verified phone number is unavailable. Reauthenticate with a linked Google account."
+            return
+        }
+        busy = true
+        message = null
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                finishPhoneReauthentication(credential)
+            }
+            override fun onVerificationFailed(error: com.google.firebase.FirebaseException) {
+                busy = false
+                message = error.localizedMessage ?: "Could not send the account deletion verification code."
+            }
+            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                deleteVerificationId = id
+                showDeleteOtp = true
+                busy = false
+            }
+        }
+        val options = PhoneAuthOptions.newBuilder(auth)
+            .setPhoneNumber(phoneNumber)
+            .setTimeout(60L, java.util.concurrent.TimeUnit.SECONDS)
+            .setActivity(host)
+            .setCallbacks(callbacks)
+            .build()
+        PhoneAuthProvider.verifyPhoneNumber(options)
     }
 
     MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
@@ -699,6 +762,35 @@ private fun MobsterAccountSection(displayName: String) {
         }
     }
 
+    if (showDeleteOtp) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showDeleteOtp = false },
+            title = { Text("Verify account deletion") },
+            text = {
+                OutlinedTextField(
+                    value = deleteOtp,
+                    onValueChange = { deleteOtp = it.filter(Char::isDigit).take(8) },
+                    singleLine = true,
+                    label = { Text("SMS verification code") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        val id = deleteVerificationId
+                        if (id.isNullOrBlank() || deleteOtp.length !in 4..8) {
+                            message = "Enter the verification code."
+                        } else {
+                            finishPhoneReauthentication(PhoneAuthProvider.getCredential(id, deleteOtp))
+                        }
+                    }
+                ) { Text("Verify and delete") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteOtp = false }, enabled = !busy) { Text("Cancel") } }
+        )
+    }
+
     if (showDeleteConfirmation) {
         AlertDialog(
             onDismissRequest = { if (!busy) showDeleteConfirmation = false },
@@ -713,21 +805,21 @@ private fun MobsterAccountSection(displayName: String) {
                 TextButton(
                     enabled = !busy,
                     onClick = {
-                        scope.launch {
-                            busy = true
-                            message = null
-                            try {
-                                MobsterBackend.reauthenticate(context)
-                                MobsterApi.deleteAccount()
-                                mobsterAccountPreferences(context, "mobster_profile")
-                                    .edit().clear().apply()
-                                MobsterBackend.signOut(context)
-                                message = "Your Mobster account was deleted."
-                                showDeleteConfirmation = false
-                            } catch (error: Exception) {
-                                message = error.localizedMessage ?: "Account deletion could not be completed. You can retry."
-                            } finally {
-                                busy = false
+                        val current = FirebaseAuth.getInstance().currentUser
+                        if (current?.phoneNumber != null &&
+                            current.providerData.any { it.providerId == "phone" }
+                        ) {
+                            requestPhoneReauthentication()
+                        } else {
+                            scope.launch {
+                                busy = true
+                                message = null
+                                try {
+                                    MobsterBackend.reauthenticate(context)
+                                    completeAccountDeletionAfterReauth()
+                                } catch (error: Exception) {
+                                    message = error.localizedMessage ?: "Account deletion could not be completed. You can retry."
+                                } finally { busy = false }
                             }
                         }
                     }
