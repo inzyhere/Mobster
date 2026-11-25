@@ -75,7 +75,8 @@ data class MobsterPost(
 )
 data class MobsterPostPage(
     val username: String, val displayName: String, val photoPath: String,
-    val posts: List<MobsterPost>, val nextCursor: String?
+    val posts: List<MobsterPost>, val nextCursor: String?,
+    val postCount: Long = 0L, val followerCount: Long = 0L, val followingCount: Long = 0L
 )
 data class MobsterFeedPost(
     val post: MobsterPost,
@@ -607,8 +608,16 @@ object MobsterApi {
                 item.optString("createdAt").takeIf(String::isNotBlank),
                 item.optLong("likeCount", 0L), item.optBoolean("likedByViewer", false), item.optLong("commentCount", 0L))
         }
-        return MobsterPostPage(profile.optString("username"), profile.optString("displayName"),
-            profile.optString("photoPath"), items, data.optString("nextCursor").takeIf(String::isNotBlank))
+        return MobsterPostPage(
+            profile.optString("username"),
+            profile.optString("displayName"),
+            profile.optString("photoPath"),
+            items,
+            data.optString("nextCursor").takeIf(String::isNotBlank),
+            profile.optLong("postCount", 0L),
+            profile.optLong("followerCount", 0L),
+            profile.optLong("followingCount", 0L)
+        )
     }
 
     /** Fetches the signed-in user's privacy-filtered feed from followed creators. */
