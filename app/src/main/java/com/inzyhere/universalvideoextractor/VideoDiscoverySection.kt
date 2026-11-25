@@ -1590,47 +1590,7 @@ private fun FeedVideoOverflowMenu(
             Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions", tint = Color.White)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
-            DropdownMenuItem(
-                text = { Text("Source · ${video.platform}") },
-                enabled = video.sourceUrl.startsWith("https://") || video.sourceUrl.startsWith("http://"),
-                onClick = { onExpandedChange(false); openMetadataUrl(video.sourceUrl) }
-            )
-            if (video.license.isNotBlank()) {
-                DropdownMenuItem(
-                    text = { Text("License · ${video.license}") },
-                    enabled = video.licenseUrl.startsWith("https://") || video.licenseUrl.startsWith("http://"),
-                    onClick = { onExpandedChange(false); openMetadataUrl(video.licenseUrl) }
-                )
-            }
-            DropdownMenuItem(
-                text = { Text("Video details") },
-                onClick = { onExpandedChange(false); detailsExpanded = true }
-            )
-            if (video.uploader.isNotBlank()) {
-                DropdownMenuItem(
-                    text = { Text("Creator · ${video.uploader}") },
-                    enabled = video.channelUrl.startsWith("https://") || video.channelUrl.startsWith("http://"),
-                    onClick = { onExpandedChange(false); openMetadataUrl(video.channelUrl) }
-                )
-            }
-            if (video.platform.contains("youtube", true) && video.channelId.isNotBlank()) {
-                DropdownMenuItem(
-                    text = { Text(if (creatorFollowed) "Unsubscribe from channel" else "Subscribe to channel") },
-                    enabled = !creatorActionBusy,
-                    onClick = { onExpandedChange(false); onToggleCreatorFollow() }
-                )
-            }
             if (!video.isLive) {
-                DropdownMenuItem(
-                    text = { Text(if (liked) "Remove like" else "Like") },
-                    leadingIcon = { Icon(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = null) },
-                    onClick = { onExpandedChange(false); onToggleLike() }
-                )
-                DropdownMenuItem(
-                    text = { Text(if (disliked) "Remove dislike" else "Dislike") },
-                    leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
-                    onClick = { onExpandedChange(false); onToggleDislike() }
-                )
                 DropdownMenuItem(
                     text = { Text(if (saved) "Remove from saved" else "Save") },
                     leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
@@ -1638,24 +1598,13 @@ private fun FeedVideoOverflowMenu(
                 )
             }
             DropdownMenuItem(
-                text = { Text("Download") },
-                leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
-                onClick = { onExpandedChange(false); onDownload() }
-            )
-            DropdownMenuItem(
                 text = { Text("Share") },
                 leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
                 onClick = { onExpandedChange(false); onShare() }
             )
             DropdownMenuItem(
-                text = { Text("Open original") },
-                leadingIcon = { Icon(Icons.Outlined.OpenInNew, contentDescription = null) },
-                onClick = { onExpandedChange(false); onOpen() }
-            )
-            DropdownMenuItem(
-                text = { Text("Copy link") },
-                leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
-                onClick = { onExpandedChange(false); onCopy() }
+                text = { Text("Video details") },
+                onClick = { onExpandedChange(false); detailsExpanded = true }
             )
         }
         if (detailsExpanded) {
