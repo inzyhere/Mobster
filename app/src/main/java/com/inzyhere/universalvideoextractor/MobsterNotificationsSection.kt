@@ -45,6 +45,7 @@ internal fun MobsterNotificationsSection(
     initialNotificationId: String? = null,
     launchSequence: Int = 0,
     expectedUid: String? = FirebaseAuth.getInstance().currentUser?.uid,
+    startExpanded: Boolean = false,
     onOpenNotification: (MobsterNotification) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
@@ -52,7 +53,7 @@ internal fun MobsterNotificationsSection(
     val items = remember { mutableStateListOf<MobsterNotification>() }
     var preferences by remember { mutableStateOf(MobsterNotificationPreferences()) }
     var nextCursor by remember { mutableStateOf<String?>(null) }
-    var expanded by remember { mutableStateOf(!initialNotificationId.isNullOrBlank()) }
+    var expanded by remember { mutableStateOf(startExpanded || !initialNotificationId.isNullOrBlank()) }
     var loading by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var preferenceSaving by remember { mutableStateOf(false) }
