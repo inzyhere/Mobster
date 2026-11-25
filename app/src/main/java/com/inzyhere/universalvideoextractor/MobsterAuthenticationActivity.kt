@@ -1,0 +1,370 @@
+package com.inzyhere.universalvideoextractor
+
+import android.app.Activity
+import android.os.Bundle
+import android.util.Patterns
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+/**
+ * Mobster authentication entry point. Phone OTP is the canonical account
+ * identity; username/password is linked as a second credential on that same
+ * Firebase UID. Google remains an optional provider.
+ */
+class MobsterAuthenticationActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                MobsterAuthenticationScreen(
+                    onComplete = {
+                        setResult(RESULT_OK)
+                        finish()
+                    },
+                    onCancel = { finish() }
+                )
+            }
+        }
+    }
+}
+
+private enum class AuthPage { HOME, PHONE, OTP, USERNAME, SETUP, RESET_PHONE, RESET_OTP, RESET_PASSWORD }
+
+private fun usernameAuthAlias(username: String): String {
+    val normalized = username.trim().removePrefix("@").lowercase()
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(normalized.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+    // This is a non-deliverable Firebase email alias, not a user's contact email.
+    return "$digest@auth.mobster.app"
+}
+
+@Composable
+private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val auth = remember { FirebaseAuth.getInstance() }
+    val scope = rememberCoroutineScope()
+    var page by remember { mutableStateOf(AuthPage.HOME) }
+    var phone by remember { mutableStateOf("+91") }
+    var otp by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var resetPassword by remember { mutableStateOf("") }
+    var verificationId by remember { mutableStateOf<String?>(null) }
+    var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
+    var resetMode by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun sendOtp(forReset: Boolean) {
+        val host = activity
+        if (host == null) { error = "Authentication is unavailable in this screen."; return }
+        val normalized = phone.filter { it.isDigit() || it == '+' }
+        if (!normalized.matches(Regex("^\\+[1-9][0-9]{7,14}$"))) {
+            error = "Enter a valid phone number with country code."
+            return
+        }
+        busy = true
+        error = null
+        resetMode = forReset
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                scope.launch {
+                    try {
+                        if (forReset) completePhoneSignIn(credential, true)
+                        else completePhoneSignIn(credential, false)
+                    } catch (failure: Exception) {
+                        error = failure.localizedMessage ?: "Phone verification failed."
+                    } finally { busy = false }
+                }
+            }
+            override fun onVerificationFailed(exception: com.google.firebase.FirebaseException) {
+                busy = false
+                error = exception.localizedMessage ?: "Could not send a verification code."
+            }
+            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                verificationId = id
+                resendToken = token
+                page = if (forReset) AuthPage.RESET_OTP else AuthPage.OTP
+                busy = false
+            }
+        }
+        val builder = PhoneAuthOptions.newBuilder(auth)
+            .setPhoneNumber(normalized)
+            .setTimeout(60L, TimeUnit.SECONDS)
+            .setActivity(host)
+            .setCallbacks(callbacks)
+        if (resendToken != null) builder.setForceResendingToken(resendToken!!)
+        PhoneAuthProvider.verifyPhoneNumber(builder.build())
+    }
+
+    suspend fun finishAuthenticatedUser() {
+        val user = auth.currentUser ?: error("Firebase did not return an authenticated account.")
+        MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
+        val profile = MobsterApi.myProfile(expectedUid = user.uid)
+        if (profile.optString("username").isBlank()) {
+            page = AuthPage.SETUP
+        } else {
+            onComplete()
+        }
+    }
+
+    suspend fun completePhoneSignIn(credential: PhoneAuthCredential, forReset: Boolean) {
+        val result = auth.signInWithCredential(credential).await()
+        val isNew = result.additionalUserInfo?.isNewUser == true
+        if (forReset) {
+            if (isNew) {
+                result.user?.delete()?.await()
+                throw IllegalStateException("That phone number is not linked to an existing Mobster account.")
+            }
+            page = AuthPage.RESET_PASSWORD
+            return
+        }
+        finishAuthenticatedUser()
+    }
+
+    fun verifyOtp(forReset: Boolean) {
+        val id = verificationId
+        if (id.isNullOrBlank() || otp.length !in 4..8) {
+            error = "Enter the verification code."
+            return
+        }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val credential = PhoneAuthProvider.getCredential(id, otp.trim())
+                completePhoneSignIn(credential, forReset)
+            } catch (failure: Exception) {
+                error = failure.localizedMessage ?: "The verification code is invalid or expired."
+            } finally { busy = false }
+        }
+    }
+
+    fun runTask(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try { block() }
+            catch (failure: Exception) { error = failure.localizedMessage ?: "Authentication failed." }
+            finally { busy = false }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = {
+                error = null
+                page = when (page) {
+                    AuthPage.HOME -> AuthPage.HOME
+                    AuthPage.PHONE, AuthPage.USERNAME -> AuthPage.HOME
+                    AuthPage.OTP -> AuthPage.PHONE
+                    AuthPage.SETUP -> AuthPage.HOME
+                    AuthPage.RESET_PHONE -> AuthPage.USERNAME
+                    AuthPage.RESET_OTP -> AuthPage.RESET_PHONE
+                    AuthPage.RESET_PASSWORD -> AuthPage.RESET_OTP
+                }
+                if (page == AuthPage.HOME) onCancel()
+            }) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
+            Text("Mobster", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            when (page) {
+                AuthPage.HOME -> "Your videos. Your people. One account."
+                AuthPage.PHONE -> "Continue with your phone"
+                AuthPage.OTP -> "Verify your number"
+                AuthPage.USERNAME -> "Log in to Mobster"
+                AuthPage.SETUP -> "Create your Mobster profile"
+                AuthPage.RESET_PHONE -> "Recover your account"
+                AuthPage.RESET_OTP -> "Verify it's you"
+                AuthPage.RESET_PASSWORD -> "Choose a new password"
+            },
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            when (page) {
+                AuthPage.HOME -> "Sign in or create an account to save videos, keep your history and build your profile."
+                AuthPage.PHONE -> "We'll send a one-time verification code by SMS."
+                AuthPage.OTP, AuthPage.RESET_OTP -> "Enter the code sent to $phone."
+                AuthPage.USERNAME -> "Use your Mobster username and password."
+                AuthPage.SETUP -> "Your phone number is verified. Choose a username and password for future logins."
+                AuthPage.RESET_PHONE -> "Enter the verified phone number connected to your account."
+                AuthPage.RESET_PASSWORD -> "Your phone is verified. Set a new password for your account."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        when (page) {
+            AuthPage.HOME -> {
+                Button(onClick = { page = AuthPage.PHONE }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.PhoneAndroid, contentDescription = null)
+                    Text("  Continue with phone")
+                }
+                OutlinedButton(onClick = {
+                    runTask {
+                        val user = MobsterBackend.signIn(context)
+                        MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
+                        val profile = MobsterApi.myProfile(expectedUid = user.uid)
+                        if (profile.optString("username").isBlank()) page = AuthPage.SETUP else onComplete()
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Continue with Google") }
+                OutlinedButton(onClick = { page = AuthPage.USERNAME }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.Lock, contentDescription = null)
+                    Text("  Log in with username")
+                }
+            }
+            AuthPage.PHONE, AuthPage.RESET_PHONE -> {
+                OutlinedTextField(phone, { phone = it.take(16) }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Phone number with country code") },
+                    placeholder = { Text("+91 9876543210") })
+                Button(onClick = { sendOtp(page == AuthPage.RESET_PHONE) },
+                    modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Send verification code") }
+            }
+            AuthPage.OTP, AuthPage.RESET_OTP -> {
+                OutlinedTextField(otp, { otp = it.filter(Char::isDigit).take(8) },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Verification code") })
+                Button(onClick = { verifyOtp(page == AuthPage.RESET_OTP) },
+                    modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Verify and continue") }
+                TextButton(onClick = { sendOtp(page == AuthPage.RESET_OTP) }, enabled = !busy) { Text("Resend code") }
+            }
+            AuthPage.USERNAME -> {
+                OutlinedTextField(username, { username = it.take(20) }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Username") }, placeholder = { Text("@username") })
+                OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Password") },
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = { IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        Icon(if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "Show password")
+                    } })
+                Button(onClick = {
+                    val clean = username.trim().removePrefix("@").lowercase()
+                    if (!clean.matches(Regex("^[a-z0-9][a-z0-9_]{1,18}[a-z0-9]$")) || password.isBlank()) {
+                        error = "Enter a valid username and password."
+                    } else runTask {
+                        val user = auth.signInWithEmailAndPassword(usernameAuthAlias(clean), password).await().user
+                            ?: error("Could not sign in.")
+                        MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
+                        val profile = MobsterApi.myProfile(expectedUid = user.uid)
+                        if (profile.optString("username").isBlank()) {
+                            username = clean
+                            page = AuthPage.SETUP
+                        } else onComplete()
+                    }
+                }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Log in") }
+                TextButton(onClick = { page = AuthPage.RESET_PHONE; error = null }) { Text("Forgot password?") }
+                TextButton(onClick = { page = AuthPage.PHONE; error = null }) { Text("Sign up with phone instead") }
+            }
+            AuthPage.SETUP -> {
+                OutlinedTextField(displayName, { displayName = it.take(40) }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Display name") })
+                OutlinedTextField(username, { username = it.take(20) }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Username") }, placeholder = { Text("@username") })
+                OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Create password (8+ characters)") },
+                    visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(confirmPassword, { confirmPassword = it }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Confirm password") },
+                    visualTransformation = PasswordVisualTransformation())
+                Button(onClick = {
+                    val clean = username.trim().removePrefix("@").lowercase()
+                    when {
+                        !clean.matches(Regex("^[a-z0-9][a-z0-9_]{1,18}[a-z0-9]$")) -> error = "Username must be 3–20 letters, numbers or underscores."
+                        password.length < 8 -> error = "Use a password with at least 8 characters."
+                        password != confirmPassword -> error = "Passwords do not match."
+                        else -> runTask {
+                            val user = auth.currentUser ?: error("Your verified session expired. Sign in again.")
+                            val credential = EmailAuthProvider.getCredential(usernameAuthAlias(clean), password)
+                            if (user.providerData.none { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
+                                user.linkWithCredential(credential).await()
+                            } else {
+                                user.updateEmail(usernameAuthAlias(clean)).await()
+                                user.updatePassword(password).await()
+                            }
+                            MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
+                            MobsterApi.claimUsername(clean)
+                            MobsterApi.updateProfile(
+                                displayName.trim().ifBlank { clean },
+                                "", "private", false, expectedUid = user.uid
+                            )
+                            onComplete()
+                        }
+                    }
+                }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Create account") }
+            }
+            AuthPage.RESET_PASSWORD -> {
+                OutlinedTextField(resetPassword, { resetPassword = it }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("New password (8+ characters)") },
+                    visualTransformation = PasswordVisualTransformation())
+                Button(onClick = {
+                    if (resetPassword.length < 8) error = "Use a password with at least 8 characters."
+                    else runTask {
+                        val user = auth.currentUser ?: error("Your verified session expired.")
+                        user.updatePassword(resetPassword).await()
+                        onComplete()
+                    }
+                }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Reset password") }
+            }
+        }
+
+        if (busy) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                CircularProgressIndicator()
+            }
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+        Spacer(Modifier.height(12.dp))
+    }
+}
