@@ -35,26 +35,31 @@ object MobsterCloudInteractions {
     private var dislikedListener: ListenerRegistration? = null
     private var feedbackListener: ListenerRegistration? = null
     private var historyListener: ListenerRegistration? = null
+    private var creatorFollowsListener: ListenerRegistration? = null
 
     private val saved = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val liked = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val disliked = ConcurrentHashMap<String, WatchHistoryEntry>()
     private val history = ConcurrentHashMap<String, WatchHistoryEntry>()
+    private val creatorFollows = ConcurrentHashMap<String, Map<String, Any>>()
     private val feedback = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val savedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val likedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val dislikedState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val historyState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
+    private val creatorFollowsState = MutableStateFlow<Set<String>>(emptySet())
 
     val savedFlow: StateFlow<List<WatchHistoryEntry>> = savedState
     val likedFlow: StateFlow<List<WatchHistoryEntry>> = likedState
     val dislikedFlow: StateFlow<List<WatchHistoryEntry>> = dislikedState
     val historyFlow: StateFlow<List<WatchHistoryEntry>> = historyState
+    val creatorFollowsFlow: StateFlow<Set<String>> = creatorFollowsState
 
     private fun publishSaved() { savedState.value = saved.values.sortedByDescending { it.watchedAt } }
     private fun publishLiked() { likedState.value = liked.values.sortedByDescending { it.watchedAt } }
     private fun publishDisliked() { dislikedState.value = disliked.values.sortedByDescending { it.watchedAt } }
     private fun publishHistory() { historyState.value = history.values.sortedByDescending { it.watchedAt } }
+    private fun publishCreatorFollows() { creatorFollowsState.value = creatorFollows.keys.toSet() }
 
     private fun key(url: String): String = MessageDigest.getInstance("SHA-256")
         .digest(url.trim().toByteArray(Charsets.UTF_8))
@@ -77,17 +82,21 @@ object MobsterCloudInteractions {
         dislikedListener?.remove()
         feedbackListener?.remove()
         historyListener?.remove()
+        creatorFollowsListener?.remove()
         savedListener = null
         likedListener = null
         dislikedListener = null
         feedbackListener = null
         historyListener = null
+        creatorFollowsListener = null
         activeUid = uid
         saved.clear()
         liked.clear()
         disliked.clear()
         feedback.clear()
         history.clear()
+        creatorFollows.clear()
+        publishCreatorFollows()
         publishSaved()
         publishLiked()
         publishDisliked()
@@ -148,7 +157,87 @@ object MobsterCloudInteractions {
             }
             publishHistory()
         }
-        appContext?.let { migrateLegacyInteractions(it, uid) }
+        creatorFollowsListener = account.collection("creatorFollows").addSnapshotListener { snapshot, error ->
+            if (error != null) { Log.w(TAG, "Creator follows sync failed.", error); return@addSnapshotListener }
+            if (auth.currentUser?.uid != uid) return@addSnapshotListener
+            creatorFollows.clear()
+            snapshot?.documents?.forEach { document ->
+                val creatorKey = document.getString("creatorKey") ?: document.id
+                if (creatorKey.isNotBlank()) creatorFollows[creatorKey] = document.data.orEmpty()
+            }
+            publishCreatorFollows()
+        }
+        appContext?.let { migrateLegacyInteractions(it, uid); migrateLegacyCreatorFollows(it, uid) }
+    }
+
+    fun setCreatorFollow(
+        context: Context,
+        creatorKey: String,
+        creatorName: String,
+        platform: String,
+        creatorUrl: String,
+        followed: Boolean
+    ): Boolean {
+        if (creatorKey.isBlank() || platform.isBlank()) return false
+        val (uid, account) = accountFor(context) ?: return false
+        val ref = account.collection("creatorFollows").document(key(creatorKey))
+        val previous = creatorFollows[creatorKey]
+        if (followed) {
+            val row = mapOf(
+                "creatorKey" to creatorKey,
+                "creatorName" to creatorName.take(160),
+                "platform" to platform.take(80),
+                "creatorUrl" to creatorUrl.take(2048),
+                "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            )
+            creatorFollows[creatorKey] = row
+            publishCreatorFollows()
+            ref.set(row).addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) {
+                    creatorFollows.remove(creatorKey)
+                    publishCreatorFollows()
+                }
+                Log.w(TAG, "Could not follow creator in account.", error)
+            }
+        } else {
+            creatorFollows.remove(creatorKey)
+            publishCreatorFollows()
+            ref.delete().addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid && previous != null) {
+                    creatorFollows[creatorKey] = previous
+                    publishCreatorFollows()
+                }
+                Log.w(TAG, "Could not unfollow creator in account.", error)
+            }
+        }
+        return true
+    }
+
+    private fun migrateLegacyCreatorFollows(context: Context, uid: String) {
+        if (auth.currentUser?.uid != uid) return
+        val prefs = mobsterAccountPreferences(context, "mobster_creator_follows", uid)
+        val legacy = prefs.getStringSet("followed", emptySet()).orEmpty().filter(String::isNotBlank)
+        if (legacy.isEmpty()) return
+        val account = db.collection("users").document(uid)
+        val tasks = legacy.chunked(400).map { chunk ->
+            val batch = db.batch()
+            chunk.forEach { creatorKey ->
+                batch.set(account.collection("creatorFollows").document(key(creatorKey)), mapOf(
+                    "creatorKey" to creatorKey.take(2048),
+                    "creatorName" to "",
+                    "platform" to creatorKey.substringBefore(':').take(80),
+                    "creatorUrl" to "",
+                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                ), SetOptions.merge())
+            }
+            batch.commit()
+        }
+        if (tasks.isEmpty()) return
+        com.google.android.gms.tasks.Tasks.whenAll(tasks).addOnSuccessListener {
+            if (auth.currentUser?.uid == uid) prefs.edit().remove("followed").apply()
+        }.addOnFailureListener { error ->
+            Log.w(TAG, "Legacy creator follows migration will retry after account sync.", error)
+        }
     }
 
     private fun parseEntry(document: DocumentSnapshot): WatchHistoryEntry? {
