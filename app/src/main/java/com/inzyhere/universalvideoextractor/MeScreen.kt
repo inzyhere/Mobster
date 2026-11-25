@@ -57,6 +57,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
@@ -3478,7 +3479,20 @@ private fun MobsterUsernameCredentialSection(expectedUid: String?, username: Str
                                             val user = auth.currentUser
                                                 ?: throw IllegalStateException("Sign in again to enable username sign-in.")
                                             if (user.uid != uid) throw IllegalStateException("The active account changed. Retry this action.")
-                                            user.getIdToken(true).await()
+                                            val verifiedEmail = user.email
+                                                ?.takeIf { user.isEmailVerified && it.isNotBlank() }
+                                                ?: throw IllegalStateException("Verify your contact email before enabling username sign-in.")
+                                            val credential = EmailAuthProvider.getCredential(verifiedEmail, password)
+                                            if (user.providerData.none { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
+                                                try {
+                                                    user.linkWithCredential(credential).await()
+                                                } catch (linkFailure: Exception) {
+                                                    user.updatePassword(password).await()
+                                                }
+                                            } else {
+                                                user.updatePassword(password).await()
+                                            }
+                                            auth.currentUser?.getIdToken(true)?.await()
                                             MobsterApi.bindVerifiedContactEmail(expectedUid = uid)
                                             MobsterApi.enrollUsernamePassword(username, password, expectedUid = uid)
                                             enrolled = true
