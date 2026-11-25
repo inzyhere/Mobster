@@ -868,4 +868,55 @@ object MobsterApi {
             expectedUid = expectedUid
         )
     }
+
+    /** Bind the Firebase-verified email from trusted ID-token claims to the current UID. */
+    suspend fun bindVerifiedContactEmail(expectedUid: String? = null) {
+        request("POST", "/v1/me/contact-email", JSONObject(), expectedUid = expectedUid)
+    }
+
+    /** Return only the signed-in user's masked private contact email and verification state. */
+    suspend fun contactEmail(expectedUid: String? = null): Pair<String, Boolean> {
+        val data = request("GET", "/v1/me/contact-email", expectedUid = expectedUid)
+        return data.optString("email") to data.optBoolean("verified", false)
+    }
+
+    /** Enroll the currently authenticated UID for server-mediated username/password login. */
+    suspend fun enrollUsernamePassword(username: String, password: String, expectedUid: String? = null) {
+        require(username.matches(Regex("^[a-zA-Z0-9_]{3,20}$")))
+        require(password.length in 10..128)
+        request("POST", "/v1/me/username-credential",
+            JSONObject().put("username", username).put("password", password),
+            expectedUid = expectedUid)
+    }
+
+    /** Exchange username/password for a Firebase custom token without disclosing contact email. */
+    suspend fun exchangeUsernamePassword(username: String, password: String): String = withContext(Dispatchers.IO) {
+        val connection = (URL(BASE_URL + "/v1/auth/username").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            doOutput = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            val body = JSONObject().put("username", username).put("password", password)
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val envelope = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            if (status !in 200..299) {
+                val error = envelope.optJSONObject("error")
+                throw IllegalStateException(error?.optString("message")?.takeIf(String::isNotBlank)
+                    ?: "Username or password is incorrect.")
+            }
+            envelope.optJSONObject("data")?.optString("customToken")
+                ?.takeIf(String::isNotBlank)
+                ?: throw IllegalStateException("Mobster could not complete username sign-in.")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
 }
