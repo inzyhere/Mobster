@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 @Composable
 fun MobsterOwnProfileScreen(
@@ -56,6 +58,10 @@ fun MobsterOwnProfileScreen(
     val uid = FirebaseAuth.getInstance().currentUser?.uid
     var profile by remember(uid) { mutableStateOf<org.json.JSONObject?>(null) }
     var posts by remember(uid) { mutableStateOf<List<MobsterPost>>(emptyList()) }
+    var nextCursor by remember(uid) { mutableStateOf<String?>(null) }
+    var loadingMore by remember(uid) { mutableStateOf(false) }
+    var loadMoreFailure by remember(uid) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     var avatar by remember(uid) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var loading by remember(uid) { mutableStateOf(true) }
     var failure by remember(uid) { mutableStateOf<String?>(null) }
@@ -65,6 +71,9 @@ fun MobsterOwnProfileScreen(
     LaunchedEffect(uid) {
         profile = null
         posts = emptyList()
+        nextCursor = null
+        loadingMore = false
+        loadMoreFailure = null
         avatar = null
         if (uid == null) {
             loading = false
@@ -79,7 +88,9 @@ fun MobsterOwnProfileScreen(
             profile = loadedProfile
             val username = loadedProfile.optString("username")
             if (username.isNotBlank()) {
-                posts = MobsterApi.posts(username, limit = 30, expectedUid = uid).posts
+                val postPage = MobsterApi.posts(username, limit = 30, expectedUid = uid)
+                posts = postPage.posts
+                nextCursor = postPage.nextCursor
             }
             val photoPath = loadedProfile.optString("photoPath")
             if (photoPath.isNotBlank()) {
@@ -158,39 +169,82 @@ fun MobsterOwnProfileScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(MobsterSpacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
-                ) {
-                    items(posts, key = { it.postId }) { post ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                            shape = RoundedCornerShape(MobsterCorners.card),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Column(Modifier.fillMaxSize().padding(MobsterSpacing.sm),
-                                verticalArrangement = Arrangement.SpaceBetween) {
-                                Text(post.text.ifBlank {
-                                    when (post.type) {
-                                        "voice" -> "Voice post"
-                                        "audio" -> "Audio post"
-                                        else -> "Mobster post"
+                Column(Modifier.fillMaxSize()) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(MobsterSpacing.xs),
+                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                    ) {
+                        items(posts, key = { it.postId }) { post ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                                shape = RoundedCornerShape(MobsterCorners.card),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Column(Modifier.fillMaxSize().padding(MobsterSpacing.sm),
+                                    verticalArrangement = Arrangement.SpaceBetween) {
+                                    Text(post.text.ifBlank {
+                                        when (post.type) {
+                                            "voice" -> "Voice post"
+                                            "audio" -> "Audio post"
+                                            else -> "Mobster post"
+                                        }
+                                    }, maxLines = 5, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    if (post.mediaPath != null) {
+                                        MobsterPostAudioPlayer(post.postId, uid)
                                     }
-                                }, maxLines = 5, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodyMedium)
-                                if (post.mediaPath != null) {
-                                    MobsterPostAudioPlayer(post.postId, uid)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Outlined.PlayArrow, null, modifier = Modifier.size(16.dp))
-                                    Text("${post.likeCount} likes · ${post.commentCount} comments",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Outlined.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                        Text("${post.likeCount} likes · ${post.commentCount} comments",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
+                        }
+                    }
+                    loadMoreFailure?.let {
+                        Text(it, Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (nextCursor != null) {
+                        Button(
+                            onClick = {
+                                val expectedUid = uid ?: return@Button
+                                val cursor = nextCursor ?: return@Button
+                                if (loadingMore) return@Button
+                                scope.launch {
+                                    loadingMore = true
+                                    loadMoreFailure = null
+                                    try {
+                                        val page = MobsterApi.posts(
+                                            profile?.optString("username").orEmpty(),
+                                            cursor = cursor,
+                                            limit = 30,
+                                            expectedUid = expectedUid
+                                        )
+                                        if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                            posts = (posts + page.posts).distinctBy { it.postId }
+                                            nextCursor = page.nextCursor
+                                        }
+                                    } catch (error: Exception) {
+                                        if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                            loadMoreFailure = error.localizedMessage ?: "Could not load more posts."
+                                        }
+                                    } finally {
+                                        if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) loadingMore = false
+                                    }
+                                }
+                            },
+                            enabled = !loadingMore,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
+                        ) {
+                            if (loadingMore) CircularProgressIndicator()
+                            else Text("Load more posts")
                         }
                     }
                 }
