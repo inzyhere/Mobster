@@ -62,6 +62,9 @@ object MobsterCloudInteractions {
     private val creatorFollowsState = MutableStateFlow<Set<String>>(emptySet())
     private val engagementEventsReadyState = MutableStateFlow(false)
     private val creatorFollowsReadyState = MutableStateFlow(false)
+    private val accountInteractionsReadyState = MutableStateFlow(false)
+    private val loadedInitialCollections = mutableSetOf<String>()
+    private val requiredInitialCollections = setOf("saved", "liked", "disliked", "feedback", "history", "creatorFollows", "engagementEvents")
 
     val savedFlow: StateFlow<List<WatchHistoryEntry>> = savedState
     val likedFlow: StateFlow<List<WatchHistoryEntry>> = likedState
@@ -82,6 +85,16 @@ object MobsterCloudInteractions {
         withTimeoutOrNull(timeoutMs) {
             engagementEventsReadyState.first { it }
             creatorFollowsReadyState.first { it }
+            accountInteractionsReadyState.first { it }
+        }
+    }
+
+    private fun markInitialCollectionReady(uid: String, collection: String) {
+        synchronized(loadedInitialCollections) {
+            if (auth.currentUser?.uid != uid) return
+            loadedInitialCollections.add(collection)
+            accountInteractionsReadyState.value =
+                loadedInitialCollections.containsAll(requiredInitialCollections)
         }
     }
 
@@ -141,6 +154,8 @@ object MobsterCloudInteractions {
         eventWritesSincePrune = 0
         engagementEventsReadyState.value = uid.isNullOrBlank()
         creatorFollowsReadyState.value = uid.isNullOrBlank()
+        synchronized(loadedInitialCollections) { loadedInitialCollections.clear() }
+        accountInteractionsReadyState.value = uid.isNullOrBlank()
         publishCreatorFollows()
         publishSaved()
         publishLiked()
@@ -150,34 +165,37 @@ object MobsterCloudInteractions {
 
         val account = db.collection("users").document(uid)
         savedListener = account.collection("savedVideos").addSnapshotListener { snapshot, error ->
-            if (error != null) { Log.w(TAG, "Saved videos sync failed.", error); return@addSnapshotListener }
+            if (error != null) { Log.w(TAG, "Saved videos sync failed.", error); markInitialCollectionReady(uid, "saved"); return@addSnapshotListener }
             if (auth.currentUser?.uid != uid) return@addSnapshotListener
             saved.clear()
             snapshot?.documents?.forEach { document ->
                 parseEntry(document)?.let { saved[it.url] = it }
             }
             publishSaved()
+            markInitialCollectionReady(uid, "saved")
         }
         likedListener = account.collection("likedVideos").addSnapshotListener { snapshot, error ->
-            if (error != null) { Log.w(TAG, "Liked videos sync failed.", error); return@addSnapshotListener }
+            if (error != null) { Log.w(TAG, "Liked videos sync failed.", error); markInitialCollectionReady(uid, "liked"); return@addSnapshotListener }
             if (auth.currentUser?.uid != uid) return@addSnapshotListener
             liked.clear()
             snapshot?.documents?.forEach { document ->
                 parseEntry(document)?.let { liked[it.url] = it }
             }
             publishLiked()
+            markInitialCollectionReady(uid, "liked")
         }
         dislikedListener = account.collection("dislikedVideos").addSnapshotListener { snapshot, error ->
-            if (error != null) { Log.w(TAG, "Disliked videos sync failed.", error); return@addSnapshotListener }
+            if (error != null) { Log.w(TAG, "Disliked videos sync failed.", error); markInitialCollectionReady(uid, "disliked"); return@addSnapshotListener }
             if (auth.currentUser?.uid != uid) return@addSnapshotListener
             disliked.clear()
             snapshot?.documents?.forEach { document ->
                 parseEntry(document)?.let { disliked[it.url] = it }
             }
             publishDisliked()
+            markInitialCollectionReady(uid, "disliked")
         }
         feedbackListener = account.collection("videoFeedback").addSnapshotListener { snapshot, error ->
-            if (error != null) { Log.w(TAG, "Video feedback sync failed.", error); return@addSnapshotListener }
+            if (error != null) { Log.w(TAG, "Video feedback sync failed.", error); markInitialCollectionReady(uid, "feedback"); return@addSnapshotListener }
             if (auth.currentUser?.uid != uid) return@addSnapshotListener
             feedback.clear()
             snapshot?.documents?.forEach { document ->
@@ -189,18 +207,20 @@ object MobsterCloudInteractions {
                 }
                 if (values.isNotEmpty()) feedback[url] = values
             }
+            markInitialCollectionReady(uid, "feedback")
         }
         historyListener = account.collection("history")
             .orderBy("watchedAt", Query.Direction.DESCENDING)
             .limit(MAX_HISTORY_ENTRIES.toLong())
             .addSnapshotListener { snapshot, error ->
-            if (error != null) { Log.w(TAG, "Watch history sync failed.", error); return@addSnapshotListener }
+            if (error != null) { Log.w(TAG, "Watch history sync failed.", error); markInitialCollectionReady(uid, "history"); return@addSnapshotListener }
             if (auth.currentUser?.uid != uid) return@addSnapshotListener
             history.clear()
             snapshot?.documents?.forEach { document ->
                 parseEntry(document)?.let { history[it.url] = it }
             }
             publishHistory()
+            markInitialCollectionReady(uid, "history")
         }
         engagementListener = account.collection("engagementEvents")
             .orderBy("at", Query.Direction.DESCENDING)
@@ -209,6 +229,7 @@ object MobsterCloudInteractions {
                 if (error != null) {
                     Log.w(TAG, "Recommendation event sync failed.", error)
                     engagementEventsReadyState.value = true
+                    markInitialCollectionReady(uid, "engagementEvents")
                     return@addSnapshotListener
                 }
                 if (auth.currentUser?.uid != uid) return@addSnapshotListener
@@ -234,9 +255,10 @@ object MobsterCloudInteractions {
                     engagementEvents[document.id] = json
                 }
                 engagementEventsReadyState.value = true
+                markInitialCollectionReady(uid, "engagementEvents")
             }
         creatorFollowsListener = account.collection("creatorFollows").addSnapshotListener { snapshot, error ->
-            if (error != null) { Log.w(TAG, "Creator follows sync failed.", error); creatorFollowsReadyState.value = true; return@addSnapshotListener }
+            if (error != null) { Log.w(TAG, "Creator follows sync failed.", error); creatorFollowsReadyState.value = true; markInitialCollectionReady(uid, "creatorFollows"); return@addSnapshotListener }
             if (auth.currentUser?.uid != uid) return@addSnapshotListener
             creatorFollows.clear()
             snapshot?.documents?.forEach { document ->
@@ -245,6 +267,7 @@ object MobsterCloudInteractions {
             }
             publishCreatorFollows()
             creatorFollowsReadyState.value = true
+            markInitialCollectionReady(uid, "creatorFollows")
         }
         appContext?.let { migrateLegacyInteractions(it, uid); migrateLegacyCreatorFollows(it, uid) }
     }
