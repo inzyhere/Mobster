@@ -153,6 +153,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     liveStreamId = mobsterLiveStreamId,
                     liveProvider = mobsterLiveProvider,
                     liveProviderStreamId = mobsterLiveProviderStreamId,
+                    startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false),
                     onBack = { finish() },
                     onPlaybackStarted = {
                         if (!historyRecorded) {
@@ -176,6 +177,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_PLATFORM = "com.inzyhere.mobster.PLAYER_PLATFORM"
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
+        const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
         const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
         const val EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID = "com.inzyhere.mobster.LIVE_PROVIDER_STREAM_ID"
@@ -197,26 +199,31 @@ private fun PlayerScreen(
     liveStreamId: String?,
     liveProvider: String?,
     liveProviderStreamId: String?,
+    startFullscreen: Boolean,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
 ) {
     val context = LocalContext.current
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
-    var fullscreen by remember(url) { mutableStateOf(false) }
+    var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
     val activity = context as? Activity
     val originalRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
+    val originalSystemUiVisibility = remember(activity) {
+        activity?.window?.decorView?.systemUiVisibility ?: View.SYSTEM_UI_FLAG_VISIBLE
+    }
 
-    // Keep the same player mounted while explicitly switching to landscape
-    // and sticky immersive mode. Restore the prior orientation on exit/dispose.
+    // Fullscreen is a dedicated player surface: lock to landscape, draw edge-to-edge,
+    // and hide both system bars. Restore the exact prior window/orientation state on exit.
     DisposableEffect(fullscreen, activity) {
         val window = activity?.window
         val decor = window?.decorView
         if (fullscreen) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            window?.let { androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, false) }
             decor?.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -225,11 +232,11 @@ private fun PlayerScreen(
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         } else {
             activity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            decor?.systemUiVisibility = originalSystemUiVisibility
         }
         onDispose {
             activity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            decor?.systemUiVisibility = originalSystemUiVisibility
         }
     }
 
