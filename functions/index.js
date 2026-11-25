@@ -5,6 +5,7 @@ const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentP
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
 const { deleteMobsterAccount } = require("./account");
+const { createVerifiedEmailAuthService } = require("./verified-email-auth");
 const { createPost, listPosts, getMyPost, listFollowingPosts, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, moderatePost } = require("./posts");
 const { AuthorizationError, getCurrentStaffMembership, setStaffMembership, removeStaffMembership } = require("./authorization");
 const { listModerationReports, updateModerationReport } = require("./moderation");
@@ -29,6 +30,7 @@ const youtubeDataApiKey = defineSecret("YOUTUBE_DATA_API_KEY");
 initializeApp();
 const db = getFirestore();
 const bucket = getStorage().bucket();
+const verifiedEmailAuth = createVerifiedEmailAuthService({ db, auth: getAuth() });
 const liveStreamVerifier = createLiveStreamVerifier({
   adapters: { youtube: createYouTubeLiveStatusAdapter({ apiKey: () => youtubeDataApiKey.value() }) }
 });
@@ -60,6 +62,10 @@ exports.mobsterApiV1 = onRequest(
   { cors: false, timeoutSeconds: 120, memory: "512MiB", secrets: [youtubeDataApiKey] },
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
+    getContactEmail: args => verifiedEmailAuth.getContactEmail(args),
+    bindVerifiedContactEmail: args => verifiedEmailAuth.bindVerifiedContactEmail(args),
+    enrollUsernamePassword: args => verifiedEmailAuth.enrollUsernamePassword(args),
+    exchangeUsernamePassword: args => verifiedEmailAuth.exchangeUsernamePassword(args),
     isAccountDeletionInProgress: async uid => {
       const job = await db.collection("accountDeletionJobs").doc(uid).get();
       if (!job.exists) return false;
