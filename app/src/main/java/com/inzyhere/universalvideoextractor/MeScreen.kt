@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -3238,6 +3239,16 @@ private fun MobsterContactEmailSection(expectedUid: String?) {
     var pending by remember(expectedUid) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var resendUntil by remember { mutableLongStateOf(0L) }
+    var resendSeconds by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(resendUntil) {
+        while (resendUntil > System.currentTimeMillis()) {
+            resendSeconds = ((resendUntil - System.currentTimeMillis() + 999) / 1000).toInt()
+            delay(1000)
+        }
+        resendSeconds = 0
+    }
 
     LaunchedEffect(expectedUid) {
         val uid = expectedUid ?: return@LaunchedEffect
@@ -3313,6 +3324,28 @@ private fun MobsterContactEmailSection(expectedUid: String?) {
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("I've verified my email") }
+                TextButton(
+                    onClick = {
+                        val uid = expectedUid ?: return@TextButton
+                        scope.launch {
+                            busy = true
+                            message = null
+                            try {
+                                val user = auth.currentUser
+                                    ?: throw IllegalStateException("Sign in again to resend verification.")
+                                if (user.uid != uid) throw IllegalStateException("The active account changed. Retry this action.")
+                                user.verifyBeforeUpdateEmail(draft.trim()).await()
+                                resendUntil = System.currentTimeMillis() + 60_000L
+                                message = "A new verification email has been sent."
+                            } catch (failure: Exception) {
+                                message = failure.localizedMessage ?: "Could not resend the verification email."
+                            } finally { busy = false }
+                        }
+                    },
+                    enabled = !busy && resendSeconds == 0
+                ) {
+                    Text(if (resendSeconds > 0) "Resend in ${resendSeconds}s" else "Resend verification email")
+                }
             } else {
                 Button(
                     onClick = {
@@ -3338,6 +3371,7 @@ private fun MobsterContactEmailSection(expectedUid: String?) {
                                     message = "Your verified email is now saved as your private contact email."
                                 } else {
                                     user.verifyBeforeUpdateEmail(email).await()
+                                    resendUntil = System.currentTimeMillis() + 60_000L
                                     pending = true
                                     message = "Verification email sent. Your current email remains active until you verify the replacement."
                                 }
