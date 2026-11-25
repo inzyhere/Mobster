@@ -543,7 +543,10 @@ object FeedEngagement {
         platform: String = "", surface: String = "home", duration: Long = 0L,
         position: Int = -1, thumbnail: String = "", positive: Boolean
     ): String {
-        if (url.isBlank() || !MobsterCloudInteractions.ensureSignedIn(context)) return ""
+        if (url.isBlank() || !MobsterCloudInteractions.ensureSignedIn(
+                context, if (positive) "satisfaction_positive" else "satisfaction_negative",
+                url, title, creator, platform, thumbnail, surface
+            )) return ""
         val selected = if (positive) "positive" else "negative"
         val next = MobsterCloudInteractions.setSatisfaction(context, url, surface, selected)
         val eventType = if (next.isBlank()) "undo_satisfaction"
@@ -558,7 +561,7 @@ object FeedEngagement {
                        surface: String = "home", duration: Long = 0L, position: Int = -1,
                        thumbnail: String = ""): Boolean {
         require(type == "like" || type == "dislike")
-        if (!MobsterCloudInteractions.ensureSignedIn(context)) return false
+        if (!MobsterCloudInteractions.ensureSignedIn(context, type, url, title, creator, platform, thumbnail = thumbnail)) return false
         val wasSelected = if (type == "like") MobsterCloudInteractions.isLiked(url)
             else MobsterCloudInteractions.isDisliked(url)
         val selected = !wasSelected
@@ -576,7 +579,7 @@ object FeedEngagement {
                     creator: String = "", platform: String = "", topic: String = "",
                     surface: String = "home", duration: Long = 0L, position: Int = -1,
                     thumbnail: String = ""): Boolean {
-        if (!MobsterCloudInteractions.ensureSignedIn(context)) return false
+        if (!MobsterCloudInteractions.ensureSignedIn(context, "save", url, title, creator, platform, thumbnail = thumbnail)) return false
         val saved = !MobsterCloudInteractions.isSaved(url)
         MobsterCloudInteractions.setSaved(context, WatchHistoryEntry(
             url, title, thumbnail, creator, platform
