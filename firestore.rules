@@ -13,6 +13,41 @@ service cloud.firestore {
         );
     }
 
+    function safeEngagementEvent(data) {
+      return data.keys().hasOnly([
+          'type', 'url', 'title', 'creator', 'platform', 'topic', 'query',
+          'value', 'duration', 'surface', 'position', 'thumbnail', 'at', 'updatedAt'
+        ])
+        && data.type in [
+          'impression', 'watch_start', 'watch_duration', 'watch_complete', 'replay', 'search',
+          'like', 'unlike', 'dislike', 'undislike', 'save', 'unsave', 'not_interested',
+          'undo_not_interested', 'swipe_away', 'satisfied', 'not_satisfied',
+          'undo_satisfaction', 'share_intent'
+        ]
+        && data.url is string && data.url.size() <= 2048
+        && data.title is string && data.title.size() <= 300
+        && data.creator is string && data.creator.size() <= 200
+        && data.platform is string && data.platform.size() <= 80
+        && data.topic is string && data.topic.size() <= 300
+        && data.query is string && data.query.size() <= 300
+        && data.value is int && data.value >= 0
+        && data.duration is int && data.duration >= 0
+        && data.surface is string && data.surface.size() <= 32
+        && data.position is int && data.position >= -1
+        && data.thumbnail is string && data.thumbnail.size() <= 2048
+        && data.at is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function safeCreatorFollow(data) {
+      return data.keys().hasOnly(['creatorKey', 'creatorName', 'platform', 'creatorUrl', 'updatedAt'])
+        && data.creatorKey is string && data.creatorKey.size() > 0 && data.creatorKey.size() <= 2048
+        && data.creatorName is string && data.creatorName.size() <= 160
+        && data.platform is string && data.platform.size() > 0 && data.platform.size() <= 80
+        && data.creatorUrl is string && data.creatorUrl.size() <= 2048
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{uid} {
       // Private account profile writes are performed by the authenticated
       // Mobster API using Admin SDK credentials. Clients are read-only here.
@@ -40,11 +75,17 @@ service cloud.firestore {
       }
 
       match /creatorFollows/{creatorId} {
-        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow read: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow create, update: if signedInAs(uid) && !accountDeletionInProgress(uid)
+          && safeCreatorFollow(request.resource.data);
+        allow delete: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
       match /engagementEvents/{eventId} {
-        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow read: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow create, update: if signedInAs(uid) && !accountDeletionInProgress(uid)
+          && safeEngagementEvent(request.resource.data);
+        allow delete: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
       match /private/{documentId} {
