@@ -431,7 +431,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                 }
             }
             AuthPage.PHONE, AuthPage.RESET_PHONE, AuthPage.LINK_PHONE -> {
-                OutlinedTextField(phone, { phone = it.take(16) }, modifier = Modifier.fillMaxWidth(),
+                OutlinedTextField(phone, { next -> phone = next.take(16); resendToken = null; verificationId = null }, modifier = Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("Phone number with country code") },
                     placeholder = { Text("+91 9876543210") })
                 Button(onClick = { linkPhoneMode = page == AuthPage.LINK_PHONE; sendOtp(page == AuthPage.RESET_PHONE) },
