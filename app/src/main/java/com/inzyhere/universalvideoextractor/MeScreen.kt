@@ -631,33 +631,19 @@ private fun MobsterAccountSection(displayName: String) {
                 )
                 Button(
                     onClick = {
-                        scope.launch {
-                            busy = true
-                            message = null
-                            try {
-                                val signedIn = MobsterBackend.signIn(context)
-                                MobsterBackend.syncProfile(signedIn, displayName)
-                                message = "Mobster account connected."
-                            } catch (error: Exception) {
-                                message = error.localizedMessage ?: "Could not sign in to Mobster."
-                            } finally {
-                                busy = false
-                            }
-                        }
+                        context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
                     },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (busy) CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
-                    ) else Icon(Icons.Outlined.AccountCircle, contentDescription = null)
+                    Icon(Icons.Outlined.AccountCircle, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text(if (busy) "Connecting…" else "Continue with Google")
+                    Text("Sign in or create account")
                 }
             } else {
                 Text(displayName, style = MaterialTheme.typography.titleSmall)
-                Text(user?.email.orEmpty(), style = MaterialTheme.typography.bodySmall,
+                Text(user?.phoneNumber?.let { "Phone verified · $it" } ?: "Mobster account connected",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(
                     onClick = {
