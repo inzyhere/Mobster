@@ -26,12 +26,12 @@ Therefore, username/password must be migrated to a server-mediated credential ex
 
 ## Data model and privacy
 
-- `users/{uid}/private/contact`: private contact email, normalized lookup key, verification timestamp, and schema version. Reads/writes are backend-only.
+- `users/{uid}/private/contact`: private contact email, normalized lookup key, verification timestamp, and schema version. Reads/writes are backend-only. The legacy `users/{uid}.email` root field is deliberately blanked during profile sync.
 - `usernameReservations/{normalizedUsername}`: existing UID reservation remains backend-only.
 - `usernameLoginCredentials/{uid}`: password KDF metadata and hash; backend-only. Never readable by clients.
 - `usernameLoginIndex/{normalizedUsername}`: normalized username-to-UID index; backend-only. No email is stored in this index.
 - `contactEmailReservations/{sha256(normalizedEmail)}`: UID reservation; backend-only. Store a keyed digest instead of the raw address in the reservation document.
-- `usernameLoginRateLimits/{key}`: backend-only, bounded and expiring throttling state. Do not store raw IP addresses longer than operationally necessary; use a keyed digest.
+- `usernameLoginRateLimits/{key}`: backend-only, bounded and expiring throttling state. Account and account/IP buckets carry the UID for deletion cleanup; IP-only buckets store only a digest. A scheduled function removes expired records daily. Do not store raw IP addresses.
 
 Do not place contact email, password material, or email lookup values in public profile documents, Firestore client-readable collections, analytics events, crash messages, or UI diagnostics. A successful authenticated account settings screen may display the signed-in user's own email, with a clear verified/unverified state.
 
@@ -61,4 +61,4 @@ All fields, buttons, resend controls, loading indicators, validation, error stat
 
 ## Current branch caveat
 
-The branch now contains the backend service, API routes, Firestore restrictions, account cleanup, Android registration/settings/login integration, and automated test cases. These changes are committed but have not yet been run through the test suite or Android build. Firebase deployment and real email/OTP delivery have not been verified. Username/password sign-in for accounts with enrolled Firebase MFA remains intentionally blocked until a native second-factor-compatible flow is implemented.
+The branch now contains the backend service, API routes, Firestore restrictions, account cleanup, Android registration/settings/login integration, and automated test cases. These changes are committed but have not yet been run through the test suite or Android build. Firebase deployment, scheduled cleanup deployment, and real email/OTP delivery have not been verified. Username/password sign-in for accounts with enrolled Firebase MFA remains intentionally blocked until a native second-factor-compatible flow is implemented.
