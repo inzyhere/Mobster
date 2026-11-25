@@ -41,6 +41,7 @@ Configure the existing Firebase project used by google-services.json:
 - users/{uid}/history/{videoId} stores the latest watch-history entry per video.
 - Firestore rules restrict these collections to the authenticated UID and block access while account deletion is active.
 - Existing UID-scoped local saved/liked/history records, recommendation events, and non-YouTube creator-follow keys are migrated with deterministic document IDs. Legacy keys are removed only after all cloud batches succeed.
+- Unattributed pre-account global/anonymous search, watch-history, creator-follow and recommendation-event stores are cleared rather than assigned to the first account. Account-scoped legacy records are migrated only into their matching UID.
 - Theme, downloads, playback caches, ranker weights/training cache, and device-only settings remain local. Raw feed/search/playback interaction events are private account data and are stored in Firestore after sign-in; anonymous browsing events are session-memory-only.
 
 ## Important production checks
