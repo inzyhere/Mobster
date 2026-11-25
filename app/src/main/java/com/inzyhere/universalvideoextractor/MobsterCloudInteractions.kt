@@ -654,7 +654,7 @@ object MobsterCloudInteractions {
             saved.remove(entry.url)
             publishSaved()
             ref.delete().addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) { saved[entry.url] = previous ?: entry; publishSaved() }
+                if (auth.currentUser?.uid == uid && previous != null) { saved[entry.url] = previous; publishSaved() }
                 Log.w(TAG, "Could not remove saved video from account.", error)
             }
         }
