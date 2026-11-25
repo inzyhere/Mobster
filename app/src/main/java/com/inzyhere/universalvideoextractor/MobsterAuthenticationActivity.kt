@@ -384,7 +384,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                 AuthPage.PHONE -> "We'll send a one-time verification code by SMS."
                 AuthPage.OTP, AuthPage.RESET_OTP, AuthPage.LINK_PHONE_OTP -> "Enter the code sent to $phone."
                 AuthPage.USERNAME -> "Use your Mobster username and password."
-                AuthPage.SETUP -> "Add your username and password. Your verified phone is also used for secure account recovery."
+                AuthPage.SETUP -> "Choose a username and password. Your verified phone secures recovery; saved videos, watch history and feed activity sync privately to your account."
                 AuthPage.LINK_PHONE, AuthPage.LINK_PHONE_OTP -> "Verify a mobile number so you can recover your account if you forget your password."
                 AuthPage.RESET_PHONE -> "Enter the verified phone number connected to your account."
                 AuthPage.RESET_PASSWORD -> "Your phone is verified. Set a new password for your account."
