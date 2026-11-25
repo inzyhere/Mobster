@@ -94,6 +94,15 @@ object MobsterCloudInteractions {
             ?.edit()?.remove("history")?.apply()
         appContext?.getSharedPreferences("mobster_creator_follows", Context.MODE_PRIVATE)
             ?.edit()?.remove("followed")?.apply()
+        listOf(
+            "mobster_watch_history_anonymous",
+            "mobster_engagement_anonymous",
+            "mobster_creator_follows_anonymous",
+            "mobster_profile_anonymous",
+            "mobster_youtube_recommendations_anonymous"
+        ).forEach { legacyName ->
+            appContext?.getSharedPreferences(legacyName, Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
+        }
         authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             bindAccount(firebaseAuth.currentUser?.uid)
         }.also(auth::addAuthStateListener)
