@@ -711,6 +711,17 @@ private fun MobsterAccountSection(displayName: String) {
                 Text(user?.phoneNumber?.let { "Phone verified · $it" } ?: "Mobster account connected",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val hasPhone = user?.providerData?.any { it.providerId == "phone" } == true
+                val hasPassword = user?.providerData?.any { it.providerId == "password" } == true
+                if (!hasPhone || !hasPassword) {
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)
+                                .putExtra("mobster.complete.setup", true))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Complete account security setup") }
+                }
                 if (user?.providerData?.any { it.providerId == "google.com" } == true) {
                     Text("Google connected", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
