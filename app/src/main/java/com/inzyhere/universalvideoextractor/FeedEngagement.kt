@@ -100,6 +100,15 @@ object FeedEngagement {
         return searchHistory(context)
     }
 
+    fun clearSearchHistory(context: Context): List<String> {
+        if (FirebaseAuth.getInstance().currentUser != null) {
+            MobsterCloudInteractions.clearSearchHistory(context)
+        } else synchronized(anonymousEvents) {
+            anonymousEvents.removeAll { it.optString("type") == "search" }
+        }
+        return searchHistory(context)
+    }
+
     fun wasWatched(context: Context, url: String): Boolean {
         val rows = currentEventRows()
         for (i in 0 until rows.length()) {
