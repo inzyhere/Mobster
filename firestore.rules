@@ -184,9 +184,11 @@ service cloud.firestore {
     }
 
     // Reservation keys must never be readable or writable by clients.
-    match /usernameReservations/{username} {
-      allow read, write: if false;
-    }
+    match /usernameReservations/{username} { allow read, write: if false; }
+    match /contactEmailReservations/{emailKey} { allow read, write: if false; }
+    match /usernameLoginIndex/{username} { allow read, write: if false; }
+    match /usernameLoginCredentials/{uid} { allow read, write: if false; }
+    match /usernameLoginRateLimits/{key} { allow read, write: if false; }
 
     // Recommendation model snapshots are written only by the authenticated API.
     // They contain bounded ranking weights, never raw viewing or search events.
