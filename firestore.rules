@@ -141,7 +141,8 @@ service cloud.firestore {
       }
 
       match /private/{documentId} {
-        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        // Contact email and other security credentials are backend-only.
+        allow read, write: if documentId != 'contact' && signedInAs(uid) && !accountDeletionInProgress(uid);
       }
     }
 
