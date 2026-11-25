@@ -30,8 +30,14 @@ fun MobsterTwoFactorSection() {
     val activity = context as? Activity
     val auth = remember { FirebaseAuth.getInstance() }
     val scope = rememberCoroutineScope()
-    val uid = auth.currentUser?.uid
-    val user = auth.currentUser
+    var observedUser by remember { mutableStateOf(auth.currentUser) }
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { observedUser = it.currentUser }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+    val uid = observedUser?.uid
+    val user = observedUser
     var enabled by remember(uid) {
         mutableStateOf(user?.multiFactor?.enrolledFactors?.any { it is PhoneMultiFactorInfo } == true)
     }
@@ -123,7 +129,13 @@ fun MobsterTwoFactorSection() {
             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
             color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (enabled) {
+        if (uid == null) {
+            Text(
+                "Sign in to manage two-factor authentication.",
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else if (enabled) {
             OutlinedButton(
                 onClick = {
                     val expectedUid = uid ?: return@OutlinedButton
