@@ -298,11 +298,13 @@ object MobsterCloudInteractions {
             "at" to Date(at),
             "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
         )
-        engagementEvents[eventId] = JSONObject(event.toString())
+        val eventJson = JSONObject(event.toString())
+        val previousEvent = engagementEvents.put(eventId, eventJson)
         account.collection("engagementEvents").document(eventId).set(row)
             .addOnFailureListener { error ->
                 if (auth.currentUser?.uid == uid) {
-                    engagementEvents.remove(eventId)
+                    if (previousEvent == null) engagementEvents.remove(eventId)
+                    else engagementEvents[eventId] = previousEvent
                     Log.w(TAG, "Could not sync recommendation event.", error)
                 }
             }
@@ -327,9 +329,10 @@ object MobsterCloudInteractions {
 
     fun removeSearchHistory(context: Context, term: String) {
         val (uid, account) = accountFor(context, requireLogin = false) ?: return
-        engagementEvents.entries.removeIf { (_, event) ->
-            event.optString("type") == "search" && event.optString("title") == term
-        }
+        val removedEvents = engagementEvents.entries
+            .filter { (_, event) -> event.optString("type") == "search" && event.optString("title") == term }
+            .associate { (id, event) -> id to JSONObject(event.toString()) }
+        removedEvents.keys.forEach(engagementEvents::remove)
         account.collection("engagementEvents").whereEqualTo("type", "search").get()
             .addOnSuccessListener { snapshot ->
                 if (auth.currentUser?.uid != uid) return@addOnSuccessListener
@@ -339,7 +342,10 @@ object MobsterCloudInteractions {
                     batch.commit()
                 }
             }
-            .addOnFailureListener { error -> Log.w(TAG, "Could not remove search history.", error) }
+            .addOnFailureListener { error ->
+                if (auth.currentUser?.uid == uid) engagementEvents.putAll(removedEvents)
+                Log.w(TAG, "Could not remove search history.", error)
+            }
     }
 
     fun setCreatorFollow(
@@ -366,7 +372,8 @@ object MobsterCloudInteractions {
             publishCreatorFollows()
             ref.set(row).addOnFailureListener { error ->
                 if (auth.currentUser?.uid == uid) {
-                    creatorFollows.remove(creatorKey)
+                    if (previous == null) creatorFollows.remove(creatorKey)
+                    else creatorFollows[creatorKey] = previous
                     publishCreatorFollows()
                 }
                 Log.w(TAG, "Could not follow creator in account.", error)
@@ -553,6 +560,7 @@ object MobsterCloudInteractions {
     fun setSaved(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
         val (uid, account) = accountFor(context) ?: return false
         val ref = account.collection("savedVideos").document(key(entry.url))
+        val previous = saved[entry.url]
         if (selected) {
             saved[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
             publishSaved()
@@ -562,14 +570,14 @@ object MobsterCloudInteractions {
                 "savedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                 "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
             )).addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) { saved.remove(entry.url); publishSaved() }
+                if (auth.currentUser?.uid == uid) { if (previous == null) saved.remove(entry.url) else saved[entry.url] = previous; publishSaved() }
                 Log.w(TAG, "Could not save video to account.", error)
             }
         } else {
             saved.remove(entry.url)
             publishSaved()
             ref.delete().addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) { saved[entry.url] = entry; publishSaved() }
+                if (auth.currentUser?.uid == uid) { saved[entry.url] = previous ?: entry; publishSaved() }
                 Log.w(TAG, "Could not remove saved video from account.", error)
             }
         }
@@ -652,6 +660,7 @@ object MobsterCloudInteractions {
         val (uid, account) = accountFor(context, requireLogin = false) ?: return
         val now = System.currentTimeMillis()
         val updated = entry.copy(watchedAt = now)
+        val previous = history[entry.url]
         history[entry.url] = updated
         publishHistory()
         account.collection("history").document(key(entry.url)).set(mapOf(
@@ -675,7 +684,7 @@ object MobsterCloudInteractions {
                     }
             }
         }.addOnFailureListener { error ->
-            if (auth.currentUser?.uid == uid) { history.remove(entry.url); publishHistory() }
+            if (auth.currentUser?.uid == uid) { if (previous == null) history.remove(entry.url) else history[entry.url] = previous; publishHistory() }
             Log.w(TAG, "Could not sync watch history.", error)
         }
     }
