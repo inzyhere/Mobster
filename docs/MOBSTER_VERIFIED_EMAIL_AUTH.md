@@ -55,7 +55,7 @@ All fields, buttons, resend controls, loading indicators, validation, error stat
 2. Implement Android registration, verification-pending, contact-email settings, existing-account migration, username login, and password recovery synchronization. (Implemented in the current branch; not yet build-verified.)
 3. Implement scrypt-based server credential enrollment/exchange, account/IP throttling, custom-token issuance, and username-index updates inside the username-claim transaction. (Implemented; automated tests added, not yet run.)
 4. Keep legacy alias sign-in for accounts that have not migrated. Migrate only after explicit verified-email ownership and credential enrollment. Never infer ownership from legacy profile fields.
-5. Keep the custom-token MFA guard. Complete a Firebase-native MFA-compatible username flow before enabling username/password exchange for MFA-enrolled accounts.
+5. Keep username/password sign-in on Firebase's native Email/Password flow so MFA remains enforced by Firebase.
 6. Complete remaining deployment/privacy documentation and validate account-deletion cleanup, email change collisions, provider linking, and process-death recovery.
 7. Only after implementation is complete, run backend tests, Firebase emulator tests, Android unit/UI tests, lint, and a full debug build. Test real OTP/email delivery and MFA on controlled physical devices before production rollout.
 
