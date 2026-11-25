@@ -88,7 +88,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
     }
 
     if (path === API_PREFIX + "/me/contact-email" || path === API_PREFIX + "/me/username-credential") {
-      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\\s+([^\\s]+)$/i);
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\s+([^\s]+)$/i);
       if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "Sign in to your Mobster account first." } });
       let claims;
       try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
