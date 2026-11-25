@@ -545,8 +545,7 @@ object FeedEngagement {
         val all = stateStore(context)
         val previous = all.optJSONObject(url) ?: JSONObject()
         previous.put("url", url).put("title", title).put("creator", creator)
-            .put("platform", platform).put("liked", liked).put("disliked", disliked)
-            .put("saved", saved)
+            .put("platform", platform).put("disliked", disliked)
             .put("thumbnail", thumbnail.ifBlank { previous.optString("thumbnail") })
             .put("updatedAt", System.currentTimeMillis())
         // Preserve the independent satisfaction signal when reaction/save state changes.
@@ -634,42 +633,13 @@ object FeedEngagement {
     fun importSavedFromCloud(context: Context, url: String, title: String, creator: String,
                               platform: String, savedAt: Long) {
         if (!url.startsWith("https://") && !url.startsWith("http://")) return
-        val old = stateStore(context).optJSONObject(url) ?: JSONObject()
-        writeState(
-            context, url, title, creator, platform,
-            old.optBoolean("liked", false), old.optBoolean("disliked", false), true
+        MobsterCloudInteractions.setSaved(
+            context,
+            WatchHistoryEntry(url, title, uploader = creator, platform = platform, watchedAt = savedAt),
+            true
         )
     }
 
-    private fun stateEntries(context: Context, field: String): List<WatchHistoryEntry> {
-        val all = stateStore(context)
-        val eventRows = runCatching {
-            JSONArray(engagementPrefs(context).getString(EVENTS, "[]"))
-        }.getOrElse { JSONArray() }
-        val eventThumbnails = mutableMapOf<String, String>()
-        for (index in eventRows.length() - 1 downTo 0) {
-            val event = eventRows.optJSONObject(index) ?: continue
-            val url = event.optString("url")
-            val thumbnail = event.optString("thumbnail")
-            if (url.isNotBlank() && thumbnail.isNotBlank() && url !in eventThumbnails) {
-                eventThumbnails[url] = thumbnail
-            }
-        }
-        val result = mutableListOf<WatchHistoryEntry>()
-        val keys = all.keys()
-        while (keys.hasNext()) {
-            val item = all.optJSONObject(keys.next()) ?: continue
-            if (!item.optBoolean(field, false)) continue
-            val url = item.optString("url")
-            if (url.startsWith("https://") || url.startsWith("http://")) {
-                result.add(WatchHistoryEntry(url, item.optString("title", "Video"),
-                    thumbnail = item.optString("thumbnail").ifBlank { eventThumbnails[url].orEmpty() },
-                    uploader = item.optString("creator"), platform = item.optString("platform", "Video"),
-                    watchedAt = item.optLong("updatedAt", 0L)))
-            }
-        }
-        return result.sortedByDescending { it.watchedAt }
-    }
 
     fun removeSaved(context: Context, url: String) {
         val old = MobsterCloudInteractions.savedEntries().firstOrNull { it.url == url } ?: return
