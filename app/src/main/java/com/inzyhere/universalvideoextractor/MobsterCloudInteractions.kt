@@ -175,7 +175,7 @@ object MobsterCloudInteractions {
             publishHistory()
         }
         engagementListener = account.collection("engagementEvents")
-            .orderBy("at", Query.Direction.ASCENDING)
+            .orderBy("at", Query.Direction.DESCENDING)
             .limit(MAX_HISTORY_ENTRIES.toLong())
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
@@ -624,6 +624,9 @@ object MobsterCloudInteractions {
         val states = runCatching {
             JSONObject(engagementPrefs.getString("video_states", "{}") ?: "{}")
         }.getOrElse { JSONObject() }
+        val legacyEvents = runCatching {
+            JSONArray(engagementPrefs.getString("events", "[]") ?: "[]")
+        }.getOrElse { JSONArray() }
         val writes = mutableListOf<Pair<String, Map<String, Any>>>()
         for (i in 0 until historyRows.length()) {
             val item = historyRows.optJSONObject(i) ?: continue
@@ -657,24 +660,50 @@ object MobsterCloudInteractions {
             }
             if (feedbackFields.size > 1) writes.add(Pair("videoFeedback", feedbackFields))
         }
+        for (i in 0 until legacyEvents.length()) {
+            val event = legacyEvents.optJSONObject(i) ?: continue
+            val type = event.optString("type")
+            if (type.isBlank()) continue
+            val at = event.optLong("at", System.currentTimeMillis()).coerceAtLeast(0L)
+            val surface = event.optString("surface", "home").ifBlank { "home" }
+            val url = event.optString("url")
+            val eventId = key("$type|$surface|$url|$at")
+            writes.add(Pair("engagementEvents", mapOf<String, Any>(
+                "eventId" to eventId,
+                "type" to type.take(40),
+                "url" to url.take(2048),
+                "title" to event.optString("title").take(300),
+                "creator" to event.optString("creator").take(200),
+                "platform" to event.optString("platform").take(80),
+                "topic" to event.optString("topic").take(300),
+                "query" to event.optString("query").take(300),
+                "value" to event.optLong("value").coerceAtLeast(0L),
+                "duration" to event.optLong("duration").coerceAtLeast(0L),
+                "surface" to surface.take(32),
+                "position" to event.optInt("position").coerceAtLeast(-1),
+                "thumbnail" to event.optString("thumbnail").take(2048),
+                "at" to Date(at)
+            )))
+        }
         val account = db.collection("users").document(uid)
         val tasks = writes.chunked(400).map { chunk ->
             val batch = db.batch()
             chunk.forEach { (collection, fields) ->
-                val url = fields["url"] as? String ?: return@forEach
-                batch.set(account.collection(collection).document(key(url)), fields, SetOptions.merge())
+                val url = fields["url"] as? String ?: ""
+                val documentId = fields["eventId"] as? String ?: key(url)
+                batch.set(account.collection(collection).document(documentId), fields - "eventId", SetOptions.merge())
             }
             batch.commit()
         }
         if (tasks.isEmpty()) {
             historyPrefs.edit().remove("entries").apply()
-            engagementPrefs.edit().remove("video_states").apply()
+            engagementPrefs.edit().remove("video_states").remove("events").remove("last_event_at").apply()
             return
         }
         com.google.android.gms.tasks.Tasks.whenAll(tasks).addOnSuccessListener {
             if (auth.currentUser?.uid == uid) {
                 historyPrefs.edit().remove("entries").apply()
-                engagementPrefs.edit().remove("video_states").apply()
+                engagementPrefs.edit().remove("video_states").remove("events").remove("last_event_at").apply()
             }
         }.addOnFailureListener { error ->
             Log.w(TAG, "Legacy interaction migration will retry after the next account sync.", error)
