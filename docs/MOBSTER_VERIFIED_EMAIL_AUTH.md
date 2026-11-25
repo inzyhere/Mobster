@@ -30,7 +30,7 @@ Therefore, username/password must be migrated to a server-mediated credential ex
 - `usernameReservations/{normalizedUsername}`: existing UID reservation remains backend-only.
 - `usernameLoginCredentials/{uid}`: password KDF metadata and hash; backend-only. Never readable by clients.
 - `usernameLoginIndex/{normalizedUsername}`: normalized username-to-UID index; backend-only. No email is stored in this index.
-- `contactEmailReservations/{sha256(normalizedEmail)}`: UID reservation; backend-only. Store a SHA-256 digest instead of the raw address in the reservation document.
+- `contactEmailReservations/{hmacSha256(normalizedEmail)}`: UID reservation; backend-only. Store an HMAC-SHA-256 digest instead of the raw address in the reservation document.
 - `usernameLoginRateLimits/{key}`: backend-only, bounded and expiring throttling state. Account and account/IP buckets carry the UID for deletion cleanup; IP-only buckets store only a digest. A scheduled function removes expired records daily. Do not store raw IP addresses.
 
 Do not place contact email, password material, or email lookup values in public profile documents, Firestore client-readable collections, analytics events, crash messages, or UI diagnostics. A successful authenticated account settings screen may display the signed-in user's own email, with a clear verified/unverified state.
@@ -56,9 +56,9 @@ All fields, buttons, resend controls, loading indicators, validation, error stat
 3. Implement scrypt-based server credential enrollment and password-proof email resolution, account/IP throttling, and username-index updates inside the username-claim transaction. (Implemented; automated tests added, not yet run.)
 4. Keep legacy alias sign-in for accounts that have not migrated. Migrate only after explicit verified-email ownership and credential enrollment. Never infer ownership from legacy profile fields.
 5. Keep username/password sign-in on Firebase's native Email/Password flow so MFA remains enforced by Firebase.
-6. Complete remaining deployment/privacy documentation and validate account-deletion cleanup, email change collisions, provider linking, and process-death recovery.
+6. Set the Firebase Functions secret `MOBSTER_CONTACT_EMAIL_HMAC_KEY` to a random value of at least 32 characters before deployment. Do not rotate it without migrating existing email reservation keys. Deploy the API and daily throttle-cleanup scheduler, then validate account-deletion cleanup, email change collisions, provider linking, and process-death recovery.
 7. Only after implementation is complete, run backend tests, Firebase emulator tests, Android unit/UI tests, lint, and a full debug build. Test real OTP/email delivery and MFA on controlled physical devices before production rollout.
 
 ## Current branch caveat
 
-The branch now contains the backend service, API routes, Firestore restrictions, account cleanup, Android registration/settings/login integration, and automated test cases. These changes are committed but have not yet been run through the test suite or Android build. Firebase deployment, scheduled cleanup deployment, and real email/OTP delivery have not been verified. Username/password sign-in uses Firebase's native MFA challenge after the backend proves the username/password pair. This path is implemented in code but remains unverified until emulator and device tests pass.
+The branch now contains the backend service, API routes, Firestore restrictions, account cleanup, Android registration/settings/login integration, and automated test cases. These changes are committed but have not yet been run through the test suite or Android build. Firebase secret configuration, API/scheduler deployment, and real email/OTP delivery have not been verified. Username/password sign-in uses Firebase's native MFA challenge after the backend proves the username/password pair. This path is implemented in code but remains unverified until emulator and device tests pass.
