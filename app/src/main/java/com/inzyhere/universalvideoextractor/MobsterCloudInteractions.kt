@@ -322,9 +322,9 @@ object MobsterCloudInteractions {
                 "creator" to item.optString("creator"), "platform" to item.optString("platform", "Video"),
                 "thumbnail" to item.optString("thumbnail")
             )
-            if (item.optBoolean("saved")) writes += ("savedVideos" to (base + ("savedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis()))))
-            if (item.optBoolean("liked")) writes += ("likedVideos" to (base + ("likedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
-            if (item.optBoolean("disliked")) writes += ("dislikedVideos" to (base + ("dislikedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
+            if (item.optBoolean("saved")) writes.add(Pair("savedVideos", base + mapOf("savedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
+            if (item.optBoolean("liked")) writes.add(Pair("likedVideos", base + mapOf("likedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
+            if (item.optBoolean("disliked")) writes.add(Pair("dislikedVideos", base + mapOf("dislikedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
         }
         val account = db.collection("users").document(uid)
         val tasks = writes.chunked(400).map { chunk ->
