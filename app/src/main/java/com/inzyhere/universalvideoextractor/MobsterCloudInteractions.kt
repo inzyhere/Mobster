@@ -746,7 +746,7 @@ object MobsterCloudInteractions {
         for (i in 0 until legacyEvents.length()) {
             val event = legacyEvents.optJSONObject(i) ?: continue
             val type = event.optString("type")
-            if (type.isBlank()) continue
+            if (type !in ENGAGEMENT_EVENT_TYPES) continue
             val at = event.optLong("at", System.currentTimeMillis()).coerceAtLeast(0L)
             val surface = event.optString("surface", "home").ifBlank { "home" }
             val url = event.optString("url")
