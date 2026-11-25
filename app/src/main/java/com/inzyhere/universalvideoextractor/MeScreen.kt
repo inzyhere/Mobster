@@ -643,6 +643,8 @@ private fun MobsterAccountSection(displayName: String) {
         message = "Your Mobster account was deleted."
         showDeleteConfirmation = false
         showDeleteOtp = false
+        showDeleteMfaOtp = false
+        deleteMfaResolver = null
     }
 
     fun sendDeleteMfaChallenge(resolver: MultiFactorResolver, forceResend: Boolean = false) {
