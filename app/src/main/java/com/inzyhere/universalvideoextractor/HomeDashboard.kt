@@ -23,6 +23,7 @@ fun HomeDashboard(
         onOpenDownloads = onOpenDownloads,
         onOpenSettings = onOpenSettings,
         onOpenHistory = onOpenHistory,
-        onOpenShorts = onOpenShorts
+        onOpenShorts = onOpenShorts,
+        onToggleTheme = onToggleTheme
     )
 }
