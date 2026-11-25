@@ -1212,3 +1212,112 @@ test("Pulse join and withdrawal routes preserve the authenticated viewer identit
     momentId: "moment_456"
   });
 });
+
+
+test("username password exchange is public only for credential exchange and returns a Firebase custom token", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "unexpected" }),
+    exchangeUsernamePassword: async args => {
+      received = args;
+      return { customToken: "firebase-custom-token" };
+    }
+  });
+  const result = await invoke(handler, {
+    method: "POST",
+    path: "/v1/auth/username",
+    body: { username: "creator_01", password: "a-long-password" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json.data.customToken, "firebase-custom-token");
+  assert.equal(received.username, "creator_01");
+  assert.equal(received.password, "a-long-password");
+});
+
+test("username password exchange rejects extra fields and throttles without exposing account details", async () => {
+  let calls = 0;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "unused" }),
+    exchangeUsernamePassword: async () => { calls += 1; const error = new Error("Too many sign-in attempts."); error.code = "rate_limited"; throw error; }
+  });
+  const malformed = await invoke(handler, {
+    method: "POST", path: "/v1/auth/username",
+    body: { username: "creator_01", password: "secret", email: "private@example.com" }
+  });
+  assert.equal(malformed.statusCode, 400);
+  assert.equal(calls, 0);
+  const limited = await invoke(handler, {
+    method: "POST", path: "/v1/auth/username",
+    body: { username: "creator_01", password: "secret" }
+  });
+  assert.equal(limited.statusCode, 429);
+  assert.equal(calls, 1);
+});
+
+test("verified contact email binding trusts only verified Firebase token claims", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "account-1", email: "owner@example.com", email_verified: false, auth_time: Math.floor(Date.now() / 1000) }),
+    bindVerifiedContactEmail: async args => { received = args; return { verified: true }; }
+  });
+  const denied = await invoke(handler, {
+    method: "POST", path: "/v1/me/contact-email",
+    headers: { authorization: "Bearer firebase-token" }, body: {}
+  });
+  assert.equal(denied.statusCode, 403);
+  assert.equal(received, undefined);
+});
+
+test("verified contact email binding never accepts a client-supplied address", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "account-2", email: "verified@example.com", email_verified: true, auth_time: Math.floor(Date.now() / 1000) }),
+    bindVerifiedContactEmail: async args => { received = args; return { verified: true }; }
+  });
+  const malformed = await invoke(handler, {
+    method: "POST", path: "/v1/me/contact-email",
+    headers: { authorization: "Bearer firebase-token" },
+    body: { email: "attacker-controlled@example.com" }
+  });
+  assert.equal(malformed.statusCode, 400);
+  assert.equal(received, undefined);
+  const accepted = await invoke(handler, {
+    method: "POST", path: "/v1/me/contact-email",
+    headers: { authorization: "Bearer firebase-token" }, body: {}
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.deepEqual(received, { uid: "account-2", email: "verified@example.com", emailVerified: true });
+  assert.equal(JSON.stringify(accepted.json).includes("verified@example.com"), false);
+});
+
+test("contact email status is masked and scoped to the authenticated UID", async () => {
+  let requestedUid;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "account-3" }),
+    getContactEmail: async args => { requestedUid = args.uid; return { email: "private@example.com", verified: true, verifiedAt: "2026-01-01T00:00:00.000Z" }; }
+  });
+  const result = await invoke(handler, {
+    path: "/v1/me/contact-email",
+    headers: { authorization: "Bearer firebase-token" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(requestedUid, "account-3");
+  assert.equal(result.json.data.verified, true);
+  assert.equal(result.json.data.email, "p•••e@example.com");
+  assert.equal(JSON.stringify(result.json).includes("private@example.com"), false);
+});
+
+test("username credential enrollment requires recent authentication and forwards only the verified UID", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "account-4", auth_time: Math.floor(Date.now() / 1000) - 600 }),
+    enrollUsernamePassword: async args => { received = args; return { enrolled: true }; }
+  });
+  const denied = await invoke(handler, {
+    method: "POST", path: "/v1/me/username-credential",
+    headers: { authorization: "Bearer firebase-token" },
+    body: { username: "creator_01", password: "long-password-here" }
+  });
+  assert.equal(denied.statusCode, 401);
+  assert.equal(received, undefined);
+});
