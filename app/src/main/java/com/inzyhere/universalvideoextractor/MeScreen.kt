@@ -3494,6 +3494,12 @@ private fun MobsterUsernameCredentialSection(expectedUid: String?, username: Str
                                             } else {
                                                 user.updatePassword(password).await()
                                             }
+                                            val credentialUser = auth.currentUser
+                                                ?: throw IllegalStateException("Your account session expired. Sign in again.")
+                                            credentialUser.reload().await()
+                                            if (auth.currentUser?.providerData?.none { it.providerId == EmailAuthProvider.PROVIDER_ID } != false) {
+                                                throw IllegalStateException("Firebase could not enable email/password sign-in. Sign in again and retry.")
+                                            }
                                             auth.currentUser?.getIdToken(true)?.await()
                                             MobsterApi.enrollUsernamePassword(username, password, expectedUid = uid)
                                             enrolled = true
