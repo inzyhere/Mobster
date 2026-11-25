@@ -203,14 +203,18 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
       deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true
     )) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     const user = await auth.getUser(uid);
-    if (user.disabled) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
-    // Firebase custom-token sign-in does not perform the normal Firebase MFA challenge.
-    // Keep MFA-enrolled users on the Firebase credential flow so the second factor cannot be bypassed.
-    if (user.multiFactor && Array.isArray(user.multiFactor.enrolledFactors) && user.multiFactor.enrolledFactors.length > 0) {
-      throw new VerifiedEmailAuthError("mfa_required_legacy_signin", "Use the secure account sign-in flow to complete your second-factor check.");
+    if (user.disabled || user.emailVerified !== true || normalizeEmail(user.email) !== normalizeEmail(record.contactEmail || user.email)) {
+      throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     }
-    const customToken = await auth.createCustomToken(uid);
-    return { customToken };
+    // Return the Firebase email only after the username and scrypt password have
+    // both been verified. Android then uses Firebase's native email/password
+    // sign-in, which preserves its normal MFA challenge and resolver behavior.
+    const contact = await db.collection("users").doc(uid).collection("private").doc("contact").get();
+    if (!contact.exists || !contact.data().verifiedAt ||
+        contact.data().email !== normalizeEmail(user.email)) {
+      throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
+    }
+    return { email: contact.data().email };
   }
 
   async function syncUsernameCredentialUsername({ uid, username: rawUsername }) {
