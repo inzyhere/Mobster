@@ -95,7 +95,7 @@ This tracker separates code implementation from verified behaviour. A pushed cha
 - Home discovery restores cached content, then on a genuinely fresh install starts with regional trending and entertainment queries. Approximate location is optional; locale-country discovery is the fallback when permission is declined or no recent location is available.
 - Shorts discovery uses explicit short routes plus provisional unknown-duration indexed candidates, while rejecting known clips longer than three minutes. A populated feed continues past duplicate/empty provider pages with exponential backoff instead of stopping after three pages; an empty first-load still has a bounded retry limit.
 - Home and Shorts carry creator channel IDs, profile URLs, avatars and available audience counts through their feed caches and search handoffs.
-- Mobster-local creator follows remain available for non-YouTube sources.
+- Non-YouTube creator follows are UID-scoped Firestore account data; YouTube subscriptions remain managed through the connected YouTube account/API.
 - Connected YouTube accounts can subscribe/unsubscribe and like/dislike/clear ratings through the official YouTube Data API. The UI updates platform state only after API success.
 - Connected YouTube accounts refresh public like and subscriber counts when each Home/Shorts page is loaded. This is page-load refresh, not a push-based real-time counter.
 - Home inline fullscreen now requests landscape and restores the previous orientation; MainActivity handles orientation changes without recreating the feed. The fullscreen download action is wired to the existing download options sheet.
@@ -755,7 +755,7 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 
 ### Home feed integration
 - Implemented the approved full-width, media-first Home feed slice and overlay behavior. Player controls remain visible while paused, reappear on player interaction, and auto-hide after approximately three seconds of active playback.
-- Preserved existing YouTube OAuth-backed like/rating and channel subscription actions in overflow; non-YouTube local creator-follow state is not presented as a Mobster server relationship.
+- Preserved YouTube OAuth-backed like/rating and channel subscription actions in overflow. Non-YouTube creator follows were subsequently moved to UID-scoped Firestore account data in the 2026-11-26 account-auth implementation.
 - Kept creator/source/license details available through the video details/overflow UI rather than permanently consuming Home feed height.
 - Relevant source commits are recorded in the Home feed section above; the source is not yet compiled or device-verified.
 
@@ -944,6 +944,8 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - The internal saved-media player now observes the Activity lifecycle and pauses playback on `ON_STOP`; its observer is removed and ExoPlayer released on disposal. This prevents local downloaded audio/video from continuing unexpectedly after the app is backgrounded.
 - Status: source change committed; physical background/foreground playback regression pending.
 
+
+> Historical note: the 2026-11-24 entries below describe the earlier UID-isolated local-storage implementation. They were superseded on 2026-11-26 by the account-auth branch, which stores account-owned interactions in Firestore and keeps only device-specific ranker/settings caches local.
 
 ## Account-scoped local engagement data (2026-11-24)
 
