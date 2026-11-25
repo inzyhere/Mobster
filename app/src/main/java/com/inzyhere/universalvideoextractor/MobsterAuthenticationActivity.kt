@@ -102,6 +102,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
     var confirmPassword by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var resetPassword by remember { mutableStateOf("") }
+    var confirmResetPassword by remember { mutableStateOf("") }
     var verificationId by remember { mutableStateOf<String?>(null) }
     var mfaResolver by remember { mutableStateOf<MultiFactorResolver?>(null) }
     var mfaResetMode by remember { mutableStateOf(false) }
@@ -552,13 +553,19 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                 OutlinedTextField(resetPassword, { resetPassword = it }, modifier = Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("New password (8+ characters)") },
                     visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(confirmResetPassword, { confirmResetPassword = it }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Confirm new password") },
+                    visualTransformation = PasswordVisualTransformation())
                 Button(onClick = {
-                    if (resetPassword.length < 8) error = "Use a password with at least 8 characters."
-                    else runTask {
-                        val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired.")
-                        user.updatePassword(resetPassword).await()
-                        runCatching { MobsterPushRegistration.registerCurrentToken(context) }
-                        onComplete()
+                    when {
+                        resetPassword.length < 8 -> error = "Use a password with at least 8 characters."
+                        resetPassword != confirmResetPassword -> error = "Passwords do not match."
+                        else -> runTask {
+                            val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired.")
+                            user.updatePassword(resetPassword).await()
+                            runCatching { MobsterPushRegistration.registerCurrentToken(context) }
+                            onComplete()
+                        }
                     }
                 }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Reset password") }
             }
