@@ -889,6 +889,12 @@ object MobsterApi {
             expectedUid = expectedUid)
     }
 
+    /** Return whether server-mediated username/password sign-in is enrolled for this UID. */
+    suspend fun usernamePasswordStatus(expectedUid: String? = null): Pair<Boolean, String?> {
+        val data = request("GET", "/v1/me/username-credential", expectedUid = expectedUid)
+        return data.optBoolean("enrolled", false) to data.optString("username").takeIf(String::isNotBlank)
+    }
+
     /** Exchange username/password for a Firebase custom token without disclosing contact email. */
     suspend fun exchangeUsernamePassword(username: String, password: String): String = withContext(Dispatchers.IO) {
         val connection = (URL(BASE_URL + "/v1/auth/username").openConnection() as HttpURLConnection).apply {
