@@ -133,7 +133,10 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
             }
             throw failure
         }
-        if (profile.optString("username").isBlank()) page = AuthPage.SETUP else onComplete()
+        if (profile.optString("username").isBlank()) page = AuthPage.SETUP else {
+            runCatching { MobsterPushRegistration.registerCurrentToken(context) }
+            onComplete()
+        }
     }
 
     suspend fun linkVerifiedPhone(credential: PhoneAuthCredential) {
@@ -487,7 +490,10 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                         if (profile.optString("username").isBlank()) {
                             username = clean
                             page = AuthPage.SETUP
-                        } else onComplete()
+                        } else {
+                            runCatching { MobsterPushRegistration.registerCurrentToken(context) }
+                            onComplete()
+                        }
                     }
                 }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Log in") }
                 TextButton(onClick = { page = AuthPage.RESET_PHONE; error = null }) { Text("Forgot password?") }
@@ -535,6 +541,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                                 displayName.trim().ifBlank { clean },
                                 "", "private", false, expectedUid = user.uid
                             )
+                            runCatching { MobsterPushRegistration.registerCurrentToken(context) }
                             onComplete()
                         }
                     }
@@ -549,6 +556,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                     else runTask {
                         val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired.")
                         user.updatePassword(resetPassword).await()
+                        runCatching { MobsterPushRegistration.registerCurrentToken(context) }
                         onComplete()
                     }
                 }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Reset password") }
