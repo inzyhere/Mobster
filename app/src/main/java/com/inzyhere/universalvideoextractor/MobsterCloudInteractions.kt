@@ -102,11 +102,11 @@ object MobsterCloudInteractions {
         )
     }
 
-    private fun accountFor(context: Context): Pair<String, com.google.firebase.firestore.CollectionReference>? {
+    private fun accountFor(context: Context, requireLogin: Boolean = true): Pair<String, com.google.firebase.firestore.DocumentReference>? {
         start()
         val uid = auth.currentUser?.uid
         if (uid.isNullOrBlank()) {
-            runCatching {
+            if (requireLogin) runCatching {
                 context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
@@ -171,7 +171,7 @@ object MobsterCloudInteractions {
     }
 
     fun recordHistory(context: Context, entry: WatchHistoryEntry) {
-        val (uid, account) = accountFor(context) ?: return
+        val (uid, account) = accountFor(context, requireLogin = false) ?: return
         val now = System.currentTimeMillis()
         val updated = entry.copy(watchedAt = now)
         history[entry.url] = updated
