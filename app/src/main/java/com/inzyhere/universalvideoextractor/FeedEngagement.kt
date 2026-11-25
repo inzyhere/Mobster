@@ -203,18 +203,14 @@ object FeedEngagement {
             }
         }
         skippedByUrl.values.flatten().forEach { (_, skippedTitle) -> skipped.put(skippedTitle) }
-        val currentLiked = JSONArray()
-        val currentDisliked = JSONArray()
-        val currentSaved = JSONArray()
-        val states = stateStore(context)
-        val keys = states.keys()
-        while (keys.hasNext()) {
-            val state = states.optJSONObject(keys.next()) ?: continue
-            val title = state.optString("title")
-            if (title.isBlank()) continue
-            if (state.optBoolean("liked")) currentLiked.put(title)
-            if (state.optBoolean("disliked")) currentDisliked.put(title)
-            if (state.optBoolean("saved")) currentSaved.put(title)
+        val currentLiked = JSONArray().apply {
+            MobsterCloudInteractions.likedEntries().forEach { if (it.title.isNotBlank()) put(it.title) }
+        }
+        val currentDisliked = JSONArray().apply {
+            MobsterCloudInteractions.dislikedEntries().forEach { if (it.title.isNotBlank()) put(it.title) }
+        }
+        val currentSaved = JSONArray().apply {
+            MobsterCloudInteractions.savedEntries().forEach { if (it.title.isNotBlank()) put(it.title) }
         }
         val feedbackEvents = JSONArray()
         val firstFeedback = (rows.length() - 500).coerceAtLeast(0)
@@ -261,7 +257,6 @@ object FeedEngagement {
         return profile
     }
 
-    private const val STATES = "video_states"
     private const val REFERENCE_MODEL = "vidmate_ranker_model"
     private const val ADAPTIVE_MODEL = "mobster_adaptive_ranker"
 
@@ -533,26 +528,6 @@ object FeedEngagement {
         return true
     }
 
-    private fun stateStore(context: Context): JSONObject = runCatching {
-        JSONObject(engagementPrefs(context).getString(STATES, "{}") ?: "{}")
-    }.getOrElse { JSONObject() }
-
-    private fun writeState(context: Context, url: String, title: String, creator: String,
-                           platform: String, liked: Boolean, disliked: Boolean, saved: Boolean,
-                           thumbnail: String = "") {
-        if (url.isBlank()) return
-        val prefs = engagementPrefs(context)
-        val all = stateStore(context)
-        val previous = all.optJSONObject(url) ?: JSONObject()
-        previous.put("url", url).put("title", title).put("creator", creator)
-            .put("platform", platform).put("disliked", disliked)
-            .put("thumbnail", thumbnail.ifBlank { previous.optString("thumbnail") })
-            .put("updatedAt", System.currentTimeMillis())
-        // Preserve the independent satisfaction signal when reaction/save state changes.
-        all.put(url, previous)
-        prefs.edit().putString(STATES, all.toString()).apply()
-    }
-
     fun isLiked(context: Context, url: String): Boolean = MobsterCloudInteractions.isLiked(url)
 
     fun isDisliked(context: Context, url: String): Boolean = MobsterCloudInteractions.isDisliked(url)
@@ -560,7 +535,7 @@ object FeedEngagement {
     fun isSaved(context: Context, url: String): Boolean = MobsterCloudInteractions.isSaved(url)
 
     fun satisfaction(context: Context, url: String, surface: String = "home"): String =
-        stateStore(context).optJSONObject(url)?.optString("satisfaction_$surface").orEmpty()
+        MobsterCloudInteractions.satisfaction(url, surface)
 
     /** Explicit, reversible satisfaction feedback; never inferred from watch time. */
     fun setSatisfaction(
@@ -568,26 +543,15 @@ object FeedEngagement {
         platform: String = "", surface: String = "home", duration: Long = 0L,
         position: Int = -1, thumbnail: String = "", positive: Boolean
     ): String {
-        if (url.isBlank()) return ""
-        val prefs = engagementPrefs(context)
-        val all = stateStore(context)
-        val old = all.optJSONObject(url) ?: JSONObject()
-        val next = if (positive) "positive" else "negative"
-        val stateKey = "satisfaction_$surface"
-        val previous = old.optString(stateKey)
-        val eventType = if (previous == next) "undo_satisfaction"
+        if (url.isBlank() || !MobsterCloudInteractions.ensureSignedIn(context)) return ""
+        val selected = if (positive) "positive" else "negative"
+        val next = MobsterCloudInteractions.setSatisfaction(context, url, surface, selected)
+        val eventType = if (next.isBlank()) "undo_satisfaction"
             else if (positive) "satisfied" else "not_satisfied"
-        old.put("url", url).put("title", title).put("creator", creator)
-            .put("platform", platform).put("thumbnail", thumbnail.ifBlank { old.optString("thumbnail") })
-            .put(stateKey, if (previous == next) "" else next)
-            .put("updatedAt", System.currentTimeMillis())
-        all.put(url, old)
-        prefs.edit().putString(STATES, all.toString()).apply()
         record(context, eventType, url, title, creator, platform,
             duration = duration, surface = surface, position = position, thumbnail = thumbnail)
-        return if (previous == next) "" else next
+        return next
     }
-
 
     fun toggleReaction(context: Context, type: String, url: String, title: String,
                        creator: String = "", platform: String = "", topic: String = "",
