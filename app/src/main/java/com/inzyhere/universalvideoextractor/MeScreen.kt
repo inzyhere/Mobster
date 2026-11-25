@@ -3234,7 +3234,7 @@ private fun MobsterContactEmailSection(expectedUid: String?) {
     val scope = rememberCoroutineScope()
     var maskedEmail by remember(expectedUid) { mutableStateOf("") }
     var verified by remember(expectedUid) { mutableStateOf(false) }
-    var draft by remember(expectedUid) { mutableStateOf(auth.currentUser?.email.orEmpty()) }
+    var draft by remember(expectedUid) { mutableStateOf(auth.currentUser?.email?.takeUnless { it.endsWith("@auth.mobster.app", ignoreCase = true) }.orEmpty()) }
     var pending by remember(expectedUid) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -3242,11 +3242,6 @@ private fun MobsterContactEmailSection(expectedUid: String?) {
     LaunchedEffect(expectedUid) {
         val uid = expectedUid ?: return@LaunchedEffect
         runCatching {
-            val current = auth.currentUser
-            if (current?.uid == uid && current.isEmailVerified) {
-                current.getIdToken(true).await()
-                MobsterApi.bindVerifiedContactEmail(expectedUid = uid)
-            }
             MobsterApi.contactEmail(expectedUid = uid)
         }.onSuccess { result ->
             if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
@@ -3334,9 +3329,18 @@ private fun MobsterContactEmailSection(expectedUid: String?) {
                                 val user = auth.currentUser
                                     ?: throw IllegalStateException("Sign in again to update your email.")
                                 if (user.uid != uid) throw IllegalStateException("The active account changed. Retry this action.")
-                                user.verifyBeforeUpdateEmail(email).await()
-                                pending = true
-                                message = "Verification email sent. Your current email remains active until you verify the replacement."
+                                if (user.isEmailVerified && user.email.equals(email, ignoreCase = true)) {
+                                    user.getIdToken(true).await()
+                                    MobsterApi.bindVerifiedContactEmail(expectedUid = uid)
+                                    val result = MobsterApi.contactEmail(expectedUid = uid)
+                                    maskedEmail = result.first
+                                    verified = result.second
+                                    message = "Your verified email is now saved as your private contact email."
+                                } else {
+                                    user.verifyBeforeUpdateEmail(email).await()
+                                    pending = true
+                                    message = "Verification email sent. Your current email remains active until you verify the replacement."
+                                }
                             } catch (failure: Exception) {
                                 message = failure.localizedMessage ?: "Could not send the verification email."
                             } finally { busy = false }
@@ -3344,7 +3348,7 @@ private fun MobsterContactEmailSection(expectedUid: String?) {
                     },
                     enabled = !busy && expectedUid != null,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(if (verified) "Change contact email" else "Send verification email") }
+                ) { Text(if (verified) "Change contact email" else if (auth.currentUser?.isEmailVerified == true && auth.currentUser?.email.equals(draft.trim(), ignoreCase = true)) "Use this verified email" else "Send verification email") }
             }
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                 color = if (it.contains("verified", ignoreCase = true) && !it.contains("not verified", ignoreCase = true))
