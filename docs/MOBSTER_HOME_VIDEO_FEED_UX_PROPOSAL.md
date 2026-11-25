@@ -118,7 +118,7 @@ First Android implementation slice committed on `feature/mobster-discovery-feed`
 - Creator avatar/name/follow row, permanent source/license row, and separate below-player action row were removed from this Home card.
 - Video title and platform label are placed over the media surface; source/license attribution remains accessible from the overflow menu.
 - Like/dislike/save actions are suppressed for live items; Pulse remains the only live audience expression feature. Download and share remain utility actions.
-- Active-player title/actions are shown as a compact bottom overlay; thumbnail actions are available through overflow.
+- The active-player title is now shown in a compact transient top overlay with like, download, overflow and close controls; share remains available in overflow. The existing three-second idle hide/reveal state is retained, and thumbnail actions remain available through overflow.
 - Commits: `c4c1704cbb910290f63694c9ed83cd3f17543675`, `fef0443f401ffde98481ea4bd0fbffefd1132309`.
 
 **Still in progress:** overlay auto-hide/reveal and interaction state, accessibility review, responsive/device review, and Android compilation. Source-aspect-ratio preservation is now implemented in the section below, but remains unverified.
