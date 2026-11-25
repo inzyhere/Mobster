@@ -17,14 +17,14 @@ import androidx.compose.ui.unit.sp
 // Palette 01 — keep the restrained Mobster red and neutral foundations intact.
 private val MobsterAccent = Color(0xFFFA233B)
 private val MobsterAccentStrong = Color(0xFFD91D32)
-private val LightCanvas = Color(0xFFFFFFFF)
+private val LightCanvas = Color(0xFFF7F7F8)
 private val LightSurface = Color(0xFFFFFFFF)
 private val LightRaised = Color(0xFFFFFFFF)
 private val LightInk = Color(0xFF111318)
 private val LightMuted = Color(0xFF68707C)
-private val DarkCanvas = Color(0xFF000000)
-private val DarkSurface = Color(0xFF000000)
-private val DarkRaised = Color(0xFF000000)
+private val DarkCanvas = Color(0xFF121212)
+private val DarkSurface = Color(0xFF1C1C1E)
+private val DarkRaised = Color(0xFF242428)
 private val DarkInk = Color(0xFFF5F7FA)
 private val DarkMuted = Color(0xFF9AA2B1)
 
@@ -45,7 +45,7 @@ private val MobsterDarkColors = darkColorScheme(
     primary = MobsterAccentStrong, onPrimary = Color.White,
     primaryContainer = Color(0xFF4A1720), onPrimaryContainer = Color(0xFFFFDADF),
     secondary = DarkMuted, onSecondary = DarkCanvas,
-    secondaryContainer = Color(0xFF000000), onSecondaryContainer = DarkInk,
+    secondaryContainer = Color(0xFF242428), onSecondaryContainer = DarkInk,
     tertiary = Color(0xFFB7C0CE),
     background = DarkCanvas, onBackground = DarkInk,
     surface = DarkSurface, onSurface = DarkInk,
@@ -56,9 +56,9 @@ private val MobsterDarkColors = darkColorScheme(
 
 // Editorial serif for display moments; clean sans-serif for controls and reading.
 private val MobsterTypography = Typography().copy(
-    displayLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-1.1).sp),
-    displayMedium = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.9).sp),
-    headlineLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.55).sp),
+    displayLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-1.1).sp),
+    displayMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.9).sp),
+    headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.55).sp),
     headlineMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 23.sp, lineHeight = 29.sp, letterSpacing = (-0.35).sp),
     headlineSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.2).sp),
     titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp),
