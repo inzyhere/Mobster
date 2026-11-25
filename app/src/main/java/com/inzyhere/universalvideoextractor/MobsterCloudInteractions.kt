@@ -346,11 +346,18 @@ object MobsterCloudInteractions {
                 .get()
                 .addOnSuccessListener { snapshot ->
                     if (auth.currentUser?.uid != uid || snapshot.size() <= MAX_ENGAGEMENT_EVENTS) return@addOnSuccessListener
-                    snapshot.documents.drop(MAX_ENGAGEMENT_EVENTS).chunked(400).forEach { oldDocuments ->
+                    val commits = snapshot.documents.drop(MAX_ENGAGEMENT_EVENTS).chunked(400).map { oldDocuments ->
                         val batch = db.batch()
                         oldDocuments.forEach { batch.delete(it.reference) }
                         batch.commit()
                     }
+                    com.google.android.gms.tasks.Tasks.whenAll(commits)
+                        .addOnFailureListener { error ->
+                            Log.w(TAG, "Could not prune old recommendation events.", error)
+                        }
+                }
+                .addOnFailureListener { error ->
+                    Log.w(TAG, "Could not load recommendation events for pruning.", error)
                 }
         }
         return true
