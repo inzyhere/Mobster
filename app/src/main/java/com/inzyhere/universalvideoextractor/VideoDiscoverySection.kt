@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -180,7 +181,8 @@ fun VideoDiscoverySection(
     onOpenSettings: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenShorts: () -> Unit = {},
-    onToggleTheme: () -> Unit = {}
+    onToggleTheme: () -> Unit = {},
+    darkMode: Boolean = false
 ) {
     val context = LocalContext.current
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
@@ -888,7 +890,7 @@ fun VideoDiscoverySection(
                 Icon(Icons.Outlined.Search, contentDescription = "Search")
             }
             IconButton(onClick = onToggleTheme) {
-                Icon(Icons.Outlined.DarkMode, contentDescription = "Toggle light and dark theme")
+                Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, contentDescription = if (darkMode) "Switch to light theme" else "Switch to dark theme")
             }
         }
     LazyColumn(
@@ -1636,9 +1638,6 @@ private fun FeedVideoOverflowMenu(
                 confirmButton = {
                     TextButton(onClick = { detailsExpanded = false }) { Text("Close") }
                 },
-                dismissButton = {
-                    TextButton(onClick = { detailsExpanded = false; onOpen() }) { Text("Open original") }
-                }
             )
         }
     }
