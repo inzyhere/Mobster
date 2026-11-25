@@ -222,6 +222,8 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                     AuthPage.PHONE, AuthPage.USERNAME -> AuthPage.HOME
                     AuthPage.OTP -> AuthPage.PHONE
                     AuthPage.SETUP -> AuthPage.HOME
+                    AuthPage.LINK_PHONE -> AuthPage.SETUP
+                    AuthPage.LINK_PHONE_OTP -> AuthPage.LINK_PHONE
                     AuthPage.RESET_PHONE -> AuthPage.USERNAME
                     AuthPage.RESET_OTP -> AuthPage.RESET_PHONE
                     AuthPage.RESET_PASSWORD -> AuthPage.RESET_OTP
@@ -237,6 +239,8 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 AuthPage.OTP -> "Verify your number"
                 AuthPage.USERNAME -> "Log in to Mobster"
                 AuthPage.SETUP -> "Create your Mobster profile"
+                AuthPage.LINK_PHONE -> "Verify your phone number"
+                AuthPage.LINK_PHONE_OTP -> "Verify your phone number"
                 AuthPage.RESET_PHONE -> "Recover your account"
                 AuthPage.RESET_OTP -> "Verify it's you"
                 AuthPage.RESET_PASSWORD -> "Choose a new password"
@@ -250,7 +254,8 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 AuthPage.PHONE -> "We'll send a one-time verification code by SMS."
                 AuthPage.OTP, AuthPage.RESET_OTP -> "Enter the code sent to $phone."
                 AuthPage.USERNAME -> "Use your Mobster username and password."
-                AuthPage.SETUP -> "Your phone number is verified. Choose a username and password for future logins."
+                AuthPage.SETUP -> "Add your username and password. Your verified phone is also used for secure account recovery."
+                AuthPage.LINK_PHONE, AuthPage.LINK_PHONE_OTP -> "Verify a mobile number so you can recover your account if you forget your password."
                 AuthPage.RESET_PHONE -> "Enter the verified phone number connected to your account."
                 AuthPage.RESET_PASSWORD -> "Your phone is verified. Set a new password for your account."
             },
@@ -336,6 +341,13 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                 TextButton(onClick = { page = AuthPage.PHONE; error = null }) { Text("Sign up with phone instead") }
             }
             AuthPage.SETUP -> {
+                val phoneLinked = auth.currentUser?.providerData?.any { it.providerId == "phone" } == true
+                if (!phoneLinked) {
+                    Text("A verified phone number is required for account recovery.")
+                    OutlinedButton(onClick = { linkPhoneMode = true; page = AuthPage.LINK_PHONE }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Verify phone number")
+                    }
+                }
                 OutlinedTextField(displayName, { displayName = it.take(40) }, modifier = Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("Display name") })
                 OutlinedTextField(username, { username = it.take(20) }, modifier = Modifier.fillMaxWidth(),
