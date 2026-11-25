@@ -338,7 +338,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
         )
         Text(
             when (page) {
-                AuthPage.HOME -> "Sign in or create an account to save videos, keep your history and build your profile."
+                AuthPage.HOME -> "Your saved videos, watch history and feed activity sync securely with your Mobster account across devices."
                 AuthPage.PHONE -> "We'll send a one-time verification code by SMS."
                 AuthPage.OTP, AuthPage.RESET_OTP, AuthPage.LINK_PHONE_OTP -> "Enter the code sent to $phone."
                 AuthPage.USERNAME -> "Use your Mobster username and password."
