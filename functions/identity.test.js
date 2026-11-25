@@ -131,7 +131,7 @@ test("profile picture can be removed and its owned storage object cleaned up", a
   assert.deepEqual(deleted, [oldPath]);
 });
 
-test("private account sync stores only verified contact data and strips unknown root fields", async () => {
+test("private account sync strips legacy email and unknown root fields", async () => {
   const { syncPrivateAccountProfile } = require("./identity");
   const db = fakeDb({
     "users/user-1": {
