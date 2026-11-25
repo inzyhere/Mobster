@@ -176,6 +176,11 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     }
     const user = await auth.getUser(uid);
     if (user.disabled) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
+    // Firebase custom-token sign-in does not perform the normal Firebase MFA challenge.
+    // Keep MFA-enrolled users on the Firebase credential flow so the second factor cannot be bypassed.
+    if (user.multiFactor && Array.isArray(user.multiFactor.enrolledFactors) && user.multiFactor.enrolledFactors.length > 0) {
+      throw new VerifiedEmailAuthError("mfa_required_legacy_signin", "Use the secure account sign-in flow to complete your second-factor check.");
+    }
     const customToken = await auth.createCustomToken(uid);
     return { customToken };
   }
