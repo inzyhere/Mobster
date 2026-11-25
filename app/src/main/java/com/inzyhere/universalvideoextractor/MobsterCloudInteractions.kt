@@ -114,16 +114,21 @@ object MobsterCloudInteractions {
         if (authListener != null) return
         // These legacy global stores predate Mobster accounts and cannot be
         // safely attributed to one UID. Do not leak them into the first account.
-        appContext?.getSharedPreferences("mobster_search", Context.MODE_PRIVATE)
-            ?.edit()?.remove("history")?.apply()
-        appContext?.getSharedPreferences("mobster_creator_follows", Context.MODE_PRIVATE)
-            ?.edit()?.remove("followed")?.apply()
+        // Unscoped legacy stores cannot be safely attributed to a Firebase UID.
+        // Remove them instead of exposing one install's previous user's activity.
         listOf(
+            "mobster_search",
+            "mobster_creator_follows",
+            "mobster_watch_history",
+            "mobster_engagement",
+            "mobster_profile",
+            "mobster_youtube_recommendations",
             "mobster_watch_history_anonymous",
             "mobster_engagement_anonymous",
             "mobster_creator_follows_anonymous",
             "mobster_profile_anonymous",
-            "mobster_youtube_recommendations_anonymous"
+            "mobster_youtube_recommendations_anonymous",
+            "mobster_search_anonymous"
         ).forEach { legacyName ->
             appContext?.getSharedPreferences(legacyName, Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
         }
