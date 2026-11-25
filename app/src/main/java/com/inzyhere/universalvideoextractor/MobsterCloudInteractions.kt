@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 object MobsterCloudInteractions {
     private const val TAG = "MobsterCloudData"
     private const val MAX_HISTORY_ENTRIES = 500
+    private const val MAX_ENGAGEMENT_EVENTS = 1000
     private val auth by lazy { FirebaseAuth.getInstance() }
     private val db by lazy { FirebaseFirestore.getInstance() }
     private var authListener: FirebaseAuth.AuthStateListener? = null
@@ -176,7 +177,7 @@ object MobsterCloudInteractions {
         }
         engagementListener = account.collection("engagementEvents")
             .orderBy("at", Query.Direction.DESCENDING)
-            .limit(MAX_HISTORY_ENTRIES.toLong())
+            .limit(MAX_ENGAGEMENT_EVENTS.toLong())
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.w(TAG, "Recommendation event sync failed.", error)
@@ -258,11 +259,11 @@ object MobsterCloudInteractions {
             eventWritesSincePrune = 0
             account.collection("engagementEvents")
                 .orderBy("at", Query.Direction.DESCENDING)
-                .limit((MAX_HISTORY_ENTRIES + 1).toLong())
+                .limit((MAX_ENGAGEMENT_EVENTS + 1).toLong())
                 .get()
                 .addOnSuccessListener { snapshot ->
-                    if (auth.currentUser?.uid != uid || snapshot.size() <= MAX_HISTORY_ENTRIES) return@addOnSuccessListener
-                    snapshot.documents.drop(MAX_HISTORY_ENTRIES).chunked(400).forEach { oldDocuments ->
+                    if (auth.currentUser?.uid != uid || snapshot.size() <= MAX_ENGAGEMENT_EVENTS) return@addOnSuccessListener
+                    snapshot.documents.drop(MAX_ENGAGEMENT_EVENTS).chunked(400).forEach { oldDocuments ->
                         val batch = db.batch()
                         oldDocuments.forEach { batch.delete(it.reference) }
                         batch.commit()
@@ -270,6 +271,23 @@ object MobsterCloudInteractions {
                 }
         }
         return true
+    }
+
+    fun removeSearchHistory(context: Context, term: String) {
+        val (uid, account) = accountFor(context, requireLogin = false) ?: return
+        engagementEvents.entries.removeIf { (_, event) ->
+            event.optString("type") == "search" && event.optString("title") == term
+        }
+        account.collection("engagementEvents").whereEqualTo("type", "search").get()
+            .addOnSuccessListener { snapshot ->
+                if (auth.currentUser?.uid != uid) return@addOnSuccessListener
+                snapshot.documents.filter { it.getString("title") == term }.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit()
+                }
+            }
+            .addOnFailureListener { error -> Log.w(TAG, "Could not remove search history.", error) }
     }
 
     fun setCreatorFollow(
