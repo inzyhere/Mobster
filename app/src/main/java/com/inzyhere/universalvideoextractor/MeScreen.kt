@@ -58,6 +58,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.auth.PhoneMultiFactorInfo
+import com.google.firebase.auth.PhoneMultiFactorGenerator
+import com.google.firebase.auth.MultiFactorResolver
+import com.google.firebase.auth.FirebaseAuthMultiFactorException
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -617,6 +621,11 @@ private fun MobsterAccountSection(displayName: String) {
     var showDeleteOtp by remember { mutableStateOf(false) }
     var deleteVerificationId by remember { mutableStateOf<String?>(null) }
     var deleteOtp by remember { mutableStateOf("") }
+    var deleteMfaResolver by remember { mutableStateOf<MultiFactorResolver?>(null) }
+    var deleteMfaVerificationId by remember { mutableStateOf<String?>(null) }
+    var deleteMfaOtp by remember { mutableStateOf("") }
+    var deleteMfaResendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
+    var showDeleteMfaOtp by remember { mutableStateOf(false) }
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { state -> user = state.currentUser }
@@ -636,6 +645,51 @@ private fun MobsterAccountSection(displayName: String) {
         showDeleteOtp = false
     }
 
+    fun sendDeleteMfaChallenge(resolver: MultiFactorResolver, forceResend: Boolean = false) {
+        val hint = resolver.hints.filterIsInstance<PhoneMultiFactorInfo>().firstOrNull()
+        val host = context as? Activity
+        if (hint == null || host == null) {
+            busy = false
+            message = "This account requires a second factor that cannot be verified here."
+            return
+        }
+        deleteMfaResolver = resolver
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                scope.launch {
+                    try {
+                        val activeResolver = deleteMfaResolver
+                            ?: throw IllegalStateException("The security challenge expired. Try again.")
+                        activeResolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
+                        deleteMfaResolver = null
+                        showDeleteMfaOtp = false
+                        completeAccountDeletionAfterReauth()
+                    } catch (error: Exception) {
+                        message = error.localizedMessage ?: "Second-factor verification failed."
+                    } finally { busy = false }
+                }
+            }
+            override fun onVerificationFailed(error: com.google.firebase.FirebaseException) {
+                busy = false
+                message = error.localizedMessage ?: "Could not send the second-factor code."
+            }
+            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                deleteMfaVerificationId = id
+                deleteMfaResendToken = token
+                showDeleteMfaOtp = true
+                busy = false
+            }
+        }
+        val builder = PhoneAuthOptions.newBuilder(auth)
+            .setMultiFactorHint(hint)
+            .setMultiFactorSession(resolver.session)
+            .setTimeout(60L, java.util.concurrent.TimeUnit.SECONDS)
+            .setActivity(host)
+            .setCallbacks(callbacks)
+        if (forceResend) deleteMfaResendToken?.let(builder::setForceResendingToken)
+        PhoneAuthProvider.verifyPhoneNumber(builder.build())
+    }
+
     fun finishPhoneReauthentication(credential: PhoneAuthCredential) {
         scope.launch {
             busy = true
@@ -645,8 +699,33 @@ private fun MobsterAccountSection(displayName: String) {
                     ?: throw IllegalStateException("Sign in again before deleting your account.")
                 current.reauthenticate(credential).await()
                 completeAccountDeletionAfterReauth()
+            } catch (mfa: FirebaseAuthMultiFactorException) {
+                sendDeleteMfaChallenge(auth.getMultiFactorResolver(mfa))
             } catch (error: Exception) {
                 message = error.localizedMessage ?: "Phone verification failed. Account deletion was not completed."
+            } finally { busy = false }
+        }
+    }
+
+    fun verifyDeleteMfaCode() {
+        val id = deleteMfaVerificationId
+        val resolver = deleteMfaResolver
+        if (id.isNullOrBlank() || resolver == null || deleteMfaOtp.length !in 4..8) {
+            message = "Enter the second-factor verification code."
+            return
+        }
+        scope.launch {
+            busy = true
+            message = null
+            try {
+                resolver.resolveSignIn(
+                    PhoneMultiFactorGenerator.getAssertion(PhoneAuthProvider.getCredential(id, deleteMfaOtp))
+                ).await()
+                deleteMfaResolver = null
+                showDeleteMfaOtp = false
+                completeAccountDeletionAfterReauth()
+            } catch (error: Exception) {
+                message = error.localizedMessage ?: "Second-factor verification failed."
             } finally { busy = false }
         }
     }
@@ -778,6 +857,42 @@ private fun MobsterAccountSection(displayName: String) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+
+    if (showDeleteMfaOtp) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showDeleteMfaOtp = false },
+            title = { Text("Verify account security") },
+            text = {
+                OutlinedTextField(
+                    value = deleteMfaOtp,
+                    onValueChange = { deleteMfaOtp = it.filter(Char::isDigit).take(8) },
+                    singleLine = true,
+                    label = { Text("Second-factor SMS code") }
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = { verifyDeleteMfaCode() }) {
+                    Text("Verify and delete")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.End) {
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            val resolver = deleteMfaResolver
+                            if (resolver == null) message = "The security challenge expired. Try again."
+                            else {
+                                busy = true
+                                sendDeleteMfaChallenge(resolver, forceResend = true)
+                            }
+                        }
+                    ) { Text("Resend code") }
+                    TextButton(onClick = { showDeleteMfaOtp = false }, enabled = !busy) { Text("Cancel") }
+                }
+            }
+        )
     }
 
     if (showDeleteOtp) {
