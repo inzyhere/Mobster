@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import com.google.firebase.auth.FirebaseAuth
 
-/** Bounded, on-device engagement store used for feed ranking and download suggestions. */
+/** Account-scoped engagement history used for feed ranking and download suggestions. */
 /** Per-install account boundary for local state that must never cross Mobster accounts. */
 internal fun mobsterAccountPreferences(
     context: Context,
@@ -29,9 +29,7 @@ object FeedEngagement {
         return rows
     }
 
-    // Local engagement is account data: never let one signed-in user inherit
-    // another user's watch history, likes, saves, or personalization signals.
-    // Keep anonymous activity in its own isolated namespace as well.
+    // Only ranker weights, aggregate training metadata and explicit sync consent remain local.
     private fun engagementPrefs(context: Context) = mobsterAccountPreferences(context, PREFS)
 
     fun record(
@@ -107,28 +105,6 @@ object FeedEngagement {
         }
         return false
     }
-    fun shouldRefreshFollowedCreators(context: Context): Boolean {
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
-        val prefs = engagementPrefs(context)
-        val key = "followed_creators_checked_" + uid
-        return System.currentTimeMillis() - prefs.getLong(key, 0L) >= 15L * 60L * 1000L
-    }
-
-    fun markFollowedCreatorsRefreshAttempt(context: Context) {
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-        engagementPrefs(context).edit()
-            .putLong("followed_creators_checked_" + uid, System.currentTimeMillis()).apply()
-    }
-
-    fun saveFollowedCreators(context: Context, names: List<String>) {
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-        val prefs = engagementPrefs(context)
-        prefs.edit()
-            .putString("followed_creators_" + uid, JSONArray(names.distinct().take(400)).toString())
-            .putLong("followed_creators_checked_" + uid, System.currentTimeMillis())
-            .apply()
-    }
-
     /**
      * Adds the currently loaded candidates without discarding impressions from
      * earlier pages or app sessions. The list is bounded and ordered oldest to
@@ -233,15 +209,10 @@ object FeedEngagement {
         }
         val personalizationStrength = engagementPrefs(context)
             .getInt("personalization_strength", 65).coerceIn(0, 100) / 100.0
-        val followedCreators = FirebaseAuth.getInstance().currentUser?.uid?.let { uid ->
-            runCatching {
-                JSONArray(engagementPrefs(context)
-                    .getString("followed_creators_" + uid, "[]"))
-            }.getOrElse { JSONArray() }
-        } ?: JSONArray()
-        val followedCreatorKeys = context.getSharedPreferences(
-            "mobster_creator_follows", Context.MODE_PRIVATE
-        ).getStringSet("followed", mutableSetOf<String>()).orEmpty()
+        val followedCreators = JSONArray().apply {
+            MobsterCloudInteractions.creatorFollowNames().forEach(::put)
+        }
+        val followedCreatorKeys = MobsterCloudInteractions.creatorFollowKeys()
         val profile = JSONObject()
             .put("followed_creators", followedCreators)
             .put("followed_creator_keys", JSONArray(followedCreatorKeys.toList()))
