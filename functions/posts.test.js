@@ -952,7 +952,13 @@ test("profile audio filter is applied in Firestore before pagination", async () 
           const data = rows[name + "/" + id];
           return { exists: data !== undefined, data: () => data };
         } }; },
-        where() { assert.equal(name, "posts"); return query; }
+        where(field, operator, value) {
+          if (name === "posts") return query.where(field, operator, value);
+          if (name === "followEdges") {
+            return { count: () => ({ get: async () => ({ data: () => ({ count: 0 }) }) }) };
+          }
+          assert.fail("Unexpected count query collection: " + name);
+        }
       };
     },
     async getAll(...refs) { return refs.map(() => ({ exists: false })); }
