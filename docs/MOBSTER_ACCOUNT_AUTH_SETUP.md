@@ -44,7 +44,7 @@ Configure the existing Firebase project used by google-services.json:
 - Firestore rules restrict these collections to the authenticated UID and block access while account deletion is active. Write rules also enforce per-collection field allowlists, URL/metadata size bounds, valid reaction values, and required timestamps. The download-suggestion worker reads the same cloud event stream directly so background recommendations do not depend on a retired local event log.
 - Existing UID-scoped local saved/liked/history records, recommendation events, and non-YouTube creator-follow keys are migrated with deterministic document IDs. Legacy keys are removed only after all cloud batches succeed.
 - Unattributed pre-account global/anonymous search, watch-history, creator-follow, profile-cache, YouTube-recommendation and engagement-event stores are cleared rather than assigned to the first account. Account-scoped legacy records are migrated only into their matching UID.
-- Theme, downloads, playback caches, ranker weights/training cache, and device-only settings remain local. Raw feed/search/playback interaction events are private account data and are stored in Firestore after sign-in; anonymous browsing events are session-memory-only.
+- Theme, downloads, playback caches, ranker weights/training cache, and device-only settings remain local. Raw feed/search/playback interaction events are private account data and are stored in Firestore after sign-in; anonymous browsing events are session-memory-only. Saved videos, likes/dislikes and watch history require a Mobster account; the activity screen offers sign-in rather than presenting missing anonymous data as a synced empty account.
 
 ## Important production checks
 
