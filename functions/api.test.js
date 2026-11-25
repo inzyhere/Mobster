@@ -1310,7 +1310,7 @@ test("contact email status is masked and scoped to the authenticated UID", async
 test("username credential enrollment requires recent authentication and forwards only the verified UID", async () => {
   let received;
   const handler = createApiHandler({
-    verifyIdToken: async () => ({ uid: "account-4", auth_time: Math.floor(Date.now() / 1000) - 600 }),
+    verifyIdToken: async () => ({ uid: "account-4", email_verified: true, auth_time: Math.floor(Date.now() / 1000) - 90000 }),
     enrollUsernamePassword: async args => { received = args; return { enrolled: true }; }
   });
   const denied = await invoke(handler, {
@@ -1320,4 +1320,36 @@ test("username credential enrollment requires recent authentication and forwards
   });
   assert.equal(denied.statusCode, 401);
   assert.equal(received, undefined);
+});
+
+
+test("username credential status exposes only enrollment metadata for the authenticated UID", async () => {
+  let receivedUid;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "account-5" }),
+    getUsernamePasswordStatus: async args => { receivedUid = args.uid; return { enrolled: true, username: "creator_05" }; }
+  });
+  const result = await invoke(handler, {
+    path: "/v1/me/username-credential",
+    headers: { authorization: "Bearer firebase-token" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(receivedUid, "account-5");
+  assert.deepEqual(result.json.data, { enrolled: true, username: "creator_05" });
+  assert.equal(JSON.stringify(result.json).includes("passwordHash"), false);
+});
+
+test("username password changes require recent authentication and pass only the verified UID", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "account-6", auth_time: Math.floor(Date.now() / 1000) }),
+    updateUsernamePassword: async args => { received = args; return { updated: true, enrolled: true }; }
+  });
+  const result = await invoke(handler, {
+    method: "PUT", path: "/v1/me/username-credential",
+    headers: { authorization: "Bearer firebase-token" },
+    body: { password: "a-new-unique-password" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(received, { uid: "account-6", password: "a-new-unique-password" });
 });
