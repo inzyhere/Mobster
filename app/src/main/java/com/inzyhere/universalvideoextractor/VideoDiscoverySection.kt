@@ -1599,13 +1599,11 @@ private fun FeedVideoOverflowMenu(
             Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions", tint = Color.White)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
-            if (!video.isLive) {
-                DropdownMenuItem(
-                    text = { Text(if (saved) "Remove from saved" else "Save") },
-                    leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
-                    onClick = { onExpandedChange(false); onToggleSave() }
-                )
-            }
+            DropdownMenuItem(
+                text = { Text(if (saved) "Remove from saved" else "Save") },
+                leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
+                onClick = { onExpandedChange(false); onToggleSave() }
+            )
             DropdownMenuItem(
                 text = { Text("Share") },
                 leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
