@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -1402,11 +1403,24 @@ private fun FeedVideoCard(
                     }
                     if (playerOverlayVisible) {
                         Row(
-                            modifier = Modifier.align(Alignment.TopEnd)
-                                .padding(top = 8.dp, end = 8.dp),
+                            modifier = Modifier.align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            Text(
+                                video.title,
+                                modifier = Modifier.weight(1f)
+                                    .padding(start = 4.dp)
+                                    .background(Color.Black.copy(alpha = 0.32f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             if (!video.isLive) {
                                 IconButton(onClick = { revealPlayerOverlay(); setLiked(!liked) }) {
                                     Icon(
@@ -1418,9 +1432,6 @@ private fun FeedVideoCard(
                             }
                             IconButton(onClick = downloadAction) {
                                 Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
-                            }
-                            IconButton(onClick = { revealPlayerOverlay(); shareFeedVideo(context, video) }) {
-                                Icon(Icons.Outlined.Share, contentDescription = "Share", tint = Color.White)
                             }
                             FeedVideoOverflowMenu(
                                 expanded = moreExpanded,
@@ -1441,8 +1452,8 @@ private fun FeedVideoCard(
                                 onCopy = onCopy,
                                 modifier = Modifier
                             )
-                            TextButton(onClick = onClosePlayer) {
-                                Text("Close", color = Color.White)
+                            IconButton(onClick = onClosePlayer) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Close player", tint = Color.White)
                             }
                         }
                     }
