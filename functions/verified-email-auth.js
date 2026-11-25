@@ -203,7 +203,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
       deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true
     )) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     const user = await auth.getUser(uid);
-    if (user.disabled || user.emailVerified !== true || normalizeEmail(user.email) !== normalizeEmail(record.contactEmail || user.email)) {
+    if (user.disabled || user.emailVerified !== true || typeof user.email !== "string") {
       throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     }
     // Return the Firebase email only after the username and scrypt password have
