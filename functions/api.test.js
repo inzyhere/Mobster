@@ -1214,13 +1214,13 @@ test("Pulse join and withdrawal routes preserve the authenticated viewer identit
 });
 
 
-test("username password exchange is public only for credential exchange and returns a Firebase custom token", async () => {
+test("username password exchange returns a verified Firebase email only after credential verification", async () => {
   let received;
   const handler = createApiHandler({
     verifyIdToken: async () => ({ uid: "unexpected" }),
     exchangeUsernamePassword: async args => {
       received = args;
-      return { customToken: "firebase-custom-token" };
+      return { email: "owner@example.com" };
     }
   });
   const result = await invoke(handler, {
@@ -1229,7 +1229,7 @@ test("username password exchange is public only for credential exchange and retu
     body: { username: "creator_01", password: "a-long-password" }
   });
   assert.equal(result.statusCode, 200);
-  assert.equal(result.json.data.customToken, "firebase-custom-token");
+  assert.equal(result.json.data.email, "owner@example.com");
   assert.equal(received.username, "creator_01");
   assert.equal(received.password, "a-long-password");
 });
