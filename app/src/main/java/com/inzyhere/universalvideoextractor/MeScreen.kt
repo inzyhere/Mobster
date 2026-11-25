@@ -3482,6 +3482,8 @@ private fun MobsterUsernameCredentialSection(expectedUid: String?, username: Str
                                             val verifiedEmail = user.email
                                                 ?.takeIf { user.isEmailVerified && it.isNotBlank() }
                                                 ?: throw IllegalStateException("Verify your contact email before enabling username sign-in.")
+                                            user.getIdToken(true).await()
+                                            MobsterApi.bindVerifiedContactEmail(expectedUid = uid)
                                             val credential = EmailAuthProvider.getCredential(verifiedEmail, password)
                                             if (user.providerData.none { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
                                                 try {
@@ -3493,7 +3495,6 @@ private fun MobsterUsernameCredentialSection(expectedUid: String?, username: Str
                                                 user.updatePassword(password).await()
                                             }
                                             auth.currentUser?.getIdToken(true)?.await()
-                                            MobsterApi.bindVerifiedContactEmail(expectedUid = uid)
                                             MobsterApi.enrollUsernamePassword(username, password, expectedUid = uid)
                                             enrolled = true
                                             enrolledUsername = username
