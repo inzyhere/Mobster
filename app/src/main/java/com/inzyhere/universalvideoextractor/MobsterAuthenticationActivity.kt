@@ -210,6 +210,48 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
         PhoneAuthProvider.verifyPhoneNumber(options)
     }
 
+    fun resendMfaChallenge() {
+        val resolver = mfaResolver
+        val hint = resolver?.hints?.filterIsInstance<PhoneMultiFactorInfo>()?.firstOrNull()
+        val host = activity
+        if (resolver == null || hint == null || host == null) {
+            error = "The security challenge expired. Sign in again."
+            return
+        }
+        busy = true
+        error = null
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                scope.launch {
+                    try {
+                        resolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
+                        finishMfaResolvedSignIn()
+                    } catch (failure: Exception) {
+                        error = failure.localizedMessage ?: "Second-factor verification failed."
+                    } finally { busy = false }
+                }
+            }
+            override fun onVerificationFailed(exception: com.google.firebase.FirebaseException) {
+                busy = false
+                error = exception.localizedMessage ?: "Could not resend the security code."
+            }
+            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                verificationId = id
+                resendToken = token
+                page = AuthPage.MFA_OTP
+                busy = false
+            }
+        }
+        val options = PhoneAuthOptions.newBuilder(auth)
+            .setMultiFactorHint(hint)
+            .setMultiFactorSession(resolver.session)
+            .setTimeout(60L, TimeUnit.SECONDS)
+            .setActivity(host)
+            .setCallbacks(callbacks)
+            .build()
+        PhoneAuthProvider.verifyPhoneNumber(options)
+    }
+
     fun verifyOtp(forReset: Boolean) {
         val id = verificationId
         if (id.isNullOrBlank() || otp.length !in 4..8) {
@@ -408,7 +450,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                     } else verifyOtp(page == AuthPage.RESET_OTP)
                 },
                     modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Verify and continue") }
-                TextButton(onClick = { sendOtp(page == AuthPage.RESET_OTP) }, enabled = !busy) { Text("Resend code") }
+                TextButton(onClick = { if (page == AuthPage.MFA_OTP) resendMfaChallenge() else sendOtp(page == AuthPage.RESET_OTP) }, enabled = !busy) { Text("Resend code") }
             }
             AuthPage.USERNAME -> {
                 OutlinedTextField(username, { username = it.take(20) }, modifier = Modifier.fillMaxWidth(),
