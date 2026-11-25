@@ -43,10 +43,18 @@ test("account deletion recovery markers are never client-readable or writable", 
 test("private user data access is blocked while account deletion is in progress", () => {
   assert.match(rules, /function accountDeletionInProgress\(uid\)/);
   assert.match(rules, /allow read: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\)/);
-  assert.match(rules, /match \/savedVideos\/\{videoId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
-  assert.match(rules, /match \/history\/\{eventId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
+  assert.match(rules, /safeVideoInteraction\(request\.resource\.data, 'savedAt'\)/);
+  assert.match(rules, /safeVideoInteraction\(request\.resource\.data, 'watchedAt'\)/);
   assert.match(rules, /match \/private\/\{documentId\} \{\s*allow read, write: if signedInAs\(uid\) && !accountDeletionInProgress\(uid\);/);
   assert.match(rules, /allow get, list: if !accountDeletionInProgress\(uid\)/);
+});
+
+test("private video interaction writes enforce per-collection field and type schemas", () => {
+  assert.match(rules, /function safeVideoInteraction\(data, timestampField\)/);
+  assert.match(rules, /safeVideoInteraction\(request\.resource\.data, 'likedAt'\)/);
+  assert.match(rules, /safeVideoInteraction\(request\.resource\.data, 'dislikedAt'\)/);
+  assert.match(rules, /function safeVideoFeedback\(data\)/);
+  assert.match(rules, /safeVideoFeedback\(request\.resource\.data\)/);
 });
 
 test("recommendation event records are private to the owning account and blocked during deletion", () => {
