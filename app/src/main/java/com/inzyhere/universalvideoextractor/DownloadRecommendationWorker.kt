@@ -434,7 +434,7 @@ class DownloadRecommendationWorker(
         private const val CHECK_WORK_NAME = "mobster-smart-download-suggestions-check"
         private const val KEY_ACCOUNT_UID = "account_uid"
 
-        /** Debounced one-shot check after a meaningful local engagement event. */
+        /** Debounced one-shot check after a meaningful account interaction event. */
         fun scheduleCheck(context: Context) {
             val enabled = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
                 .getBoolean(KEY_ENABLED, true)
