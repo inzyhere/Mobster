@@ -895,7 +895,7 @@ object MobsterApi {
         return data.optBoolean("enrolled", false) to data.optString("username").takeIf(String::isNotBlank)
     }
 
-    /** Exchange username/password for a Firebase custom token without disclosing contact email. */
+    /** Resolve the private Firebase email only after the backend verifies username and password. */
     suspend fun exchangeUsernamePassword(username: String, password: String): String = withContext(Dispatchers.IO) {
         val connection = (URL(BASE_URL + "/v1/auth/username").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -917,9 +917,9 @@ object MobsterApi {
                 throw IllegalStateException(error?.optString("message")?.takeIf(String::isNotBlank)
                     ?: "Username or password is incorrect.")
             }
-            envelope.optJSONObject("data")?.optString("customToken")
+            envelope.optJSONObject("data")?.optString("email")
                 ?.takeIf(String::isNotBlank)
-                ?: throw IllegalStateException("Mobster could not complete username sign-in.")
+                ?: throw IllegalStateException("Mobster could not resolve the verified account sign-in.")
         } finally {
             connection.disconnect()
         }
