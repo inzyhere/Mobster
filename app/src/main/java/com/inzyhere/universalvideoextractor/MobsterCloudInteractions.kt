@@ -142,6 +142,8 @@ object MobsterCloudInteractions {
         return uid to db.collection("users").document(uid)
     }
 
+    fun ensureSignedIn(context: Context): Boolean = accountFor(context) != null
+
     fun isSaved(url: String): Boolean = saved.containsKey(url)
     fun isLiked(url: String): Boolean = liked.containsKey(url)
     fun savedEntries(): List<WatchHistoryEntry> = saved.values.sortedByDescending { it.watchedAt }
@@ -229,18 +231,19 @@ object MobsterCloudInteractions {
 
     fun clearHistory(context: Context) {
         val (uid, account) = accountFor(context) ?: return
-        val entries = history.values.toList()
         history.clear()
         publishHistory()
-        entries.chunked(400).forEach { chunk ->
-            val batch = db.batch()
-            chunk.forEach { entry ->
-                batch.delete(account.collection("history").document(key(entry.url)))
+        account.collection("history").get().addOnSuccessListener { snapshot ->
+            if (auth.currentUser?.uid != uid) return@addOnSuccessListener
+            snapshot.documents.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { document -> batch.delete(document.reference) }
+                batch.commit().addOnFailureListener { error ->
+                    Log.w(TAG, "Could not clear account watch history.", error)
+                }
             }
-            batch.commit().addOnFailureListener { error ->
-                if (auth.currentUser?.uid == uid) { chunk.forEach { history[it.url] = it }; publishHistory() }
-                Log.w(TAG, "Could not clear account watch history.", error)
-            }
+        }.addOnFailureListener { error ->
+            Log.w(TAG, "Could not load account history for clearing.", error)
         }
     }
     /**
