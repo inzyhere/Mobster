@@ -194,6 +194,8 @@ object MobsterCloudInteractions {
         val (uid, account) = accountFor(context) ?: return false
         val ref = account.collection("likedVideos").document(key(entry.url))
         if (selected) {
+            disliked.remove(entry.url)
+            account.collection("dislikedVideos").document(key(entry.url)).delete()
             liked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
             publishLiked()
             ref.set(mapOf(
@@ -220,6 +222,9 @@ object MobsterCloudInteractions {
         val (uid, account) = accountFor(context) ?: return false
         val ref = account.collection("dislikedVideos").document(key(entry.url))
         if (selected) {
+            liked.remove(entry.url)
+            publishLiked()
+            account.collection("likedVideos").document(key(entry.url)).delete()
             disliked[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
             ref.set(mapOf(
                 "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
