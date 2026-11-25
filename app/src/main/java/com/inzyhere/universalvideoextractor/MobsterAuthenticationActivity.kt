@@ -124,6 +124,12 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
         }
     }
 
+    LaunchedEffect(page) {
+        if (page == AuthPage.SETUP && contactEmail.isBlank()) {
+            contactEmail = auth.currentUser?.email.orEmpty()
+        }
+    }
+
     suspend fun finishAuthenticatedUser() {
         val user = auth.currentUser ?: throw IllegalStateException("Firebase did not return an authenticated account.")
         MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
