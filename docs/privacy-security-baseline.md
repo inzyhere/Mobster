@@ -15,7 +15,7 @@ Stored under `users/{uid}` and readable only by the authenticated owner:
 - Firebase UID and account metadata
 - Email address and private account photo URL
 - Private preferences and privacy controls
-- Private watch history, saved items, and engagement data when the user has enabled the relevant sync
+- Saved videos, likes/dislikes, watch history, search history, non-YouTube creator follows, and bounded feed/search/playback engagement events. These account features sync to the authenticated UID-scoped Firestore collections and are readable only by that owner.
 
 Never copy private account fields into public profile documents or public API responses.
 
@@ -71,12 +71,15 @@ Public profile visibility is enforced by Firestore rules and trusted backend ope
 
 ## Recommendation model sync
 
-Recommendation learning is local by default. Cross-device sync requires explicit, account-level opt-in. The API stores only bounded champion weights for non-identifying aggregate features (such as query/history overlap, freshness, novelty and duration bucket) plus aggregate training/evaluation metrics in the server-only `recommendationModels/{uid}` collection. Lexical feature keys derived from titles, creators, platforms or individual interests remain on-device and are stripped before upload; imported aggregate weights are merged without replacing each device's private lexical weights. Firestore client reads and writes are denied. Raw watch events, searches, URLs, titles, creator names, and history are not accepted by the sync endpoint. Model keys and values are schema-validated and size-bounded. Disabling sync removes the cloud model and leaves a model-free revocation tombstone so other devices honor the opt-out. Offline revocations are retried on a later connected app session.
+Account interaction history and recommendation-model synchronization are separate data paths. After sign-in, Mobster stores the latest 500 watch-history entries and the latest 1,000 bounded feed/search/playback engagement events in private owner-only subcollections under `users/{uid}`; search history is derived from those private events. Anonymous browsing signals remain in session memory only. Firestore rules enforce owner access, field allowlists, size/type limits, and account-deletion locks. Account deletion removes the private account tree and its subcollections.
+
+Cross-device recommendation-model synchronization remains a separate, explicit account-level opt-in. The API stores only bounded champion weights for non-identifying aggregate features (such as query/history overlap, freshness, novelty and duration bucket) plus aggregate training/evaluation metrics in the server-only `recommendationModels/{uid}` collection. Lexical feature keys derived from titles, creators, platforms or individual interests remain on-device and are stripped before model upload; imported aggregate weights are merged without replacing each device's private lexical weights. Firestore client reads and writes for this model collection are denied. Model keys and values are schema-validated and size-bounded. Disabling model sync removes the cloud model and leaves a model-free revocation tombstone so other devices honor the opt-out. Offline revocations are retried on a later connected app session.
 
 ## Data minimization and user control
 
 - Do not upload contacts.
-- Do not sync watch history or recommendation signals without clear user consent.
+- Explain during account creation that saved items, watch history, search history and feed activity are stored privately in the user account and sync across devices.
+- Keep aggregate recommendation-model upload separately opt-in; do not treat account sign-in as consent to model training beyond the disclosed account interaction features.
 - Collect only fields required for a defined feature.
 - Define retention and deletion behavior for every new data domain.
 - Provide understandable privacy controls and avoid opt-in choices hidden in unrelated screens.
