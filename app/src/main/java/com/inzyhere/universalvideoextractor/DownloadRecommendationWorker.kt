@@ -56,7 +56,7 @@ class DownloadRecommendationWorker(
         val scheduledUid = inputData.getString(KEY_ACCOUNT_UID) ?: return Result.success()
         val currentUid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
         if (scheduledUid != currentUid) return Result.success()
-        val accountUid = scheduledUid.takeIf { it.isNotBlank() }
+        val accountUid = scheduledUid.takeIf { it.isNotBlank() } ?: return Result.success()
         val settings = applicationContext.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
         if (!settings.getBoolean(KEY_ENABLED, true)) return Result.success()
         if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) {
@@ -77,7 +77,7 @@ class DownloadRecommendationWorker(
         val eventSnapshot = try {
             Tasks.await(
                 FirebaseFirestore.getInstance()
-                    .collection("users").document(accountUid!!)
+                    .collection("users").document(accountUid)
                     .collection("engagementEvents")
                     .orderBy("at", Query.Direction.DESCENDING)
                     .limit(1000)
