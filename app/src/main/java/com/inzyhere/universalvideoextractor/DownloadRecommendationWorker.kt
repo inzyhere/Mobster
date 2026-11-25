@@ -28,6 +28,9 @@ import java.net.URL
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import com.google.android.gms.tasks.Tasks
 
 /**
  * Suggests one offline download at a time using the current account's cloud-backed
@@ -68,10 +71,41 @@ class DownloadRecommendationWorker(
         val state = mobsterAccountPreferences(applicationContext, PREFS, accountUid)
         if (now - state.getLong(KEY_LAST_SENT_AT, 0L) < COOLDOWN_MS) return Result.success()
 
-        val events = runCatching {
-            JSONArray(mobsterAccountPreferences(applicationContext, "mobster_engagement", accountUid)
-                .getString("events", "[]"))
-        }.getOrElse { JSONArray() }
+        // Interaction events are account data in Firestore now. WorkManager may
+        // run in a fresh process, so read the authenticated account directly
+        // instead of relying on the UI listener cache or a removed local event log.
+        val eventSnapshot = try {
+            Tasks.await(
+                FirebaseFirestore.getInstance()
+                    .collection("users").document(accountUid!!)
+                    .collection("engagementEvents")
+                    .orderBy("at", Query.Direction.DESCENDING)
+                    .limit(1000)
+                    .get()
+            )
+        } catch (error: Exception) {
+            return Result.retry()
+        }
+        val events = JSONArray()
+        eventSnapshot.documents.asReversed().forEach { document ->
+            val row = document.data ?: return@forEach
+            val at = document.getTimestamp("at")?.toDate()?.time
+                ?: document.getLong("at") ?: 0L
+            events.put(JSONObject()
+                .put("type", row["type"]?.toString().orEmpty())
+                .put("url", row["url"]?.toString().orEmpty())
+                .put("title", row["title"]?.toString().orEmpty())
+                .put("creator", row["creator"]?.toString().orEmpty())
+                .put("platform", row["platform"]?.toString().orEmpty())
+                .put("topic", row["topic"]?.toString().orEmpty())
+                .put("query", row["query"]?.toString().orEmpty())
+                .put("value", (row["value"] as? Number)?.toLong() ?: 0L)
+                .put("duration", (row["duration"] as? Number)?.toLong() ?: 0L)
+                .put("surface", row["surface"]?.toString().orEmpty())
+                .put("position", (row["position"] as? Number)?.toInt() ?: -1)
+                .put("thumbnail", row["thumbnail"]?.toString().orEmpty())
+                .put("at", at))
+        }
         val candidates = linkedMapOf<String, Candidate>()
         val blockedAt = linkedMapOf<String, Long>()
         val watchedUrls = linkedSetOf<String>()
