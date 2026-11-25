@@ -19,7 +19,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, exchangeUsernamePassword, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -61,6 +61,102 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
     if (req.method === "OPTIONS") return res.status(204).send("");
 
     const path = String(req.path || req.url || "/").split("?")[0].replace(/\/$/, "") || "/";
+    if (path === API_PREFIX + "/auth/username") {
+      if (req.method !== "POST") {
+        res.set("Allow", "POST, OPTIONS");
+        return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+      }
+      const body = req.body;
+      if (!body || typeof body !== "object" || Array.isArray(body) ||
+          Object.keys(body).some(key => !["username", "password"].includes(key)) ||
+          typeof body.username !== "string" || typeof body.password !== "string") {
+        return json(res, 400, { error: { code: "invalid_request", message: "Provide a username and password." } });
+      }
+      if (!exchangeUsernamePassword) return json(res, 503, { error: { code: "unavailable", message: "Username sign-in is not available yet." } });
+      try {
+        const data = await exchangeUsernamePassword({
+          username: body.username, password: body.password,
+          clientAddress: req.ip || (req.socket && req.socket.remoteAddress) || "unknown"
+        });
+        return json(res, 200, { data });
+      } catch (error) {
+        const status = error && error.code === "rate_limited" ? 429
+          : error && ["invalid_credentials", "invalid_username"].includes(error.code) ? 401
+          : error && error.code === "weak_password" ? 400 : 400;
+        return json(res, status, { error: { code: error.code || "authentication_failed", message: error.message || "Username or password is incorrect." } });
+      }
+    }
+
+    if (path === API_PREFIX + "/me/contact-email" || path === API_PREFIX + "/me/username-credential") {
+      const bearer = String(getHeader(req, "Authorization")).match(/^Bearer\\s+([^\\s]+)$/i);
+      if (!bearer) return json(res, 401, { error: { code: "unauthenticated", message: "Sign in to your Mobster account first." } });
+      let claims;
+      try { claims = await verifyIdToken(bearer[1], true); } catch (_) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "Your Mobster session has expired. Sign in again." } });
+      }
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "Sign in to your Mobster account first." } });
+      }
+      const blocked = await accountAccessGate(claims.uid, res);
+      if (blocked) return blocked;
+      if (path === API_PREFIX + "/me/contact-email") {
+        if (req.method === "GET") {
+          if (!getContactEmail) return json(res, 503, { error: { code: "unavailable", message: "Contact email settings are unavailable." } });
+          try {
+            const data = await getContactEmail({ uid: claims.uid });
+            const email = data.email || "";
+            const at = email.indexOf("@");
+            const maskedEmail = at > 1 ? email.slice(0, 1) + "•••" + email.slice(at - 1) : "";
+            return json(res, 200, { data: { email: maskedEmail, verified: data.verified, verifiedAt: data.verifiedAt } });
+          } catch (_) {
+            return json(res, 503, { error: { code: "unavailable", message: "Contact email settings could not be loaded." } });
+          }
+        }
+        if (req.method === "POST") {
+          const body = req.body;
+          if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) {
+            return json(res, 400, { error: { code: "invalid_request", message: "Refresh your verified email sign-in before continuing." } });
+          }
+          if (claims.email_verified !== true || typeof claims.email !== "string") {
+            return json(res, 403, { error: { code: "email_not_verified", message: "Verify your email address with Firebase, then refresh your session." } });
+          }
+          if (!bindVerifiedContactEmail) return json(res, 503, { error: { code: "unavailable", message: "Contact email verification is unavailable." } });
+          try {
+            await bindVerifiedContactEmail({ uid: claims.uid, email: claims.email, emailVerified: claims.email_verified });
+            return json(res, 200, { data: { verified: true } });
+          } catch (error) {
+            const status = error.code === "email_in_use" ? 409 : error.code === "email_not_verified" ? 403 : 400;
+            return json(res, status, { error: { code: error.code || "contact_email_failed", message: error.message || "Contact email could not be saved." } });
+          }
+        }
+        res.set("Allow", "GET, POST, OPTIONS");
+        return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+      }
+      if (req.method === "POST") {
+        const body = req.body;
+        if (!body || typeof body !== "object" || Array.isArray(body) ||
+            Object.keys(body).some(key => !["username", "password"].includes(key)) ||
+            typeof body.username !== "string" || typeof body.password !== "string") {
+          return json(res, 400, { error: { code: "invalid_request", message: "Provide your Mobster username and a new password." } });
+        }
+        if (!enrollUsernamePassword) return json(res, 503, { error: { code: "unavailable", message: "Username sign-in setup is unavailable." } });
+        const authTime = Number(claims.auth_time);
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        if (!Number.isFinite(authTime) || authTime <= 0 || authTime > nowSeconds + 60 || nowSeconds - authTime > 300) {
+          return json(res, 401, { error: { code: "recent_login_required", message: "Sign in again before setting up username and password sign-in." } });
+        }
+        try {
+          const data = await enrollUsernamePassword({ uid: claims.uid, username: body.username, password: body.password });
+          return json(res, 200, { data });
+        } catch (error) {
+          const status = error.code === "username_unavailable" ? 409 : 400;
+          return json(res, status, { error: { code: error.code || "credential_setup_failed", message: error.message || "Username sign-in could not be set up." } });
+        }
+      }
+      res.set("Allow", "POST, OPTIONS");
+      return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+    }
+
     if (path === API_PREFIX + "/health") {
       if (req.method !== "GET") {
         res.set("Allow", "GET, OPTIONS");
