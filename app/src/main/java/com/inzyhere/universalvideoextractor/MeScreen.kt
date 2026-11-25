@@ -228,6 +228,7 @@ fun MeScreen(
                     ) }
                     item { MobsterAccountSection(displayName) }
                     item { MobsterContactEmailSection(expectedUid = signedInUid) }
+                    item { MobsterUsernameCredentialSection(expectedUid = signedInUid, username = profileUsername) }
                     item { MobsterTwoFactorSection() }
                     item { MobsterSocialSection(
                         initialLookup = profileLookupTarget,
@@ -3346,6 +3347,119 @@ private fun MobsterContactEmailSection(expectedUid: String?) {
             }
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                 color = if (it.contains("verified", ignoreCase = true) && !it.contains("not verified", ignoreCase = true))
+                    MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+
+
+@Composable
+private fun MobsterUsernameCredentialSection(expectedUid: String?, username: String) {
+    val auth = remember { FirebaseAuth.getInstance() }
+    val scope = rememberCoroutineScope()
+    var emailVerified by remember(expectedUid) { mutableStateOf(false) }
+    var enrolled by remember(expectedUid) { mutableStateOf(false) }
+    var enrolledUsername by remember(expectedUid) { mutableStateOf<String?>(null) }
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(expectedUid) {
+        val uid = expectedUid ?: return@LaunchedEffect
+        runCatching { MobsterApi.contactEmail(expectedUid = uid) }.onSuccess { email ->
+            if (FirebaseAuth.getInstance().currentUser?.uid == uid) emailVerified = email.second
+        }
+        runCatching { MobsterApi.usernamePasswordStatus(expectedUid = uid) }.onSuccess { status ->
+            if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                enrolled = status.first
+                enrolledUsername = status.second
+            }
+        }
+    }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+        ) {
+            Text("Username and password sign-in", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold)
+            when {
+                enrolled -> Text(
+                    "Username sign-in is enabled for @${enrolledUsername ?: username}. Your password is stored as a secure server-side verifier.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                !emailVerified -> Text(
+                    "Verify your private contact email first. It is required before username/password sign-in can be enabled.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                else -> {
+                    Text(
+                        "Enable username/password sign-in for your existing Mobster account. Your account ID and social connections stay the same.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; message = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("New password (10+ characters)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !busy
+                    )
+                    OutlinedTextField(
+                        value = confirmation,
+                        onValueChange = { confirmation = it; message = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Confirm password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !busy
+                    )
+                    Button(
+                        onClick = {
+                            when {
+                                username.isBlank() -> message = "Your Mobster username could not be loaded. Refresh your profile and try again."
+                                password.length < 10 -> message = "Use a password with at least 10 characters."
+                                password.length > 128 -> message = "Password must be 128 characters or fewer."
+                                password != confirmation -> message = "Passwords do not match."
+                                else -> {
+                                    val uid = expectedUid ?: return@Button
+                                    scope.launch {
+                                        busy = true
+                                        message = null
+                                        try {
+                                            val user = auth.currentUser
+                                                ?: throw IllegalStateException("Sign in again to enable username sign-in.")
+                                            if (user.uid != uid) throw IllegalStateException("The active account changed. Retry this action.")
+                                            user.getIdToken(true).await()
+                                            MobsterApi.bindVerifiedContactEmail(expectedUid = uid)
+                                            MobsterApi.enrollUsernamePassword(username, password, expectedUid = uid)
+                                            enrolled = true
+                                            enrolledUsername = username
+                                            password = ""
+                                            confirmation = ""
+                                            message = "Username and password sign-in is enabled."
+                                        } catch (failure: Exception) {
+                                            message = failure.localizedMessage ?: "Username sign-in could not be enabled."
+                                        } finally { busy = false }
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !busy && expectedUid != null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Enable username sign-in") }
+                }
+            }
+            message?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                color = if (it.contains("enabled", ignoreCase = true))
                     MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
