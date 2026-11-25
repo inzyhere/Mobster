@@ -1,5 +1,14 @@
 # Mobster completion tracker
 
+## Account authentication and cloud-interaction implementation — 2026-11-26
+
+- The account-auth branch implements Firebase phone OTP, username/password credentials, phone-based recovery, SMS MFA enrollment/challenges, optional Google linking/sign-in, and a separate optional YouTube connection. Firebase Console configuration and device verification remain outstanding.
+- Account-owned saved videos, likes, dislikes, per-surface feedback, and watch history use UID-scoped Firestore collections with live listeners. Existing local saved/liked/history records migrate to Firestore and are cleared only after successful cloud writes.
+- Non-YouTube creator follows now use `users/{uid}/creatorFollows`, with an owner-scoped Firestore rule, live state flow, and migration of the legacy account-scoped local follow set. YouTube subscriptions continue to use the official YouTube account/API rather than being duplicated as Mobster follows.
+- Signed-out save/like/dislike/feedback actions can be resumed after authentication. The Me account entry routes signed-out users to authentication and signed-in users to their own profile/posts.
+- Local theme, downloads, playback caches, device settings, and the bounded recommendation event/model cache remain device-local. Raw recommendation event data is not uploaded by this change; cloud recommendation-model synchronization remains explicitly consent-gated and sends aggregate model weights rather than raw viewing/search events.
+- Status: **source implementation only; no build, automated tests, Firebase deployment, or device tests have been run in this work phase.** Do not mark account acceptance as verified until the separate validation phase succeeds.
+
 ## Review APK release gate — 2026-11-24
 
 **Do not build or distribute a review APK until every applicable item below is implemented and verified.** Source presence alone is not a pass. Mark an item verified only after its required automated or physical-device check has actually succeeded. Keep the user's acceptance checklist intact across future implementation sessions.
