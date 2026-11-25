@@ -17,7 +17,17 @@ internal fun mobsterAccountPreferences(
 )
 object FeedEngagement {
     private const val PREFS = "mobster_engagement"
-    private const val EVENTS = "events"
+    private val anonymousEvents = mutableListOf<JSONObject>()
+
+    private fun currentEventRows(): JSONArray {
+        val rows = JSONArray()
+        if (FirebaseAuth.getInstance().currentUser != null) {
+            MobsterCloudInteractions.engagementEventRows().forEach(rows::put)
+        } else synchronized(anonymousEvents) {
+            anonymousEvents.forEach { rows.put(JSONObject(it.toString())) }
+        }
+        return rows
+    }
 
     // Local engagement is account data: never let one signed-in user inherit
     // another user's watch history, likes, saves, or personalization signals.
@@ -38,65 +48,44 @@ object FeedEngagement {
         position: Int = -1,
         thumbnail: String = ""
     ) {
-        val prefs = engagementPrefs(context)
-        val rows = runCatching { JSONArray(prefs.getString(EVENTS, "[]")) }.getOrElse { JSONArray() }
-        // Strictly increasing event timestamps make per-surface watermarks safe
-        // even when two taps land in the same millisecond or the wall clock shifts.
-        val eventAt = maxOf(
-            System.currentTimeMillis(),
-            prefs.getLong("last_event_at", 0L) + 1L
-        )
-        // Suppress only repeated visibility callbacks for the same item within a
-        // short window. A later session must create a fresh impression sample.
+        val rows = currentEventRows()
+        val lastAt = if (rows.length() > 0) rows.optJSONObject(rows.length() - 1)?.optLong("at") ?: 0L else 0L
+        val eventAt = maxOf(System.currentTimeMillis(), lastAt + 1L)
         if (type == "impression") {
             for (i in rows.length() - 1 downTo 0) {
                 val old = rows.optJSONObject(i) ?: continue
-                val sameExposure = old.optString("type") == type &&
-                    old.optString("url") == url &&
-                    old.optString("surface", "home") == surface
+                val sameExposure = old.optString("type") == type && old.optString("url") == url && old.optString("surface", "home") == surface
                 if (sameExposure && eventAt - old.optLong("at") < 30_000L) return
             }
         }
-        // The player reports elapsed seconds periodically. Keep the latest
-        // checkpoint per item/surface instead of filling the bounded log with ticks.
-        if (type == "watch_duration") {
-            for (i in rows.length() - 1 downTo 0) {
-                val old = rows.optJSONObject(i) ?: continue
-                if (old.optString("type") == type && old.optString("url") == url &&
-                    old.optString("surface", "home") == surface) rows.remove(i)
-            }
-        }
-        rows.put(JSONObject().put("type", type).put("url", url).put("title", title)
+        val event = JSONObject().put("type", type).put("url", url).put("title", title)
             .put("creator", creator).put("platform", platform).put("topic", topic)
             .put("query", topic).put("value", value).put("duration", duration)
-            .put("surface", surface).put("position", position).put("thumbnail", thumbnail).put("at", eventAt))
-        val bounded = JSONArray()
-        for (i in (rows.length() - 1000).coerceAtLeast(0) until rows.length()) {
-            bounded.put(rows.getJSONObject(i))
+            .put("surface", surface).put("position", position).put("thumbnail", thumbnail).put("at", eventAt)
+        if (FirebaseAuth.getInstance().currentUser != null) {
+            MobsterCloudInteractions.recordEngagementEvent(context, event)
+        } else {
+            synchronized(anonymousEvents) {
+                if (type == "watch_duration") anonymousEvents.removeAll {
+                    it.optString("type") == type && it.optString("url") == url && it.optString("surface", "home") == surface
+                }
+                anonymousEvents.add(JSONObject(event.toString()))
+                while (anonymousEvents.size > 1000) anonymousEvents.removeAt(0)
+            }
         }
-        prefs.edit().putString(EVENTS, bounded.toString())
-            .putLong("last_event_at", eventAt).apply()
-        // Re-check smart download suggestions when meaningful local activity changes.
-        // The worker is unique/debounced and never starts a download automatically.
-        val shouldCheckDownloadSuggestion =
-            type in setOf("save", "watch_complete", "replay") ||
-                (type == "watch_duration" && value >= 30L && value % 30L == 0L)
+        val shouldCheckDownloadSuggestion = type in setOf("save", "watch_complete", "replay") ||
+            (type == "watch_duration" && value >= 30L && value % 30L == 0L)
         if (shouldCheckDownloadSuggestion) DownloadRecommendationWorker.scheduleCheck(context)
     }
 
     fun wasWatched(context: Context, url: String): Boolean {
-        val rows = runCatching {
-            JSONArray(engagementPrefs(context).getString(EVENTS, "[]"))
-        }.getOrElse { JSONArray() }
+        val rows = currentEventRows()
         for (i in 0 until rows.length()) {
             val event = rows.optJSONObject(i) ?: continue
-            if (event.optString("url") == url &&
-                event.optString("type") in setOf("watch_start", "watch_duration", "watch_complete", "replay")) return true
+            if (event.optString("url") == url && event.optString("type") in setOf("watch_start", "watch_duration", "watch_complete", "replay")) return true
         }
         return false
     }
-
-
     fun shouldRefreshFollowedCreators(context: Context): Boolean {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
         val prefs = engagementPrefs(context)
@@ -136,9 +125,7 @@ object FeedEngagement {
     }
 
     fun profile(context: Context): JSONObject {
-        val rows = runCatching {
-            JSONArray(engagementPrefs(context).getString(EVENTS, "[]"))
-        }.getOrElse { JSONArray() }
+        val rows = currentEventRows()
         val watched = JSONArray()
         val searched = JSONArray()
         val liked = JSONArray()
