@@ -483,9 +483,7 @@ object MobsterCloudInteractions {
     }
 
     private fun parseEntry(document: DocumentSnapshot): WatchHistoryEntry? {
-        val url = document.getString("url")?.takeIf {
-            it.startsWith("https://") || it.startsWith("http://")
-        } ?: return null
+        val url = document.getString("url")?.takeIf(::validVideoUrl) ?: return null
         val timestamp = document.getTimestamp("updatedAt")?.toDate()?.time
             ?: document.getTimestamp("watchedAt")?.toDate()?.time
             ?: document.getTimestamp("savedAt")?.toDate()?.time
@@ -644,8 +642,8 @@ object MobsterCloudInteractions {
             saved[entry.url] = entry.copy(watchedAt = System.currentTimeMillis())
             publishSaved()
             ref.set(mapOf(
-                "url" to entry.url, "title" to entry.title, "creator" to entry.uploader,
-                "platform" to entry.platform, "thumbnail" to entry.thumbnail,
+                "url" to entry.url, "title" to entry.title.take(300), "creator" to entry.uploader.take(200),
+                "platform" to entry.platform.take(80), "thumbnail" to entry.thumbnail.take(2048),
                 "savedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                 "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
             )).addOnFailureListener { error ->
@@ -746,8 +744,8 @@ object MobsterCloudInteractions {
         history[entry.url] = updated
         publishHistory()
         account.collection("history").document(key(entry.url)).set(mapOf(
-            "url" to entry.url, "title" to entry.title, "thumbnail" to entry.thumbnail,
-            "uploader" to entry.uploader, "platform" to entry.platform,
+            "url" to entry.url, "title" to entry.title.take(300), "thumbnail" to entry.thumbnail.take(2048),
+            "uploader" to entry.uploader.take(200), "platform" to entry.platform.take(80),
             "watchedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
             "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
         ), SetOptions.merge()).addOnSuccessListener {
