@@ -48,13 +48,21 @@ function validPassword(password) {
     password.length <= 128 && !/[\u0000-\u001f\u007f]/.test(password);
 }
 
-function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) {
+function createVerifiedEmailAuthService({ db, auth, emailDigestKey, clock = () => Date.now() }) {
   if (!db || !auth) throw new Error("Firestore and Firebase Auth are required.");
+  const getEmailDigestKey = () => typeof emailDigestKey === "function" ? emailDigestKey() : emailDigestKey;
+  const digestEmail = value => {
+    const key = getEmailDigestKey();
+    if (typeof key !== "string" || key.length < 32) {
+      throw new Error("MOBSTER_CONTACT_EMAIL_HMAC_KEY must be configured with at least 32 characters.");
+    }
+    return crypto.createHmac("sha256", key).update(value).digest("hex");
+  };
 
   async function bindVerifiedContactEmail({ uid, email, emailVerified }) {
     if (emailVerified !== true) throw new VerifiedEmailAuthError("email_not_verified", "Verify your email address before adding it to your account.");
     const normalizedEmail = normalizeEmail(email);
-    const emailKey = digest(normalizedEmail);
+    const emailKey = digestEmail(normalizedEmail);
     const contactRef = db.collection("users").doc(uid).collection("private").doc("contact");
     const reservationRef = db.collection("contactEmailReservations").doc(emailKey);
     await db.runTransaction(async tx => {
