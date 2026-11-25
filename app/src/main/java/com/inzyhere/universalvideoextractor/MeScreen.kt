@@ -883,7 +883,11 @@ private fun MobsterAccountSection(displayName: String) {
                 )
             },
             confirmButton = {
-                TextButton(enabled = !busy, onClick = { verifyDeleteMfaCode() }) {
+                TextButton(enabled = !busy, onClick = {
+                    val expectedUid = deletionTargetUid
+                    if (expectedUid == null) message = "Restart account deletion to verify your account."
+                    else verifyDeleteMfaCode(expectedUid)
+                }) {
                     Text("Verify and delete")
                 }
             },
@@ -926,7 +930,9 @@ private fun MobsterAccountSection(displayName: String) {
                         if (id.isNullOrBlank() || deleteOtp.length !in 4..8) {
                             message = "Enter the verification code."
                         } else {
-                            finishPhoneReauthentication(PhoneAuthProvider.getCredential(id, deleteOtp))
+                            val expectedUid = deletionTargetUid
+                            if (expectedUid == null) message = "Restart account deletion to verify your account."
+                            else finishPhoneReauthentication(PhoneAuthProvider.getCredential(id, deleteOtp), expectedUid)
                         }
                     }
                 ) { Text("Verify and delete") }
@@ -950,22 +956,32 @@ private fun MobsterAccountSection(displayName: String) {
                     enabled = !busy,
                     onClick = {
                         val current = FirebaseAuth.getInstance().currentUser
-                        if (current?.phoneNumber != null &&
-                            current.providerData.any { it.providerId == "phone" }
-                        ) {
-                            requestPhoneReauthentication()
+                        val expectedUid = current?.uid
+                        if (expectedUid == null) {
+                            message = "Sign in again before deleting your account."
                         } else {
-                            scope.launch {
-                                busy = true
-                                message = null
-                                try {
-                                    MobsterBackend.reauthenticate(context)
-                                    completeAccountDeletionAfterReauth()
-                                } catch (mfa: FirebaseAuthMultiFactorException) {
-                                    sendDeleteMfaChallenge(auth.getMultiFactorResolver(mfa))
-                                } catch (error: Exception) {
-                                    message = error.localizedMessage ?: "Account deletion could not be completed. You can retry."
-                                } finally { busy = false }
+                            deletionTargetUid = expectedUid
+                            if (current.phoneNumber != null &&
+                                current.providerData.any { it.providerId == "phone" }
+                            ) {
+                                requestPhoneReauthentication(expectedUid)
+                            } else {
+                                scope.launch {
+                                    busy = true
+                                    message = null
+                                    try {
+                                        val reauthenticated = MobsterBackend.reauthenticate(context)
+                                        if (reauthenticated.uid != expectedUid ||
+                                            FirebaseAuth.getInstance().currentUser?.uid != expectedUid) {
+                                            throw IllegalStateException("The signed-in account changed. Restart account deletion.")
+                                        }
+                                        completeAccountDeletionAfterReauth(expectedUid)
+                                    } catch (mfa: FirebaseAuthMultiFactorException) {
+                                        sendDeleteMfaChallenge(auth.getMultiFactorResolver(mfa), expectedUid)
+                                    } catch (error: Exception) {
+                                        message = error.localizedMessage ?: "Account deletion could not be completed. You can retry."
+                                    } finally { busy = false }
+                                }
                             }
                         }
                     }
