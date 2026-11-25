@@ -111,7 +111,7 @@ test("username changes move the private login index without changing the UID", a
   const db = createMemoryDb();
   const service = createVerifiedEmailAuthService({
     db,
-    auth: { getUser: async uid => ({ uid, disabled: false, multiFactor: { enrolledFactors: [] } }), createCustomToken: async uid => "token-for-" + uid }
+    auth: { getUser: async uid => ({ uid, email: "owner3@example.com", emailVerified: true, disabled: false, multiFactor: { enrolledFactors: [] } }) }
   });
   await db.seed("usernameReservations/creator_old", { uid: "u3" });
   await db.seed("users/u3/private/contact", { email: "owner3@example.com", emailKey: "key-3", verifiedAt: new Date() });
