@@ -134,7 +134,7 @@ Status vocabulary: reported = reproduced/reviewed as a source path but no fix cl
 
 ## CI and build verification
 
-- Workflow/build investigation is deliberately deferred until the user asks for it. No current Android build, backend suite, emulator run, deployment, or physical-device test is being claimed as successful.
+- Staged validation is explicitly authorized once the integrated implementation reaches the readiness gate. Do not run automated tests, builds, emulator/device checks, or APK creation before that gate. No current Android build, backend suite, emulator run, deployment, or physical-device test is being claimed as successful.
 - Continue source-level implementation and review in this branch without spending the current work cycle on GitHub Actions runner allocation.
 
 ## Still requiring external verification
@@ -1185,3 +1185,14 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - The regression test has **not been run**. It is added coverage, not a passing test result. Android compilation and physical-device aspect-ratio/playback verification also remain pending.
 - Active branch head at this checkpoint: `be4ea3692f4503e97402dcf26eef97f511b94f61`.
 
+
+
+## Home player title overlay slice (2026-11-25)
+
+- Source review found that the Home thumbnail showed the title, but the title was absent from the active player overlay. Viewers could reveal controls without seeing the title of the currently playing item.
+- The active Home player overlay now places the video title at the leading edge, capped at two lines, with like (non-live only), download, overflow and close controls alongside it. Share remains available in overflow, so the action was relocated rather than removed.
+- The existing item-keyed overlay visibility state and three-second idle hide/reveal behavior are reused. No additional player, service, timer owner or playback handoff was introduced.
+- Code commit: `f1d67eec9aef16bfd6c8e0d7931cb78080992f69`.
+- Home UX documentation alignment: `b990cbcd743db3b8b5c182b1b778b25b7832ab04`.
+- Status: source diff inspected and documentation reconciled. Automated tests, Android compilation, emulator checks and physical-device verification have not been run; the review-build gate remains closed.
+- Branch inventory immediately before this tracker update: head `b990cbcd743db3b8b5c182b1b778b25b7832ab04`, 163 tracked files and 26 files under `docs/`. The tracker write itself advances the branch head.
