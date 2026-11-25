@@ -10,7 +10,7 @@ Do **not** implement a callable that returns a user's contact email from a usern
 
 ## Authentication boundary
 
-Firebase Phone Auth remains the canonical account identity and UID. Google sign-in remains an optional linked provider. A verified contact email is a separate account-security attribute used for recovery notices and Firebase SMS MFA eligibility.
+Firebase Phone Auth remains the canonical account identity and UID. Google sign-in remains an optional linked provider. A verified contact email is a separate account-security attribute and is required for Firebase SMS MFA eligibility.
 
 The legacy username/password implementation uses Firebase Email/Password with a deterministic synthetic email alias. Firebase has only one primary email per Firebase user, so the migration replaces that alias with the verified contact email while preserving the UID and password provider. The server resolves the username only after verifying the supplied password; returning the verified email after that proof is not a username-enumeration endpoint. Android then calls Firebase `signInWithEmailAndPassword`, so Firebase itself enforces MFA.
 
@@ -30,7 +30,7 @@ Therefore, username/password must be migrated to a server-mediated credential ex
 - `usernameReservations/{normalizedUsername}`: existing UID reservation remains backend-only.
 - `usernameLoginCredentials/{uid}`: password KDF metadata and hash; backend-only. Never readable by clients.
 - `usernameLoginIndex/{normalizedUsername}`: normalized username-to-UID index; backend-only. No email is stored in this index.
-- `contactEmailReservations/{sha256(normalizedEmail)}`: UID reservation; backend-only. Store a keyed digest instead of the raw address in the reservation document.
+- `contactEmailReservations/{sha256(normalizedEmail)}`: UID reservation; backend-only. Store a SHA-256 digest instead of the raw address in the reservation document.
 - `usernameLoginRateLimits/{key}`: backend-only, bounded and expiring throttling state. Account and account/IP buckets carry the UID for deletion cleanup; IP-only buckets store only a digest. A scheduled function removes expired records daily. Do not store raw IP addresses.
 
 Do not place contact email, password material, or email lookup values in public profile documents, Firestore client-readable collections, analytics events, crash messages, or UI diagnostics. A successful authenticated account settings screen may display the signed-in user's own email, with a clear verified/unverified state.
@@ -53,7 +53,7 @@ All fields, buttons, resend controls, loading indicators, validation, error stat
 
 1. Implement private contact-email binding, uniqueness reservations, verified-token checks, and server-only Firestore rules. (Implemented; automated tests added, not yet run.)
 2. Implement Android registration, verification-pending, contact-email settings, existing-account migration, username login, and password recovery synchronization. (Implemented in the current branch; not yet build-verified.)
-3. Implement scrypt-based server credential enrollment/exchange, account/IP throttling, custom-token issuance, and username-index updates inside the username-claim transaction. (Implemented; automated tests added, not yet run.)
+3. Implement scrypt-based server credential enrollment and password-proof email resolution, account/IP throttling, and username-index updates inside the username-claim transaction. (Implemented; automated tests added, not yet run.)
 4. Keep legacy alias sign-in for accounts that have not migrated. Migrate only after explicit verified-email ownership and credential enrollment. Never infer ownership from legacy profile fields.
 5. Keep username/password sign-in on Firebase's native Email/Password flow so MFA remains enforced by Firebase.
 6. Complete remaining deployment/privacy documentation and validate account-deletion cleanup, email change collisions, provider linking, and process-death recovery.
