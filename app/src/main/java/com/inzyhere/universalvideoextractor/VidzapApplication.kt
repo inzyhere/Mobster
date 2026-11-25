@@ -14,8 +14,8 @@ class VidzapApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         MobsterCloudInteractions.start(this)
-        // The recommendation worker only reads local engagement and posts an
-        // occasional suggestion; it never downloads media or uploads history.
+        // The recommendation worker uses account-scoped interaction signals and
+        // local model caches to suggest downloads; it never downloads media automatically.
         runCatching {
             DownloadRecommendationWorker.scheduleCheck(this)
             val recommendationWork = PeriodicWorkRequestBuilder<DownloadRecommendationWorker>(
