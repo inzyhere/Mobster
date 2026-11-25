@@ -66,7 +66,6 @@ exports.mobsterApiV1 = onRequest(
     bindVerifiedContactEmail: args => verifiedEmailAuth.bindVerifiedContactEmail(args),
     enrollUsernamePassword: args => verifiedEmailAuth.enrollUsernamePassword(args),
     getUsernamePasswordStatus: args => verifiedEmailAuth.getUsernamePasswordStatus(args),
-    syncUsernameCredentialUsername: args => verifiedEmailAuth.syncUsernameCredentialUsername(args),
     updateUsernamePassword: args => verifiedEmailAuth.updateUsernamePassword(args),
     exchangeUsernamePassword: args => verifiedEmailAuth.exchangeUsernamePassword(args),
     isAccountDeletionInProgress: async uid => {
