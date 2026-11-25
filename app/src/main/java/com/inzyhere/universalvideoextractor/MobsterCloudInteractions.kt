@@ -498,10 +498,10 @@ object MobsterCloudInteractions {
             ?: 0L
         return WatchHistoryEntry(
             url = url,
-            title = document.getString("title") ?: "Video",
-            thumbnail = document.getString("thumbnail") ?: "",
-            uploader = document.getString("creator") ?: document.getString("uploader") ?: "",
-            platform = document.getString("platform") ?: "Video",
+            title = (document.getString("title") ?: "Video").take(300),
+            thumbnail = (document.getString("thumbnail") ?: "").take(2048),
+            uploader = (document.getString("creator") ?: document.getString("uploader") ?: "").take(200),
+            platform = (document.getString("platform") ?: "Video").take(80),
             watchedAt = timestamp
         )
     }
