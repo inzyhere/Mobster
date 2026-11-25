@@ -474,7 +474,9 @@ private fun ExtractorScreen(
         bottomBar = {
             if (activeTab != 2) {
                 MobsterBottomBar(selectedTab = activeTab) { destination ->
-                    if (destination == 0 && activeTab == 0) homeReselectKey++
+                    if (destination == 6) {
+                        context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
+                    } else if (destination == 0 && activeTab == 0) homeReselectKey++
                     else {
                         if (destination == 3) downloadsReturnTab = activeTab
                         activeTab = destination
@@ -505,6 +507,9 @@ private fun ExtractorScreen(
             2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
+            7 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                MobsterNotificationsSection(startExpanded = true)
+            }
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
                     onOpenHistory = { historyReturnTab = 5; activeTab = 1 },
