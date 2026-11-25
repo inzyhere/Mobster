@@ -29,6 +29,11 @@ object MobsterCloudInteractions {
     private const val TAG = "MobsterCloudData"
     private const val MAX_HISTORY_ENTRIES = 500
     private const val MAX_ENGAGEMENT_EVENTS = 1000
+    private val ENGAGEMENT_EVENT_TYPES = setOf(
+        "impression", "watch_start", "watch_duration", "watch_complete", "replay", "search",
+        "like", "unlike", "dislike", "undislike", "save", "unsave", "not_interested",
+        "undo_not_interested", "swipe_away", "satisfied", "not_satisfied", "undo_satisfaction", "share_intent"
+    )
     private val auth by lazy { FirebaseAuth.getInstance() }
     private val db by lazy { FirebaseFirestore.getInstance() }
     private var authListener: FirebaseAuth.AuthStateListener? = null
@@ -249,7 +254,7 @@ object MobsterCloudInteractions {
         val type = event.optString("type")
         val url = event.optString("url")
         val surface = event.optString("surface", "home")
-        if (type.isBlank()) return false
+        if (type !in ENGAGEMENT_EVENT_TYPES) return false
         val eventId = if (type == "watch_duration") key("$type|$surface|$url")
             else UUID.randomUUID().toString()
         val at = event.optLong("at", System.currentTimeMillis()).coerceAtLeast(0L)
