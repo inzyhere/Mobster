@@ -442,6 +442,9 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                         password != confirmPassword -> error = "Passwords do not match."
                         else -> runTask {
                             val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired. Sign in again.")
+                            // Reserve the public username first so a failed credential link
+                            // never leaves an unclaimed username alias attached to this UID.
+                            MobsterApi.claimUsername(clean)
                             val credential = EmailAuthProvider.getCredential(usernameAuthAlias(clean), password)
                             if (user.providerData.none { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
                                 user.linkWithCredential(credential).await()
@@ -450,7 +453,6 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                                 user.updatePassword(password).await()
                             }
                             MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
-                            MobsterApi.claimUsername(clean)
                             MobsterApi.updateProfile(
                                 displayName.trim().ifBlank { clean },
                                 "", "private", false, expectedUid = user.uid
