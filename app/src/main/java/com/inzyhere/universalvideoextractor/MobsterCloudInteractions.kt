@@ -791,7 +791,8 @@ object MobsterCloudInteractions {
             }
             if (feedbackFields.size > 1) writes.add(Pair("videoFeedback", feedbackFields))
         }
-        for (i in 0 until legacyEvents.length()) {
+        val firstRetainedEvent = (legacyEvents.length() - MAX_ENGAGEMENT_EVENTS).coerceAtLeast(0)
+        for (i in firstRetainedEvent until legacyEvents.length()) {
             val event = legacyEvents.optJSONObject(i) ?: continue
             val type = event.optString("type")
             if (type !in ENGAGEMENT_EVENT_TYPES) continue
