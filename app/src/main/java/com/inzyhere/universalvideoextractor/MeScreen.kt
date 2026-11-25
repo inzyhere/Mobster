@@ -227,6 +227,7 @@ fun MeScreen(
                         }
                     ) }
                     item { MobsterAccountSection(displayName) }
+                    item { MobsterContactEmailSection(expectedUid = signedInUid) }
                     item { MobsterTwoFactorSection() }
                     item { MobsterSocialSection(
                         initialLookup = profileLookupTarget,
@@ -3219,6 +3220,127 @@ private fun MobsterDiscoverUsersScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+
+
+@Composable
+private fun MobsterContactEmailSection(expectedUid: String?) {
+    val auth = remember { FirebaseAuth.getInstance() }
+    val scope = rememberCoroutineScope()
+    var maskedEmail by remember(expectedUid) { mutableStateOf("") }
+    var verified by remember(expectedUid) { mutableStateOf(false) }
+    var draft by remember(expectedUid) { mutableStateOf(auth.currentUser?.email.orEmpty()) }
+    var pending by remember(expectedUid) { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(expectedUid) {
+        val uid = expectedUid ?: return@LaunchedEffect
+        runCatching { MobsterApi.contactEmail(expectedUid = uid) }.onSuccess { result ->
+            if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                maskedEmail = result.first
+                verified = result.second
+            }
+        }.onFailure { failure ->
+            if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                message = failure.localizedMessage ?: "Contact email status could not be loaded."
+            }
+        }
+    }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+        ) {
+            Text("Private contact email", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold)
+            Text(
+                when {
+                    verified -> "Verified email: $maskedEmail"
+                    pending -> "Verification is pending. Check your inbox, then confirm below."
+                    else -> "Add a verified email for account security and Firebase multi-factor authentication."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(254); message = null },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Contact email") },
+                placeholder = { Text("you@example.com") },
+                enabled = !busy
+            )
+            if (pending) {
+                Button(
+                    onClick = {
+                        val uid = expectedUid ?: return@Button
+                        scope.launch {
+                            busy = true
+                            message = null
+                            try {
+                                val user = auth.currentUser
+                                    ?: throw IllegalStateException("Sign in again to verify your email.")
+                                if (user.uid != uid) throw IllegalStateException("The active account changed. Retry this action.")
+                                user.reload().await()
+                                val refreshed = auth.currentUser
+                                    ?: throw IllegalStateException("Your account session expired.")
+                                if (!refreshed.isEmailVerified ||
+                                    !refreshed.email.equals(draft.trim(), ignoreCase = true)) {
+                                    throw IllegalStateException("The new email is not verified yet. Open the verification message first.")
+                                }
+                                refreshed.getIdToken(true).await()
+                                MobsterApi.bindVerifiedContactEmail(expectedUid = uid)
+                                val result = MobsterApi.contactEmail(expectedUid = uid)
+                                maskedEmail = result.first
+                                verified = result.second
+                                pending = false
+                                message = "Your contact email is verified."
+                            } catch (failure: Exception) {
+                                message = failure.localizedMessage ?: "Email verification could not be confirmed."
+                            } finally { busy = false }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("I've verified my email") }
+            } else {
+                Button(
+                    onClick = {
+                        val uid = expectedUid ?: return@Button
+                        val email = draft.trim()
+                        if (!email.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) {
+                            message = "Enter a valid email address."
+                            return@Button
+                        }
+                        scope.launch {
+                            busy = true
+                            message = null
+                            try {
+                                val user = auth.currentUser
+                                    ?: throw IllegalStateException("Sign in again to update your email.")
+                                if (user.uid != uid) throw IllegalStateException("The active account changed. Retry this action.")
+                                user.verifyBeforeUpdateEmail(email).await()
+                                pending = true
+                                message = "Verification email sent. Your current email remains active until you verify the replacement."
+                            } catch (failure: Exception) {
+                                message = failure.localizedMessage ?: "Could not send the verification email."
+                            } finally { busy = false }
+                        }
+                    },
+                    enabled = !busy && expectedUid != null,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (verified) "Change contact email" else "Send verification email") }
+            }
+            message?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                color = if (it.contains("verified", ignoreCase = true) && !it.contains("not verified", ignoreCase = true))
+                    MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }
