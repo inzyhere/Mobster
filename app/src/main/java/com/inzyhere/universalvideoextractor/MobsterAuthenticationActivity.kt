@@ -147,12 +147,16 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
     suspend fun finishAuthenticatedUser() {
         val user = auth.currentUser ?: throw IllegalStateException("Firebase did not return an authenticated account.")
         MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
-        val profile = MobsterApi.myProfile(expectedUid = user.uid)
-        if (profile.optString("username").isBlank()) {
-            page = AuthPage.SETUP
-        } else {
-            onComplete()
+        val profile = try {
+            MobsterApi.myProfile(expectedUid = user.uid)
+        } catch (failure: Exception) {
+            if (failure.localizedMessage.orEmpty().contains("Claim a username", ignoreCase = true)) {
+                page = AuthPage.SETUP
+                return
+            }
+            throw failure
         }
+        if (profile.optString("username").isBlank()) page = AuthPage.SETUP else onComplete()
     }
 
     suspend fun completePhoneSignIn(credential: PhoneAuthCredential, forReset: Boolean) {
@@ -257,7 +261,15 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                     runTask {
                         val user = MobsterBackend.signIn(context)
                         MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
-                        val profile = MobsterApi.myProfile(expectedUid = user.uid)
+                        val profile = try {
+                            MobsterApi.myProfile(expectedUid = user.uid)
+                        } catch (failure: Exception) {
+                            if (failure.localizedMessage.orEmpty().contains("Claim a username", ignoreCase = true)) {
+                                page = AuthPage.SETUP
+                                return@runTask
+                            }
+                            throw failure
+                        }
                         if (profile.optString("username").isBlank()) page = AuthPage.SETUP else onComplete()
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("Continue with Google") }
@@ -297,7 +309,16 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
                         val user = auth.signInWithEmailAndPassword(usernameAuthAlias(clean), password).await().user
                             ?: throw IllegalStateException("Could not sign in.")
                         MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
-                        val profile = MobsterApi.myProfile(expectedUid = user.uid)
+                        val profile = try {
+                            MobsterApi.myProfile(expectedUid = user.uid)
+                        } catch (failure: Exception) {
+                            if (failure.localizedMessage.orEmpty().contains("Claim a username", ignoreCase = true)) {
+                                username = clean
+                                page = AuthPage.SETUP
+                                return@runTask
+                            }
+                            throw failure
+                        }
                         if (profile.optString("username").isBlank()) {
                             username = clean
                             page = AuthPage.SETUP
