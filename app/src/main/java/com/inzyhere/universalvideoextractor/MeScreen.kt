@@ -271,7 +271,24 @@ fun MeScreen(
                         )
                     }
                 }
-                if (entries.isEmpty()) {
+                if (signedInUid == null) {
+                    Column(
+                        Modifier.fillMaxSize().padding(MobsterSpacing.xl),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Outlined.AccountCircle, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
+                        Spacer(Modifier.height(MobsterSpacing.sm))
+                        Text("Sign in to sync your library", fontWeight = FontWeight.Medium)
+                        Text("Saved and liked videos stay private to your Mobster account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = {
+                            context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
+                        }) { Text("Sign in or create account") }
+                    }
+                } else if (entries.isEmpty()) {
                     Column(
                         Modifier.fillMaxSize().padding(MobsterSpacing.xl),
                         horizontalAlignment = Alignment.CenterHorizontally,
