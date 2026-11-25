@@ -3375,7 +3375,8 @@ private fun MobsterUsernameCredentialSection(expectedUid: String?, username: Str
     LaunchedEffect(expectedUid) {
         val uid = expectedUid ?: return@LaunchedEffect
         runCatching { MobsterApi.contactEmail(expectedUid = uid) }.onSuccess { email ->
-            if (FirebaseAuth.getInstance().currentUser?.uid == uid) emailVerified = email.second
+            val current = auth.currentUser
+            if (current?.uid == uid) emailVerified = email.second || current.isEmailVerified
         }
         runCatching { MobsterApi.usernamePasswordStatus(expectedUid = uid) }.onSuccess { status ->
             if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
