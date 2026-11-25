@@ -53,7 +53,7 @@ test("username and contact email normalization enforce bounded canonical values"
 
 test("verified email binding rejects unverified claims and enforces unique ownership", async () => {
   const db = createMemoryDb();
-  const service = createVerifiedEmailAuthService({ db, auth: {} });
+  const service = createVerifiedEmailAuthService({ db, auth: {}, emailDigestKey: "test-only-contact-email-hmac-secret-32-bytes" });
   await assert.rejects(
     service.bindVerifiedContactEmail({ uid: "u1", email: "owner@example.com", emailVerified: false }),
     error => error.code === "email_not_verified"
