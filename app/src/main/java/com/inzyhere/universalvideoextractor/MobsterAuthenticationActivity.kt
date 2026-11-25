@@ -77,7 +77,7 @@ class MobsterAuthenticationActivity : ComponentActivity() {
     }
 }
 
-private enum class AuthPage { HOME, PHONE, OTP, USERNAME, SETUP, LINK_PHONE, LINK_PHONE_OTP, RESET_PHONE, RESET_OTP, RESET_PASSWORD, MFA_OTP }
+private enum class AuthPage { HOME, PHONE, OTP, USERNAME, SETUP, EMAIL_PENDING, LINK_PHONE, LINK_PHONE_OTP, RESET_PHONE, RESET_OTP, RESET_PASSWORD, MFA_OTP }
 
 private fun usernameAuthAlias(username: String): String {
     val normalized = username.trim().removePrefix("@").lowercase()
@@ -101,6 +101,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
+    var contactEmail by remember { mutableStateOf("") }
     var resetPassword by remember { mutableStateOf("") }
     var confirmResetPassword by remember { mutableStateOf("") }
     var verificationId by remember { mutableStateOf<String?>(null) }
@@ -118,6 +119,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
             runCatching { MobsterApi.myProfile(expectedUid = current.uid) }.getOrNull()?.let { profile ->
                 username = profile.optString("username")
                 displayName = profile.optString("displayName")
+                contactEmail = current.email.orEmpty()
             }
         }
     }
@@ -138,6 +140,28 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
             runCatching { MobsterPushRegistration.registerCurrentToken(context) }
             onComplete()
         }
+    }
+
+    suspend fun completeVerifiedEmailSetup() {
+        val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired. Sign in again.")
+        user.reload().await()
+        val refreshed = auth.currentUser ?: throw IllegalStateException("Your account session expired.")
+        val normalizedEmail = contactEmail.trim().lowercase()
+        if (!refreshed.isEmailVerified || !refreshed.email.equals(normalizedEmail, ignoreCase = true)) {
+            throw IllegalStateException("Your email is not verified yet. Open the verification message, then try again.")
+        }
+        refreshed.getIdToken(true).await()
+        MobsterApi.bindVerifiedContactEmail(expectedUid = refreshed.uid)
+        val clean = username.trim().removePrefix("@").lowercase()
+        MobsterApi.claimUsername(clean, expectedUid = refreshed.uid)
+        MobsterApi.enrollUsernamePassword(clean, password, expectedUid = refreshed.uid)
+        MobsterApi.syncPrivateAccountProfile(expectedUid = refreshed.uid)
+        MobsterApi.updateProfile(
+            displayName.trim().ifBlank { clean },
+            "", "private", false, expectedUid = refreshed.uid
+        )
+        runCatching { MobsterPushRegistration.registerCurrentToken(context) }
+        onComplete()
     }
 
     suspend fun linkVerifiedPhone(credential: PhoneAuthCredential) {
@@ -355,6 +379,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                     AuthPage.PHONE, AuthPage.USERNAME -> AuthPage.HOME
                     AuthPage.OTP -> AuthPage.PHONE
                     AuthPage.SETUP -> AuthPage.HOME
+                    AuthPage.EMAIL_PENDING -> AuthPage.SETUP
                     AuthPage.LINK_PHONE -> AuthPage.SETUP
                     AuthPage.LINK_PHONE_OTP -> AuthPage.LINK_PHONE
                     AuthPage.RESET_PHONE -> AuthPage.USERNAME
@@ -373,6 +398,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                 AuthPage.OTP -> "Verify your number"
                 AuthPage.USERNAME -> "Log in to Mobster"
                 AuthPage.SETUP -> "Create your Mobster profile"
+                AuthPage.EMAIL_PENDING -> "Verify your contact email"
                 AuthPage.LINK_PHONE -> "Verify your phone number"
                 AuthPage.LINK_PHONE_OTP -> "Verify your phone number"
                 AuthPage.RESET_PHONE -> "Recover your account"
@@ -389,7 +415,8 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                 AuthPage.PHONE -> "We'll send a one-time verification code by SMS."
                 AuthPage.OTP, AuthPage.RESET_OTP, AuthPage.LINK_PHONE_OTP -> "Enter the code sent to $phone."
                 AuthPage.USERNAME -> "Use your Mobster username and password."
-                AuthPage.SETUP -> "Choose a username and password. Your verified phone secures recovery; saved videos, watch history and feed activity sync privately to your account."
+                AuthPage.SETUP -> "Add a private contact email and verify it. Your phone remains available for account recovery; your email is never shown on your public profile."
+                AuthPage.EMAIL_PENDING -> "Open the verification email we sent. After confirming it, return here and tap I’ve verified my email."
                 AuthPage.LINK_PHONE, AuthPage.LINK_PHONE_OTP -> "Verify a mobile number so you can recover your account if you forget your password."
                 AuthPage.RESET_PHONE -> "Enter the verified phone number connected to your account."
                 AuthPage.RESET_PASSWORD -> "Your phone is verified. Set a new password for your account."
@@ -472,8 +499,22 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                         error = "Enter a valid username and password."
                     } else runTask {
                         val user = try {
-                            auth.signInWithEmailAndPassword(usernameAuthAlias(clean), password).await().user
-                                ?: throw IllegalStateException("Could not sign in.")
+                            val customToken = try {
+                                MobsterApi.exchangeUsernamePassword(clean, password)
+                            } catch (serverFailure: Exception) {
+                                val message = serverFailure.localizedMessage.orEmpty()
+                                if (message.contains("second-factor", ignoreCase = true) ||
+                                    message.contains("Too many sign-in attempts", ignoreCase = true)) throw serverFailure
+                                // Legacy accounts remain on their existing Firebase alias until they migrate.
+                                null
+                            }
+                            if (customToken != null) {
+                                auth.signInWithCustomToken(customToken).await().user
+                                    ?: throw IllegalStateException("Could not sign in.")
+                            } else {
+                                auth.signInWithEmailAndPassword(usernameAuthAlias(clean), password).await().user
+                                    ?: throw IllegalStateException("Could not sign in.")
+                            }
                         } catch (mfa: FirebaseAuthMultiFactorException) {
                             beginMfaChallenge(mfa)
                             return@runTask
@@ -513,8 +554,12 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                     singleLine = true, label = { Text("Display name") })
                 OutlinedTextField(username, { username = it.take(20) }, modifier = Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("Username") }, placeholder = { Text("@username") })
+                OutlinedTextField(contactEmail, { contactEmail = it.take(254).trim() }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Private contact email") }, placeholder = { Text("you@example.com") })
+                Text("This email is used for account security and verification. It is not displayed on your public profile.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = true, label = { Text("Create password (8+ characters)") },
+                    singleLine = true, label = { Text("Create password (10+ characters)") },
                     visualTransformation = PasswordVisualTransformation())
                 OutlinedTextField(confirmPassword, { confirmPassword = it }, modifier = Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("Confirm password") },
@@ -524,30 +569,31 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                     when {
                         auth.currentUser?.providerData?.none { it.providerId == "phone" } != false -> error = "Verify a phone number before creating your account."
                         !clean.matches(Regex("^[a-z0-9][a-z0-9_]{1,18}[a-z0-9]$")) -> error = "Username must be 3–20 letters, numbers or underscores."
-                        password.length < 8 -> error = "Use a password with at least 8 characters."
+                        !contactEmail.trim().matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) -> error = "Enter a valid contact email address."
+                        password.length < 10 -> error = "Use a password with at least 10 characters."
                         password != confirmPassword -> error = "Passwords do not match."
                         else -> runTask {
                             val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired. Sign in again.")
-                            // Reserve the public username first so a failed credential link
-                            // never leaves an unclaimed username alias attached to this UID.
-                            MobsterApi.claimUsername(clean, expectedUid = user.uid)
-                            val credential = EmailAuthProvider.getCredential(usernameAuthAlias(clean), password)
-                            if (user.providerData.none { it.providerId == EmailAuthProvider.PROVIDER_ID }) {
-                                user.linkWithCredential(credential).await()
+                            if (user.isEmailVerified && user.email.equals(contactEmail.trim(), ignoreCase = true)) {
+                                completeVerifiedEmailSetup()
                             } else {
-                                user.updateEmail(usernameAuthAlias(clean)).await()
-                                user.updatePassword(password).await()
+                                user.verifyBeforeUpdateEmail(contactEmail.trim()).await()
+                                page = AuthPage.EMAIL_PENDING
                             }
-                            MobsterApi.syncPrivateAccountProfile(expectedUid = user.uid)
-                            MobsterApi.updateProfile(
-                                displayName.trim().ifBlank { clean },
-                                "", "private", false, expectedUid = user.uid
-                            )
-                            runCatching { MobsterPushRegistration.registerCurrentToken(context) }
-                            onComplete()
                         }
                     }
-                }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Create account") }
+                }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Verify email and continue") }
+            }
+            AuthPage.EMAIL_PENDING -> {
+                Text("Verification sent to $contactEmail", style = MaterialTheme.typography.bodyMedium)
+                Button(onClick = {
+                    runTask { completeVerifiedEmailSetup() }
+                }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("I've verified my email") }
+                TextButton(onClick = {
+                    page = AuthPage.SETUP
+                    error = null
+                }, enabled = !busy) { Text("Change email address") }
+            }
             }
             AuthPage.RESET_PASSWORD -> {
                 OutlinedTextField(resetPassword, { resetPassword = it }, modifier = Modifier.fillMaxWidth(),
