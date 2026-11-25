@@ -528,7 +528,6 @@ fun MeScreen(
                         }
                     } else {
                         displayName = clean
-                        preferences.edit().putString("display_name", clean).apply()
                         showEditName = false
                     }
                 }) { Text("Save") }
