@@ -199,7 +199,7 @@ object MobsterCloudInteractions {
             SetOptions.merge()
         ).addOnFailureListener { error ->
             if (auth.currentUser?.uid == uid) {
-                if (previous.isBlank()) values.remove(surface) else values[surface] = previous
+                if (previous.isBlank()) values.remove(surface) else { values[surface] = previous; feedback[url] = values }
                 if (values.isEmpty()) feedback.remove(url)
             }
             Log.w(TAG, "Could not sync video feedback.", error)
