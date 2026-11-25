@@ -5,8 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import com.google.firebase.auth.FirebaseAuth
 
-/** Account-scoped engagement history used for feed ranking and download suggestions. */
-/** Per-install account boundary for local state that must never cross Mobster accounts. */
+/** Per-install account boundary for local ranker settings that must never cross Mobster accounts. */
 internal fun mobsterAccountPreferences(
     context: Context,
     namespace: String,
@@ -414,7 +413,7 @@ object FeedEngagement {
 
     /**
      * Persists only bounded local ranking weights and aggregate training
-     * counts. Raw viewing events remain in the existing on-device event store.
+     * counts. Raw account events live in Firestore; anonymous events are session-only.
      */
     fun saveAdaptiveRankerModel(context: Context, candidate: JSONObject?): Boolean {
         candidate ?: return false
