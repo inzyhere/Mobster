@@ -1,13 +1,13 @@
 # Repository Reconciliation Audit
 
-Audit date: 2026-11-24
+Audit date: 2026-11-24; live-ref refresh: 2026-11-25
 Repository: `inzyhere/UniversalVideoExtractor`
 Primary working branch: `feature/mobster-discovery-feed`
 Audit scope: all six repository branches, documentation inventories, branch divergence, open PR state, workflow history, and key Mobster product specifications.
 
 ## Executive finding
 
-The repository contains a substantial Mobster backend and Android feature foundation, but the project is not yet a coherent, validated Mobster product. Work is split across divergent branches; the active branch's completion tracker has stale inventory values; product proposals are mixed with implementation records; the Home full-length feed redesign remains explicitly proposal-only; and recent GitHub Actions history provides no successful-run evidence in the inspected 200-run window.
+The repository contains a substantial Mobster backend and Android feature foundation, but the project is not yet a coherent, validated Mobster product. Work is split across divergent branches; the active branch's completion tracker has stale historical checkpoints; product proposals are mixed with implementation records; and the Home full-length feed redesign now has partial layout, aspect-ratio and player-overlay implementation, but its complete acceptance remains unverified. The workflow-history findings below belong to the original 2026-11-24 inspection window.
 
 No branches were merged, deleted, reset, or rewritten during this audit. No workflow was dispatched. No tests, builds, emulator checks, APK builds, or deployments were run.
 
@@ -251,3 +251,61 @@ Immediately after the two implementation commits and before this audit-ledger co
 
 No tests, builds, emulator checks, APK build or device validation were run for these slices. The source edits received static inspection only. The Mobster implementation is not ready for the final staged validation sequence: remaining work includes the rest of the approved Android acceptance review, exhaustive high-risk same-path review, provider/liveness reliability, Pulse aggregation scale and operational/security readiness. No Firebase project, billing, production credentials or deployment were changed by this work.
 
+
+
+## Live branch and path refresh — 2026-11-25
+
+This section supersedes the original branch-head and active-tree counts above. It was rebuilt from live GitHub branch refs and recursive Git trees; historical branch refs were read only.
+
+### Current six-branch inventory
+
+| Branch | Current head | Tracked blobs | `docs/` blobs |
+|---|---|---:|---:|
+| `feature/mobster-discovery-feed` | `548d0da4be58e53b50c2a78d17b70a914a488ec1` | 163 | 26 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | 8 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | 1 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | 1 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 83 | 8 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 48 | 2 |
+
+### Commit divergence from each branch's merge base
+
+The counts below are GitHub compare metadata relative to each branch's merge base. They are not counts of commits that can be blindly cherry-picked onto the active branch.
+
+| Historical branch | Merge base | Commits on historical side | Active-side commits after merge base | Changed paths in historical comparison |
+|---|---|---:|---:|---:|
+| `fix/playback-shorts-stability` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 78 | 2,098 | 26 |
+| `main` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 1 | 3,018 | 1 |
+| `mobster/browser-search-v1` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 8 | 3,018 | 4 |
+| `recovery/f8bc40a-playlist-playback` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 29 | 2,098 | 21 |
+| `research/vidmate-apk-analysis` | `da3fd02f2f3b671beb917ffe0a571247e8a64667` | 6 | 2,878 | 2 |
+
+The recovery branch's 29-commit history is the prefix of the 78-commit playback/Shorts history, not an independent implementation stream.
+
+### Exact path-set differences against the active tree
+
+| Historical branch | Paths only in historical tree | Paths only in active tree |
+|---|---:|---:|
+| `fix/playback-shorts-stability` | 3 | 81 |
+| `main` | 0 | 126 |
+| `mobster/browser-search-v1` | 0 | 126 |
+| `recovery/f8bc40a-playlist-playback` | 1 | 81 |
+| `research/vidmate-apk-analysis` | 1 | 116 |
+
+Historical-only path review:
+- `CreatorSubscriptions.kt`: not ported. It stores device-local creator follows and would duplicate/desynchronize the server-authoritative Mobster relationship graph.
+- `ShortsPlayerActivity.kt`: not ported. It is an older single-item handoff whose constructor arguments do not match the active `ShortsFeedScreen` API. The active branch uses `ShortsSearchPlayerActivity` with an ordered list and initial index; a second activity would duplicate the player route.
+- `scripts/build-apk.sh`: not ported. It is the old Codespaces/Linux build script. The active branch contains `scripts/build-android-termux.sh`, which remains the documented local review-build path.
+- `.github/workflows/vidmate-analysis.yml`: remains isolated to the research branch; it is not runtime code or required Mobster CI.
+
+Same-path changes were compared through the GitHub compare endpoint and reviewed against active equivalents. The browser/search branch's old Home-to-browser routing is not compatible with the active discovery-first Home and dedicated search activity. The playback/recovery line contains substantial overlapping changes in player, Shorts, discovery, download, workflow, and Python extraction files; those were not copied wholesale. The main workflow source-selection change was already selectively ported in commit `6c48410a3b70b673a44a7a077698ce93ba24d087`, with the free-form ref passed through a quoted environment variable rather than shell interpolation.
+
+### Latest Home implementation slice and repository state
+
+- `f1d67eec9aef16bfd6c8e0d7931cb78080992f69`: active Home playback now shows the current video title in a compact transient top overlay, with like (non-live only), download, overflow and close controls. Share remains available inside overflow. The existing three-second visibility state is reused; playback ownership and service lifecycle are unchanged.
+- `b990cbcd743db3b8b5c182b1b778b25b7832ab04`: Home UX proposal corrected to describe the actual top overlay rather than an earlier bottom-overlay description.
+- `548d0da4be58e53b50c2a78d17b70a914a488ec1`: completion tracker updated with the exact implementation/documentation SHAs and the staged-validation gate.
+- Current active branch head: `548d0da4be58e53b50c2a78d17b70a914a488ec1`; recursive tree: 163 tracked blobs, 26 docs.
+- PR #4 remains open and draft, targets `main`, points at the current active head, and GitHub reports `mergeable=false`.
+
+No historical branch was merged, deleted, reset, force-updated or rewritten. No tests, builds, emulator checks, APK creation, device checks, billing enablement or production deployment were run. The current implementation remains below the staged-validation readiness gate.
