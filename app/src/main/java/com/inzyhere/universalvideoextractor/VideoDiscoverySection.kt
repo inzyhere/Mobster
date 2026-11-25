@@ -229,37 +229,6 @@ fun VideoDiscoverySection(
     }
     // A source opened in Browser must not immediately auto-start again when Home regains focus.
     var suppressedAutoPlayUrl by remember { mutableStateOf("") }
-    var fullscreenPlayerUrl by remember { mutableStateOf("") }
-    val hostActivity = remember(context) { findMobsterActivity(context) }
-    val originalRequestedOrientation = remember(hostActivity) {
-        hostActivity?.requestedOrientation ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    }
-    val originalSystemUiVisibility = remember(hostActivity) {
-        hostActivity?.window?.decorView?.systemUiVisibility
-            ?: android.view.View.SYSTEM_UI_FLAG_VISIBLE
-    }
-    androidx.compose.runtime.DisposableEffect(fullscreenPlayerUrl, hostActivity) {
-        val window = hostActivity?.window
-        val decor = window?.decorView
-        if (fullscreenPlayerUrl.isNotBlank()) {
-            hostActivity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            decor?.systemUiVisibility = (
-                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                )
-        } else {
-            hostActivity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = originalSystemUiVisibility
-        }
-        onDispose {
-            hostActivity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = originalSystemUiVisibility
-        }
-    }
     var retryScheduled by remember { mutableStateOf(false) }
     var manuallyClosedVideo by remember { mutableStateOf("") }
 
@@ -287,7 +256,6 @@ fun VideoDiscoverySection(
                 }
             }.distinctBy { it.url }
             if (returned.isNotEmpty()) {
-                fullscreenPlayerUrl = ""
                 retryScheduled = false
                 refreshing = false
                 refreshMode = false
@@ -797,7 +765,6 @@ fun VideoDiscoverySection(
     // Select the Home card nearest the viewport centre. Only that card owns
     // the shared player, so scrolling replaces the current source.
     LaunchedEffect(listState, videos, fullscreenPlayerUrl, videoItemsStartIndex) {
-        if (fullscreenPlayerUrl.isNotBlank()) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
@@ -998,8 +965,23 @@ fun VideoDiscoverySection(
             FeedVideoCard(
                 video = video,
                 isPlaying = activePlayer?.url == video.url,
-                isFullscreen = fullscreenPlayerUrl == video.url,
-                onFullscreenChange = { fullscreenPlayerUrl = if (it) video.url else "" },
+                isFullscreen = false,
+                onFullscreenChange = { enterFullscreen ->
+                    if (enterFullscreen) {
+                        context.startService(Intent(context, MobsterPlaybackService::class.java)
+                            .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                        activePlayer = null
+                        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
+                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, true)
+                        })
+                    }
+                },
                 onClosePlayer = {
                     fullscreenPlayerUrl = ""
                     context.startService(Intent(context, MobsterPlaybackService::class.java).setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
