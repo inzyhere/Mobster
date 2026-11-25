@@ -833,12 +833,12 @@ object MobsterCloudInteractions {
         for (i in 0 until historyRows.length()) {
             val item = historyRows.optJSONObject(i) ?: continue
             val url = item.optString("url")
-            if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+            if ((!url.startsWith("https://") && !url.startsWith("http://")) || url.length > 2048) continue
             val at = item.optLong("watchedAt", System.currentTimeMillis()).coerceAtLeast(0L)
             writes.add(Pair("history", mapOf<String, Any>(
-                "url" to url, "title" to item.optString("title", "Video"),
-                "thumbnail" to item.optString("thumbnail"), "uploader" to item.optString("uploader"),
-                "platform" to item.optString("platform", "Video"), "watchedAt" to Date(at),
+                "url" to url, "title" to item.optString("title", "Video").take(300),
+                "thumbnail" to item.optString("thumbnail").take(2048), "uploader" to item.optString("uploader").take(200),
+                "platform" to item.optString("platform", "Video").take(80), "watchedAt" to Date(at),
                 "updatedAt" to Date(at)
             )))
         }
@@ -848,9 +848,9 @@ object MobsterCloudInteractions {
             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
             val item = states.optJSONObject(url) ?: continue
             val base = mutableMapOf<String, Any>(
-                "url" to url, "title" to item.optString("title", "Video"),
-                "creator" to item.optString("creator"), "platform" to item.optString("platform", "Video"),
-                "thumbnail" to item.optString("thumbnail"),
+                "url" to url, "title" to item.optString("title", "Video").take(300),
+                "creator" to item.optString("creator").take(200), "platform" to item.optString("platform", "Video").take(80),
+                "thumbnail" to item.optString("thumbnail").take(2048),
                 "updatedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis()).coerceAtLeast(0L))
             )
             if (item.optBoolean("saved")) writes.add(Pair("savedVideos", base + mapOf("savedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
