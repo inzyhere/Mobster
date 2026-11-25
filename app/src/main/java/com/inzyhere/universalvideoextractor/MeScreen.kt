@@ -624,8 +624,11 @@ private fun MobsterAccountSection(displayName: String) {
     }
 
     suspend fun completeAccountDeletionAfterReauth() {
-        MobsterApi.deleteAccount()
-        mobsterAccountPreferences(context, "mobster_profile").edit().clear().apply()
+        val deletingUid = FirebaseAuth.getInstance().currentUser?.uid
+            ?: throw IllegalStateException("Sign in again before deleting your account.")
+        MobsterApi.deleteAccount(expectedUid = deletingUid)
+        MobsterCloudInteractions.clearLocalAccountCaches(context, deletingUid)
+        context.getSharedPreferences("mobster_profile", Context.MODE_PRIVATE).edit().clear().apply()
         MobsterBackend.signOut(context)
         message = "Your Mobster account was deleted."
         showDeleteConfirmation = false
