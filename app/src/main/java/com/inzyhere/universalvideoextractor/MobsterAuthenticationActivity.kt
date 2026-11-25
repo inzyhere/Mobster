@@ -64,6 +64,7 @@ class MobsterAuthenticationActivity : ComponentActivity() {
         setContent {
             VidzapTheme(darkMode = isSystemInDarkTheme()) {
                 MobsterAuthenticationScreen(
+                    initialSetup = intent.getBooleanExtra("mobster.complete.setup", false),
                     onComplete = {
                         MobsterCloudInteractions.completePendingAction(this@MobsterAuthenticationActivity, intent)
                         setResult(RESULT_OK)
@@ -88,12 +89,12 @@ private fun usernameAuthAlias(username: String): String {
 }
 
 @Composable
-private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> Unit) {
+private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
     val activity = context as? Activity
     val auth = remember { FirebaseAuth.getInstance() }
     val scope = rememberCoroutineScope()
-    var page by remember { mutableStateOf(AuthPage.HOME) }
+    var page by remember { mutableStateOf(if (initialSetup) AuthPage.SETUP else AuthPage.HOME) }
     var phone by remember { mutableStateOf("+91") }
     var otp by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -109,6 +110,16 @@ private fun MobsterAuthenticationScreen(onComplete: () -> Unit, onCancel: () -> 
     var busy by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialSetup) {
+        if (initialSetup) {
+            val current = auth.currentUser ?: return@LaunchedEffect
+            runCatching { MobsterApi.myProfile(expectedUid = current.uid) }.getOrNull()?.let { profile ->
+                username = profile.optString("username")
+                displayName = profile.optString("displayName")
+            }
+        }
+    }
 
     suspend fun finishAuthenticatedUser() {
         val user = auth.currentUser ?: throw IllegalStateException("Firebase did not return an authenticated account.")
