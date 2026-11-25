@@ -1,5 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -174,7 +175,53 @@ object MobsterCloudInteractions {
         return uid to db.collection("users").document(uid)
     }
 
-    fun ensureSignedIn(context: Context): Boolean = accountFor(context) != null
+    fun ensureSignedIn(
+        context: Context,
+        pendingAction: String? = null,
+        url: String = "",
+        title: String = "",
+        creator: String = "",
+        platform: String = "",
+        thumbnail: String = "",
+        surface: String = "home"
+    ): Boolean {
+        start(context)
+        if (auth.currentUser?.uid != null) {
+            accountFor(context)
+            return true
+        }
+        val intent = Intent(context, MobsterAuthenticationActivity::class.java)
+            .putExtra("mobster.pending.action", pendingAction)
+            .putExtra("mobster.pending.url", url)
+            .putExtra("mobster.pending.title", title)
+            .putExtra("mobster.pending.creator", creator)
+            .putExtra("mobster.pending.platform", platform)
+            .putExtra("mobster.pending.thumbnail", thumbnail)
+            .putExtra("mobster.pending.surface", surface)
+        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+        return false
+    }
+
+    fun completePendingAction(context: Context, intent: Intent) {
+        val action = intent.getStringExtra("mobster.pending.action") ?: return
+        val url = intent.getStringExtra("mobster.pending.url").orEmpty()
+        if (url.isBlank()) return
+        val entry = WatchHistoryEntry(
+            url = url,
+            title = intent.getStringExtra("mobster.pending.title").orEmpty().ifBlank { "Video" },
+            thumbnail = intent.getStringExtra("mobster.pending.thumbnail").orEmpty(),
+            uploader = intent.getStringExtra("mobster.pending.creator").orEmpty(),
+            platform = intent.getStringExtra("mobster.pending.platform").orEmpty().ifBlank { "Video" }
+        )
+        when (action) {
+            "save" -> setSaved(context, entry, true)
+            "like" -> setLiked(context, entry, true)
+            "dislike" -> setDisliked(context, entry, true)
+            "satisfaction_positive" -> setSatisfaction(context, url, intent.getStringExtra("mobster.pending.surface").orEmpty().ifBlank { "home" }, "positive")
+            "satisfaction_negative" -> setSatisfaction(context, url, intent.getStringExtra("mobster.pending.surface").orEmpty().ifBlank { "home" }, "negative")
+        }
+    }
 
     fun isSaved(url: String): Boolean = saved.containsKey(url)
     fun isLiked(url: String): Boolean = liked.containsKey(url)
