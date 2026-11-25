@@ -56,6 +56,7 @@ object MobsterCloudInteractions {
     private val historyState = MutableStateFlow<List<WatchHistoryEntry>>(emptyList())
     private val creatorFollowsState = MutableStateFlow<Set<String>>(emptySet())
     private val engagementEventsReadyState = MutableStateFlow(false)
+    private val creatorFollowsReadyState = MutableStateFlow(false)
 
     val savedFlow: StateFlow<List<WatchHistoryEntry>> = savedState
     val likedFlow: StateFlow<List<WatchHistoryEntry>> = likedState
@@ -73,7 +74,10 @@ object MobsterCloudInteractions {
     fun creatorFollowNames(): List<String> = creatorFollows.values.mapNotNull { it["creatorName"] as? String }.filter(String::isNotBlank).distinct()
     suspend fun awaitEngagementEvents(timeoutMs: Long = 4_000L) {
         if (auth.currentUser == null) return
-        withTimeoutOrNull(timeoutMs) { engagementEventsReadyState.first { it } }
+        withTimeoutOrNull(timeoutMs) {
+            engagementEventsReadyState.first { it }
+            creatorFollowsReadyState.first { it }
+        }
     }
 
     private fun key(url: String): String = MessageDigest.getInstance("SHA-256")
@@ -122,6 +126,7 @@ object MobsterCloudInteractions {
         engagementEvents.clear()
         eventWritesSincePrune = 0
         engagementEventsReadyState.value = uid.isNullOrBlank()
+        creatorFollowsReadyState.value = uid.isNullOrBlank()
         publishCreatorFollows()
         publishSaved()
         publishLiked()
@@ -217,7 +222,7 @@ object MobsterCloudInteractions {
                 engagementEventsReadyState.value = true
             }
         creatorFollowsListener = account.collection("creatorFollows").addSnapshotListener { snapshot, error ->
-            if (error != null) { Log.w(TAG, "Creator follows sync failed.", error); return@addSnapshotListener }
+            if (error != null) { Log.w(TAG, "Creator follows sync failed.", error); creatorFollowsReadyState.value = true; return@addSnapshotListener }
             if (auth.currentUser?.uid != uid) return@addSnapshotListener
             creatorFollows.clear()
             snapshot?.documents?.forEach { document ->
@@ -225,6 +230,7 @@ object MobsterCloudInteractions {
                 if (creatorKey.isNotBlank()) creatorFollows[creatorKey] = document.data.orEmpty()
             }
             publishCreatorFollows()
+            creatorFollowsReadyState.value = true
         }
         appContext?.let { migrateLegacyInteractions(it, uid); migrateLegacyCreatorFollows(it, uid) }
     }
