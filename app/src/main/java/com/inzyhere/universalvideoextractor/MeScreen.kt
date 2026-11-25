@@ -722,7 +722,11 @@ private fun MobsterAccountSection(displayName: String) {
                 val current = FirebaseAuth.getInstance().currentUser
                     ?: throw IllegalStateException("Sign in again before deleting your account.")
                 if (current.uid != expectedUid) throw IllegalStateException("The signed-in account changed. Restart account deletion.")
-                current.reauthenticate(credential).await()
+                val result = auth.signInWithCredential(credential).await()
+                if (result.user?.uid != expectedUid) {
+                    auth.signOut()
+                    throw IllegalStateException("That phone number belongs to a different Mobster account.")
+                }
                 completeAccountDeletionAfterReauth(expectedUid)
             } catch (mfa: FirebaseAuthMultiFactorException) {
                 sendDeleteMfaChallenge(auth.getMultiFactorResolver(mfa), expectedUid)
@@ -987,10 +991,11 @@ private fun MobsterAccountSection(displayName: String) {
                                     busy = true
                                     message = null
                                     try {
-                                        val reauthenticated = MobsterBackend.reauthenticate(context)
+                                        val reauthenticated = MobsterBackend.signIn(context)
                                         if (reauthenticated.uid != expectedUid ||
                                             FirebaseAuth.getInstance().currentUser?.uid != expectedUid) {
-                                            throw IllegalStateException("The signed-in account changed. Restart account deletion.")
+                                            auth.signOut()
+                                            throw IllegalStateException("That Google account is not linked to the Mobster account being deleted.")
                                         }
                                         completeAccountDeletionAfterReauth(expectedUid)
                                     } catch (mfa: FirebaseAuthMultiFactorException) {
