@@ -8,6 +8,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
  */
 object MobsterCloudInteractions {
     private const val TAG = "MobsterCloudData"
+    private const val MAX_HISTORY_ENTRIES = 500
     private val auth by lazy { FirebaseAuth.getInstance() }
     private val db by lazy { FirebaseFirestore.getInstance() }
     private var authListener: FirebaseAuth.AuthStateListener? = null
@@ -135,7 +137,10 @@ object MobsterCloudInteractions {
                 if (values.isNotEmpty()) feedback[url] = values
             }
         }
-        historyListener = account.collection("history").addSnapshotListener { snapshot, error ->
+        historyListener = account.collection("history")
+            .orderBy("watchedAt", Query.Direction.DESCENDING)
+            .limit(MAX_HISTORY_ENTRIES.toLong())
+            .addSnapshotListener { snapshot, error ->
             if (error != null) { Log.w(TAG, "Watch history sync failed.", error); return@addSnapshotListener }
             if (auth.currentUser?.uid != uid) return@addSnapshotListener
             history.clear()
@@ -358,7 +363,22 @@ object MobsterCloudInteractions {
             "uploader" to entry.uploader, "platform" to entry.platform,
             "watchedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
             "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-        ), SetOptions.merge()).addOnFailureListener { error ->
+        ), SetOptions.merge()).addOnSuccessListener {
+            if (auth.currentUser?.uid == uid) {
+                account.collection("history")
+                    .orderBy("watchedAt", Query.Direction.DESCENDING)
+                    .limit(MAX_HISTORY_ENTRIES.toLong())
+                    .get()
+                    .addOnSuccessListener { snapshot ->
+                        if (auth.currentUser?.uid != uid || snapshot.size() < MAX_HISTORY_ENTRIES) return@addOnSuccessListener
+                        snapshot.documents.drop(MAX_HISTORY_ENTRIES).chunked(400).forEach { oldDocuments ->
+                            val batch = db.batch()
+                            oldDocuments.forEach { batch.delete(it.reference) }
+                            batch.commit()
+                        }
+                    }
+            }
+        }.addOnFailureListener { error ->
             if (auth.currentUser?.uid == uid) { history.remove(entry.url); publishHistory() }
             Log.w(TAG, "Could not sync watch history.", error)
         }
