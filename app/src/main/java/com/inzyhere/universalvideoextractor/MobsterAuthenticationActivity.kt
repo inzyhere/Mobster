@@ -65,6 +65,7 @@ class MobsterAuthenticationActivity : ComponentActivity() {
             VidzapTheme(darkMode = isSystemInDarkTheme()) {
                 MobsterAuthenticationScreen(
                     onComplete = {
+                        MobsterCloudInteractions.completePendingAction(this@MobsterAuthenticationActivity, intent)
                         setResult(RESULT_OK)
                         finish()
                     },
