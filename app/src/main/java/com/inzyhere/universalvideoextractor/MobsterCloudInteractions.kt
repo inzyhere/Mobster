@@ -349,7 +349,7 @@ object MobsterCloudInteractions {
         creatorUrl: String,
         followed: Boolean
     ): Boolean {
-        if (creatorKey.isBlank() || platform.isBlank()) return false
+        if (creatorKey.isBlank() || creatorKey.length > 2048 || platform.isBlank()) return false
         val (uid, account) = accountFor(context) ?: return false
         val ref = account.collection("creatorFollows").document(key(creatorKey))
         val previous = creatorFollows[creatorKey]
