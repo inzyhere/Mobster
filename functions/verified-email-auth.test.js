@@ -71,8 +71,7 @@ test("verified email binding rejects unverified claims and enforces unique owner
 test("username password enrollment uses the UID reservation and exchanges only valid credentials", async () => {
   const db = createMemoryDb();
   const auth = {
-    getUser: async uid => ({ uid, disabled: false, multiFactor: { enrolledFactors: [] } }),
-    createCustomToken: async uid => "token-for-" + uid
+    getUser: async uid => ({ uid, email: "owner@example.com", emailVerified: true, disabled: false, multiFactor: { enrolledFactors: [] } })
   };
   const service = createVerifiedEmailAuthService({ db, auth });
   const emailKey = "verified-email-key";
@@ -82,14 +81,14 @@ test("username password enrollment uses the UID reservation and exchanges only v
   const result = await service.exchangeUsernamePassword({
     username: "creator_01", password: "a-long-unique-password", clientAddress: "127.0.0.1"
   });
-  assert.equal(result.customToken, "token-for-u1");
+  assert.equal(result.email, "owner@example.com");
   await assert.rejects(
     service.exchangeUsernamePassword({ username: "creator_01", password: "wrong-password", clientAddress: "127.0.0.1" }),
     error => error.code === "invalid_credentials"
   );
 });
 
-test("username password exchange refuses to bypass enrolled Firebase MFA", async () => {
+test("username password exchange returns verified email after password proof for MFA-enrolled accounts", async () => {
   const db = createMemoryDb();
   const auth = {
     getUser: async uid => ({ uid, disabled: false, multiFactor: { enrolledFactors: [{ uid: "factor-1" }] } }),
@@ -99,12 +98,10 @@ test("username password exchange refuses to bypass enrolled Firebase MFA", async
   await db.seed("usernameReservations/creator_02", { uid: "u2" });
   await db.seed("users/u2/private/contact", { email: "owner2@example.com", emailKey: "key-2", verifiedAt: new Date() });
   await service.enrollUsernamePassword({ uid: "u2", username: "creator_02", password: "another-long-password", verifiedEmail: "owner2@example.com" });
-  await assert.rejects(
-    service.exchangeUsernamePassword({
-      username: "creator_02", password: "another-long-password", clientAddress: "127.0.0.2"
-    }),
-    error => error.code === "mfa_required_legacy_signin"
-  );
+  const result = await service.exchangeUsernamePassword({
+    username: "creator_02", password: "another-long-password", clientAddress: "127.0.0.2"
+  });
+  assert.equal(result.email, "owner2@example.com");
 });
 
 
