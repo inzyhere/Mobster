@@ -136,9 +136,14 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     return { username, enrolled: true };
   }
 
-  async function consumeLoginAttempt(key, uid) {
-    const keys = [digest(key), digest(key.split("|")[0])];
-    const refs = keys.map(value => db.collection("usernameLoginRateLimits").doc(value));
+  async function consumeLoginAttempt(username, clientAddress, uid) {
+    const address = String(clientAddress || "unknown").slice(0, 128);
+    const buckets = [
+      { key: digest(username + "|" + address), uid: uid || null },
+      { key: digest("username|" + username), uid: uid || null },
+      { key: digest("ip|" + address), uid: null }
+    ];
+    const refs = buckets.map(bucket => db.collection("usernameLoginRateLimits").doc(bucket.key));
     const now = clock();
     return db.runTransaction(async tx => {
       const snapshots = await Promise.all(refs.map(ref => tx.get(ref)));
@@ -151,7 +156,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
       refs.forEach((ref, index) => tx.set(ref, {
         count: states[index].count + 1,
         windowStartedAt: states[index].startedAt,
-        uid: uid || null,
+        uid: buckets[index].uid,
         expiresAt: new Date(now + RATE_WINDOW_MS)
       }));
       return true;
@@ -168,7 +173,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     }
     const indexSnap = await db.collection("usernameLoginIndex").doc(username).get();
     const uid = indexSnap.exists && typeof indexSnap.data().uid === "string" ? indexSnap.data().uid : null;
-    const allowed = await consumeLoginAttempt(username + "|" + String(clientAddress).slice(0, 128), uid);
+    const allowed = await consumeLoginAttempt(username, clientAddress, uid);
     if (!allowed) throw new VerifiedEmailAuthError("rate_limited", "Too many sign-in attempts. Wait a while and try again.");
     if (!uid) throw new VerifiedEmailAuthError("invalid_credentials", "Username or password is incorrect.");
     const credentialSnap = await db.collection("usernameLoginCredentials").doc(uid).get();
