@@ -152,27 +152,17 @@ internal fun MobsterBottomBar(
         Destination(5, "Me", Icons.Outlined.PersonOutline)
     )
 
-    // A restrained translucent navigation layer: glass belongs to navigation,
-    // not every content surface. The border and elevation keep it legible over media.
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 5.dp,
-        shadowElevation = 12.dp,
-        border = BorderStroke(
-            0.8.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
-        )
+        tonalElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = MobsterSpacing.xs, vertical = 7.dp),
+                .padding(horizontal = MobsterSpacing.xs, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -235,14 +225,9 @@ internal fun MobsterGlassSurface(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(MobsterCorners.panel),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+        color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 3.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(
-            0.8.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
-        ),
+        tonalElevation = 0.dp,
         content = content
     )
 }
