@@ -498,7 +498,10 @@ private fun ExtractorScreen(
                             putExtra(BrowserActivity.EXTRA_START_URL, target)
                         })
                     },
-                    onOpenHistory = { historyReturnTab = 0; activeTab = 1 },
+                    onOpenHistory = {
+                        if (MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
+                        else { historyReturnTab = 0; activeTab = 1 }
+                    },
                     onOpenShorts = { activeTab = 2 },
                     homeReselectKey = homeReselectKey
                 )
@@ -512,7 +515,10 @@ private fun ExtractorScreen(
             }
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
-                    onOpenHistory = { historyReturnTab = 5; activeTab = 1 },
+                    onOpenHistory = {
+                        if (MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
+                        else { historyReturnTab = 5; activeTab = 1 }
+                    },
                     onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
                     notificationId = initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence
