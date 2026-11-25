@@ -41,7 +41,7 @@ Status key: `USER-CONFIRMED` = user reported working; `IMPLEMENTED / UNVERIFIED`
    - [IMPLEMENTED / UNVERIFIED] People discovery, profile routing and load-more need end-to-end verification.
 
 4. Account and profile
-   - [IMPLEMENTED / UNVERIFIED] Sign-up/sign-in, account-correct profile, display-name edit, profile-picture upload/display, sign-out and account-switch data isolation require end-to-end verification.
+   - [IMPLEMENTED / UNVERIFIED] Phone OTP sign-up/login, username/password login, phone-based password recovery, SMS 2FA enrollment/challenges, optional Google sign-in/linking, separate optional YouTube connection, account-correct profile, display-name edit, profile-picture upload/display, sign-out and account-switch data isolation require end-to-end verification.
 
 5. Social and notifications
    - [IMPLEMENTED / UNVERIFIED] Follow/request, text posts, in-app voice posts, audio uploads, supported likes/comments, notification inbox/routing/read-unread/delete require end-to-end verification.
