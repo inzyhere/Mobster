@@ -30,8 +30,9 @@ import com.chaquo.python.android.AndroidPlatform
 import com.google.firebase.auth.FirebaseAuth
 
 /**
- * Suggests one offline download at a time using local feed engagement.
- * It never starts a download automatically and never uploads viewing history.
+ * Suggests one offline download at a time using the current account's cloud-backed
+ * engagement snapshot and local ranker cache. It never starts a download automatically
+ * or uploads interaction events itself.
  */
 class DownloadRecommendationWorker(
     context: Context,
