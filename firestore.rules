@@ -13,6 +13,43 @@ service cloud.firestore {
         );
     }
 
+    function safeVideoInteraction(data, timestampField) {
+      return data.keys().hasOnly([
+          'url', 'title', 'creator', 'uploader', 'platform', 'thumbnail',
+          'savedAt', 'likedAt', 'dislikedAt', 'watchedAt', 'updatedAt'
+        ])
+        && data.url is string
+        && data.url.size() <= 2048
+        && (data.url.matches('https://.*') || data.url.matches('http://.*'))
+        && data.title is string && data.title.size() <= 300
+        && (!('creator' in data) || (data.creator is string && data.creator.size() <= 200))
+        && (!('uploader' in data) || (data.uploader is string && data.uploader.size() <= 200))
+        && data.platform is string && data.platform.size() <= 80
+        && data.thumbnail is string && data.thumbnail.size() <= 2048
+        && data[timestampField] is timestamp
+        && data.updatedAt is timestamp
+        && (!('savedAt' in data) || data.savedAt is timestamp)
+        && (!('likedAt' in data) || data.likedAt is timestamp)
+        && (!('dislikedAt' in data) || data.dislikedAt is timestamp)
+        && (!('watchedAt' in data) || data.watchedAt is timestamp);
+    }
+
+    function safeVideoFeedback(data) {
+      return data.keys().hasOnly([
+          'url', 'satisfaction_home', 'satisfaction_shorts', 'updatedAt'
+        ])
+        && data.url is string
+        && data.url.size() <= 2048
+        && (data.url.matches('https://.*') || data.url.matches('http://.*'))
+        && (!('satisfaction_home' in data) ||
+          data.satisfaction_home == null ||
+          data.satisfaction_home in ['positive', 'negative'])
+        && (!('satisfaction_shorts' in data) ||
+          data.satisfaction_shorts == null ||
+          data.satisfaction_shorts in ['positive', 'negative'])
+        && data.updatedAt is timestamp;
+    }
+
     function safeEngagementEvent(data) {
       return data.keys().hasOnly([
           'type', 'url', 'title', 'creator', 'platform', 'topic', 'query',
@@ -55,23 +92,38 @@ service cloud.firestore {
       allow create, update, delete: if false;
 
       match /savedVideos/{videoId} {
-        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow read: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow create, update: if signedInAs(uid) && !accountDeletionInProgress(uid)
+          && safeVideoInteraction(request.resource.data, 'savedAt');
+        allow delete: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
       match /history/{eventId} {
-        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow read: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow create, update: if signedInAs(uid) && !accountDeletionInProgress(uid)
+          && safeVideoInteraction(request.resource.data, 'watchedAt');
+        allow delete: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
       match /likedVideos/{videoId} {
-        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow read: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow create, update: if signedInAs(uid) && !accountDeletionInProgress(uid)
+          && safeVideoInteraction(request.resource.data, 'likedAt');
+        allow delete: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
       match /dislikedVideos/{videoId} {
-        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow read: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow create, update: if signedInAs(uid) && !accountDeletionInProgress(uid)
+          && safeVideoInteraction(request.resource.data, 'dislikedAt');
+        allow delete: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
       match /videoFeedback/{videoId} {
-        allow read, write: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow read: if signedInAs(uid) && !accountDeletionInProgress(uid);
+        allow create, update: if signedInAs(uid) && !accountDeletionInProgress(uid)
+          && safeVideoFeedback(request.resource.data);
+        allow delete: if signedInAs(uid) && !accountDeletionInProgress(uid);
       }
 
       match /creatorFollows/{creatorId} {
