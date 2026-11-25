@@ -3239,7 +3239,14 @@ private fun MobsterContactEmailSection(expectedUid: String?) {
 
     LaunchedEffect(expectedUid) {
         val uid = expectedUid ?: return@LaunchedEffect
-        runCatching { MobsterApi.contactEmail(expectedUid = uid) }.onSuccess { result ->
+        runCatching {
+            val current = auth.currentUser
+            if (current?.uid == uid && current.isEmailVerified) {
+                current.getIdToken(true).await()
+                MobsterApi.bindVerifiedContactEmail(expectedUid = uid)
+            }
+            MobsterApi.contactEmail(expectedUid = uid)
+        }.onSuccess { result ->
             if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
                 maskedEmail = result.first
                 verified = result.second
