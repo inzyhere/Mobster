@@ -377,6 +377,12 @@ object MobsterCloudInteractions {
             if (item.optBoolean("saved")) writes.add(Pair("savedVideos", base + mapOf("savedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
             if (item.optBoolean("liked")) writes.add(Pair("likedVideos", base + mapOf("likedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
             if (item.optBoolean("disliked")) writes.add(Pair("dislikedVideos", base + mapOf("dislikedAt" to Date(item.optLong("updatedAt", System.currentTimeMillis())))))
+            val feedbackFields = mutableMapOf<String, Any>("url" to url)
+            listOf("home", "shorts").forEach { surface ->
+                val value = item.optString("satisfaction_$surface")
+                if (value == "positive" || value == "negative") feedbackFields["satisfaction_$surface"] = value
+            }
+            if (feedbackFields.size > 1) writes.add(Pair("videoFeedback", feedbackFields))
         }
         val account = db.collection("users").document(uid)
         val tasks = writes.chunked(400).map { chunk ->
