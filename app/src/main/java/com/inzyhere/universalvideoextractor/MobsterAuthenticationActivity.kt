@@ -49,6 +49,7 @@ import com.google.firebase.auth.MultiFactorResolver
 import com.google.firebase.auth.PhoneMultiFactorGenerator
 import com.google.firebase.auth.PhoneMultiFactorInfo
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -112,6 +113,8 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
     var busy by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var emailResendUntil by remember { mutableLongStateOf(0L) }
+    var emailResendSeconds by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(initialSetup) {
         if (initialSetup) {
@@ -128,6 +131,14 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
         if (page == AuthPage.SETUP && contactEmail.isBlank()) {
             contactEmail = auth.currentUser?.email.orEmpty()
         }
+    }
+
+    LaunchedEffect(emailResendUntil) {
+        while (emailResendUntil > System.currentTimeMillis()) {
+            emailResendSeconds = ((emailResendUntil - System.currentTimeMillis() + 999) / 1000).toInt()
+            delay(1000)
+        }
+        emailResendSeconds = 0
     }
 
     suspend fun finishAuthenticatedUser() {
@@ -589,6 +600,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                                 completeVerifiedEmailSetup()
                             } else {
                                 user.verifyBeforeUpdateEmail(contactEmail.trim()).await()
+                                emailResendUntil = System.currentTimeMillis() + 60_000L
                                 page = AuthPage.EMAIL_PENDING
                             }
                         }
@@ -600,6 +612,15 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                 Button(onClick = {
                     runTask { completeVerifiedEmailSetup() }
                 }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("I've verified my email") }
+                TextButton(onClick = {
+                    runTask {
+                        val user = auth.currentUser ?: throw IllegalStateException("Sign in again to resend verification.")
+                        user.verifyBeforeUpdateEmail(contactEmail.trim()).await()
+                        emailResendUntil = System.currentTimeMillis() + 60_000L
+                    }
+                }, enabled = !busy && emailResendSeconds == 0) {
+                    Text(if (emailResendSeconds > 0) "Resend in ${emailResendSeconds}s" else "Resend verification email")
+                }
                 TextButton(onClick = {
                     page = AuthPage.SETUP
                     error = null
