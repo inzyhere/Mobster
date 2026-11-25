@@ -1811,7 +1811,7 @@ private fun FeedPersonalizationCard() {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Cross-device learning", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Optional. Only the ranking model syncs; watch and search history stays on this device.",
+                    "Saved items, watch history and feed activity sync privately with your account. Only aggregate recommendation-model sharing is optional.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
