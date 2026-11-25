@@ -137,15 +137,22 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
   }
 
   async function consumeLoginAttempt(key) {
-    const ref = db.collection("usernameLoginRateLimits").doc(digest(key));
+    const keys = [digest(key), digest(key.split("|")[0])];
+    const refs = keys.map(value => db.collection("usernameLoginRateLimits").doc(value));
     const now = clock();
     return db.runTransaction(async tx => {
-      const snap = await tx.get(ref);
-      const data = snap.exists ? snap.data() : {};
-      const active = Number(data.windowStartedAt || 0) > now - RATE_WINDOW_MS;
-      const count = active ? Number(data.count || 0) : 0;
-      if (count >= RATE_LIMIT) return false;
-      tx.set(ref, { count: count + 1, windowStartedAt: active ? data.windowStartedAt : now, expiresAt: new Date(now + RATE_WINDOW_MS) });
+      const snapshots = await Promise.all(refs.map(ref => tx.get(ref)));
+      const states = snapshots.map(snap => {
+        const data = snap.exists ? snap.data() : {};
+        const active = Number(data.windowStartedAt || 0) > now - RATE_WINDOW_MS;
+        return { count: active ? Number(data.count || 0) : 0, startedAt: active ? data.windowStartedAt : now };
+      });
+      if (states.some(state => state.count >= RATE_LIMIT)) return false;
+      refs.forEach((ref, index) => tx.set(ref, {
+        count: states[index].count + 1,
+        windowStartedAt: states[index].startedAt,
+        expiresAt: new Date(now + RATE_WINDOW_MS)
+      }));
       return true;
     });
   }
@@ -185,6 +192,21 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     return { customToken };
   }
 
+  async function updateUsernamePassword({ uid, password }) {
+    if (!validPassword(password)) throw new VerifiedEmailAuthError("weak_password", "Use a password between 10 and 128 characters.");
+    const credentialRef = db.collection("usernameLoginCredentials").doc(uid);
+    const current = await credentialRef.get();
+    if (!current.exists) return { updated: false, enrolled: false };
+    const salt = crypto.randomBytes(16).toString("hex");
+    const passwordHash = await derivePassword(password, salt);
+    await credentialRef.set({
+      salt, passwordHash, algorithm: "scrypt",
+      parameters: { N: SCRYPT_OPTIONS.N, r: SCRYPT_OPTIONS.r, p: SCRYPT_OPTIONS.p, keyLength: 64 },
+      version: 1, updatedAt: new Date(clock())
+    }, { merge: true });
+    return { updated: true, enrolled: true };
+  }
+
   async function removeAccountAuthData({ uid }) {
     const contactRef = db.collection("users").doc(uid).collection("private").doc("contact");
     const credentialRef = db.collection("usernameLoginCredentials").doc(uid);
@@ -205,7 +227,7 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
     return { removed: true };
   }
 
-  return { bindVerifiedContactEmail, getContactEmail, enrollUsernamePassword, exchangeUsernamePassword, removeAccountAuthData };
+  return { bindVerifiedContactEmail, getContactEmail, enrollUsernamePassword, exchangeUsernamePassword, updateUsernamePassword, removeAccountAuthData };
 }
 
 module.exports = { VerifiedEmailAuthError, createVerifiedEmailAuthService, normalizeUsername, normalizeEmail };
