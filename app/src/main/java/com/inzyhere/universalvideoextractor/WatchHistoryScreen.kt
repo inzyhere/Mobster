@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.google.firebase.auth.FirebaseAuth
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -60,6 +61,13 @@ object WatchHistoryStore {
 @Composable
 fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val auth = remember { FirebaseAuth.getInstance() }
+    var signedIn by remember { mutableStateOf(auth.currentUser != null) }
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { signedIn = it.currentUser != null }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
     val entries by MobsterCloudInteractions.historyFlow.collectAsState()
     val savedEntries by MobsterCloudInteractions.savedFlow.collectAsState()
     val likedEntries by MobsterCloudInteractions.likedFlow.collectAsState()
@@ -111,7 +119,19 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                     unfocusedIndicatorColor = Color.Transparent
                 ), placeholder = { Text("Search watch history") },
             leadingIcon = { Icon(Icons.Outlined.Search, null) })
-        if (filtered.isEmpty()) {
+        if (!signedIn) {
+            Box(Modifier.fillMaxSize().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                    Icon(Icons.Outlined.History, null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Sign in to sync your activity", style = MaterialTheme.typography.titleMedium)
+                    Text("Your watch history, likes and saved videos are private to your Mobster account and available across devices.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = {
+                        context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
+                    }) { Text("Sign in or create account") }
+                }
+            }
+        } else if (filtered.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                     Icon(Icons.Outlined.History, null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
