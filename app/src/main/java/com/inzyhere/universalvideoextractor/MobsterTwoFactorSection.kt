@@ -38,6 +38,8 @@ fun MobsterTwoFactorSection() {
     }
     val uid = observedUser?.uid
     val user = observedUser
+    val hasVerifiedContactEmail = user?.isEmailVerified == true &&
+        user.email?.endsWith("@auth.mobster.app", ignoreCase = true) != true
     var enabled by remember(uid) {
         mutableStateOf(user?.multiFactor?.enrolledFactors?.any { it is PhoneMultiFactorInfo } == true)
     }
@@ -124,17 +126,17 @@ fun MobsterTwoFactorSection() {
     Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
         Text("Two-factor authentication", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
         Text(
-            if (enabled) "A second verification step is enabled for this account."
-            else "Add a second verification step to protect your account.",
+            when {
+                uid == null -> "Sign in to manage two-factor authentication."
+                enabled -> "A second verification step is enabled for this account."
+                !hasVerifiedContactEmail -> "Firebase requires a verified email address for SMS two-factor authentication. The internal Mobster username alias is not a real mailbox."
+                else -> "Add a second verification step to protect your account."
+            },
             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
             color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (uid == null) {
-            Text(
-                "Sign in to manage two-factor authentication.",
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        if (uid == null || (!enabled && !hasVerifiedContactEmail)) {
+            // Firebase MFA enrollment is unavailable until the account has a verified contact email.
         } else if (enabled) {
             OutlinedButton(
                 onClick = {
