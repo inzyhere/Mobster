@@ -9,6 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import android.webkit.CookieManager
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -905,37 +906,6 @@ fun VideoDiscoverySection(
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
         item {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    modifier = Modifier.size(36.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            "M",
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                }
-                Text(
-                    "Mobster",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onSearch) {
-                    Icon(Icons.Outlined.Search, contentDescription = "Search")
-                }
-            }
-        }
-        item {
             Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 feedCategories.forEach { category ->
                     Surface(
@@ -1333,7 +1303,8 @@ private fun FeedVideoCard(
             .fillMaxWidth()
             .padding(horizontal = MobsterSpacing.md),
         shape = RoundedCornerShape(MobsterCorners.card),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
@@ -1409,20 +1380,8 @@ private fun FeedVideoCard(
                                 .fillMaxWidth()
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            Text(
-                                video.title,
-                                modifier = Modifier.weight(1f)
-                                    .padding(start = 4.dp)
-                                    .background(Color.Black.copy(alpha = 0.32f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
                             if (!video.isLive) {
                                 IconButton(onClick = { revealPlayerOverlay(); setLiked(!liked) }) {
                                     Icon(
