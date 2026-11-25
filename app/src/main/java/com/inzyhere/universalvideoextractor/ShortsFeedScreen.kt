@@ -876,16 +876,20 @@ private fun ShortVideoPage(
                             }
                         }
                     } else if (!creatorActionBusy) {
-                        if (!MobsterCloudInteractions.ensureSignedIn(context)) {
+                        val next = !creatorFollowed
+                        if (!MobsterCloudInteractions.ensureSignedIn(
+                                context,
+                                if (next) "creator_follow" else "creator_unfollow",
+                                video.url, video.title, video.uploader, video.platform,
+                                video.thumbnail, creatorKey = creatorKey,
+                                creatorName = video.uploader, creatorUrl = video.channelUrl
+                            )) {
                             Toast.makeText(context, "Sign in to follow creators across your devices.", Toast.LENGTH_LONG).show()
-                        } else {
-                            val next = !creatorFollowed
-                            if (MobsterCloudInteractions.setCreatorFollow(
-                                    context, creatorKey, video.uploader, video.platform,
-                                    video.channelUrl, next
-                                )) {
-                                creatorFollowed = next
-                            }
+                        } else if (MobsterCloudInteractions.setCreatorFollow(
+                                context, creatorKey, video.uploader, video.platform,
+                                video.channelUrl, next
+                            )) {
+                            creatorFollowed = next
                         }
                     }
                 }, enabled = video.uploader.isNotBlank() && !creatorActionBusy,
