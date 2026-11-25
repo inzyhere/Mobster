@@ -2723,7 +2723,7 @@ private fun MobsterPostComments(postId: String, initialCount: Long = 0L, viewerU
 }
 
 @Composable
-private fun MobsterPostAudioPlayer(postId: String, viewerUid: String?) {
+fun MobsterPostAudioPlayer(postId: String, viewerUid: String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var player by remember(postId, viewerUid) { mutableStateOf<ExoPlayer?>(null) }
