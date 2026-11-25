@@ -144,6 +144,7 @@ object MobsterCloudInteractions {
         creatorFollowsListener = null
         engagementListener = null
         activeUid = uid
+        FeedEngagement.clearAnonymousSessionEvents()
         saved.clear()
         liked.clear()
         disliked.clear()
