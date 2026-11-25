@@ -94,34 +94,40 @@ function createVerifiedEmailAuthService({ db, auth, clock = () => Date.now() }) 
 
   async function enrollUsernamePassword({ uid, username: rawUsername, password, verifiedEmail }) {
     const username = normalizeUsername(rawUsername);
+    const normalizedVerifiedEmail = normalizeEmail(verifiedEmail);
     if (!validPassword(password)) throw new VerifiedEmailAuthError("weak_password", "Use a password between 10 and 128 characters.");
     const reservationRef = db.collection("usernameReservations").doc(username);
     const credentialRef = db.collection("usernameLoginCredentials").doc(uid);
     const usernameCredentialRef = db.collection("usernameLoginIndex").doc(username);
-    const [reservation, contact, existing] = await Promise.all([
-      reservationRef.get(),
-      db.collection("users").doc(uid).collection("private").doc("contact").get(),
-      credentialRef.get()
-    ]);
+    const contactRef = db.collection("users").doc(uid).collection("private").doc("contact");
+    const [reservation, contact] = await Promise.all([reservationRef.get(), contactRef.get()]);
     if (!reservation.exists || reservation.data().uid !== uid) {
       throw new VerifiedEmailAuthError("username_mismatch", "Your username could not be verified. Refresh your profile and try again.");
     }
     if (!contact.exists || !contact.data().emailKey || !contact.data().verifiedAt ||
-        normalizeEmail(verifiedEmail) !== contact.data().email) {
+        normalizedVerifiedEmail !== contact.data().email) {
       throw new VerifiedEmailAuthError("verified_email_required", "Refresh your verified contact email before setting up username and password sign-in.");
     }
     const salt = crypto.randomBytes(16).toString("hex");
     const passwordHash = await derivePassword(password, salt);
     await db.runTransaction(async tx => {
-      const [currentReservation, currentContact, currentIndex] = await Promise.all([
-        tx.get(reservationRef), tx.get(db.collection("users").doc(uid).collection("private").doc("contact")), tx.get(usernameCredentialRef)
+      const [currentReservation, currentContact, currentIndex, currentCredential] = await Promise.all([
+        tx.get(reservationRef), tx.get(contactRef), tx.get(usernameCredentialRef), tx.get(credentialRef)
       ]);
       if (!currentReservation.exists || currentReservation.data().uid !== uid ||
-          !currentContact.exists || !currentContact.data().verifiedAt) {
+          !currentContact.exists || !currentContact.data().verifiedAt ||
+          currentContact.data().email !== normalizedVerifiedEmail) {
         throw new VerifiedEmailAuthError("account_changed", "Your account details changed. Refresh and try again.");
       }
       if (currentIndex.exists && currentIndex.data().uid !== uid) {
         throw new VerifiedEmailAuthError("username_unavailable", "That username is not available for password sign-in.");
+      }
+      const previousUsername = currentCredential.exists ? currentCredential.data().username : null;
+      const previousIndexRef = previousUsername && previousUsername !== username
+        ? db.collection("usernameLoginIndex").doc(previousUsername) : null;
+      const previousIndex = previousIndexRef ? await tx.get(previousIndexRef) : null;
+      if (previousIndex && previousIndex.exists && previousIndex.data().uid === uid) {
+        tx.delete(previousIndexRef);
       }
       tx.set(credentialRef, {
         username,
