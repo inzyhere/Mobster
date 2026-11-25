@@ -35,13 +35,85 @@ fun MobsterTwoFactorSection() {
     var enabled by remember(uid) {
         mutableStateOf(user?.multiFactor?.enrolledFactors?.any { it is PhoneMultiFactorInfo } == true)
     }
-    var phone by remember { mutableStateOf("+91") }
-    var otp by remember { mutableStateOf("") }
-    var verificationId by remember { mutableStateOf<String?>(null) }
-    var showOtp by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var phone by remember(uid) { mutableStateOf("+91") }
+    var otp by remember(uid) { mutableStateOf("") }
+    var verificationId by remember(uid) { mutableStateOf<String?>(null) }
+    var resendToken by remember(uid) { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
+    var showOtp by remember(uid) { mutableStateOf(false) }
+    var busy by remember(uid) { mutableStateOf(false) }
+    var message by remember(uid) { mutableStateOf<String?>(null) }
+    var failure by remember(uid) { mutableStateOf<String?>(null) }
+
+    fun sendEnrollmentCode(forceResend: Boolean) {
+        val expectedUid = uid
+        val host = activity
+        val normalized = phone.filter { it.isDigit() || it == '+' }
+        if (expectedUid == null || host == null) {
+            failure = "Sign in before enabling two-factor authentication."
+            return
+        }
+        if (!normalized.matches(Regex("^\\+[1-9][0-9]{7,14}$"))) {
+            failure = "Enter a valid phone number with country code."
+            return
+        }
+        if (normalized == auth.currentUser?.phoneNumber) {
+            failure = "Use a different phone number from the one linked for sign-in."
+            return
+        }
+        busy = true
+        failure = null
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: com.google.firebase.auth.PhoneAuthCredential) {
+                scope.launch {
+                    try {
+                        val current = auth.currentUser
+                            ?: throw IllegalStateException("Sign in again.")
+                        if (current.uid != expectedUid) throw IllegalStateException("The signed-in account changed.")
+                        current.multiFactor.enroll(
+                            PhoneMultiFactorGenerator.getAssertion(credential),
+                            "Mobster phone"
+                        ).await()
+                        enabled = true
+                        showOtp = false
+                        message = "Two-factor authentication enabled."
+                    } catch (error: Exception) {
+                        failure = error.localizedMessage ?: "Could not enable two-factor authentication."
+                    } finally { busy = false }
+                }
+            }
+
+            override fun onVerificationFailed(error: com.google.firebase.FirebaseException) {
+                busy = false
+                failure = error.localizedMessage ?: "Could not send the verification code."
+            }
+
+            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                verificationId = id
+                resendToken = token
+                showOtp = true
+                busy = false
+            }
+        }
+        scope.launch {
+            try {
+                val current = auth.currentUser
+                    ?: throw IllegalStateException("Sign in again.")
+                if (current.uid != expectedUid) throw IllegalStateException("The signed-in account changed.")
+                val session = current.multiFactor.session.await()
+                val builder = PhoneAuthOptions.newBuilder(auth)
+                    .setPhoneNumber(normalized)
+                    .setTimeout(60L, TimeUnit.SECONDS)
+                    .setActivity(host)
+                    .setMultiFactorSession(session)
+                    .setCallbacks(callbacks)
+                if (forceResend) resendToken?.let(builder::setForceResendingToken)
+                PhoneAuthProvider.verifyPhoneNumber(builder.build())
+            } catch (error: Exception) {
+                busy = false
+                failure = error.localizedMessage ?: "Could not start two-factor enrollment."
+            }
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
         Text("Two-factor authentication", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
@@ -59,7 +131,7 @@ fun MobsterTwoFactorSection() {
                     failure = null
                     scope.launch {
                         try {
-                            val current = FirebaseAuth.getInstance().currentUser
+                            val current = auth.currentUser
                                 ?: throw IllegalStateException("Sign in again to change account security.")
                             if (current.uid != expectedUid) throw IllegalStateException("The signed-in account changed.")
                             val factors = current.multiFactor.enrolledFactors.filterIsInstance<PhoneMultiFactorInfo>()
@@ -82,68 +154,7 @@ fun MobsterTwoFactorSection() {
                 placeholder = { Text("+91 9876543210") }
             )
             Button(
-                onClick = {
-                    val expectedUid = uid
-                    val host = activity
-                    val normalized = phone.filter { it.isDigit() || it == '+' }
-                    if (expectedUid == null || host == null) {
-                        failure = "Sign in before enabling two-factor authentication."
-                    } else if (!normalized.matches(Regex("^\\+[1-9][0-9]{7,14}$"))) {
-                        failure = "Enter a valid phone number with country code."
-                    } else if (normalized == auth.currentUser?.phoneNumber) {
-                        failure = "Use a different phone number from the one linked for sign-in."
-                    } else {
-                        busy = true
-                        failure = null
-                        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-                            override fun onVerificationCompleted(credential: com.google.firebase.auth.PhoneAuthCredential) {
-                                scope.launch {
-                                    try {
-                                        val current = FirebaseAuth.getInstance().currentUser
-                                            ?: throw IllegalStateException("Sign in again.")
-                                        if (current.uid != expectedUid) throw IllegalStateException("The signed-in account changed.")
-                                        current.multiFactor.enroll(
-                                            PhoneMultiFactorGenerator.getAssertion(credential),
-                                            "Mobster phone"
-                                        ).await()
-                                        enabled = true
-                                        message = "Two-factor authentication enabled."
-                                    } catch (error: Exception) {
-                                        failure = error.localizedMessage ?: "Could not enable two-factor authentication."
-                                    } finally { busy = false }
-                                }
-                            }
-                            override fun onVerificationFailed(error: com.google.firebase.FirebaseException) {
-                                busy = false
-                                failure = error.localizedMessage ?: "Could not send the verification code."
-                            }
-                            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
-                                verificationId = id
-                                showOtp = true
-                                busy = false
-                            }
-                        }
-                        scope.launch {
-                            try {
-                                val current = FirebaseAuth.getInstance().currentUser
-                                    ?: throw IllegalStateException("Sign in again.")
-                                if (current.uid != expectedUid) throw IllegalStateException("The signed-in account changed.")
-                                val session = current.multiFactor.session.await()
-                                val options = PhoneAuthOptions.newBuilder(auth)
-                                    .setPhoneNumber(normalized)
-                                    .setTimeout(60L, TimeUnit.SECONDS)
-                                    .setActivity(host)
-                                    .setMultiFactorSession(session)
-                                    .setCallbacks(callbacks)
-                                    .build()
-                                PhoneAuthProvider.verifyPhoneNumber(options)
-                            } catch (error: Exception) {
-                                busy = false
-                                failure = error.localizedMessage ?: "Could not start two-factor enrollment."
-                            }
-                        }
-                    }
-                },
+                onClick = { sendEnrollmentCode(false) },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Enable two-factor authentication") }
@@ -175,7 +186,7 @@ fun MobsterTwoFactorSection() {
                             busy = true
                             scope.launch {
                                 try {
-                                    val current = FirebaseAuth.getInstance().currentUser
+                                    val current = auth.currentUser
                                         ?: throw IllegalStateException("Sign in again.")
                                     if (current.uid != expectedUid) throw IllegalStateException("The signed-in account changed.")
                                     val credential = PhoneAuthProvider.getCredential(id, otp)
@@ -194,7 +205,16 @@ fun MobsterTwoFactorSection() {
                     }
                 ) { Text("Verify and enable") }
             },
-            dismissButton = { TextButton(onClick = { showOtp = false }) { Text("Cancel") } }
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { sendEnrollmentCode(true) }, enabled = !busy) {
+                        Text("Resend code")
+                    }
+                    TextButton(onClick = { showOtp = false }, enabled = !busy) {
+                        Text("Cancel")
+                    }
+                }
+            }
         )
     }
 }
