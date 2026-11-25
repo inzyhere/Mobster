@@ -232,6 +232,7 @@ private fun PlayerScreen(
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         } else {
             activity?.requestedOrientation = originalRequestedOrientation
+            window?.let { androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, true) }
             decor?.systemUiVisibility = originalSystemUiVisibility
         }
         onDispose {
