@@ -1329,21 +1329,31 @@ private fun MobsterSocialSection(
                         modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Choose username") },
                         placeholder = { Text("your_handle") })
                     Button(onClick = {
+                        val requestUid = user?.uid ?: return@Button
+                        val requestedUsername = username
                         scope.launch {
                             busy = true; status = null
                             try {
-                                val result = MobsterApi.claimUsername(username)
-                                username = result.optString("username", username.trim().removePrefix("@").lowercase())
+                                if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
+                                val result = MobsterApi.claimUsername(requestedUsername, expectedUid = requestUid)
+                                if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
+                                username = result.optString("username", requestedUsername.trim().removePrefix("@").lowercase())
                                 status = "Username claimed."
-                                val p = MobsterApi.myProfile()
+                                val p = MobsterApi.myProfile(expectedUid = requestUid)
+                                if (FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                 displayName = p.optString("displayName")
                                 bio = p.optString("bio")
                                 isPrivate = p.optString("visibility", "private") != "public"
                                 discoverable = p.optBoolean("discoverable", false)
                                 profileLoaded = true
                                 loadMyPosts(true)
-                            } catch (e: Exception) { status = e.localizedMessage ?: "Could not claim username." }
-                            finally { busy = false }
+                            } catch (e: Exception) {
+                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                    status = e.localizedMessage ?: "Could not claim username."
+                                }
+                            } finally {
+                                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) busy = false
+                            }
                         }
                     }, enabled = !busy && username.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                         Text(if (busy) "Please wait…" else "Claim username")
