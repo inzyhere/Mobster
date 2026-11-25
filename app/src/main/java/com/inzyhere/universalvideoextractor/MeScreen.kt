@@ -618,6 +618,7 @@ private fun MobsterAccountSection(displayName: String) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var deletionTargetUid by remember { mutableStateOf<String?>(null) }
     var showDeleteOtp by remember { mutableStateOf(false) }
     var deleteVerificationId by remember { mutableStateOf<String?>(null) }
     var deleteOtp by remember { mutableStateOf("") }
@@ -633,9 +634,10 @@ private fun MobsterAccountSection(displayName: String) {
         onDispose { auth.removeAuthStateListener(listener) }
     }
 
-    suspend fun completeAccountDeletionAfterReauth() {
+    suspend fun completeAccountDeletionAfterReauth(expectedUid: String) {
         val deletingUid = FirebaseAuth.getInstance().currentUser?.uid
             ?: throw IllegalStateException("Sign in again before deleting your account.")
+        if (deletingUid != expectedUid) throw IllegalStateException("The signed-in account changed. Restart account deletion.")
         MobsterApi.deleteAccount(expectedUid = deletingUid)
         MobsterCloudInteractions.clearLocalAccountCaches(context, deletingUid)
         context.getSharedPreferences("mobster_profile", Context.MODE_PRIVATE).edit().clear().apply()
@@ -647,7 +649,7 @@ private fun MobsterAccountSection(displayName: String) {
         deleteMfaResolver = null
     }
 
-    fun sendDeleteMfaChallenge(resolver: MultiFactorResolver, forceResend: Boolean = false) {
+    fun sendDeleteMfaChallenge(resolver: MultiFactorResolver, expectedUid: String, forceResend: Boolean = false) {
         val hint = resolver.hints.filterIsInstance<PhoneMultiFactorInfo>().firstOrNull()
         val host = context as? Activity
         if (hint == null || host == null) {
@@ -662,10 +664,13 @@ private fun MobsterAccountSection(displayName: String) {
                     try {
                         val activeResolver = deleteMfaResolver
                             ?: throw IllegalStateException("The security challenge expired. Try again.")
-                        activeResolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
+                        val resolved = activeResolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
+                        if (resolved.user?.uid != expectedUid || FirebaseAuth.getInstance().currentUser?.uid != expectedUid) {
+                            throw IllegalStateException("The signed-in account changed. Restart account deletion.")
+                        }
                         deleteMfaResolver = null
                         showDeleteMfaOtp = false
-                        completeAccountDeletionAfterReauth()
+                        completeAccountDeletionAfterReauth(expectedUid)
                     } catch (error: Exception) {
                         message = error.localizedMessage ?: "Second-factor verification failed."
                     } finally { busy = false }
@@ -692,24 +697,25 @@ private fun MobsterAccountSection(displayName: String) {
         PhoneAuthProvider.verifyPhoneNumber(builder.build())
     }
 
-    fun finishPhoneReauthentication(credential: PhoneAuthCredential) {
+    fun finishPhoneReauthentication(credential: PhoneAuthCredential, expectedUid: String) {
         scope.launch {
             busy = true
             message = null
             try {
                 val current = FirebaseAuth.getInstance().currentUser
                     ?: throw IllegalStateException("Sign in again before deleting your account.")
+                if (current.uid != expectedUid) throw IllegalStateException("The signed-in account changed. Restart account deletion.")
                 current.reauthenticate(credential).await()
-                completeAccountDeletionAfterReauth()
+                completeAccountDeletionAfterReauth(expectedUid)
             } catch (mfa: FirebaseAuthMultiFactorException) {
-                sendDeleteMfaChallenge(auth.getMultiFactorResolver(mfa))
+                sendDeleteMfaChallenge(auth.getMultiFactorResolver(mfa), expectedUid)
             } catch (error: Exception) {
                 message = error.localizedMessage ?: "Phone verification failed. Account deletion was not completed."
             } finally { busy = false }
         }
     }
 
-    fun verifyDeleteMfaCode() {
+    fun verifyDeleteMfaCode(expectedUid: String) {
         val id = deleteMfaVerificationId
         val resolver = deleteMfaResolver
         if (id.isNullOrBlank() || resolver == null || deleteMfaOtp.length !in 4..8) {
@@ -720,23 +726,26 @@ private fun MobsterAccountSection(displayName: String) {
             busy = true
             message = null
             try {
-                resolver.resolveSignIn(
+                val resolved = resolver.resolveSignIn(
                     PhoneMultiFactorGenerator.getAssertion(PhoneAuthProvider.getCredential(id, deleteMfaOtp))
                 ).await()
+                if (resolved.user?.uid != expectedUid || FirebaseAuth.getInstance().currentUser?.uid != expectedUid) {
+                    throw IllegalStateException("The signed-in account changed. Restart account deletion.")
+                }
                 deleteMfaResolver = null
                 showDeleteMfaOtp = false
-                completeAccountDeletionAfterReauth()
+                completeAccountDeletionAfterReauth(expectedUid)
             } catch (error: Exception) {
                 message = error.localizedMessage ?: "Second-factor verification failed."
             } finally { busy = false }
         }
     }
 
-    fun requestPhoneReauthentication() {
+    fun requestPhoneReauthentication(expectedUid: String) {
         val current = FirebaseAuth.getInstance().currentUser
         val host = context as? Activity
         val phoneNumber = current?.phoneNumber
-        if (current == null || host == null || phoneNumber.isNullOrBlank()) {
+        if (current == null || current.uid != expectedUid || host == null || phoneNumber.isNullOrBlank()) {
             message = "A verified phone number is unavailable. Reauthenticate with a linked Google account."
             return
         }
@@ -744,7 +753,7 @@ private fun MobsterAccountSection(displayName: String) {
         message = null
         val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
             override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                finishPhoneReauthentication(credential)
+                finishPhoneReauthentication(credential, expectedUid)
             }
             override fun onVerificationFailed(error: com.google.firebase.FirebaseException) {
                 busy = false
@@ -887,7 +896,7 @@ private fun MobsterAccountSection(displayName: String) {
                             if (resolver == null) message = "The security challenge expired. Try again."
                             else {
                                 busy = true
-                                sendDeleteMfaChallenge(resolver, forceResend = true)
+                                sendDeleteMfaChallenge(resolver, deletionTargetUid ?: return@TextButton, forceResend = true)
                             }
                         }
                     ) { Text("Resend code") }
