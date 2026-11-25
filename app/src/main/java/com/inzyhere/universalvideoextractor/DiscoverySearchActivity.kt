@@ -152,7 +152,7 @@ private fun DiscoverySearchScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val defaultQuery = initialQuery.ifBlank { "popular videos" }
+    val defaultQuery = initialQuery.trim()
     var query by remember { mutableStateOf(defaultQuery) }
     var selectedTab by remember { mutableStateOf("All") }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
@@ -399,8 +399,8 @@ private fun DiscoverySearchScreen(
         }
     }
 
-    LaunchedEffect(initialQuery) {
-        runSearch(defaultQuery)
+    LaunchedEffect(defaultQuery) {
+        if (defaultQuery.isNotBlank()) runSearch(defaultQuery)
     }
 
     BackHandler(onBack = onBack)
@@ -483,9 +483,17 @@ private fun DiscoverySearchScreen(
         }
 
         if (!hasSearched && suggestions.isEmpty()) {
-            Text("Recent searches", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.md, bottom = MobsterSpacing.xs),
+            Text("Popular Topics", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.lg, bottom = MobsterSpacing.sm),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                listOf("Trending", "Music", "Gaming", "Comedy").forEach { term ->
+                    FilterChip(selected = false, onClick = { runSearch(term) }, label = { Text(term) })
+                }
+            }
             if (history.isNotEmpty()) {
+                Text("Recent searches", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.lg, bottom = MobsterSpacing.xs),
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 history.take(8).forEach { term ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { runSearch(term) }
@@ -499,17 +507,6 @@ private fun DiscoverySearchScreen(
                             Icon(Icons.Outlined.Clear, contentDescription = "Remove search")
                         }
                     }
-                }
-            } else {
-                Text("Your searches will appear here.", Modifier.padding(horizontal = MobsterSpacing.md),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            Text("Explore", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.lg, bottom = MobsterSpacing.xs),
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm), horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                listOf("Popular videos", "New music", "Gaming", "Comedy").forEach { term ->
-                    FilterChip(selected = false, onClick = { runSearch(term) }, label = { Text(term) })
                 }
             }
         }
