@@ -451,17 +451,15 @@ async function syncPrivateAccountProfile({ db, uid, claims }) {
     const providerPhoto = typeof claims.picture === "string" && claims.picture.startsWith("https://")
       ? claims.picture.slice(0, 2048)
       : "";
-    // Only a token explicitly marked email_verified may populate the private
-    // contact field. Never trust a client-supplied email or preserve a legacy
-    // value whose verification status is unknown.
+    // Contact email is stored only in users/{uid}/private/contact by the
+    // verified-email service. Keep this legacy root field empty and strip any
+    // prior value so it cannot leak into other account/profile consumers.
     const profile = {
       uid,
       displayName: typeof claims.name === "string"
         ? claims.name.trim().slice(0, 40)
         : (typeof current.displayName === "string" ? current.displayName.slice(0, 40) : ""),
-      email: claims.email_verified === true && typeof claims.email === "string"
-        ? claims.email.slice(0, 320)
-        : "",
+      email: "",
       photoUrl: providerPhoto || (typeof current.photoUrl === "string" && current.photoUrl.startsWith("https://")
         ? current.photoUrl.slice(0, 2048) : ""),
       schemaVersion: 1,
