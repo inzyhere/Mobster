@@ -541,6 +541,11 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                 }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Log in") }
                 TextButton(onClick = { page = AuthPage.RESET_PHONE; error = null }) { Text("Forgot password?") }
                 TextButton(onClick = { page = AuthPage.PHONE; error = null }) { Text("Sign up with phone instead") }
+                if (error?.contains("second-factor", ignoreCase = true) == true) {
+                    TextButton(onClick = { page = AuthPage.HOME; error = null }) {
+                        Text("Continue with phone or Google")
+                    }
+                }
             }
             AuthPage.SETUP -> {
                 val phoneLinked = auth.currentUser?.providerData?.any { it.providerId == "phone" } == true
@@ -608,10 +613,8 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                         resetPassword != confirmResetPassword -> error = "Passwords do not match."
                         else -> runTask {
                             val user = auth.currentUser ?: throw IllegalStateException("Your verified session expired.")
-                            user.updatePassword(resetPassword).await()
-                            runCatching {
-                                MobsterApi.updateUsernamePasswordCredential(resetPassword, expectedUid = user.uid)
-                            }
+                            val serverCredentialUpdated = MobsterApi.updateUsernamePasswordCredential(resetPassword, expectedUid = user.uid)
+                            if (!serverCredentialUpdated) user.updatePassword(resetPassword).await()
                             runCatching { MobsterPushRegistration.registerCurrentToken(context) }
                             onComplete()
                         }
