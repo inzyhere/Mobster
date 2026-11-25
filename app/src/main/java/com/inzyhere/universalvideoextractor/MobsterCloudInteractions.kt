@@ -729,18 +729,32 @@ object MobsterCloudInteractions {
 
     fun clearHistory(context: Context) {
         val (uid, account) = accountFor(context) ?: return
-        history.clear()
-        publishHistory()
-        removeWatchEvents(context)
-        account.collection("history").get().addOnSuccessListener { snapshot ->
-            if (auth.currentUser?.uid != uid) return@addOnSuccessListener
-            snapshot.documents.chunked(400).forEach { chunk ->
+        val historyTask = account.collection("history").get()
+        val watchEventsTask = account.collection("engagementEvents")
+            .whereIn("type", WATCH_EVENT_TYPES.toList())
+            .get()
+        com.google.android.gms.tasks.Tasks.whenAllSuccess<com.google.firebase.firestore.QuerySnapshot>(
+            historyTask, watchEventsTask
+        ).addOnSuccessListener { snapshots ->
+            if (auth.currentUser?.uid != uid || snapshots.size < 2) return@addOnSuccessListener
+            val documents = snapshots.flatMap { it.documents }
+            val commits = documents.distinctBy { it.reference.path }.chunked(400).map { chunk ->
                 val batch = db.batch()
-                chunk.forEach { document -> batch.delete(document.reference) }
-                batch.commit().addOnFailureListener { error ->
-                    Log.w(TAG, "Could not clear account watch history.", error)
-                }
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit()
             }
+            com.google.android.gms.tasks.Tasks.whenAll(commits)
+                .addOnSuccessListener {
+                    if (auth.currentUser?.uid != uid) return@addOnSuccessListener
+                    history.clear()
+                    publishHistory()
+                    engagementEvents.entries.removeIf { (_, event) ->
+                        event.optString("type") in WATCH_EVENT_TYPES
+                    }
+                }
+                .addOnFailureListener { error ->
+                    Log.w(TAG, "Could not clear all account watch history.", error)
+                }
         }.addOnFailureListener { error ->
             Log.w(TAG, "Could not load account history for clearing.", error)
         }
