@@ -176,12 +176,15 @@ private fun DiscoverySearchScreen(
         )
     }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
+    var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     val auth = remember { FirebaseAuth.getInstance() }
-    var signedInUid by remember { mutableStateOf(auth.currentUser?.uid) }
+    var signedInUid by remember { mutableStateOf(auth.currentUser?.takeUnless { it.isAnonymous }?.uid) }
     DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { signedInUid = it.currentUser?.uid }
+        val listener = FirebaseAuth.AuthStateListener {
+            signedInUid = it.currentUser?.takeUnless { user -> user.isAnonymous }?.uid
+        }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
@@ -193,6 +196,7 @@ private fun DiscoverySearchScreen(
     }
     var loading by remember { mutableStateOf(false) }
     var hasMore by remember { mutableStateOf(false) }
+    var globalCursor by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableStateOf(0) }
     var consecutiveEmptyPages by remember { mutableStateOf(0) }
     var searchGeneration by remember { mutableStateOf(0) }
@@ -305,6 +309,8 @@ private fun DiscoverySearchScreen(
         if (!append) {
             searchGeneration += 1
             page = 0
+            globalCursor = null
+            globalResults = emptyList()
             consecutiveEmptyPages = 0
             results = emptyList()
             playlists = emptyList()
@@ -314,6 +320,60 @@ private fun DiscoverySearchScreen(
         val requestId = searchGeneration
         loading = true
         status = if (append) "Loading more results…" else "Searching across platforms…"
+
+        // The authenticated global provider is supplemental: local discovery
+        // continues independently and remains usable if the server or its
+        // provider quota is unavailable.
+        if (signedInUid != null && tab != "Shorts" && tab != "Music" &&
+            (!append || globalCursor != null)
+        ) {
+            val expectedUid = signedInUid
+            val cursor = if (append) globalCursor else null
+            scope.launch {
+                val globalPage = runCatching {
+                    val locale = java.util.Locale.getDefault()
+                    val region = locale.country.uppercase()
+                        .takeIf { it.matches(Regex("[A-Z]{2}")) } ?: "IN"
+                    MobsterApi.discoverVideos(
+                        clean,
+                        cursor = cursor,
+                        limit = 20,
+                        regionCode = region,
+                        language = locale.language.takeIf { it.matches(Regex("[a-zA-Z]{2,3}")) },
+                        expectedUid = expectedUid
+                    )
+                }.getOrNull() ?: return@launch
+
+                if (requestId != searchGeneration ||
+                    query.trim() != clean ||
+                    selectedTab != tab ||
+                    FirebaseAuth.getInstance().currentUser?.takeUnless { it.isAnonymous }?.uid != expectedUid
+                ) return@launch
+
+                globalCursor = globalPage.nextCursor
+                val discovered = globalPage.items
+                    .filter { tab != "Live" || it.liveState == "live" }
+                    .map { item ->
+                        DiscoverySearchResult(
+                            id = item.providerContentId,
+                            title = item.title,
+                            url = item.canonicalUrl,
+                            thumbnail = item.thumbnailUrl,
+                            uploader = item.creatorName,
+                            duration = 0,
+                            platform = "YouTube",
+                            channelId = item.creatorId,
+                            isLive = item.liveState == "live",
+                            liveStatus = item.liveState
+                        )
+                    }
+                globalResults = (globalResults + discovered).distinctBy { it.url }
+                results = (results + discovered).distinctBy { it.url }
+                hasMore = hasMore || globalCursor != null
+                if (discovered.isNotEmpty()) status = "${results.size} results"
+            }
+        }
+
         scope.launch {
             try {
                 val raw = withContext(Dispatchers.IO) {
@@ -329,9 +389,11 @@ private fun DiscoverySearchScreen(
                 val json = JSONObject(raw)
                 page = if (append) page + 1 else 0
                 if (!json.optBoolean("ok")) {
-                    if (!append) results = emptyList()
-                    hasMore = json.optBoolean("has_more", false)
-                    status = if (hasMore) "No matches in this batch · checking more sources…"
+                    val combined = (if (append) results else emptyList()) + globalResults
+                    results = combined.distinctBy { it.url }
+                    hasMore = json.optBoolean("has_more", false) || globalCursor != null
+                    status = if (results.isNotEmpty()) "${results.size} results"
+                        else if (hasMore) "No matches in this batch · checking more sources…"
                         else json.optString("error", "No results found. Try another search.")
                     if (hasMore && consecutiveEmptyPages < 3) {
                         consecutiveEmptyPages += 1
@@ -390,14 +452,15 @@ private fun DiscoverySearchScreen(
                             ))
                         }
                     }
-                    results = (if (append) results + found else found).distinctBy { it.url }
+                    val combinedFound = found + globalResults
+                    results = (if (append) results + combinedFound else combinedFound).distinctBy { it.url }
                     val sourceHasMore = json.optBoolean("has_more", false)
-                    hasMore = sourceHasMore
+                    hasMore = sourceHasMore || globalCursor != null
                     status = if (results.isEmpty() && playlists.isEmpty()) {
                         if (sourceHasMore) "No matches in this batch · checking more sources…"
                         else "No results found. Try a different phrase."
                     } else "${results.size} results"
-                    if (found.isEmpty() && foundPlaylists.isEmpty() && sourceHasMore && consecutiveEmptyPages < 3) {
+                    if (combinedFound.isEmpty() && foundPlaylists.isEmpty() && hasMore && consecutiveEmptyPages < 3) {
                         consecutiveEmptyPages += 1
                         val retryNumber = consecutiveEmptyPages
                         scope.launch {
@@ -407,7 +470,7 @@ private fun DiscoverySearchScreen(
                                 runSearch(clean, tab, append = true)
                             }
                         }
-                    } else if (found.isNotEmpty() || foundPlaylists.isNotEmpty()) {
+                    } else if (combinedFound.isNotEmpty() || foundPlaylists.isNotEmpty()) {
                         consecutiveEmptyPages = 0
                     }
                 }
