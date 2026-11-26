@@ -238,7 +238,7 @@ private fun PlayerScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            if (!fullscreen) {
+            if (!fullscreen && fullscreenControlsVisible) {
                 Row(
                     Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
