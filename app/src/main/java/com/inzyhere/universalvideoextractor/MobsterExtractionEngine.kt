@@ -943,14 +943,20 @@ internal object MobsterExtractionEngine {
             request: Request
         ): Attempt {
             val startedAt = System.nanoTime()
+            var permitAcquiredAt = 0L
+            var adapterFinishedAt = 0L
             val result = try {
                 permits.withPermit {
+                    permitAcquiredAt = System.nanoTime()
                     withTimeout(adapterTimeoutMs) { adapter.extract(request) }
+                        .also { adapterFinishedAt = System.nanoTime() }
                 }
             } catch (cancelled: CancellationException) {
                 if (cancelled !is TimeoutCancellationException) throw cancelled
+                adapterFinishedAt = System.nanoTime()
                 Attempt.Failure("provider_timeout", adapter.id + " timed out", true)
             } catch (error: Exception) {
+                adapterFinishedAt = System.nanoTime()
                 Attempt.Failure(
                     "provider_error",
                     error.message?.take(240) ?: "Provider extraction failed",
@@ -962,11 +968,18 @@ internal object MobsterExtractionEngine {
                 is Attempt.Unsupported -> "unsupported"
                 is Attempt.Failure -> "failure:${result.code}"
             }
-            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
-            // Never log source URLs, signed media URLs, cookies or request headers.
+            val finishedAt = adapterFinishedAt.takeIf { it > 0L } ?: System.nanoTime()
+            val queueWaitMs = if (permitAcquiredAt > 0L)
+                (permitAcquiredAt - startedAt) / 1_000_000L else (finishedAt - startedAt) / 1_000_000L
+            val executionMs = if (permitAcquiredAt > 0L)
+                (finishedAt - permitAcquiredAt) / 1_000_000L else 0L
+            val elapsedMs = (finishedAt - startedAt) / 1_000_000L
+            // Separate semaphore contention from provider work. Never log source URLs,
+            // signed media URLs, cookies or request headers.
             Log.i(
                 "MobsterExtractionMetrics",
-                "adapter_id=${adapter.id} elapsed_ms=$elapsedMs outcome=$outcome"
+                "adapter_id=${adapter.id} queue_wait_ms=$queueWaitMs " +
+                    "execution_ms=$executionMs total_ms=$elapsedMs outcome=$outcome"
             )
             return result
         }
