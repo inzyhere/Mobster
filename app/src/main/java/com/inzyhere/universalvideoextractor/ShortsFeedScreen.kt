@@ -120,8 +120,9 @@ private fun shortsDedupKey(video: ShortFeedVideo): String {
 private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
     val normalized = url.lowercase()
     val explicitShortRoute = normalized.contains("/shorts/") || normalized.contains("/reel/")
-    // Never render an unverified long-form result in the vertical Shorts player.
+    // Never render a known long-form result in the vertical Shorts player.
     // Unknown duration is not proof that a generic video is a Short.
+    if (duration > 180) return false
     if (explicitShortRoute) return true
     return duration in 1..180
 }
