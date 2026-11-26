@@ -19,7 +19,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, searchDiscoverableVideos, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -749,6 +749,35 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
           const limit = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
           return json(res, 200, { data: await searchDiscoverableUsers({ uid: claims.uid, query, cursor, limit }) });
+        }
+        if (path === "/v1/discover/videos") {
+          if (req.method !== "GET") {
+            res.set("Allow", "GET, OPTIONS");
+            return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+          }
+          if (!searchDiscoverableVideos) {
+            return json(res, 503, { error: { code: "unavailable", message: "Video discovery is unavailable." } });
+          }
+          const query = req.query && typeof req.query.q === "string" ? req.query.q : "";
+          const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
+          const limit = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
+          const regionCode = req.query && typeof req.query.region === "string" ? req.query.region : undefined;
+          const language = req.query && typeof req.query.lang === "string" ? req.query.lang : undefined;
+          try {
+            const data = await searchDiscoverableVideos({
+              uid: claims.uid, query, cursor, limit, regionCode, language
+            });
+            return json(res, 200, { data });
+          } catch (error) {
+            const status = Number.isInteger(error.status) ? error.status
+              : String(error.code || "").startsWith("invalid_") ? 400 : 502;
+            return json(res, status, {
+              error: {
+                code: error.code || "discovery_failed",
+                message: error.message || "Video discovery could not be completed."
+              }
+            });
+          }
         }
         if (path === "/v1/me/devices") {
           if (req.method !== "POST") {
