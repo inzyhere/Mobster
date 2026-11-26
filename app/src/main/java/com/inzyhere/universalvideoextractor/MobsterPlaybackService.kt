@@ -374,7 +374,7 @@ class MobsterPlaybackService : MediaSessionService() {
         val key = preferences.getString(KEY_ACTIVE_PLAYBACK_KEY, null) ?: return
         val storedDescriptor = preferences.getString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, null) ?: return
         val descriptor = runCatching { decryptPlaybackDescriptor(storedDescriptor) }.getOrElse {
-            android.util.Log.w("MobsterPlayback", "Saved playback credentials could not be decrypted", it)
+            android.util.Log.w("MobsterPlayback", "Saved playback credentials could not be decrypted type=${it.javaClass.simpleName}")
             clearSavedPlayback()
             return
         }
@@ -384,7 +384,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(descriptor)
                 ).apply()
             }.onFailure {
-                android.util.Log.w("MobsterPlayback", "Unable to secure legacy playback descriptor", it)
+                android.util.Log.w("MobsterPlayback", "Unable to secure legacy playback descriptor type=${it.javaClass.simpleName}")
             }
         }
         val savedPosition = preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L)
@@ -442,7 +442,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    android.util.Log.w("MobsterPlayback", "Fresh playback restoration failed", error)
+                    android.util.Log.w("MobsterPlayback", "Fresh playback restoration failed type=${error.javaClass.simpleName}")
                     // Keep the encrypted source-page descriptor so a later user
                     // retry can resolve again; don't discard recoverable history.
                     player.stop()
@@ -460,7 +460,7 @@ class MobsterPlaybackService : MediaSessionService() {
             player.prepare()
             player.playWhenReady = wasPlaying
         }.onFailure {
-            android.util.Log.w("MobsterPlayback", "Unable to restore previous playback source", it)
+            android.util.Log.w("MobsterPlayback", "Unable to restore previous playback source type=${it.javaClass.simpleName}")
             clearSavedPlayback()
         }
     }
@@ -582,7 +582,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     " count=" + preloadedHomeSources.size
             )
         } catch (error: Exception) {
-            android.util.Log.w("MobsterPreload", "Unable to register Home media source", error)
+            android.util.Log.w("MobsterPreload", "Unable to register Home media source type=${error.javaClass.simpleName}")
         }
     }
 
