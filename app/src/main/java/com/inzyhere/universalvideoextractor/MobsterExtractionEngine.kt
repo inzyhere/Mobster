@@ -9,7 +9,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -950,15 +949,15 @@ internal object MobsterExtractionEngine {
             var permitAcquiredAt = 0L
             var adapterFinishedAt = 0L
             val result = try {
-                // Bound the complete adapter attempt, not only provider execution.
-                // Without an outer deadline, semaphore contention can leave a
-                // request waiting indefinitely before its provider timeout starts.
-                withTimeout(adapterTimeoutMs + adapterQueueTimeoutMs) {
-                    permits.withPermit {
-                        permitAcquiredAt = System.nanoTime()
-                        withTimeout(adapterTimeoutMs) { adapter.extract(request) }
-                            .also { adapterFinishedAt = System.nanoTime() }
-                    }
+                // Bound queue admission separately from provider execution. This
+                // keeps local contention from consuming the provider's full timeout.
+                withTimeout(adapterQueueTimeoutMs) { permits.acquire() }
+                permitAcquiredAt = System.nanoTime()
+                try {
+                    withTimeout(adapterTimeoutMs) { adapter.extract(request) }
+                        .also { adapterFinishedAt = System.nanoTime() }
+                } finally {
+                    permits.release()
                 }
             } catch (cancelled: CancellationException) {
                 if (cancelled !is TimeoutCancellationException) throw cancelled
