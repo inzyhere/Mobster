@@ -11,7 +11,7 @@ function normalizeSearchRequest({ query, cursor = null, limit = 20, regionCode, 
   if (typeof query !== "string") {
     throw discoveryError("invalid_discovery_query", "Enter a video search query.");
   }
-  const normalizedQuery = query.trim().replace(/\\s+/g, " ");
+  const normalizedQuery = query.trim().replace(/\s+/g, " ");
   if (normalizedQuery.length < 2 || normalizedQuery.length > 200) {
     throw discoveryError("invalid_discovery_query", "Video search must contain 2–200 characters.");
   }
