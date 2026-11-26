@@ -455,17 +455,15 @@ internal fun YouTubeCustomPlayer(
         }
     }
     fun revealFullscreenControls() {
-        if (isFullscreen) {
-            fullscreenControlsVisible = true
-            controlsInteractionVersion += 1
-        }
+        fullscreenControlsVisible = true
+        controlsInteractionVersion += 1
     }
 
     LaunchedEffect(isFullscreen) {
         if (isFullscreen) revealFullscreenControls()
     }
     LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion) {
-        if (isFullscreen && fullscreenControlsVisible) {
+        if (fullscreenControlsVisible) {
             delay(3_000)
             fullscreenControlsVisible = false
         }
@@ -753,7 +751,7 @@ internal fun YouTubeCustomPlayer(
             )
         }
 
-        if (!isFullscreen || fullscreenControlsVisible) {
+        if (fullscreenControlsVisible) {
         Row(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
@@ -810,7 +808,7 @@ internal fun YouTubeCustomPlayer(
                 }
         }
         }
-        if (showFullscreenButton && (!isFullscreen || fullscreenControlsVisible)) {
+        if (showFullscreenButton && (fullscreenControlsVisible)) {
             IconButton(
                 onClick = { revealFullscreenControls(); onToggleFullscreen() },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
@@ -884,7 +882,7 @@ internal fun YouTubeCustomPlayer(
                 )
             }
         }
-        if (!isFullscreen || fullscreenControlsVisible) {
+        if (fullscreenControlsVisible) {
         MobsterSlimSeekBar(
             positionMs = currentPositionMs,
             durationMs = totalDurationMs,
@@ -1410,16 +1408,14 @@ fun ResolvedMediaPlayer(
             var fullscreenControlsVisible by remember(player) { mutableStateOf(true) }
             var controlsInteractionVersion by remember(player) { mutableIntStateOf(0) }
             fun revealFullscreenControls() {
-                if (isFullscreen) {
-                    fullscreenControlsVisible = true
-                    controlsInteractionVersion += 1
-                }
+                fullscreenControlsVisible = true
+                controlsInteractionVersion += 1
             }
             LaunchedEffect(isFullscreen) {
                 if (isFullscreen) revealFullscreenControls()
             }
             LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion) {
-                if (isFullscreen && fullscreenControlsVisible) {
+                if (fullscreenControlsVisible) {
                     delay(3_000)
                     fullscreenControlsVisible = false
                 }
@@ -1622,7 +1618,7 @@ fun ResolvedMediaPlayer(
 
                 // Keep the two minimal controls and hairline seek track available
                 // over the poster as well as after the first decoded frame.
-                if (!isFullscreen || fullscreenControlsVisible) {
+                if (fullscreenControlsVisible) {
                 Row(
                     Modifier.align(Alignment.TopEnd).padding(4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1703,7 +1699,7 @@ fun ResolvedMediaPlayer(
                         }
                 }
                 }
-                if (!isFullscreen || fullscreenControlsVisible) {
+                if (fullscreenControlsVisible) {
                     IconButton(
                         onClick = { revealFullscreenControls(); onToggleFullscreen() },
                         modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
@@ -1757,7 +1753,7 @@ fun ResolvedMediaPlayer(
                         )
                     }
                 }
-                if (!isFullscreen || fullscreenControlsVisible) {
+                if (fullscreenControlsVisible) {
                 MobsterSlimSeekBar(
                     positionMs = currentPosition,
                     durationMs = totalDuration,
