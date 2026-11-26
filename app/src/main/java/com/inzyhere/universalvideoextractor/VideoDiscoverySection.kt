@@ -1378,6 +1378,14 @@ private fun FeedVideoCard(
                         )
                     }
                     if (playerOverlayVisible) {
+                        IconButton(
+                            onClick = onClosePlayer,
+                            modifier = Modifier.align(Alignment.TopStart)
+                                .padding(4.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Close player", tint = Color.White)
+                        }
                         Row(
                             modifier = Modifier.align(Alignment.TopCenter)
                                 .fillMaxWidth()
@@ -1416,9 +1424,6 @@ private fun FeedVideoCard(
                                 onCopy = onCopy,
                                 modifier = Modifier
                             )
-                            IconButton(onClick = onClosePlayer) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Close player", tint = Color.White)
-                            }
                         }
                     }
                 }
