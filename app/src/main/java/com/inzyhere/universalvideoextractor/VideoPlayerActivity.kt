@@ -972,6 +972,8 @@ fun ResolvedMediaPlayer(
     }
     var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
+    var resolveCompletedAtMs by remember(pageUrl) { mutableStateOf(0L) }
+    var mediaSourceSubmittedAtMs by remember(pageUrl) { mutableStateOf(0L) }
     var playbackBuffering by remember(pageUrl) { mutableStateOf(false) }
     var audioOnlyPlayback by remember(pageUrl) { mutableStateOf(false) }
     var playbackFeedback by remember(pageUrl) { mutableStateOf("") }
@@ -994,6 +996,8 @@ fun ResolvedMediaPlayer(
             retryDelayMs = 0L
         }
         streamUrl = ""
+        resolveCompletedAtMs = 0L
+        mediaSourceSubmittedAtMs = 0L
         playbackBuffering = false
         videoTrackUrl = ""
         audioTrackUrl = ""
@@ -1032,6 +1036,7 @@ fun ResolvedMediaPlayer(
                 maxVideoHeight = preferredMaxVideoHeight.takeIf { it > 0 }
             )
             val resolveElapsedMs = SystemClock.elapsedRealtime() - resolveStartedAtMs
+            resolveCompletedAtMs = SystemClock.elapsedRealtime()
             val json = JSONObject(raw)
             android.util.Log.i(
                 "MobsterPlaybackMetrics",
@@ -1212,10 +1217,15 @@ fun ResolvedMediaPlayer(
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
                     playbackBuffering = false
+                    val now = SystemClock.elapsedRealtime()
+                    val host = runCatching { Uri.parse(pageUrl).host.orEmpty() }.getOrDefault("unknown")
                     android.util.Log.i(
                         "MobsterPlaybackMetrics",
-                        "stage=first_frame surface=$recommendationSurface host=" +
-                            runCatching { Uri.parse(pageUrl).host.orEmpty() }.getOrDefault("unknown")
+                        "stage=first_frame surface=$recommendationSurface host=$host " +
+                            "source_to_frame_ms=" +
+                            (now - mediaSourceSubmittedAtMs).takeIf { mediaSourceSubmittedAtMs > 0L } +
+                            " resolve_to_frame_ms=" +
+                            (now - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
                     )
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1351,6 +1361,13 @@ fun ResolvedMediaPlayer(
                         .put("video_url", videoTrackUrl).put("audio_url", audioTrackUrl)
                         .put("video_headers", JSONObject(videoHeaders))
                         .put("audio_headers", JSONObject(audioHeaders)).toString()
+                    mediaSourceSubmittedAtMs = SystemClock.elapsedRealtime()
+                    android.util.Log.d(
+                        "MobsterPlaybackMetrics",
+                        "stage=source_submitted surface=$recommendationSurface mode=merged_tracks " +
+                            "resolve_to_submit_ms=" +
+                            (mediaSourceSubmittedAtMs - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
+                    )
                     playbackBinder?.play(
                         MergingMediaSource(true, videoSource, audioSource),
                         pageUrl,
@@ -1366,6 +1383,13 @@ fun ResolvedMediaPlayer(
                     val restoreDescriptor = JSONObject()
                         .put("page_url", pageUrl)
                         .put("stream_url", streamUrl).put("headers", JSONObject(httpHeaders)).toString()
+                    mediaSourceSubmittedAtMs = SystemClock.elapsedRealtime()
+                    android.util.Log.d(
+                        "MobsterPlaybackMetrics",
+                        "stage=source_submitted surface=$recommendationSurface mode=single " +
+                            "resolve_to_submit_ms=" +
+                            (mediaSourceSubmittedAtMs - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
+                    )
                     playbackBinder?.play(factory.createMediaSource(item), pageUrl, restoreDescriptor, item)
                 }
             } catch (playbackError: Exception) {
