@@ -1667,7 +1667,19 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         futures[pool.submit(
             _fetch_platform_page, prefix, label, domain, effective_query,
             surface, effective_offset, per_source
-        )] = (label, domain, prefix)
+        )] = (label, domain, prefix, False)
+    # Home gets a separate, provider-confirmed live discovery lane. These
+    # entries are merged into the same ranked feed, but only if the source
+    # explicitly marks them as currently live.
+    if generic_home:
+        for live_prefix, live_label, live_domain in LIVE_PLATFORM_SEARCHES:
+            if _provider_is_cooling_down(live_label, live_domain):
+                continue
+            live_future = pool.submit(
+                _fetch_platform_page, live_prefix, live_label, live_domain,
+                "live streams", "live", offset, max(2, per_source // 2)
+            )
+            futures[live_future] = (live_label, live_domain, live_prefix, True)
     if surface in ("search", "videos") and page == 0:
         playlist_future = pool.submit(_fetch_youtube_playlists, query, min(8, limit), 0)
     pending = set(futures)
@@ -1713,7 +1725,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                     except Exception as exc:
                         errors.append("YouTube playlists: %s" % str(exc)[:120])
                     continue
-                label, domain, prefix = futures[future]
+                label, domain, prefix, is_live_lane = futures[future]
                 try:
                     entries = future.result()
                     _record_provider_result(label, domain, True)
@@ -1725,6 +1737,9 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                         video_id = str(entry.get("id") or "")
                         url = _discovery_entry_url(entry, prefix)
                         if not url:
+                            continue
+                        entry_is_live = _explicit_true(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live"
+                        if is_live_lane and not entry_is_live:
                             continue
                         host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
                         if domain and host_platform != label:
@@ -1783,7 +1798,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # Preserve which providers missed the feed deadline. Returning only a
         # generic "no public video" message hid the actual failure mode.
         for future in pending:
-            label, domain, _prefix = futures[future]
+            label, domain, _prefix, _is_live_lane = futures[future]
             # A single feed deadline miss is not proof that a provider is
             # unhealthy. Do not trip its circuit breaker: slower public search
             # indexes must get another chance on the next page/refresh.
