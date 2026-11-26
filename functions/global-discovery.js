@@ -119,7 +119,8 @@ function createYouTubeDiscoveryAdapter({
             creatorId: typeof snippet.channelId === "string" ? snippet.channelId.slice(0, 128) : "",
             thumbnailUrl: safeThumbnail(snippet.thumbnails?.high?.url || snippet.thumbnails?.medium?.url || snippet.thumbnails?.default?.url),
             publishedAt: typeof snippet.publishedAt === "string" ? snippet.publishedAt : null,
-            contentType: liveState === "live" || liveState === "upcoming" ? "live" : "long_form",
+            // Search results do not expose enough metadata to distinguish Shorts from long-form videos.
+            contentType: liveState === "live" || liveState === "upcoming" ? "live" : "video",
             liveState,
             availabilityState: "unknown"
           }];
