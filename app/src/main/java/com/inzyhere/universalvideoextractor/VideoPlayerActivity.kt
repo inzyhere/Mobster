@@ -512,7 +512,11 @@ internal fun YouTubeCustomPlayer(
     }
 
     Box(
-        modifier.fillMaxSize().then(
+        modifier.fillMaxSize()
+            .pointerInput(isFullscreen, fullscreenControlsVisible) {
+                detectTapGestures(onTap = { revealFullscreenControls() })
+            }
+            .then(
             if (isFullscreen) Modifier.pointerInput(isFullscreen, onToggleFullscreen) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1452,7 +1456,11 @@ fun ResolvedMediaPlayer(
                     delay(250)
                 }
             }
-            Box(surfaceModifier) {
+            Box(
+                surfaceModifier.pointerInput(isFullscreen, fullscreenControlsVisible) {
+                    detectTapGestures(onTap = { revealFullscreenControls() })
+                }
+            ) {
                 if (isFullscreen && mediaTitle.isNotBlank()) {
                     Text(
                         mediaTitle,
