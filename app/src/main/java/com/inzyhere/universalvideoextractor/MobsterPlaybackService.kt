@@ -165,6 +165,11 @@ class MobsterPlaybackService : MediaSessionService() {
             val savedPosition = preferences.getLong(positionKey(playbackKey), 0L)
             if (savedPosition > 0L) player.seekTo(savedPosition)
             prepareStartedAtMs = SystemClock.elapsedRealtime()
+            android.util.Log.i(
+                "MobsterPlaybackMetrics",
+                "stage=prepare_start surface=home playback_key_hash=" +
+                    playbackKey.hashCode().toUInt().toString(16)
+            )
             player.prepare()
             player.playWhenReady = true
         }
@@ -314,7 +319,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     bufferingEventCount += 1
                     android.util.Log.d(
                         "MobsterPlaybackMetrics",
-                        "surface=full rebuffer_ms=$elapsed events=$bufferingEventCount total_ms=$totalBufferingMs"
+                        "surface=home rebuffer_ms=$elapsed events=$bufferingEventCount total_ms=$totalBufferingMs"
                     )
                     bufferingStartedAtMs = 0L
                 }
@@ -332,7 +337,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 if (startedAt > 0L) {
                     android.util.Log.i(
                         "MobsterPlaybackMetrics",
-                        "surface=full first_frame_ms=${SystemClock.elapsedRealtime() - startedAt}"
+                        "surface=home prepare_to_first_frame_ms=${SystemClock.elapsedRealtime() - startedAt}"
                     )
                     prepareStartedAtMs = 0L
                 }
