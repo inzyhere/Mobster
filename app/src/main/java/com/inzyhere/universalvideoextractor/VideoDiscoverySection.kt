@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.net.Uri
 import java.net.HttpURLConnection
@@ -84,6 +85,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -185,6 +187,7 @@ fun VideoDiscoverySection(
     darkMode: Boolean = false
 ) {
     val context = LocalContext.current
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val scope = rememberCoroutineScope()
@@ -1321,12 +1324,9 @@ private fun FeedVideoCard(
     }
 
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = MobsterSpacing.md),
-        shape = RoundedCornerShape(MobsterCorners.card),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(0.dp),
+        color = MaterialTheme.colorScheme.surface
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
@@ -1359,7 +1359,7 @@ private fun FeedVideoCard(
                             videoId = officialYouTubeId,
                             mediaTitle = video.title,
                             showPlayerMenu = false,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(video.aspectRatio),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(4f / 5f),
                             onPlaybackStarted = playbackStarted,
                             isFullscreen = isFullscreen,
                             onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
@@ -1419,25 +1419,27 @@ private fun FeedVideoCard(
                             IconButton(onClick = downloadAction) {
                                 Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
                             }
-                            FeedVideoOverflowMenu(
-                                expanded = moreExpanded,
-                                onExpandedChange = { moreExpanded = it; if (it) revealPlayerOverlay() },
-                                video = video,
-                                liked = liked,
-                                disliked = disliked,
-                                saved = saved,
-                                creatorFollowed = creatorFollowed,
-                                creatorActionBusy = creatorActionBusy,
-                                onToggleCreatorFollow = ::toggleCreatorSubscription,
-                                onToggleLike = { setLiked(!liked) },
-                                onToggleDislike = ::toggleDislike,
-                                onToggleSave = ::toggleSaved,
-                                onDownload = downloadAction,
-                                onShare = { shareFeedVideo(context, video) },
-                                onOpen = onOpen,
-                                onCopy = onCopy,
-                                modifier = Modifier
-                            )
+                            if (isLandscape) {
+                                FeedVideoOverflowMenu(
+                                    expanded = moreExpanded,
+                                    onExpandedChange = { moreExpanded = it; if (it) revealPlayerOverlay() },
+                                    video = video,
+                                    liked = liked,
+                                    disliked = disliked,
+                                    saved = saved,
+                                    creatorFollowed = creatorFollowed,
+                                    creatorActionBusy = creatorActionBusy,
+                                    onToggleCreatorFollow = ::toggleCreatorSubscription,
+                                    onToggleLike = { setLiked(!liked) },
+                                    onToggleDislike = ::toggleDislike,
+                                    onToggleSave = ::toggleSaved,
+                                    onDownload = downloadAction,
+                                    onShare = { shareFeedVideo(context, video) },
+                                    onOpen = onOpen,
+                                    onCopy = onCopy,
+                                    modifier = Modifier
+                                )
+                            }
                             IconButton(onClick = onClosePlayer) {
                                 Icon(Icons.Outlined.Close, contentDescription = "Close player", tint = Color.White)
                             }
@@ -1457,7 +1459,7 @@ private fun FeedVideoCard(
                                     onDoubleTap = { if (!video.isLive) setLiked(true) }
                                 )
                             },
-                        contentScale = ContentScale.Fit
+                        contentScale = ContentScale.Crop
                     )
                     if (video.thumbnail.isBlank()) {
                         Box(
@@ -1519,25 +1521,27 @@ private fun FeedVideoCard(
                         Icon(Icons.Outlined.PlayArrow, contentDescription = "Play",
                             tint = Color.White, modifier = Modifier.size(32.dp))
                     }
-                    FeedVideoOverflowMenu(
-                        expanded = moreExpanded,
-                        onExpandedChange = { moreExpanded = it },
-                        video = video,
-                        liked = liked,
-                        disliked = disliked,
-                        saved = saved,
-                        creatorFollowed = creatorFollowed,
-                        creatorActionBusy = creatorActionBusy,
-                        onToggleCreatorFollow = ::toggleCreatorSubscription,
-                        onToggleLike = { setLiked(!liked) },
-                        onToggleDislike = ::toggleDislike,
-                        onToggleSave = ::toggleSaved,
-                        onDownload = onDownload,
-                        onShare = { shareFeedVideo(context, video) },
-                        onOpen = onOpen,
-                        onCopy = onCopy,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
-                    )
+                    if (isLandscape) {
+                        FeedVideoOverflowMenu(
+                            expanded = moreExpanded,
+                            onExpandedChange = { moreExpanded = it },
+                            video = video,
+                            liked = liked,
+                            disliked = disliked,
+                            saved = saved,
+                            creatorFollowed = creatorFollowed,
+                            creatorActionBusy = creatorActionBusy,
+                            onToggleCreatorFollow = ::toggleCreatorSubscription,
+                            onToggleLike = { setLiked(!liked) },
+                            onToggleDislike = ::toggleDislike,
+                            onToggleSave = ::toggleSaved,
+                            onDownload = onDownload,
+                            onShare = { shareFeedVideo(context, video) },
+                            onOpen = onOpen,
+                            onCopy = onCopy,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                        )
+                    }
                     Column(
                         Modifier.align(Alignment.BottomStart)
                             .fillMaxWidth()
