@@ -325,15 +325,17 @@ private fun DiscoverySearchScreen(
                         }.getOrNull()
                     } else null
                 }
-                val raw = withContext(Dispatchers.IO) {
-                    ensureVidzapPython(context)
-                    MobsterCloudInteractions.awaitEngagementEvents()
-                    val profile = FeedEngagement.profile(context)
-                    profile.put("seen_urls", JSONArray(results.map { it.url }))
-                    Python.getInstance().getModule("feed_bridge")
-                        .callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
-                            profile.toString(), surfaceFor(tab)).toString()
-                }
+                val raw = runCatching {
+                    withContext(Dispatchers.IO) {
+                        ensureVidzapPython(context)
+                        MobsterCloudInteractions.awaitEngagementEvents()
+                        val profile = FeedEngagement.profile(context)
+                        profile.put("seen_urls", JSONArray(results.map { it.url }))
+                        Python.getInstance().getModule("feed_bridge")
+                            .callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
+                                profile.toString(), surfaceFor(tab)).toString()
+                    }
+                }.getOrNull()
                 val globalPage = globalSearch.await()
                 if (globalPage != null) globalCursor = globalPage.nextCursor
                 val globalFound = globalPage?.items.orEmpty()
@@ -353,6 +355,15 @@ private fun DiscoverySearchScreen(
                         )
                     }
                 if (requestId != searchGeneration) return@launch
+                if (raw == null) {
+                    val combined = (if (append) results else emptyList()) + globalFound
+                    results = combined.distinctBy { it.url }
+                    hasMore = globalCursor != null
+                    status = if (results.isNotEmpty()) "${results.size} results"
+                        else if (hasMore) "Loading more supported results…"
+                        else "Search is temporarily unavailable. Check your connection and try again."
+                    return@launch
+                }
                 val json = JSONObject(raw)
                 page = if (append) page + 1 else 0
                 if (!json.optBoolean("ok")) {
