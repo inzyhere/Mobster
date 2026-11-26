@@ -839,7 +839,7 @@ internal fun YouTubeCustomPlayer(
         if (playbackFeedback.isNotBlank() &&
             playbackFeedback != "seek_forward" && playbackFeedback != "seek_backward") {
             Box(
-                Modifier.align(Alignment.Center).size(64.dp)
+                Modifier.align(Alignment.Center).size(56.dp)
                     .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
@@ -847,7 +847,7 @@ internal fun YouTubeCustomPlayer(
                     if (playbackFeedback == "play") Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
                     contentDescription = null,
                     tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(30.dp)
                 )
             }
         }
@@ -864,14 +864,14 @@ internal fun YouTubeCustomPlayer(
                         onPlaybackStarted()
                     }
                 },
-                modifier = Modifier.align(Alignment.Center).size(68.dp)
+                modifier = Modifier.align(Alignment.Center).size(56.dp)
                     .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), CircleShape)
             ) {
                 Icon(
                     if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                     contentDescription = if (playing) "Pause" else "Play",
                     tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(30.dp)
                 )
             }
         }
@@ -1709,7 +1709,7 @@ fun ResolvedMediaPlayer(
                 }
                 if (playbackFeedback.isNotBlank()) {
                     Box(
-                        Modifier.align(Alignment.Center).size(64.dp)
+                        Modifier.align(Alignment.Center).size(56.dp)
                             .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1717,7 +1717,7 @@ fun ResolvedMediaPlayer(
                             if (playbackFeedback == "play") Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
                             contentDescription = null,
                             tint = androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }
@@ -1737,14 +1737,14 @@ fun ResolvedMediaPlayer(
                                 showPlaybackFeedback("play")
                             }
                         },
-                        modifier = Modifier.align(Alignment.Center).size(68.dp)
+                        modifier = Modifier.align(Alignment.Center).size(56.dp)
                             .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), CircleShape)
                     ) {
                         Icon(
                             if (playerIsPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             contentDescription = if (playerIsPlaying) "Pause" else "Play",
                             tint = androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }
