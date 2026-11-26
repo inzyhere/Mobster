@@ -35,6 +35,7 @@ const db = getFirestore();
 const bucket = getStorage().bucket();
 const verifiedEmailAuth = createVerifiedEmailAuthService({ db, auth: getAuth(), emailDigestKey: () => contactEmailHmacKey.value() });
 const globalDiscovery = createGlobalDiscoveryService({
+  db,
   adapters: [createYouTubeDiscoveryAdapter({ apiKey: () => youtubeDataApiKey.value() })]
 });
 const liveStreamVerifier = createLiveStreamVerifier({
