@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -123,12 +122,23 @@ class DiscoverySearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val initialQuery = intent.getStringExtra(EXTRA_QUERY).orEmpty()
+        val initialTab = intent.getStringExtra(EXTRA_INITIAL_TAB).orEmpty()
         setContent {
             val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
             VidzapTheme(dark) {
                 DiscoverySearchScreen(
                     initialQuery = initialQuery,
+                    initialTab = initialTab,
                     onBack = { finish() },
+                    onNavigate = { destination ->
+                        if (destination != 6) {
+                            startActivity(Intent(this@DiscoverySearchActivity, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                putExtra(MainActivity.EXTRA_OPEN_TAB, destination)
+                            })
+                            finish()
+                        }
+                    },
                     onReturnResults = { term, payload ->
                         setResult(RESULT_OK, Intent().putExtra(EXTRA_RESULTS_JSON, payload)
                             .putExtra(EXTRA_RESULT_QUERY, term))
@@ -150,7 +160,9 @@ class DiscoverySearchActivity : ComponentActivity() {
 @Composable
 private fun DiscoverySearchScreen(
     initialQuery: String,
+    initialTab: String,
     onBack: () -> Unit,
+    onNavigate: (Int) -> Unit,
     onReturnResults: (String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -160,8 +172,7 @@ private fun DiscoverySearchScreen(
     var query by remember { mutableStateOf(defaultQuery) }
     var selectedTab by remember {
         mutableStateOf(
-            intent.getStringExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB)
-                ?.takeIf { it in setOf("All", "Videos", "Music", "Shorts", "Live") } ?: "All"
+            initialTab.takeIf { it in setOf("All", "Videos", "Music", "Shorts", "Live") } ?: "All"
         )
     }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
@@ -429,7 +440,7 @@ private fun DiscoverySearchScreen(
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding().navigationBarsPadding()
+            .statusBarsPadding()
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = MobsterSpacing.xxs, end = MobsterSpacing.sm, top = MobsterSpacing.xs, bottom = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum),
@@ -504,7 +515,7 @@ private fun DiscoverySearchScreen(
             }
         }
 
-        if (!hasSearched && suggestions.isEmpty()) {
+        if (!hasSearched && suggestions.isEmpty() && query.isBlank()) {
             Text("Popular Topics", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.lg, bottom = MobsterSpacing.sm),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
@@ -538,6 +549,35 @@ private fun DiscoverySearchScreen(
                             Icon(Icons.Outlined.Clear, contentDescription = "Remove search")
                         }
                     }
+                }
+            }
+        }
+
+        if (!hasSearched && query.isBlank()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = MobsterSpacing.md),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                ) {
+                    Icon(
+                        Icons.Outlined.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(64.dp),
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+                    )
+                    Text(
+                        "Search anything you love",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Discover videos across the web",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -678,6 +718,9 @@ private fun DiscoverySearchScreen(
                 }
             }
         }
+        MobsterBottomBar(selectedTab = 6, onSelect = { destination ->
+            if (destination != 6) onNavigate(destination)
+        })
     }
     downloadTarget?.let { item ->
         val headers = org.json.JSONObject().apply {

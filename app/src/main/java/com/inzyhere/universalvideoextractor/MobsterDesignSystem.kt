@@ -147,21 +147,27 @@ internal fun MobsterBottomBar(
     val destinations = listOf(
         Destination(0, "Home", Icons.Outlined.Home),
         Destination(2, "Shorts", Icons.Outlined.SmartDisplay),
-        Destination(8, "Live", Icons.Outlined.Sensors),
+        Destination(6, "Search", Icons.Outlined.Search),
         Destination(7, "Notifications", Icons.Outlined.Notifications),
         Destination(5, "Me", Icons.Outlined.PersonOutline)
     )
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MobsterSpacing.sm)
+            .navigationBarsPadding()
+            .padding(bottom = MobsterSpacing.xs),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
         contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 0.dp
+        tonalElevation = 0.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .padding(horizontal = MobsterSpacing.xs, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically

@@ -113,6 +113,12 @@ class MainActivity : ComponentActivity() {
     private var incomingAnalyzeUrl by mutableStateOf<String?>(null)
     private var incomingNotificationId by mutableStateOf<String?>(null)
     private var notificationLaunchSequence by mutableIntStateOf(0)
+    private var requestedTab by mutableIntStateOf(-1)
+    private var navigationSequence by mutableIntStateOf(0)
+
+    companion object {
+        const val EXTRA_OPEN_TAB = "com.inzyhere.mobster.OPEN_TAB"
+    }
 
     private fun importSharedMedia(payload: SharePayload) {
         payload.mediaUris.forEach { uri ->
@@ -226,6 +232,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
+            .takeIf { it in setOf(0, 2, 5, 7) } ?: -1
+        if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
         if (incomingNotificationId != null) notificationLaunchSequence++
@@ -242,10 +251,18 @@ class MainActivity : ComponentActivity() {
         val sharedLinkIntent = createSharedLinkIntent(payload)
         importSharedMedia(payload)
         incomingAnalyzeUrl = null
+        requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
+            .takeIf { it in setOf(0, 2, 5, 7) } ?: -1
+        if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
         if (incomingNotificationId != null) notificationLaunchSequence++
-        setContent { ExtractorApp(incomingAnalyzeUrl, clipboardLink, incomingNotificationId, notificationLaunchSequence) }
+        setContent {
+            ExtractorApp(
+                incomingAnalyzeUrl, clipboardLink, incomingNotificationId, notificationLaunchSequence,
+                requestedTab, navigationSequence
+            )
+        }
         sharedLinkIntent?.let(::startActivity)
     }
 }
@@ -255,7 +272,9 @@ private fun ExtractorApp(
     initialAnalyzeUrl: String? = null,
     clipboardUrl: String? = null,
     initialNotificationId: String? = null,
-    notificationLaunchSequence: Int = 0
+    notificationLaunchSequence: Int = 0,
+    requestedTab: Int = -1,
+    navigationSequence: Int = 0
 ) {
     val context = LocalContext.current
     var darkMode by remember { mutableStateOf(context.getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)) }
@@ -280,7 +299,9 @@ private fun ExtractorApp(
                 initialAnalyzeUrl = initialAnalyzeUrl,
                 clipboardUrl = clipboardUrl,
                 initialNotificationId = initialNotificationId,
-                notificationLaunchSequence = notificationLaunchSequence
+                notificationLaunchSequence = notificationLaunchSequence,
+                requestedTab = requestedTab,
+                navigationSequence = navigationSequence
             )
             if (showPermissionSetup) {
                 PermissionSetupWizard(
@@ -301,11 +322,18 @@ private fun ExtractorScreen(
     initialAnalyzeUrl: String? = null,
     clipboardUrl: String? = null,
     initialNotificationId: String? = null,
-    notificationLaunchSequence: Int = 0
+    notificationLaunchSequence: Int = 0,
+    requestedTab: Int = -1,
+    navigationSequence: Int = 0
 ) {
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
-    var activeTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
+    var activeTab by remember {
+        mutableIntStateOf(
+            requestedTab.takeIf { it in setOf(0, 2, 5, 7) }
+                ?: if (initialNotificationId != null) 5 else 0
+        )
+    }
     var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
     var downloadsReturnTab by remember { mutableIntStateOf(0) }
     var homeReselectKey by remember { mutableIntStateOf(0) }
@@ -324,6 +352,9 @@ private fun ExtractorScreen(
     }
     LaunchedEffect(initialNotificationId, notificationLaunchSequence) {
         if (!initialNotificationId.isNullOrBlank()) activeTab = 5
+    }
+    LaunchedEffect(requestedTab, navigationSequence) {
+        if (requestedTab in setOf(0, 2, 5, 7)) activeTab = requestedTab
     }
     BackHandler(enabled = true) {
         if (activeTab == 1) {
@@ -476,10 +507,6 @@ private fun ExtractorScreen(
                 MobsterBottomBar(selectedTab = activeTab) { destination ->
                     if (destination == 6) {
                         context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
-                    } else if (destination == 8) {
-                        context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java)
-                            .putExtra(DiscoverySearchActivity.EXTRA_QUERY, "live streams")
-                            .putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Live"))
                     } else if (destination == 0 && activeTab == 0) homeReselectKey++
                     else {
                         if (destination == 3) downloadsReturnTab = activeTab
@@ -493,7 +520,7 @@ private fun ExtractorScreen(
             0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
                     darkMode = darkMode,
-                    onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "popular videos")) },
+                    onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
                     onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },
                     onOpenSettings = { activeTab = 4 },
                     onToggleTheme = { onThemeChange(!darkMode) },
