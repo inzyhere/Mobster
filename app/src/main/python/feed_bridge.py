@@ -1542,71 +1542,39 @@ def _discovery_has_more(source_has_more, generic_discovery):
 
 
 def _personalized_discovery_lanes(profile, surface, fallback_lanes):
-    """Build provider discovery topics from the user's learned interests.
+    """Choose broad discovery categories from learned topic affinity.
 
-    The recommendation model ranks the resulting candidates; these topics only
-    guide candidate retrieval. Cold-start exploration uses broad editorial lanes
-    instead of generic popularity-search phrases.
+    Personal watch titles, searches and creator identities stay local. The
+    recommendation engine ranks the candidate pool using the full profile;
+    only coarse topic categories guide public provider retrieval.
     """
     profile = profile if isinstance(profile, dict) else {}
     suffix = "shorts" if surface == "shorts" else "videos"
+    allowed_topics = {
+        "gaming", "sports", "music", "comedy", "technology", "movies",
+        "dance", "food", "travel", "science", "news", "education",
+        "animation", "fitness", "animals", "fashion", "documentary",
+        "cooking", "history", "automotive", "business", "art",
+    }
     weighted = collections.Counter()
-
     topic_affinity = profile.get("topic_affinity") or {}
     if isinstance(topic_affinity, dict):
         for topic, score in topic_affinity.items():
             value = recommendation_engine._safe_float(score)
-            if str(topic or "").strip() and value > 0:
-                weighted[str(topic).strip()] += min(12.0, value) * 2.0
-
-    creator_affinity = profile.get("creator_affinity") or {}
-    followed = set(str(value).strip().casefold()
-                   for value in (profile.get("followed_creators") or []) if str(value).strip())
-    title_fields = ("liked_titles", "saved_titles", "watched_titles",
-                    "youtube_liked_titles", "searched_queries")
-    for field in title_fields:
-        values = profile.get(field) or []
-        if not isinstance(values, (list, tuple)):
-            continue
-        for rank, value in enumerate(reversed(values[-80:])):
-            decay = max(0.25, 1.0 - rank / 100.0)
-            for token in recommendation_engine._tokens(value):
-                weighted[token] += decay * (2.0 if field in ("liked_titles", "saved_titles") else 1.0)
-
-    events = profile.get("feedback_events") or []
-    if isinstance(events, list):
-        for event in events[-200:]:
-            if not isinstance(event, dict):
+            if value <= 0:
                 continue
-            kind = str(event.get("type") or "").lower()
-            if kind not in ("like", "save", "watch_complete", "watch_progress", "impression"):
-                continue
-            weight = 2.0 if kind in ("like", "save", "watch_complete") else 0.5
-            for token in recommendation_engine._tokens(event.get("title")):
-                weighted[token] += weight
+            safe_categories = set(recommendation_engine._tokens(topic)) & allowed_topics
+            for category in safe_categories:
+                weighted[category] += min(12.0, value)
 
-    if isinstance(creator_affinity, dict):
-        for creator, score in creator_affinity.items():
-            if recommendation_engine._safe_float(score) > 0 and str(creator or "").strip():
-                for token in recommendation_engine._tokens(creator):
-                    weighted[token] += min(5.0, recommendation_engine._safe_float(score)) * 0.35
-    for creator in followed:
-        for token in recommendation_engine._tokens(creator):
-            weighted[token] += 1.5
-
-    blocked = set(recommendation_engine._tokens("video videos shorts reels popular trending latest for you watch clips"))
     topics = []
-    for token, score in weighted.most_common(24):
-        if token in blocked or len(token) < 3:
-            continue
-        phrase = "%s %s" % (token, suffix)
+    for category, _score in weighted.most_common(8):
+        phrase = "%s %s" % (category, suffix)
         if phrase not in topics:
             topics.append(phrase)
-        if len(topics) >= 10:
-            break
 
-    # Keep discovery exploratory when the user's history is sparse, and blend
-    # that exploration with learned interests rather than replacing them.
+    # Cold-start exploration stays broad and varied. Full personal history is
+    # applied locally by rank_candidates after providers return candidates.
     for lane in fallback_lanes:
         if len(topics) >= 10:
             break
