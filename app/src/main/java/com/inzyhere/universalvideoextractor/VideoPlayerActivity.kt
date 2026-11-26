@@ -883,17 +883,31 @@ internal fun YouTubeCustomPlayer(
             }
         }
         if (fullscreenControlsVisible) {
-        MobsterSlimSeekBar(
-            positionMs = currentPositionMs,
-            durationMs = totalDurationMs,
-            onSeek = { target ->
-                revealFullscreenControls()
-                webView?.evaluateJavascript("mobsterSeek(${target / 1000f})", null)
-                currentPositionMs = target
-            },
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-        )
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (isFullscreen) .58f else .42f))
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatPlayerTime(currentPositionMs), color = androidx.compose.ui.graphics.Color.White,
+                        style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        if (totalDurationMs > 0L) "−${formatPlayerTime((totalDurationMs - currentPositionMs).coerceAtLeast(0L))}" else "LIVE",
+                        color = androidx.compose.ui.graphics.Color.White.copy(alpha = .88f),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                MobsterSlimSeekBar(
+                    positionMs = currentPositionMs,
+                    durationMs = totalDurationMs,
+                    onSeek = { target ->
+                        revealFullscreenControls()
+                        webView?.evaluateJavascript("mobsterSeek(${target / 1000f})", null)
+                        currentPositionMs = target
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 
@@ -1754,17 +1768,31 @@ fun ResolvedMediaPlayer(
                     }
                 }
                 if (fullscreenControlsVisible) {
-                MobsterSlimSeekBar(
-                    positionMs = currentPosition,
-                    durationMs = totalDuration,
-                    onSeek = { target ->
-                        revealFullscreenControls()
-                        player.seekTo(target)
-                        currentPosition = target
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
+                    Column(
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (isFullscreen) .58f else .42f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(formatPlayerTime(currentPosition), color = androidx.compose.ui.graphics.Color.White,
+                                style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                if (isLiveStream) "LIVE" else "−${formatPlayerTime((totalDuration - currentPosition).coerceAtLeast(0L))}",
+                                color = androidx.compose.ui.graphics.Color.White.copy(alpha = .88f),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        MobsterSlimSeekBar(
+                            positionMs = currentPosition,
+                            durationMs = totalDuration,
+                            onSeek = { target ->
+                                revealFullscreenControls()
+                                player.seekTo(target)
+                                currentPosition = target
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
         }
         }
