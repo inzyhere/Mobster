@@ -220,15 +220,32 @@ private class ManifestAwareDataSource(
 @OptIn(UnstableApi::class)
 object MediaPlaybackCache {
     private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
-    private val cacheKeyFactory = object : CacheKeyFactory {
-        override fun buildCacheKey(dataSpec: DataSpec): String {
-            val base = dataSpec.key ?: dataSpec.uri.toString()
-            val headers = dataSpec.httpRequestHeaders.entries
-                .sortedBy { it.key.lowercase() }
-                .joinToString("\n") { "${it.key.lowercase()}:${it.value}" }
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest((base + "\u0000" + headers).toByteArray(Charsets.UTF_8))
-            return "mobster:" + digest.joinToString("") { "%02x".format(it) }
+    /**
+     * Default headers are configured on the upstream factory, not copied into
+     * DataSpec.httpRequestHeaders. Include them here as well as per-request
+     * overrides; otherwise the same URL requested with different authorization,
+     * cookies or referer context can collide in the shared disk cache.
+     *
+     * Only the digest is stored as the cache key—never the raw header values.
+     */
+    private fun cacheKeyFactory(defaultHeaders: Map<String, String>): CacheKeyFactory {
+        val normalizedDefaults = java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)
+            .apply { putAll(defaultHeaders) }
+        return object : CacheKeyFactory {
+            override fun buildCacheKey(dataSpec: DataSpec): String {
+                val mergedHeaders = java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)
+                    .apply {
+                        putAll(normalizedDefaults)
+                        putAll(dataSpec.httpRequestHeaders)
+                    }
+                val headers = mergedHeaders.entries
+                    .sortedBy { it.key.lowercase() }
+                    .joinToString("\n") { "${it.key.lowercase()}:${it.value}" }
+                val base = dataSpec.key ?: dataSpec.uri.toString()
+                val digest = MessageDigest.getInstance("SHA-256")
+                    .digest((base + "\u0000" + headers).toByteArray(Charsets.UTF_8))
+                return "mobster:" + digest.joinToString("") { "%02x".format(it) }
+            }
         }
     }
     @Volatile private var instance: SimpleCache? = null
@@ -299,7 +316,7 @@ object MediaPlaybackCache {
         val measuredUpstream = MeasuringDataSourceFactory(upstream)
         val cachedMedia = CacheDataSource.Factory()
             .setCache(cache(context))
-            .setCacheKeyFactory(cacheKeyFactory)
+            .setCacheKeyFactory(cacheKeyFactory(headers))
             .setUpstreamDataSourceFactory(measuredUpstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .setEventListener(object : CacheDataSource.EventListener {
