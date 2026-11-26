@@ -530,6 +530,9 @@ internal fun YouTubeCustomPlayer(
     LaunchedEffect(isFullscreen) {
         revealFullscreenControls()
     }
+    LaunchedEffect(playing) {
+        if (!playing) revealFullscreenControls()
+    }
     LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion, playing) {
         if (fullscreenControlsVisible && playing) {
             delay(3_000)
@@ -1532,6 +1535,9 @@ fun ResolvedMediaPlayer(
             }
             LaunchedEffect(isFullscreen) {
                 revealFullscreenControls()
+            }
+            LaunchedEffect(playerIsPlaying) {
+                if (!playerIsPlaying) revealFullscreenControls()
             }
             LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion, playerIsPlaying) {
                 if (fullscreenControlsVisible && playerIsPlaying) {
