@@ -80,6 +80,7 @@ import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -182,6 +183,7 @@ private fun DiscoverySearchScreen(
     }
     var loading by remember { mutableStateOf(false) }
     var hasMore by remember { mutableStateOf(false) }
+    var globalCursor by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableStateOf(0) }
     var consecutiveEmptyPages by remember { mutableStateOf(0) }
     var searchGeneration by remember { mutableStateOf(0) }
@@ -294,6 +296,7 @@ private fun DiscoverySearchScreen(
         if (!append) {
             searchGeneration += 1
             page = 0
+            globalCursor = null
             consecutiveEmptyPages = 0
             results = emptyList()
             playlists = emptyList()
@@ -305,22 +308,59 @@ private fun DiscoverySearchScreen(
         status = if (append) "Loading more results…" else "Searching across platforms…"
         scope.launch {
             try {
+                // Query the supported server-side provider in parallel with the
+                // existing multi-provider local discovery path. If the account is
+                // signed out or the endpoint is not deployed yet, local discovery
+                // continues normally.
+                val globalSearch = async {
+                    if (signedInUid != null && tab != "Shorts" && tab != "Music") {
+                        runCatching {
+                            MobsterApi.discoverVideos(
+                                clean,
+                                cursor = if (append) globalCursor else null,
+                                limit = 20,
+                                regionCode = "IN",
+                                expectedUid = signedInUid
+                            )
+                        }.getOrNull()
+                    } else null
+                }
                 val raw = withContext(Dispatchers.IO) {
                     ensureVidzapPython(context)
                     MobsterCloudInteractions.awaitEngagementEvents()
-                val profile = FeedEngagement.profile(context)
+                    val profile = FeedEngagement.profile(context)
                     profile.put("seen_urls", JSONArray(results.map { it.url }))
                     Python.getInstance().getModule("feed_bridge")
                         .callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
                             profile.toString(), surfaceFor(tab)).toString()
                 }
+                val globalPage = globalSearch.await()
+                if (globalPage != null) globalCursor = globalPage.nextCursor
+                val globalFound = globalPage?.items.orEmpty()
+                    .filter { tab != "Live" || it.liveState == "live" || it.liveState == "upcoming" }
+                    .map { item ->
+                        DiscoverySearchResult(
+                            id = item.providerContentId,
+                            title = item.title,
+                            url = item.canonicalUrl,
+                            thumbnail = item.thumbnailUrl,
+                            uploader = item.creatorName,
+                            duration = 0,
+                            platform = "YouTube",
+                            channelId = item.creatorId,
+                            isLive = item.liveState == "live",
+                            liveStatus = item.liveState
+                        )
+                    }
                 if (requestId != searchGeneration) return@launch
                 val json = JSONObject(raw)
                 page = if (append) page + 1 else 0
                 if (!json.optBoolean("ok")) {
-                    if (!append) results = emptyList()
-                    hasMore = json.optBoolean("has_more", false)
-                    status = if (hasMore) "No matches in this batch · checking more sources…"
+                    val combined = (if (append) results else emptyList()) + globalFound
+                    results = combined.distinctBy { it.url }
+                    hasMore = json.optBoolean("has_more", false) || globalCursor != null
+                    status = if (results.isNotEmpty()) "${results.size} results"
+                        else if (hasMore) "No matches in this batch · checking more sources…"
                         else json.optString("error", "No results found. Try another search.")
                     if (hasMore && consecutiveEmptyPages < 3) {
                         consecutiveEmptyPages += 1
@@ -379,14 +419,15 @@ private fun DiscoverySearchScreen(
                             ))
                         }
                     }
-                    results = (if (append) results + found else found).distinctBy { it.url }
+                    val combinedFound = found + globalFound
+                    results = (if (append) results + combinedFound else combinedFound).distinctBy { it.url }
                     val sourceHasMore = json.optBoolean("has_more", false)
-                    hasMore = sourceHasMore
+                    hasMore = sourceHasMore || globalCursor != null
                     status = if (results.isEmpty() && playlists.isEmpty()) {
                         if (sourceHasMore) "No matches in this batch · checking more sources…"
                         else "No results found. Try a different phrase."
                     } else "${results.size} results"
-                    if (found.isEmpty() && foundPlaylists.isEmpty() && sourceHasMore && consecutiveEmptyPages < 3) {
+                    if (combinedFound.isEmpty() && foundPlaylists.isEmpty() && hasMore && consecutiveEmptyPages < 3) {
                         consecutiveEmptyPages += 1
                         val retryNumber = consecutiveEmptyPages
                         scope.launch {
@@ -396,7 +437,7 @@ private fun DiscoverySearchScreen(
                                 runSearch(clean, tab, append = true)
                             }
                         }
-                    } else if (found.isNotEmpty() || foundPlaylists.isNotEmpty()) {
+                    } else if (combinedFound.isNotEmpty() || foundPlaylists.isNotEmpty()) {
                         consecutiveEmptyPages = 0
                     }
                 }
