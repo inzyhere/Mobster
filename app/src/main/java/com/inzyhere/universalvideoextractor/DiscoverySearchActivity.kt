@@ -80,7 +80,6 @@ import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -166,6 +165,7 @@ private fun DiscoverySearchScreen(
         )
     }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
+    var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     val auth = remember { FirebaseAuth.getInstance() }
@@ -297,6 +297,7 @@ private fun DiscoverySearchScreen(
             searchGeneration += 1
             page = 0
             globalCursor = null
+            globalResults = emptyList()
             consecutiveEmptyPages = 0
             results = emptyList()
             playlists = emptyList()
@@ -306,40 +307,22 @@ private fun DiscoverySearchScreen(
         val requestId = searchGeneration
         loading = true
         status = if (append) "Loading more results…" else "Searching across platforms…"
-        scope.launch {
-            try {
-                // Query the supported server-side provider in parallel with the
-                // existing multi-provider local discovery path. If the account is
-                // signed out or the endpoint is not deployed yet, local discovery
-                // continues normally.
-                val globalSearch = async {
-                    if (signedInUid != null && tab != "Shorts" && tab != "Music" && (!append || globalCursor != null)) {
-                        runCatching {
-                            MobsterApi.discoverVideos(
-                                clean,
-                                cursor = if (append) globalCursor else null,
-                                limit = 20,
-                                regionCode = "IN",
-                                expectedUid = signedInUid
-                            )
-                        }.getOrNull()
-                    } else null
-                }
-                val raw = runCatching {
-                    withContext(Dispatchers.IO) {
-                        ensureVidzapPython(context)
-                        MobsterCloudInteractions.awaitEngagementEvents()
-                        val profile = FeedEngagement.profile(context)
-                        profile.put("seen_urls", JSONArray(results.map { it.url }))
-                        Python.getInstance().getModule("feed_bridge")
-                            .callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
-                                profile.toString(), surfaceFor(tab)).toString()
-                    }
-                }.getOrNull()
-                val globalPage = globalSearch.await()
+        // Keep the supported server-side provider independent from local search:
+        // a slow API or cold function must never delay results already found locally.
+        if (signedInUid != null && tab != "Shorts" && tab != "Music" && (!append || globalCursor != null)) {
+            scope.launch {
+                val globalPage = runCatching {
+                    MobsterApi.discoverVideos(
+                        clean,
+                        cursor = if (append) globalCursor else null,
+                        limit = 20,
+                        regionCode = "IN",
+                        expectedUid = signedInUid
+                    )
+                }.getOrNull() ?: return@launch
                 if (requestId != searchGeneration || query.trim() != clean || selectedTab != tab) return@launch
-                if (globalPage != null) globalCursor = globalPage.nextCursor
-                val globalFound = globalPage?.items.orEmpty()
+                globalCursor = globalPage.nextCursor
+                val discovered = globalPage.items
                     .filter { tab != "Live" || it.liveState == "live" || it.liveState == "upcoming" }
                     .map { item ->
                         DiscoverySearchResult(
@@ -355,9 +338,30 @@ private fun DiscoverySearchScreen(
                             liveStatus = item.liveState
                         )
                     }
-                if (requestId != searchGeneration) return@launch
+                globalResults = (if (append) globalResults else emptyList()) + discovered
+                globalResults = globalResults.distinctBy { it.url }
+                results = (if (append) results else emptyList()) + discovered
+                results = results.distinctBy { it.url }
+                hasMore = hasMore || globalCursor != null
+                if (discovered.isNotEmpty()) status = "${results.size} results"
+            }
+        }
+        scope.launch {
+            try {
+                val raw = runCatching {
+                    withContext(Dispatchers.IO) {
+                        ensureVidzapPython(context)
+                        MobsterCloudInteractions.awaitEngagementEvents()
+                        val profile = FeedEngagement.profile(context)
+                        profile.put("seen_urls", JSONArray(results.map { it.url }))
+                        Python.getInstance().getModule("feed_bridge")
+                            .callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
+                                profile.toString(), surfaceFor(tab)).toString()
+                    }
+                }.getOrNull()
+                if (requestId != searchGeneration || query.trim() != clean || selectedTab != tab) return@launch
                 if (raw == null) {
-                    val combined = (if (append) results else emptyList()) + globalFound
+                    val combined = (if (append) results else emptyList()) + globalResults
                     results = combined.distinctBy { it.url }
                     hasMore = globalCursor != null
                     status = if (results.isNotEmpty()) "${results.size} results"
@@ -368,7 +372,7 @@ private fun DiscoverySearchScreen(
                 val json = JSONObject(raw)
                 page = if (append) page + 1 else 0
                 if (!json.optBoolean("ok")) {
-                    val combined = (if (append) results else emptyList()) + globalFound
+                    val combined = (if (append) results else emptyList()) + globalResults
                     results = combined.distinctBy { it.url }
                     hasMore = json.optBoolean("has_more", false) || globalCursor != null
                     status = if (results.isNotEmpty()) "${results.size} results"
@@ -431,7 +435,7 @@ private fun DiscoverySearchScreen(
                             ))
                         }
                     }
-                    val combinedFound = found + globalFound
+                    val combinedFound = found + globalResults
                     results = (if (append) results + combinedFound else combinedFound).distinctBy { it.url }
                     val sourceHasMore = json.optBoolean("has_more", false)
                     hasMore = sourceHasMore || globalCursor != null
