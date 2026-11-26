@@ -476,6 +476,10 @@ private fun ExtractorScreen(
                 MobsterBottomBar(selectedTab = activeTab) { destination ->
                     if (destination == 6) {
                         context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
+                    } else if (destination == 8) {
+                        context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java)
+                            .putExtra(DiscoverySearchActivity.EXTRA_QUERY, "live streams")
+                            .putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Live"))
                     } else if (destination == 0 && activeTab == 0) homeReselectKey++
                     else {
                         if (destination == 3) downloadsReturnTab = activeTab
