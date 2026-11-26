@@ -224,7 +224,7 @@ internal object PlaybackStreamResolver {
         val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec, maxVideoHeight)
         val keyLockEntry = mutexFor(key)
         val keyMutex = keyLockEntry.mutex
-        val wasInFlight = keyMutex.isLocked
+        val wasInFlight = keyLockEntry.users > 1 || keyMutex.isLocked
         val lockWaitStartedAt = SystemClock.elapsedRealtime()
         try {
             keyMutex.withLock {
