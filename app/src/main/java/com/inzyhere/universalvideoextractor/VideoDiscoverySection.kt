@@ -1010,7 +1010,7 @@ fun VideoDiscoverySection(
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
-                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, true)
+                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, false)
                         })
                     }
                 },
@@ -1472,9 +1472,13 @@ private fun FeedVideoCard(
                                     modifier = Modifier
                                 )
                             }
-                            IconButton(onClick = onClosePlayer) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Close player", tint = Color.White)
-                            }
+                        }
+                        IconButton(
+                            onClick = onClosePlayer,
+                            modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Close player", tint = Color.White)
                         }
                     }
                 }
