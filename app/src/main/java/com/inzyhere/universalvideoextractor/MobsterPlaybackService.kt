@@ -131,7 +131,12 @@ class MobsterPlaybackService : MediaSessionService() {
             } else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
             state.putBoolean(KEY_PLAY_WHEN_READY, true).apply()
             val managedSource = mediaItem?.let { item ->
-                if (!preloadedHomeSources.containsKey(item.mediaId)) {
+                val existing = preloadedHomeSources[item.mediaId]
+                if (existing == null || existing.item != item) {
+                    // A retry can resolve the same page to a refreshed signed
+                    // media URL. Replace the old preload entry instead of handing
+                    // the player a stale source registered under the same page key.
+                    existing?.let { preloadManager.remove(it.source) }
                     val ranking = homePreloadPolicy.currentIndex.takeIf { it != C.INDEX_UNSET } ?: 0
                     preloadManager.add(source, ranking)
                     preloadedHomeSources[item.mediaId] = HomeRegisteredSource(item, source, ranking)
