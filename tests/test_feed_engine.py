@@ -352,11 +352,10 @@ class ShortsCandidateFilterTests(unittest.TestCase):
             "url": "https://www.instagram.com/reel/abc123/", "duration": 0
         }))
 
-    def test_unknown_duration_indexed_watch_result_is_kept_provisionally(self):
-        # Indexed search results often have no duration metadata. The Shorts
-        # search query itself is short-form; filtering all unknowns caused empty
-        # feeds even when public indexes returned concrete video URLs.
-        self.assertTrue(feed_bridge._is_short_candidate({
+    def test_unknown_duration_generic_watch_result_is_rejected(self):
+        # A generic watch URL without duration metadata cannot be assumed to
+        # be a Short; only explicit Shorts/Reels routes bypass duration checks.
+        self.assertFalse(feed_bridge._is_short_candidate({
             "url": "https://www.youtube.com/watch?v=abc123", "duration": 0,
             "_indexed_result": True,
         }))
