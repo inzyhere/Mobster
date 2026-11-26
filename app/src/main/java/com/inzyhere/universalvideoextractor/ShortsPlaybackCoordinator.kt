@@ -140,15 +140,14 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             override fun onCompleted(mediaItem: MediaItem) {
                 Log.d(
                     "MobsterPlaybackMetrics",
-                    "surface=shorts preload_completed media_id=${mediaItem.mediaId}"
+                    "surface=shorts preload_completed"
                 )
             }
 
             override fun onError(exception: androidx.media3.exoplayer.source.preload.PreloadException) {
                 Log.w(
                     "MobsterPlaybackMetrics",
-                    "surface=shorts preload_error",
-                    exception
+                    "surface=shorts preload_error type=${exception.javaClass.simpleName}"
                 )
             }
         })
