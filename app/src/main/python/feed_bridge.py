@@ -886,7 +886,7 @@ def _fetch_internet_archive_videos(query, per_source, offset=0):
     """Search Internet Archive's public Advanced Search API for movie items."""
     query = str(query or "").strip()
     if not query:
-        query = "popular videos"
+        return []
     # Quote a phrase and escape Lucene syntax so user input cannot alter the
     # media-type restriction or inject arbitrary query operators.
     phrase = re.sub(r'([+\-&|!(){}\[\]^"~*?:\\/])', r'\\\1', query)
