@@ -1791,7 +1791,12 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
 
         formats = [
             item for item in (analysis.get("formats") or [])
-            if isinstance(item, dict) and item.get("format_id") and int(item.get("height") or 0) > 0
+            if isinstance(item, dict) and item.get("format_id") and (
+                int(item.get("height") or 0) > 0 or (
+                    analysis.get("direct_media") and
+                    str(analysis.get("mime_type") or "").lower().startswith("video/")
+                )
+            )
         ]
         if not formats:
             raise RuntimeError("Video %d of %d has no downloadable video format." % (index, total))
