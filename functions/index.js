@@ -15,6 +15,7 @@ const { listNotifications, markNotificationRead, deleteNotification } = require(
 const { registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences } = require("./notification-settings");
 const { deliverNotificationPush } = require("./push-delivery");
 const { searchDiscoverableUsers } = require("./discovery");
+const { createYouTubeDiscoveryAdapter, createGlobalDiscoveryService } = require("./global-discovery");
 const { createPulseService } = require("./pulse");
 const { createLiveStreamVerifier } = require("./live-stream-verification");
 const { createYouTubeLiveStatusAdapter } = require("./youtube-live-status");
@@ -33,6 +34,10 @@ initializeApp();
 const db = getFirestore();
 const bucket = getStorage().bucket();
 const verifiedEmailAuth = createVerifiedEmailAuthService({ db, auth: getAuth(), emailDigestKey: () => contactEmailHmacKey.value() });
+const globalDiscovery = createGlobalDiscoveryService({
+  db,
+  adapters: [createYouTubeDiscoveryAdapter({ apiKey: () => youtubeDataApiKey.value() })]
+});
 const liveStreamVerifier = createLiveStreamVerifier({
   adapters: { youtube: createYouTubeLiveStatusAdapter({ apiKey: () => youtubeDataApiKey.value() }) }
 });
@@ -159,6 +164,7 @@ exports.mobsterApiV1 = onRequest(
     getNotificationPreferences: (args) => getNotificationPreferences({ db, ...args }),
     updateNotificationPreferences: (args) => updateNotificationPreferences({ db, ...args }),
     searchDiscoverableUsers: (args) => searchDiscoverableUsers({ db, ...args }),
+    searchDiscoverableVideos: (args) => globalDiscovery.search(args),
     createPulseMoment: (args) => pulseService.createPulseMoment(args),
     joinPulseMoment: (args) => pulseService.joinPulseMoment(args),
     leavePulseMoment: (args) => pulseService.leavePulseMoment(args),
