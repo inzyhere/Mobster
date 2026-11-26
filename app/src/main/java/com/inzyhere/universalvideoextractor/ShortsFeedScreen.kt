@@ -398,7 +398,7 @@ internal fun ShortsFeedScreen(
                     hasMore = false
                 }
             }
-            android.util.Log.e("MobsterShorts", "Short feed failed", t)
+            android.util.Log.e("MobsterShorts", "Short feed failed type=${t.javaClass.simpleName}")
         } finally {
             if (requestId == requestGeneration) {
                 loading = false
@@ -934,7 +934,7 @@ private fun ShortVideoPage(
                                 ).build()
                             subtitlesEnabled = nextEnabled
                         }.onFailure {
-                            android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player", it)
+                            android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player type=${it.javaClass.simpleName}")
                             Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -1084,7 +1084,7 @@ private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) 
                 group.isSupported && group.length > 0
         }
     }.getOrElse {
-        android.util.Log.w("MobsterShorts", "Could not inspect subtitle tracks on the active player", it)
+        android.util.Log.w("MobsterShorts", "Could not inspect subtitle tracks on the active player type=${it.javaClass.simpleName}")
         false
     }
     if (!available) {
@@ -1096,7 +1096,7 @@ private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) 
             context, "Subtitles", player, androidx.media3.common.C.TRACK_TYPE_TEXT
         ).build().show()
     }.onFailure {
-        android.util.Log.e("MobsterShorts", "Could not open subtitle selector", it)
+        android.util.Log.e("MobsterShorts", "Could not open subtitle selector type=${it.javaClass.simpleName}")
         Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
     }
 }
