@@ -1,68 +1,122 @@
 # Mobster completion tracker
 
-## Account authentication and cloud-interaction implementation — 2026-11-26
+Updated: 2026-11-26  
+Primary implementation branch: `feature/mobster-discovery-feed`  
+Source head at this checkpoint, immediately before this tracker update: `36748d3657bb10dc34ba9e2cd83d13e93ef3dce6`
 
-- The account-auth branch implements Firebase phone OTP, username/password credentials, phone-based recovery, SMS MFA enrollment/challenges, optional Google linking/sign-in, and a separate optional YouTube connection. Firebase Console configuration and device verification remain outstanding.
-- Account-owned saved videos, likes, dislikes, per-surface feedback, and watch history use UID-scoped Firestore collections with live listeners. Existing local saved/liked/history records migrate to Firestore and are cleared only after successful cloud writes.
-- Non-YouTube creator follows now use `users/{uid}/creatorFollows`, with an owner-scoped Firestore rule, live state flow, and migration of the legacy account-scoped local follow set. YouTube subscriptions continue to use the official YouTube account/API rather than being duplicated as Mobster follows.
-- Signed-out save/like/dislike/feedback actions can be resumed after authentication. The Me account entry routes signed-out users to authentication and signed-in users to their own profile/posts.
-- Local theme, downloads, playback caches, device settings, and bounded ranker-model/training caches remain device-local. Feed/search/playback interaction events now use a private UID-scoped Firestore stream capped at 1,000 records; anonymous browsing events are session-memory-only. Aggregate recommendation-model synchronization remains explicitly consent-gated and sends model weights/metrics, not raw event logs.
-- Background download suggestions now read the authenticated user's Firestore engagement stream directly, including in a fresh WorkManager process; no removed local event-log dependency remains. Search/watch-history removal and account history clearing also remove the corresponding cloud learning events.
-- Status: **source implementation only; no build, automated tests, Firebase deployment, or device tests have been run in this work phase.** Do not mark account acceptance as verified until the separate validation phase succeeds.
+This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
-## Review APK release gate — 2026-11-24
+## Current checkpoint — 2026-11-26
 
-**Do not build or distribute a review APK until every applicable item below is implemented and verified.** Source presence alone is not a pass. Mark an item verified only after its required automated or physical-device check has actually succeeded. Keep the user's acceptance checklist intact across future implementation sessions.
+- The active Mobster implementation remains on `feature/mobster-discovery-feed`. The original branch and all historical branches were read-only during this reconciliation; no branch was reset, deleted, force-updated or merged wholesale.
+- Eight live repository branches were audited: the six-branch baseline plus `feature/mobster-account-auth-cloud-data` and `recovery/mobster-ui-mockup`. Exact heads, merge bases, ahead/behind counts and changed paths are recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md`.
+- The account/cloud branch was reviewed at head `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305`. Runtime, tests, Firestore rules, global-discovery and playback changes were selectively ported; the two branch-specific CI workflows were not copied. Its Android search-screen implementation was not copied wholesale because it referenced Activity state from a top-level composable; the global provider behavior was merged into the active Search screen while preserving its approved navigation and empty state.
+- The 29-commit playlist/recovery branch is a prefix of the 78-commit playback/Shorts branch, not a separate implementation line. The older device-local creator-follow store and duplicate single-item Shorts activity remain unported because active Mobster uses the server-authoritative social graph and the session-based Shorts player.
+- The browser/search branch is superseded by the more developed active BrowserActivity and discovery-first Home/Search routing. The VidMate research branch remains isolated to research documentation/workflow; no proprietary assets or source were copied. The main branch's guarded Firebase deployment workflow has a safer active-branch counterpart; no workflow was dispatched.
+- Current Home/Search/Profile/Notifications/Downloads/Settings and playback source remains implementation-only until the staged validation gate is completed.
 
-### Locked visual direction
-- Player: transparent controls.
-- Navigation: Liquid Glass treatment only on navigation.
-- Profiles and social screens: selective glass surfaces.
-- Do not apply blanket glass effects to the Home feed or media content.
+## Locked visual direction — uploaded Mobster dark/light showcase
 
-### Acceptance checklist
-Status key: `USER-CONFIRMED` = user reported working; `IMPLEMENTED / UNVERIFIED` = source exists but acceptance test is pending; `PENDING` = not yet proven complete.
+The user's later mockup request supersedes older floating-glass navigation and full-width Home-card proposals wherever they conflict. `docs/MOBSTER_VISUAL_SYSTEM.md` is the authoritative current visual contract.
 
-1. Installation and launch
-   - [USER-CONFIRMED] App installs and opens without crashing.
-   - [USER-CONFIRMED] No old Vidzap branding/screens observed.
-   - [IMPLEMENTED / UNVERIFIED] Bottom navigation routes Home, Shorts, Downloads, Settings and Me; History is a Me subpage. Verify every destination on device.
-   - [IMPLEMENTED / UNVERIFIED] Back from History returns to Me; Back from other non-Home destinations returns Home; Back from Home backgrounds the task. Verify on device.
+- Dark mode uses charcoal surfaces (`#121212`, `#1C1C1E`, `#242428)); light mode uses a soft neutral canvas and white content surfaces.
+- Use sans-serif typography, restrained Mobster red, inset rounded Home cards and solid content surfaces. Avoid blanket glass, excessive blur, large shadows and decorative motion.
+- Primary navigation is exactly **Home · Shorts · Search · Notifications · Me**. It is a compact, flat, full-width bar with a subtle top divider—not a floating translucent pill.
+- Downloads and Settings remain accessible from Me. They are not removed to make room for the five primary destinations.
+- Search opens to the mockup's blank state with Popular Topics, recent searches and “Search anything you love”; it must not automatically run `popular videos`.
+- Home discovery loads independently of Search. Search results keep All, Videos, Music, Shorts and Live tabs.
+- The mockup's screen set also includes Player, Live/Pulse, Download Quality, Downloads, Clipboard prompt, Profile, Create Post (Audio), Community Feed, Notifications and Settings.
+- User-visible branding remains Mobster. Legacy internal class names/preferences may remain during a safe migration, but must not appear in user-facing copy or destinations.
 
-2. Home feed and playback
-   - [PENDING] Home feed loads without freezing and shows useful content without a search query.
-   - [PENDING] Thumbnails/titles load; playback starts with sound.
-   - [PENDING] Pause, resume, seek and fullscreen work.
-   - [USER-REPORTED CORRECTED] Player overlay controls hide/reappear correctly; full regression still required.
-   - [PENDING] Switching videos stops previous audio; unavailable videos fail gracefully.
+## Acceptance checklist
 
-3. Search and discovery
-   - [IMPLEMENTED / UNVERIFIED] Search initially discovers `popular videos`.
-   - [PENDING] Search results and Video, Music, Shorts, Live categories pass.
-   - [IMPLEMENTED / UNVERIFIED] People discovery, profile routing and load-more need end-to-end verification.
+Status key: `USER-CONFIRMED` = the user previously reported the behavior working; `IMPLEMENTED / UNVERIFIED` = source exists but the required acceptance test is pending; `PENDING` = not yet proven complete.
 
-4. Account and profile
-   - [IMPLEMENTED / UNVERIFIED] Phone OTP sign-up/login, username/password login, phone-based password recovery, SMS 2FA enrollment/challenges, optional Google sign-in/linking, separate optional YouTube connection, account-correct profile, display-name edit, profile-picture upload/display, sign-out and account-switch data isolation require end-to-end verification.
+1. **Installation, launch and navigation**
+   - [USER-CONFIRMED] The app installs and opens without crashing.
+   - [USER-CONFIRMED] No old Vidzap branding/screens were observed in the previously reviewed build.
+   - [IMPLEMENTED / UNVERIFIED] Bottom navigation routes Home, Shorts, Search, Notifications and Me. Downloads, Settings and Watch History remain reachable through Me.
+   - [IMPLEMENTED / UNVERIFIED] Back unwinds nested Me destinations, returns from non-Home destinations to Home, and backgrounds the task from Home.
 
-5. Social and notifications
-   - [IMPLEMENTED / UNVERIFIED] Follow/request, text posts, in-app voice posts, audio uploads, supported likes/comments, notification inbox/routing/read-unread/delete require end-to-end verification.
+2. **Home feed and playback**
+   - [IMPLEMENTED / UNVERIFIED] Home loads useful discovery independently of the Search query, restores cached content first, supports refresh/pagination and keeps source diagnostics out of consumer-facing UI.
+   - [IMPLEMENTED / UNVERIFIED] Home cards preserve validated source aspect ratios, with 16:9 fallback, and use the approved inset/rounded mockup layout.
+   - [IMPLEMENTED / UNVERIFIED] Shared playback resolution, in-feed Home playback, dedicated player handoff, first-frame/overlay behavior and graceful unavailable-source handling exist in source.
+   - [PENDING] Verify sound, pause/resume, seek, fullscreen, captions/tracks, orientation, previous-player shutdown, background/foreground and long-form playback on device.
+   - [USER-REPORTED CORRECTED] Home player overlay title and reveal/hide behavior were previously corrected; full regression remains required.
 
-6. Live and Pulse
-   - [IMPLEMENTED / UNVERIFIED] Verified live-only classification and Pulse eligibility exist in source; playback, interaction responsiveness, and exclusion of VOD/upcoming/ended streams require provider/device verification.
+3. **Search and discovery**
+   - [IMPLEMENTED / UNVERIFIED] Empty Search shows Popular Topics, recent searches and the mockup prompt; no automatic `popular videos` request.
+   - [IMPLEMENTED / UNVERIFIED] Results retain All, Videos, Music, Shorts and Live tabs, suggestions, history controls, pagination and browser/analyzer URL routing.
+   - [IMPLEMENTED / UNVERIFIED] Signed-in accounts can receive supplemental results from the quota-bounded YouTube Data API adapter; local cross-provider discovery remains independent and is the fallback when the backend adapter is unavailable.
+   - [IMPLEMENTED / UNVERIFIED] The Live tab filters global-provider results to `live`; upcoming/ended items are not promoted as current live. Local-provider classification and provider freshness still require end-to-end verification.
+   - [PENDING] The global discovery architecture is phased: YouTube is the first backend adapter, not a completed global index or full mixed-feed API.
 
-7. Downloads and stability
-   - [IMPLEMENTED / UNVERIFIED] Supported public non-DRM downloads, visible progress, pause/resume, background/reopen recovery and downloaded-file opening require device verification.
-   - [IMPLEMENTED / UNVERIFIED] Automatic subtitle sidecar downloads removed; verify no automatic subtitle-download path remains.
-   - [IMPLEMENTED / UNVERIFIED] Completion notification opens the downloaded item in Mobster's local player; tap-test required.
-   - [IMPLEMENTED / UNVERIFIED] Downloads display thumbnail grid with per-item text-only Play/Delete overflow actions; verify MediaStore and SAF deletion/opening.
-   - [PENDING] No unexpected crashes or major battery/thermal regressions.
+4. **Authentication and account**
+   - [IMPLEMENTED / UNVERIFIED] Phone OTP, username/password linked to the canonical Firebase UID, verified contact-email setup, phone-based recovery, SMS MFA gating, optional Google sign-in/linking and separate optional YouTube authorization exist in source.
+   - [IMPLEMENTED / UNVERIFIED] Sign-out/account-switch isolation, profile identity, display-name edit, profile picture, privacy/discoverability, own-profile posts and account deletion require end-to-end verification.
+   - [PENDING] Firebase Console configuration, verified contact-email delivery, real SMS/MFA delivery and provider-collision recovery have not been verified.
 
-### Build policy
-- The review APK is the final acceptance artifact, not a substitute for the checklist.
-- Before building: source audit, backend/Python tests, Android compile, manifest/package/signature checks, and available emulator/device regression checks must be completed and results recorded.
-- No APK build is authorized merely because the Termux script works. Do not call the version build-ready until the acceptance gate is satisfied.
-- A physical-device-only check must remain explicitly unverified until the user or an authorized test device confirms it.
-- Remind the user when all acceptance criteria are genuinely complete; do not send a premature completion notification.
+5. **Profiles, social and notifications**
+   - [IMPLEMENTED / UNVERIFIED] UID-scoped saves, likes/dislikes, creator follows, follow requests, block/report, text/audio posts, comments, profile counts, notification inbox, read/unread/delete and push preferences exist in source.
+   - [PENDING] Verify cross-account isolation, private-profile requests, block behavior, audio upload/playback, moderation and notification deep links on device/emulator.
+
+6. **Live and Pulse**
+   - [IMPLEMENTED / UNVERIFIED] Server-side provider verification and Pulse eligibility exist; unsupported/unverifiable streams fail closed.
+   - [IMPLEMENTED / UNVERIFIED] Pulse is the sole native live-audience expression system. Do not add live like/dislike, generic emoji reactions, applause counters, audience ranking, artificial crowd activity or a chat-replacement mechanic.
+   - [PENDING] Verify only currently-live streams can join Pulse; VOD, upcoming, ended and unverifiable streams must be excluded. Test cancellation, rate limits, accessibility and small/large audiences.
+
+7. **Downloads and playback stability**
+   - [IMPLEMENTED / UNVERIFIED] Existing URL extraction, yt-dlp fallback, native adapters, Media3 playback, queue persistence, WorkManager recovery, resumable range downloads, torrent controls, format selection and quality/schedule sheet remain in source.
+   - [IMPLEMENTED / UNVERIFIED] Download quality, progress, pause/resume/retry/cancel, background/reopen recovery, MediaStore/SAF open/delete and completion notification require device verification.
+   - [IMPLEMENTED / UNVERIFIED] Automatic subtitle sidecar downloads remain removed; completion notification routes to Mobster's local player; Downloads retains All / Downloading / Completed and thumbnail-grid actions.
+   - [PENDING] No unexpected crashes, audio overlap, resource leaks or major battery/thermal regressions.
+
+8. **Privacy, backend and platform portability**
+   - [IMPLEMENTED / UNVERIFIED] Private account data is UID-scoped; public profiles use an explicit public projection; contact email, phone, tokens, follow edges, reports, staff roles and provider quotas are server-owned or denied to direct client access.
+   - [IMPLEMENTED / UNVERIFIED] The backend is API-first and modular, with Firebase as an initial infrastructure adapter; Android is not the business-rule authority.
+   - [PENDING] Run Node tests, Firestore emulator/rules tests, security regression checks and account-deletion recovery tests. No backend deployment is claimed.
+
+## Latest implementation slice — 2026-11-26
+
+### Reviewed playback and privacy hardening
+
+- `7eb9a003a3b52b58877796e083b9b2732edfe298` — include sanitized request headers in the playback cache key so different request contexts cannot reuse an incompatible cached resolution.
+- `40385088bcf612d4d947662e74d54cd4fc5dd4c1` — remove sensitive provider details from extraction diagnostics.
+- `51e2e9a61a13c52c5caee29f9cf44d87f1c6c6e3` — correct Android background-restriction handling and retain adaptive preload depth based on network/memory policy.
+- `0a23dcd615308fd62724bf27c49047b13b510b64` — guard stale playback-source registration and redact signed source URLs from service diagnostics.
+- `211ee1d4910265e9858fc5452af1f780aecfa2cf` — prevent Shorts preload-window races and redact source identifiers in coordinator logs.
+- `b9db516d9a1b918b9fd982b380552da9ce6c3c4e` — align Shorts pager/preparation window with the bounded adaptive preload depth.
+- `88445374343b199ad1160b10edaaf36d27eb4562` — redact source URLs and exception details in full-player diagnostics.
+- `df0328047bbf7b89f1ac6bf0987b70a131208492` — protect keyed resolver mutexes with caller leases so an idle-looking lock cannot be evicted while a caller is waiting; this preserves in-flight extraction deduplication.
+- `36748d3657bb10dc34ba9e2cd83d13e93ef3dce6` — measure Home preload media-source construction separately from resolver and first-frame timing.
+
+### Authenticated global YouTube discovery
+
+- `7138881e665d65eef1026f4817001ce6568ec848` — add provider-neutral global-video response models and authenticated Mobster API client.
+- `71cedb17c2f149c0e4a32dd26818739cb89d3a32` — deny client access to global provider quota/rate-limit documents.
+- `5e8e416cb90edb29b2e0dd82d09163131ce6c86e` and `6bb73aafa24ef9f082e0ab20118bba9f24589bfc` — add the authenticated API route and route tests.
+- `c2d5498501db9bf049155ddd93dcb5e5d4dcad8d` — register the provider service and Secret Manager-backed YouTube key.
+- `68d0daf6f00fecacd61b1000d373c7594f16ac3c` — include the new service and tests in Functions syntax validation.
+- `ac1104048e66d0a6669d387dc631088e195948ec` and `0bfab4bad5d0b2c61b637a750267452221ba8888` — add the quota-bounded YouTube adapter and ensure missing credentials fail before consuming the shared search budget.
+- `898e56d2e27629ecd8db7772701f8fc35186207f` and `fdd51e64d4e2e6e9305cbd84575bf422bf8c3a77` — integrate the authenticated provider in parallel with local search, preserve the mockup empty state/navigation, exclude upcoming results from Live, and reset provider pagination with query changes.
+- The adapter is YouTube-only and transient. It is not a canonical global content index or a complete multi-provider mixed-feed service. No Firebase deployment or API-key configuration was performed.
+
+### Mockup and documentation alignment
+
+- `dc9751df1a64a56c9223c46e82ac62dd72c74ebf` — replace the floating glass navigation card with the compact flat five-destination Mobster bar.
+- `32e5a98432c1d533f4cd3e95969c8fd8a68793bf` — make the uploaded dark/light showcase authoritative in the visual system.
+- `be9e96e974739ec007074a4181d7eb775cda9fef` — correct README search, account/privacy and OpenCode-only APK build guidance; remove the obsolete hard-coded administrator email/deploy instructions.
+- `248a4614e0eec4e2911d9ae0a0cc5d2008828067` — mark the older full-width Home UX proposal as superseded where it conflicts with the later mockup.
+- `b88828c7aff5760d6f77a1463bda53620d6ebad5` and `3c56084d78f8d7376fcf53500eb91e188e86bf01` — add global-discovery implementation and playback-diagnostics evidence.
+
+## Build and validation policy
+
+- The final fresh APK is built only through the OpenCode Android GUI from this single reconciled branch. Termux may host the OpenCode server; it is not the APK build environment. Do not use GitHub Actions to build the final APK.
+- Before building, finish branch/path reconciliation, run the Python and Functions tests, compile Android, resolve the Chaquopy/Python 3.11 blocker, validate manifest/package/signature and perform available emulator/device checks.
+- OpenCode must produce one APK containing all reviewed upgrades in the same source tree. Then install, device-verify and copy the verified APK to Android Downloads.
+- No production deployment, Firebase billing activation, destructive branch operation or workflow dispatch is authorized without explicit owner approval.
+- **Current validation status:** no Node tests, Python tests, Firestore emulator checks, Android/Gradle build, APK creation or physical-device checks have been run in this work slice. The acceptance gate remains closed.
 
 ## Pulse provider-verification cancellation (2026-11-24)
 
