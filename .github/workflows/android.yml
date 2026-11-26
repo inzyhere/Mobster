@@ -1,6 +1,8 @@
 name: Validate Mobster and optionally build Android APK
 
 on:
+  push:
+    branches: [ feature/mobster-discovery-feed ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
