@@ -33,24 +33,40 @@ import org.chromium.net.CronetEngine
 @OptIn(UnstableApi::class)
 private object MobsterDeliveryLatencyMetrics {
     private const val WINDOW_SIZE = 64
-    private val samplesMs = ArrayDeque<Long>()
-    private var sampleCount = 0L
-    private var failureCount = 0L
+    private const val MAX_TRACKED_HOSTS = 32
+
+    private data class HostWindow(
+        val samplesMs: ArrayDeque<Long> = ArrayDeque(),
+        var requestCount: Long = 0L,
+        var failureCount: Long = 0L
+    )
+
+    // Keep independent windows per upstream host. A global percentile labelled
+    // with the current host hides provider-specific latency and leads to bad
+    // routing decisions.
+    private val hosts = object : LinkedHashMap<String, HostWindow>(
+        MAX_TRACKED_HOSTS, 0.75f, true
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, HostWindow>?): Boolean =
+            size > MAX_TRACKED_HOSTS
+    }
 
     @Synchronized
     fun record(uri: Uri, durationMs: Long, succeeded: Boolean) {
         if (uri.scheme != "http" && uri.scheme != "https") return
-        sampleCount += 1
-        if (!succeeded) failureCount += 1
+        val host = uri.host?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown"
+        val window = hosts.getOrPut(host) { HostWindow() }
+        window.requestCount += 1L
+        if (!succeeded) window.failureCount += 1L
         if (succeeded) {
-            samplesMs.addLast(durationMs.coerceAtLeast(0L))
-            while (samplesMs.size > WINDOW_SIZE) samplesMs.removeFirst()
+            window.samplesMs.addLast(durationMs.coerceAtLeast(0L))
+            while (window.samplesMs.size > WINDOW_SIZE) window.samplesMs.removeFirst()
         }
-        // Keep log volume bounded while retaining every failure and periodic
-        // rolling latency snapshots. Only the host is logged; paths and queries
-        // may contain private identifiers or expiring signatures.
-        if (!succeeded || sampleCount % 8L == 0L) {
-            val sorted = samplesMs.sorted()
+
+        // Emit every failure and one compact snapshot per eight requests for
+        // this host. Never log paths, query strings, signed URLs or headers.
+        if (!succeeded || window.requestCount % 8L == 0L) {
+            val sorted = window.samplesMs.sorted()
             val p50Index = (kotlin.math.ceil(sorted.size * 0.50).toInt() - 1)
                 .coerceIn(0, (sorted.size - 1).coerceAtLeast(0))
             val p95Index = (kotlin.math.ceil(sorted.size * 0.95).toInt() - 1)
@@ -59,8 +75,9 @@ private object MobsterDeliveryLatencyMetrics {
             val p95 = sorted.getOrNull(p95Index) ?: -1L
             Log.i(
                 "MobsterPlaybackMetrics",
-                "upstream_open_ms=$durationMs success=$succeeded host=${uri.host.orEmpty()} " +
-                    "samples=${sorted.size} global_p50_ms=$p50 global_p95_ms=$p95 failures=$failureCount"
+                "upstream_open_ms=$durationMs success=$succeeded host=$host " +
+                    "host_requests=${window.requestCount} host_samples=${sorted.size} " +
+                    "host_p50_ms=$p50 host_p95_ms=$p95 host_failures=${window.failureCount}"
             )
         }
     }
