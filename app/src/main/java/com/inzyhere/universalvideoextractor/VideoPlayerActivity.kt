@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.os.SystemClock
 import android.view.View
 import android.net.Uri
 import android.os.Bundle
@@ -1016,6 +1017,12 @@ fun ResolvedMediaPlayer(
             }.getOrDefault(requestHeadersJson)
             // The shared resolver owns capability routing, safe header filtering,
             // direct-media fast paths and provider adapter selection for every surface.
+            val resolveStartedAtMs = SystemClock.elapsedRealtime()
+            val sourceHost = runCatching { Uri.parse(pageUrl).host.orEmpty() }.getOrDefault("unknown")
+            android.util.Log.i(
+                "MobsterPlaybackMetrics",
+                "stage=resolve_start surface=$recommendationSurface attempt=$resolveAttempt host=$sourceHost"
+            )
             val raw = PlaybackStreamResolver.resolve(
                 context,
                 pageUrl,
@@ -1024,7 +1031,14 @@ fun ResolvedMediaPlayer(
                 preferredVideoCodec = if (preferAvcOnNextResolve) "avc1" else null,
                 maxVideoHeight = preferredMaxVideoHeight.takeIf { it > 0 }
             )
+            val resolveElapsedMs = SystemClock.elapsedRealtime() - resolveStartedAtMs
             val json = JSONObject(raw)
+            android.util.Log.i(
+                "MobsterPlaybackMetrics",
+                "stage=resolve_complete surface=$recommendationSurface attempt=$resolveAttempt " +
+                    "duration_ms=$resolveElapsedMs success=" + json.optBoolean("ok") +
+                    " provider=" + json.optString("provider_id", "unknown")
+            )
             if (json.optBoolean("ok")) {
                 streamUrl = json.optString("url")
                 videoTrackUrl = json.optString("video_url")
@@ -1198,6 +1212,11 @@ fun ResolvedMediaPlayer(
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
                     playbackBuffering = false
+                    android.util.Log.i(
+                        "MobsterPlaybackMetrics",
+                        "stage=first_frame surface=$recommendationSurface host=" +
+                            runCatching { Uri.parse(pageUrl).host.orEmpty() }.getOrDefault("unknown")
+                    )
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     onPlayingChanged(isPlaying)
