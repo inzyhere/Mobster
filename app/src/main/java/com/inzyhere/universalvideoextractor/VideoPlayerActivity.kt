@@ -14,6 +14,8 @@ import android.view.View
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.widget.Toast
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -182,6 +184,40 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
         const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
         const val EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID = "com.inzyhere.mobster.LIVE_PROVIDER_STREAM_ID"
+    }
+}
+
+
+/**
+ * Let a vertically scrolling Compose feed reclaim vertical drags from the
+ * embedded YouTube WebView. Taps and horizontal player gestures still reach
+ * the iframe; a vertical swipe is handed back to the parent scroll container.
+ */
+private class SwipeAwareYouTubeWebView(context: Context) : WebView(context) {
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = kotlin.math.abs(event.x - downX)
+                val dy = kotlin.math.abs(event.y - downY)
+                if (dy > touchSlop && dy > dx) {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return false
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
+        return super.onTouchEvent(event)
     }
 }
 
@@ -536,7 +572,7 @@ internal fun YouTubeCustomPlayer(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { viewContext ->
-                WebView(viewContext).apply {
+                SwipeAwareYouTubeWebView(viewContext).apply {
                     webView = this
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -548,7 +584,7 @@ internal fun YouTubeCustomPlayer(
                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = shouldPlay == null
+                    settings.mediaPlaybackRequiresUserGesture = false
                     webChromeClient = WebChromeClient()
                     webViewClient = WebViewClient()
                     addJavascriptInterface(object {
@@ -598,6 +634,12 @@ internal fun YouTubeCustomPlayer(
                               events:{
                                 onReady:function(){
                                   window.mobsterReady=true;
+                                  // WebView autoplay can leave the IFrame API at zero volume
+                                  // even when Mobster did not request muted playback.
+                                  if(!mobsterInitialMuted){
+                                    mobsterPlayer.unMute();
+                                    mobsterPlayer.setVolume(100);
+                                  }
                                   MobsterBridge.onPlayerReady();
                                   window.setTimeout(mobsterEnableDefaultCaptions,700);
                                 },
