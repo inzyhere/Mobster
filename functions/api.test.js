@@ -21,6 +21,54 @@ async function invoke(handler, { method = "GET", path = "/v1/health", headers = 
 }
 
 
+test("global video discovery requires authentication and forwards bounded search inputs", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-viewer" }),
+    searchDiscoverableVideos: async args => {
+      received = args;
+      return { providerId: "youtube", items: [], nextCursor: null };
+    }
+  });
+  const denied = await invoke(handler, {
+    path: "/v1/discover/videos", query: { q: "railways" }
+  });
+  assert.equal(denied.statusCode, 401);
+
+  const result = await invoke(handler, {
+    path: "/v1/discover/videos",
+    headers: { authorization: "Bearer valid-token" },
+    query: { q: "Indian railways", limit: "10", region: "IN", lang: "hi", cursor: "page_2" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(received.uid, "verified-viewer");
+  assert.equal(received.query, "Indian railways");
+  assert.equal(received.limit, 10);
+  assert.equal(received.regionCode, "IN");
+  assert.equal(received.language, "hi");
+  assert.equal(received.cursor, "page_2");
+  assert.deepEqual(result.json.data.items, []);
+});
+
+test("global video discovery maps provider failures without exposing internal details", async () => {
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-viewer" }),
+    searchDiscoverableVideos: async () => {
+      const error = new Error("Provider request failed");
+      error.code = "provider_search_failed";
+      error.status = 502;
+      throw error;
+    }
+  });
+  const result = await invoke(handler, {
+    path: "/v1/discover/videos",
+    headers: { authorization: "Bearer valid-token" },
+    query: { q: "public videos" }
+  });
+  assert.equal(result.statusCode, 502);
+  assert.equal(result.json.error.code, "provider_search_failed");
+});
+
 test("staff moderation queue requires verified authentication and forwards only the verified principal", async () => {
   let received;
   const handler = createApiHandler({
