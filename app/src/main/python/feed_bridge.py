@@ -1657,7 +1657,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # Music search gets a slightly longer aggregation window so SoundCloud can
     # contribute alongside faster sources without delaying the first results
     # by the full provider timeout.
-    aggregation_window = 0.75 if surface == "music" else 0.35
+    aggregation_window = 0.75 if surface == "music" else (1.35 if surface in ("home", "shorts") else 0.9)
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
