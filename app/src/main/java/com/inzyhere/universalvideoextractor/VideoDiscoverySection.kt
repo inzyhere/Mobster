@@ -81,6 +81,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -1324,7 +1325,7 @@ private fun FeedVideoCard(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clipToBounds(),
         shape = RoundedCornerShape(0.dp),
         color = MaterialTheme.colorScheme.surface
     ) {
@@ -1375,7 +1376,7 @@ private fun FeedVideoCard(
                             pageUrl = video.url,
                             mediaTitle = video.title,
                             requestHeadersJson = headers,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(video.aspectRatio),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(4f / 5f),
                             thumbnailUrl = video.thumbnail,
                             autoplayMuted = false,
                             uploader = video.uploader,
