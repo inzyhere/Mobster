@@ -718,11 +718,10 @@ internal fun YouTubeCustomPlayer(
                         onTap = {
                             onUserInteraction()
                             revealFullscreenControls()
-                            if (isFullscreen) {
-                            } else if (playing) {
+                            if (!isFullscreen && playing) {
                                 webView?.evaluateJavascript("mobsterPause()", null)
                                 showPlaybackFeedback("pause")
-                            } else {
+                            } else if (!isFullscreen) {
                                 val shouldReplay = ended || (totalDurationMs > 0L &&
                                     currentPositionMs >= (totalDurationMs - 750L).coerceAtLeast(0L))
                                 webView?.evaluateJavascript(if (shouldReplay) "mobsterReplay()" else "mobsterPlay()", null)
@@ -1599,11 +1598,10 @@ fun ResolvedMediaPlayer(
                                 onTap = {
                                     onUserInteraction()
                                     revealFullscreenControls()
-                                    if (isFullscreen) {
-                                    } else if (player.isPlaying) {
+                                    if (!isFullscreen && player.isPlaying) {
                                         player.pause()
                                         showPlaybackFeedback("pause")
-                                    } else {
+                                    } else if (!isFullscreen) {
                                         if (player.playbackState == Player.STATE_ENDED) {
                                             player.seekTo(0L)
                                             currentPosition = 0L
