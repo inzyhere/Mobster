@@ -1702,9 +1702,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # Keep first paint inside a mobile-friendly budget. Slow providers are
     # abandoned for this batch and can compete again on the next page.
     deadline = time.monotonic() + (
-        5.5 if surface == "home" else
+        4.0 if surface == "home" else
         (4.2 if surface == "music" else
-         (3.0 if surface == "search" else (3.8 if surface == "shorts" else 3.0)))
+         (3.0 if surface == "search" else
+          (3.0 if surface == "shorts" else (2.5 if surface == "live" else 3.0))))
     )
     # Home's web-index adapters fan out through Bing, DuckDuckGo and Google.
     # A 350 ms collection window consistently returned only the fastest native
