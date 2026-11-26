@@ -883,7 +883,7 @@ def _fetch_internet_archive_videos(query, per_source, offset=0):
     """Search Internet Archive's public Advanced Search API for movie items."""
     query = str(query or "").strip()
     if not query:
-        query = "popular videos"
+        return []
     # Quote a phrase and escape Lucene syntax so user input cannot alter the
     # media-type restriction or inject arbitrary query operators.
     phrase = re.sub(r'([+\-&|!(){}\[\]^"~*?:\\/])', r'\\\1', query)
@@ -972,7 +972,7 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
     """Search Commons file pages, then resolve only actual video files via videoinfo."""
     query = str(query or "").strip()
     if not query:
-        query = "popular videos"
+        return []
     count = max(1, min(16, int(per_source or 8)))
     search_params = urlencode({
         "action": "query",
@@ -1599,24 +1599,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     if generic_home:
         search_sources = VIDEO_PLATFORM_SEARCHES
     elif generic_shorts:
-        # Shorts discovery must not depend on YouTube alone. Query independent
-        # public video indexes in parallel so one blocked provider cannot empty
-        # the entire vertical feed.
-        search_sources = [
-            ("ytsearch", "YouTube", None),
-            ("ia_search", "Internet Archive", "archive.org"),
-            ("peertube_search", "PeerTube", "sepiasearch.org"),
-            ("commons_search", "Wikimedia Commons", "commons.wikimedia.org"),
-            ("websearch", "Instagram", "instagram.com"),
-            ("websearch", "TikTok", "tiktok.com"),
-            ("websearch", "Facebook", "facebook.com"),
-            ("websearch", "Vimeo", "vimeo.com"),
-            ("websearch", "Dailymotion", "dailymotion.com"),
-            ("websearch", "Reddit", "reddit.com"),
-            ("websearch", "X", "x.com"),
-            ("websearch", "Rumble", "rumble.com"),
-            ("websearch", "Twitch", "twitch.tv"),
-        ]
+        # Home and Shorts share the exact same provider registry. Discovery is
+        # surface-specific only in ranking/query policy; provider coverage must
+        # never silently diverge between feed surfaces.
+        search_sources = VIDEO_PLATFORM_SEARCHES
     per_source = max(
         12 if surface == "music" else 8,
         (limit + max(1, len(search_sources)) - 1) // max(1, len(search_sources))
