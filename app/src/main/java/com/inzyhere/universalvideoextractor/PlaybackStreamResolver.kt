@@ -35,7 +35,8 @@ internal object PlaybackStreamResolver {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
             size > MAX_ENTRIES
     }
-    private val keyLocks = object : LinkedHashMap<String, Mutex>(MAX_LOCKS, 0.75f, true) {}
+    private data class KeyLockEntry(val mutex: Mutex, var users: Int = 0)
+    private val keyLocks = object : LinkedHashMap<String, KeyLockEntry>(MAX_LOCKS, 0.75f, true) {}
 
     /**
      * The extraction engine owns resolution order. Direct media and supported
@@ -115,16 +116,32 @@ internal object PlaybackStreamResolver {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun mutexFor(key: String): Mutex = synchronized(lock) {
-        keyLocks[key] ?: Mutex().also { mutex ->
-            keyLocks[key] = mutex
-            if (keyLocks.size > MAX_LOCKS) {
-                val iterator = keyLocks.entries.iterator()
-                while (keyLocks.size > MAX_LOCKS && iterator.hasNext()) {
-                    val entry = iterator.next()
-                    if (entry.key != key && !entry.value.isLocked) iterator.remove()
-                }
-            }
+    /**
+     * Reserve a keyed mutex before returning it. Without the user count, an
+     * unlocked mutex can be evicted after a caller obtains it but before that
+     * caller reaches withLock(), allowing a second mutex for the same key and
+     * duplicate concurrent extraction.
+     */
+    private fun mutexFor(key: String): KeyLockEntry = synchronized(lock) {
+        val entry = keyLocks[key] ?: KeyLockEntry(Mutex()).also { keyLocks[key] = it }
+        entry.users += 1
+        trimKeyLocksLocked()
+        entry
+    }
+
+    private fun releaseMutex(key: String, entry: KeyLockEntry) = synchronized(lock) {
+        if (keyLocks[key] === entry) {
+            entry.users = (entry.users - 1).coerceAtLeast(0)
+        }
+        trimKeyLocksLocked()
+    }
+
+    private fun trimKeyLocksLocked() {
+        if (keyLocks.size <= MAX_LOCKS) return
+        val iterator = keyLocks.entries.iterator()
+        while (keyLocks.size > MAX_LOCKS && iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.users == 0 && !entry.value.mutex.isLocked) iterator.remove()
         }
     }
 
@@ -205,10 +222,12 @@ internal object PlaybackStreamResolver {
         // cookies and non-allowlisted headers before cache-keying or provider calls.
         val safeHeadersJson = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
         val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec, maxVideoHeight)
-        val keyMutex = mutexFor(key)
+        val keyLockEntry = mutexFor(key)
+        val keyMutex = keyLockEntry.mutex
         val wasInFlight = keyMutex.isLocked
         val lockWaitStartedAt = SystemClock.elapsedRealtime()
-        keyMutex.withLock {
+        try {
+            keyMutex.withLock {
             val lockWaitMs = SystemClock.elapsedRealtime() - lockWaitStartedAt
             val now = SystemClock.elapsedRealtime()
             synchronized(lock) {
@@ -303,6 +322,9 @@ internal object PlaybackStreamResolver {
                     "success=$hasPlayableUrl mode=$mode cache_ttl_ms=$ttlMs inflight_deduplicated=$wasInFlight"
             )
             payload
+            }
+        } finally {
+            releaseMutex(key, keyLockEntry)
         }
     }
 
