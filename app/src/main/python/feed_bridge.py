@@ -88,11 +88,13 @@ _SEARCH_RESULT_CACHE = OrderedDict()
 _SEARCH_CACHE_LOCK = threading.RLock()
 _SEARCH_CACHE_MAX_ENTRIES = 64
 _SEARCH_CACHE_TTL_SECONDS = {
-    "home": 20.0,
+    # Feed metadata is cheap to reuse while thumbnails and playback sources are
+    # resolved separately. Keep warm Home/Shorts pages around long enough to
+    # survive navigation and rapid scrolls; live state remains short-lived.
+    "home": 90.0,
     "search": 45.0,
-    "shorts": 15.0,
-    # Live listings go stale quickly as streams end; keep their cache brief.
-    "live": 10.0,
+    "shorts": 60.0,
+    "live": 8.0,
     "music": 30.0,
     "videos": 30.0,
 }
@@ -1538,6 +1540,80 @@ def _discovery_has_more(source_has_more, generic_discovery):
     return bool(source_has_more or generic_discovery)
 
 
+def _personalized_discovery_lanes(profile, surface, fallback_lanes):
+    """Build provider discovery topics from the user's learned interests.
+
+    The recommendation model ranks the resulting candidates; these topics only
+    guide candidate retrieval. Cold-start exploration uses broad editorial lanes
+    instead of generic popularity-search phrases.
+    """
+    profile = profile if isinstance(profile, dict) else {}
+    suffix = "shorts" if surface == "shorts" else "videos"
+    weighted = Counter()
+
+    topic_affinity = profile.get("topic_affinity") or {}
+    if isinstance(topic_affinity, dict):
+        for topic, score in topic_affinity.items():
+            value = _safe_float(score)
+            if str(topic or "").strip() and value > 0:
+                weighted[str(topic).strip()] += min(12.0, value) * 2.0
+
+    creator_affinity = profile.get("creator_affinity") or {}
+    followed = set(str(value).strip().casefold()
+                   for value in (profile.get("followed_creators") or []) if str(value).strip())
+    title_fields = ("liked_titles", "saved_titles", "watched_titles",
+                    "youtube_liked_titles", "searched_queries")
+    for field in title_fields:
+        values = profile.get(field) or []
+        if not isinstance(values, (list, tuple)):
+            continue
+        for rank, value in enumerate(reversed(values[-80:])):
+            decay = max(0.25, 1.0 - rank / 100.0)
+            for token in _tokens(value):
+                weighted[token] += decay * (2.0 if field in ("liked_titles", "saved_titles") else 1.0)
+
+    events = profile.get("feedback_events") or []
+    if isinstance(events, list):
+        for event in events[-200:]:
+            if not isinstance(event, dict):
+                continue
+            kind = str(event.get("type") or "").lower()
+            if kind not in ("like", "save", "watch_complete", "watch_progress", "impression"):
+                continue
+            weight = 2.0 if kind in ("like", "save", "watch_complete") else 0.5
+            for token in _tokens(event.get("title")):
+                weighted[token] += weight
+
+    if isinstance(creator_affinity, dict):
+        for creator, score in creator_affinity.items():
+            if _safe_float(score) > 0 and str(creator or "").strip():
+                for token in _tokens(creator):
+                    weighted[token] += min(5.0, _safe_float(score)) * 0.35
+    for creator in followed:
+        for token in _tokens(creator):
+            weighted[token] += 1.5
+
+    blocked = set(_tokens("video videos shorts reels popular trending latest for you watch clips"))
+    topics = []
+    for token, score in weighted.most_common(24):
+        if token in blocked or len(token) < 3:
+            continue
+        phrase = "%s %s" % (token, suffix)
+        if phrase not in topics:
+            topics.append(phrase)
+        if len(topics) >= 10:
+            break
+
+    # Keep discovery exploratory when the user's history is sparse, and blend
+    # that exploration with learned interests rather than replacing them.
+    for lane in fallback_lanes:
+        if len(topics) >= 10:
+            break
+        if lane not in topics:
+            topics.append(lane)
+    return topics or list(fallback_lanes)
+
+
 def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='home'):
     """Build one mixed feed from provider candidates, then rank the combined pool."""
     query = (query or "").strip()
@@ -1593,30 +1669,16 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         "food shorts", "satisfying videos shorts", "pet videos shorts",
         "movie scene shorts", "travel shorts", "tech shorts",
     )
+    home_lanes = _personalized_discovery_lanes(profile, "home", home_lanes)
+    shorts_lanes = _personalized_discovery_lanes(profile, "shorts", shorts_lanes)
     # Home discovery fans out across independent video platforms. YouTube uses
     # yt-dlp's native search; other providers use domain-targeted public-index
     # searches. Unavailable providers are allowed to fail independently.
-    if generic_home:
+    if generic_home or generic_shorts:
+        # Home and Shorts share the same complete provider registry. The
+        # recommendation profile determines discovery topics; providers are
+        # candidate sources, not separate recommendation systems.
         search_sources = VIDEO_PLATFORM_SEARCHES
-    elif generic_shorts:
-        # Shorts discovery must not depend on YouTube alone. Query independent
-        # public video indexes in parallel so one blocked provider cannot empty
-        # the entire vertical feed.
-        search_sources = [
-            ("ytsearch", "YouTube", None),
-            ("ia_search", "Internet Archive", "archive.org"),
-            ("peertube_search", "PeerTube", "sepiasearch.org"),
-            ("commons_search", "Wikimedia Commons", "commons.wikimedia.org"),
-            ("websearch", "Instagram", "instagram.com"),
-            ("websearch", "TikTok", "tiktok.com"),
-            ("websearch", "Facebook", "facebook.com"),
-            ("websearch", "Vimeo", "vimeo.com"),
-            ("websearch", "Dailymotion", "dailymotion.com"),
-            ("websearch", "Reddit", "reddit.com"),
-            ("websearch", "X", "x.com"),
-            ("websearch", "Rumble", "rumble.com"),
-            ("websearch", "Twitch", "twitch.tv"),
-        ]
     per_source = max(
         12 if surface == "music" else 8,
         (limit + max(1, len(search_sources)) - 1) // max(1, len(search_sources))
@@ -1641,16 +1703,18 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         if surface == "live":
             effective_query = (query + " live stream").strip()
         if generic_home:
-            # Three pages rotate through all 12 topic lanes before advancing
-            # the per-lane offset, so a sparse provider cannot strand Home at
-            # its first eight results.
-            lane_index = (rotation_epoch + (page % 3) * 4 + source_index * 3) % len(home_lanes)
+            # Rotate learned-interest lanes across providers and pages so
+            # candidate retrieval explores the user's profile without generic
+            # "popular videos" searches.
+            lane_index = (rotation_epoch + (page % len(home_lanes))
+                          + source_index * 3) % len(home_lanes)
             effective_query = home_lanes[lane_index] + ((" in " + home_region) if home_region else "")
             effective_offset = (page // 3) * per_source
         elif generic_shorts:
-            # Rotate each platform through distinct short-form topics. Web
-            # providers use public-index results; YouTube uses its own Shorts
-            # search plus the HTML/index fallback when yt-dlp returns empty.
+            # Use the same learned-interest topic pool across every provider.
+            # Explicit Shorts metadata/routes and duration checks classify the
+            # candidates after retrieval; the provider name never determines
+            # whether a result is a Short.
             lane_index = (rotation_epoch + (page % len(shorts_lanes))
                           + source_index * 5) % len(shorts_lanes)
             effective_query = shorts_lanes[lane_index]
@@ -1681,8 +1745,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # to add sources to the same batch instead of presenting a false 3-provider
     # feed as complete.
     aggregation_window = (
-        2.2 if surface == "home" else
-        (0.75 if surface == "music" else (1.4 if surface == "shorts" else 0.8))
+        0.85 if surface in ("home", "shorts") else
+        (0.75 if surface == "music" else 0.55)
     )
     first_result_at = None
     try:
@@ -1742,6 +1806,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                             "duration": _safe_nonnegative_int(entry.get("duration")),
                             "width": _safe_nonnegative_int(entry.get("width")),
                             "height": _safe_nonnegative_int(entry.get("height")),
+                            "is_short": _is_short_candidate({
+                                "url": url,
+                                "duration": entry.get("duration"),
+                            }),
                             "is_live": _explicit_true(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live",
                             "live_status": str(entry.get("live_status") or ""),
                             "upload_date": entry.get("upload_date") or "",
@@ -1803,8 +1871,9 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # produced no usable Shorts at all; keep its deadline short so an empty
         # primary response does not add several more seconds to cold start.
         if not videos:
-            fallback_queries = ("viral short videos", "trending reels",
-                                "popular creator clips")
+            # Reuse profile-derived discovery topics for the bounded
+            # fallback; never switch to generic popularity queries.
+            fallback_queries = tuple(shorts_lanes)
             # Refill Shorts from every eligible video platform, not just YouTube.
             # Each platform gets a short-form query and competes on the same deadline.
             fallback_sources = [
@@ -1815,7 +1884,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             fallback_futures = {
                 fallback_pool.submit(
                     _fetch_platform_page, prefix, label, domain,
-                    fallback_queries[index % len(fallback_queries)],
+                    fallback_queries[(page + index) % len(fallback_queries)],
                     "shorts", offset, per_source
                 ): (label, domain, prefix)
                 for index, (prefix, label, domain) in enumerate(fallback_sources)
