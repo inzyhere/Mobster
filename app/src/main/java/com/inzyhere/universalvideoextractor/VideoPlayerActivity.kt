@@ -505,17 +505,15 @@ internal fun YouTubeCustomPlayer(
         }
     }
     fun revealFullscreenControls() {
-        if (isFullscreen) {
-            fullscreenControlsVisible = true
-            controlsInteractionVersion += 1
-        }
+        fullscreenControlsVisible = true
+        controlsInteractionVersion += 1
     }
 
     LaunchedEffect(isFullscreen) {
-        if (isFullscreen) revealFullscreenControls()
+        revealFullscreenControls()
     }
-    LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion) {
-        if (isFullscreen && fullscreenControlsVisible) {
+    LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion, playing) {
+        if (fullscreenControlsVisible && playing) {
             delay(3_000)
             fullscreenControlsVisible = false
         }
@@ -775,7 +773,9 @@ internal fun YouTubeCustomPlayer(
                     detectTapGestures(
                         onTap = {
                             onUserInteraction()
-                            if (isFullscreen) {
+                            if (!fullscreenControlsVisible) {
+                                revealFullscreenControls()
+                            } else if (isFullscreen) {
                                 revealFullscreenControls()
                             } else if (playing) {
                                 webView?.evaluateJavascript("mobsterPause()", null)
@@ -809,7 +809,7 @@ internal fun YouTubeCustomPlayer(
             )
         }
 
-        if (!isFullscreen || fullscreenControlsVisible) {
+        if (fullscreenControlsVisible) {
         Row(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
@@ -866,7 +866,7 @@ internal fun YouTubeCustomPlayer(
                 }
         }
         }
-        if (showFullscreenButton && (!isFullscreen || fullscreenControlsVisible)) {
+        if (showFullscreenButton && fullscreenControlsVisible) {
             IconButton(
                 onClick = { revealFullscreenControls(); onToggleFullscreen() },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
@@ -940,7 +940,7 @@ internal fun YouTubeCustomPlayer(
                 )
             }
         }
-        if (!isFullscreen || fullscreenControlsVisible) {
+        if (fullscreenControlsVisible) {
         MobsterSlimSeekBar(
             positionMs = currentPositionMs,
             durationMs = totalDurationMs,
@@ -1520,16 +1520,14 @@ fun ResolvedMediaPlayer(
             var fullscreenControlsVisible by remember(player) { mutableStateOf(true) }
             var controlsInteractionVersion by remember(player) { mutableIntStateOf(0) }
             fun revealFullscreenControls() {
-                if (isFullscreen) {
-                    fullscreenControlsVisible = true
-                    controlsInteractionVersion += 1
-                }
+                fullscreenControlsVisible = true
+                controlsInteractionVersion += 1
             }
             LaunchedEffect(isFullscreen) {
-                if (isFullscreen) revealFullscreenControls()
+                revealFullscreenControls()
             }
-            LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion) {
-                if (isFullscreen && fullscreenControlsVisible) {
+            LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion, playerIsPlaying) {
+                if (fullscreenControlsVisible && playerIsPlaying) {
                     delay(3_000)
                     fullscreenControlsVisible = false
                 }
@@ -1554,15 +1552,21 @@ fun ResolvedMediaPlayer(
             }
             Box(surfaceModifier) {
                 if (isFullscreen && mediaTitle.isNotBlank()) {
-                    Text(
-                        mediaTitle,
+                    Surface(
                         modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
-                        color = androidx.compose.ui.graphics.Color.White,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
+                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            mediaTitle,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            color = androidx.compose.ui.graphics.Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 if (isLiveStream) {
                     Surface(
