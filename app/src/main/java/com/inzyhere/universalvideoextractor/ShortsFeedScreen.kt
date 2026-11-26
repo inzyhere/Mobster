@@ -398,7 +398,7 @@ internal fun ShortsFeedScreen(
                     hasMore = false
                 }
             }
-            android.util.Log.e("MobsterShorts", "Short feed failed", t)
+            android.util.Log.e("MobsterShorts", "Short feed failed type=${t.javaClass.simpleName}")
         } finally {
             if (requestId == requestGeneration) {
                 loading = false
@@ -472,12 +472,13 @@ internal fun ShortsFeedScreen(
             VerticalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = minOf(1, playbackTuning.preloadDepth),
+                beyondViewportPageCount = playbackTuning.preloadDepth,
                 userScrollEnabled = true,
                 key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
             ) { index ->
                 val video = videos[index]
-                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + 1
+                val shouldPrepare = screenResumed && index >= pager.currentPage &&
+                    index <= pager.currentPage + playbackTuning.preloadDepth
                 ShortVideoPage(
                     video = video,
                     index = index,
@@ -933,7 +934,7 @@ private fun ShortVideoPage(
                                 ).build()
                             subtitlesEnabled = nextEnabled
                         }.onFailure {
-                            android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player", it)
+                            android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player type=${it.javaClass.simpleName}")
                             Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -1083,7 +1084,7 @@ private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) 
                 group.isSupported && group.length > 0
         }
     }.getOrElse {
-        android.util.Log.w("MobsterShorts", "Could not inspect subtitle tracks on the active player", it)
+        android.util.Log.w("MobsterShorts", "Could not inspect subtitle tracks on the active player type=${it.javaClass.simpleName}")
         false
     }
     if (!available) {
@@ -1095,7 +1096,7 @@ private fun showShortsSubtitleSelectionDialog(context: Context, player: Player) 
             context, "Subtitles", player, androidx.media3.common.C.TRACK_TYPE_TEXT
         ).build().show()
     }.onFailure {
-        android.util.Log.e("MobsterShorts", "Could not open subtitle selector", it)
+        android.util.Log.e("MobsterShorts", "Could not open subtitle selector type=${it.javaClass.simpleName}")
         Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
     }
 }
@@ -1308,6 +1309,7 @@ private fun ShortInlinePlayer(
 
             val mediaItem: MediaItem
             val mediaSource: androidx.media3.exoplayer.source.MediaSource
+            val mediaSourceBuildStartedAtMs = SystemClock.elapsedRealtime()
             if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
                     .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrack, result.optString("mime_type")))
@@ -1317,12 +1319,22 @@ private fun ShortInlinePlayer(
                 val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
                     .createMediaSource(MediaItem.fromUri(audioTrack))
                 mediaSource = MergingMediaSource(true, videoSource, audioSource)
+                android.util.Log.d(
+                    "MobsterPlaybackMetrics",
+                    "stage=media_source_built surface=shorts mode=merged_tracks " +
+                        "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
+                )
             } else if (stream.startsWith("https://") || stream.startsWith("http://")) {
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(stream)
                     .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(stream, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
                 mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
                     .createMediaSource(mediaItem)
+                android.util.Log.d(
+                    "MobsterPlaybackMetrics",
+                    "stage=media_source_built surface=shorts mode=single " +
+                        "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
+                )
             } else {
                 if (resolverRefreshToken < 2) {
                     resolverRefreshToken += 1
@@ -1344,7 +1356,7 @@ private fun ShortInlinePlayer(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            android.util.Log.e("MobsterShorts", "Short playback preparation failed: $pageUrl", error)
+            android.util.Log.e("MobsterShorts", "Short playback preparation failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${error.javaClass.simpleName}")
             val detail = error.message ?: "Playback unavailable"
             if (resolverRefreshToken < 2 && isTransientResolverFailure(detail)) {
                 delay(400L * (resolverRefreshToken + 1))
@@ -1439,12 +1451,12 @@ private fun ShortInlinePlayer(
                 }
 
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
+                    android.util.Log.e("MobsterShorts", "Shorts playback failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${error.javaClass.simpleName}")
                     buffering = false
                     if (resolverRefreshToken < 2 && shouldRefreshShortStream(error)) {
                         android.util.Log.w(
                             "MobsterPlaybackMetrics",
-                            "surface=shorts stream_refresh_retry page=$pageUrl"
+                            "surface=shorts stream_refresh_retry attempt=${resolverRefreshToken + 1}"
                         )
                         resolverRefreshToken += 1
                         prepared = false
