@@ -1115,7 +1115,7 @@ fun ResolvedMediaPlayer(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            android.util.Log.e("MobsterPlayer", "Playback URL resolution failed: $pageUrl", e)
+            android.util.Log.e("MobsterPlayer", "Playback URL resolution failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${e.javaClass.simpleName}")
             val detail = e.message ?: "Could not resolve this video."
             if (isTransientPlaybackResolutionFailure(detail) && automaticNetworkRecoveryAttempts < 2) {
                 automaticNetworkRecoveryAttempts++
@@ -1393,7 +1393,7 @@ fun ResolvedMediaPlayer(
                     playbackBinder?.play(factory.createMediaSource(item), pageUrl, restoreDescriptor, item)
                 }
             } catch (playbackError: Exception) {
-                android.util.Log.e("MobsterPlayer", "Could not prepare media source: $pageUrl", playbackError)
+                android.util.Log.e("MobsterPlayer", "Could not prepare media source host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${playbackError.javaClass.simpleName}")
                 playerFailure = playbackError.message ?: "This video could not be prepared."
             }
             onDispose {
