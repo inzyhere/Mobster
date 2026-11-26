@@ -129,6 +129,15 @@ private data class FeedVideo(
     val width: Int = 0,
     val height: Int = 0
 ) {
+    val isShort: Boolean
+        get() {
+            val normalizedUrl = url.lowercase()
+            if (normalizedUrl.contains("/shorts/") || normalizedUrl.contains("/reel/")) return true
+            if (duration !in 1..180 || width !in 1..16384 || height !in 1..16384) return false
+            val ratio = width.toFloat() / height.toFloat()
+            return ratio.isFinite() && ratio in 0.45f..0.85f
+        }
+
     /** Home uses a landscape frame for long-form videos; only explicit Shorts/Reels
      * routes retain a vertical frame. The dedicated Shorts surface is always vertical. */
     val aspectRatio: Float
@@ -423,8 +432,13 @@ fun VideoDiscoverySection(
                 MobsterCloudInteractions.awaitEngagementEvents()
                 val profile = FeedEngagement.profile(context)
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
+                val discoverySurface = when (search.trim().lowercase()) {
+                    "live videos" -> "live"
+                    "music videos" -> "music"
+                    else -> "home"
+                }
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", search, 10, requestedPage, profile.toString(), "home").toString()
+                    .callAttr("search_videos", search, 10, requestedPage, profile.toString(), discoverySurface).toString()
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
@@ -1500,6 +1514,7 @@ private fun FeedVideoCard(
                         video.isLive -> "LIVE"
                         video.liveStatus == "is_upcoming" -> "UPCOMING"
                         video.liveStatus == "was_live" -> "ENDED"
+                        video.isShort -> "SHORT"
                         else -> ""
                     }
                     if (streamBadge.isNotBlank()) {
