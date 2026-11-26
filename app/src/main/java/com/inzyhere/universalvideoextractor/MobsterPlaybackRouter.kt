@@ -45,6 +45,13 @@ internal object MobsterPlaybackRouter {
 
         youtubeVideoId(rawUrl)?.let { return Route.OfficialPlayer("youtube", it) }
 
+        // An Internet Archive details page can have an item identifier that
+        // looks like a media filename. Route details pages to the metadata
+        // adapter before applying direct-file extension detection.
+        if (host == "archive.org" && uri.pathSegments.firstOrNull() == "details") {
+            return Route.ResolveProvider("internet-archive")
+        }
+
         val path = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
         val manifestHints = listOf("format", "type", "mime", "protocol", "manifest_type")
             .mapNotNull { uri.getQueryParameter(it)?.lowercase() }
