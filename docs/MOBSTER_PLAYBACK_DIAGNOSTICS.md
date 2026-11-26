@@ -27,6 +27,11 @@ The engine still falls back through supported adapters and the existing yt-dlp f
 
 Before the first visible page activates, source registrations can finish out of order. Trimming around the last asynchronously registered index could evict the actual first-visible source. The coordinator now defers window trimming until the first activation establishes the center index, then applies the existing bounded preload window.
 
+
+## Playback log privacy
+
+Playback failure logs should record provider/host, Media3 error code and exception class—not exception messages, stack traces, page URLs or resolved media URLs. Exception text and stack traces can contain request URLs with expiring signatures. The full player and Shorts retry paths were updated to avoid emitting those values. Do not reintroduce raw throwable logging in playback paths; add structured, explicitly allowlisted fields when new diagnostics are needed.
+
 ## How to validate on a device later
 
 After implementation is complete, collect logs for the same set of test videos across long-form, Shorts and live:
