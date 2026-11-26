@@ -86,7 +86,10 @@ internal object MobsterInstantPlaybackEngine {
                     })
                     monitoringStarted = true
                 }.onFailure {
-                    Log.w("MobsterPlaybackMetrics", "network_monitor_registration_failed", it)
+                    Log.w(
+                        "MobsterPlaybackMetrics",
+                        "network_monitor_registration_failed type=${it.javaClass.simpleName}"
+                    )
                 }
             }
         }
@@ -123,7 +126,11 @@ internal object MobsterInstantPlaybackEngine {
         } == true
         val backgroundRestricted = runCatching {
             val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            manager.restrictBackgroundStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
+            // WHITELISTED means this app is explicitly allowed to use background
+            // data while Data Saver is enabled. Only ENABLED represents an
+            // actual restriction for this app; treating every non-DISABLED
+            // state as restricted unnecessarily disables the second preload.
+            manager.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
         }.getOrDefault(false)
         val networkThreshold = if (unmetered) 5_000 else 8_000
         val fastNetwork = connected && downstreamKbps >= networkThreshold && !backgroundRestricted
