@@ -157,7 +157,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 for (index in 0 until items.length()) {
                     val item = items.getJSONObject(index)
                     val itemNumber = item.optInt("index", index + 1)
-                    val statusText = "Preparing video $itemNumber of \${items.length()} for the final file"
+                    val statusText = "Preparing video $itemNumber of ${items.length()} for the final file"
                     setProgress(jobProgress((index * 100 / items.length()).coerceIn(0, 99), statusText))
                     publishDownloadStatus((index * 100 / items.length()).coerceIn(0, 99), statusText)
                     val clip = if (item.optBoolean("needs_merge", false)) {
@@ -176,10 +176,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     normalizedParts.add(normalized)
                 }
                 val concatList = File(partsDir, "concat.txt")
-                concatList.writeText(normalizedParts.joinToString("\n") { "file '\${it.name}'" } + "\n")
+                concatList.writeText(normalizedParts.joinToString("\n") { "file '${it.name}'" } + "\n")
                 val combined = File(jobDir, "Complete_Course.mp4")
-                setProgress(jobProgress(99, "Combining \${items.length()} videos into one MP4"))
-                publishDownloadStatus(99, "Combining \${items.length()} videos into one MP4")
+                setProgress(jobProgress(99, "Combining ${items.length()} videos into one MP4"))
+                publishDownloadStatus(99, "Combining ${items.length()} videos into one MP4")
                 withContext(Dispatchers.IO) { concatenatePlaylistParts(concatList, combined, controlFile) }
                 combined
             } else if (json.optBoolean("needs_merge", false)) {
@@ -484,9 +484,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private suspend fun normalizePlaylistPart(source: File, output: File, controlFile: File) {
         output.delete()
-        val command = "-y -i '\${source.absolutePath}' -map 0:v:0 -map 0:a:0? " +
+        val command = "-y -i '${source.absolutePath}' -map 0:v:0 -map 0:a:0? " +
             "-c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p " +
-            "-c:a aac -b:a 128k -movflags +faststart '\${output.absolutePath}'"
+            "-c:a aac -b:a 128k -movflags +faststart '${output.absolutePath}'"
         val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
         val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
         while (completed.get() == null) {
@@ -509,8 +509,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private suspend fun concatenatePlaylistParts(listFile: File, output: File, controlFile: File) {
         output.delete()
-        val command = "-y -f concat -safe 0 -i '\${listFile.absolutePath}' -c copy " +
-            "-movflags +faststart '\${output.absolutePath}'"
+        val command = "-y -f concat -safe 0 -i '${listFile.absolutePath}' -c copy " +
+            "-movflags +faststart '${output.absolutePath}'"
         val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
         val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
         while (completed.get() == null) {
