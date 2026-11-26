@@ -18,7 +18,7 @@ Live and upcoming broadcasts are identified from the official `snippet.liveBroad
 
 ## Quota and abuse controls
 
-YouTube's current quota documentation assigns `search.list` its own bucket with a default limit of 100 calls per day; each search call costs one unit in that bucket. The backend therefore reserves a maximum of 70 discovery searches per UTC day by default, leaving 30 calls of headroom in that separate search bucket. Firestore transactions enforce:
+YouTube's current quota documentation assigns `search.list` its own bucket with a default limit of 100 calls per day; each search call costs one unit in that bucket. The backend therefore reserves a maximum of 70 discovery searches per YouTube quota day (midnight Pacific Time) by default, leaving 30 calls of headroom in that separate search bucket. Firestore transactions enforce:
 
 - Shared daily search budget across all accounts
 - Per-account daily limit of 20 searches
