@@ -1444,7 +1444,7 @@ private fun ShortInlinePlayer(
                     if (resolverRefreshToken < 2 && shouldRefreshShortStream(error)) {
                         android.util.Log.w(
                             "MobsterPlaybackMetrics",
-                            "surface=shorts stream_refresh_retry page=$pageUrl"
+                            "surface=shorts stream_refresh_retry attempt=${resolverRefreshToken + 1}"
                         )
                         resolverRefreshToken += 1
                         prepared = false
