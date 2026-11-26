@@ -1,6 +1,9 @@
 name: Validate Mobster and optionally build Android APK
 
 on:
+  push:
+    branches: [ feature/mobster-account-auth-cloud-data ]
+    paths: ["app/**", "functions/**", "firestore.rules", ".github/workflows/android.yml"]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -78,10 +81,12 @@ jobs:
           zip -q -r "$GITHUB_WORKSPACE/mobster-firefox-bridge.xpi" manifest.json background.js content.js popup.html popup.js
 
       - name: Set up Gradle
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.7.1"
+
+      - name: Compile Mobster Android sources
+        run: gradle --no-daemon --stacktrace --warning-mode all :app:compileDebugKotlin
 
       - name: Restore stable debug signing key
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
