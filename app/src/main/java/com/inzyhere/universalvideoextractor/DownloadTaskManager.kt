@@ -44,6 +44,9 @@ object DownloadTaskManager {
             DownloadWorker.KEY_AUDIO_CONVERSION,
             DownloadWorker.KEY_THUMBNAIL
         ).forEach { key -> data.getString(key)?.let { json.put(key, it) } }
+        if (data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false)) {
+            json.put(DownloadWorker.KEY_PLAYLIST_MODE, true)
+        }
         data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
             .takeIf { it > 0L }?.let { json.put(DownloadWorker.KEY_SCHEDULED_AT, it) }
         context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
@@ -69,6 +72,7 @@ object DownloadTaskManager {
             ).forEach { key ->
                 if (json.has(key)) putString(key, json.optString(key).takeIf(String::isNotEmpty))
             }
+            putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, json.optBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
             putLong(DownloadWorker.KEY_SCHEDULED_AT, json.optLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
         }.build()
     }
@@ -118,6 +122,7 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
             .putString(DownloadWorker.KEY_THUMBNAIL, data.getString(DownloadWorker.KEY_THUMBNAIL))
+            .putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
             .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
             .build()
         val scheduledAt = requestData.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
@@ -148,6 +153,7 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_HEADERS_FILE, data.getString(DownloadWorker.KEY_HEADERS_FILE))
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
             .putString(DownloadWorker.KEY_THUMBNAIL, data.getString(DownloadWorker.KEY_THUMBNAIL))
+            .putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
             .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
             .build()
         val scheduledAt = requestData.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
