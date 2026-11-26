@@ -218,7 +218,10 @@ private class SwipeAwareYouTubeWebView(context: Context) : WebView(context) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
                 downY = event.y
-                parent?.requestDisallowInterceptTouchEvent(true)
+                // Do not lock the Compose feed as soon as a finger touches the
+                // embedded player. The parent must see the gesture from DOWN so
+                // it can start a vertical scroll as soon as touch slop is crossed.
+                parent?.requestDisallowInterceptTouchEvent(false)
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = kotlin.math.abs(event.x - downX)
@@ -226,6 +229,10 @@ private class SwipeAwareYouTubeWebView(context: Context) : WebView(context) {
                 if (dy > touchSlop && dy > dx) {
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return false
+                }
+                if (dx > touchSlop && dx > dy) {
+                    // Keep horizontal seek/player gestures inside the WebView.
+                    parent?.requestDisallowInterceptTouchEvent(true)
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
