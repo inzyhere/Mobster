@@ -147,7 +147,8 @@ class MobsterPlaybackService : MediaSessionService() {
             android.util.Log.d(
                 "MobsterPlaybackMetrics",
                 "surface=home source_handoff_preloaded=" + (managedSource != null) +
-                    " media_id=" + (mediaItem?.mediaId ?: playbackKey)
+                    " media_id_hash=" +
+                    (mediaItem?.mediaId ?: playbackKey).hashCode().toUInt().toString(16)
             )
             // Reset subtitle auto-selection for every new media item. A manual
             // language choice on the previous video must not leak into this one.
