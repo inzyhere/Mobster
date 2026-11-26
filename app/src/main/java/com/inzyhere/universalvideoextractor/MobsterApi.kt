@@ -59,6 +59,27 @@ data class MobsterDiscoverableUserPage(
     val nextCursor: String?
 )
 
+data class MobsterGlobalVideo(
+    val contentId: String,
+    val providerId: String,
+    val providerContentId: String,
+    val canonicalUrl: String,
+    val title: String,
+    val description: String,
+    val creatorName: String,
+    val creatorId: String,
+    val thumbnailUrl: String,
+    val publishedAt: String?,
+    val contentType: String,
+    val liveState: String,
+    val availabilityState: String
+)
+
+data class MobsterGlobalVideoPage(
+    val items: List<MobsterGlobalVideo>,
+    val nextCursor: String?
+)
+
 data class MobsterFollowRequest(
     val username: String,
     val displayName: String,
@@ -358,6 +379,56 @@ object MobsterApi {
         }
         return MobsterDiscoverableUserPage(
             users = users,
+            nextCursor = data.optString("nextCursor").takeIf(String::isNotBlank)
+        )
+    }
+
+    /** Search the backend's allowlisted global video providers using a signed-in account. */
+    suspend fun discoverVideos(
+        query: String,
+        cursor: String? = null,
+        limit: Int = 20,
+        regionCode: String = "IN",
+        language: String? = null,
+        expectedUid: String? = null
+    ): MobsterGlobalVideoPage {
+        require(query.trim().length in 2..200) { "Enter at least two characters to search videos." }
+        require(limit in 1..20) { "Video search page size must be between 1 and 20." }
+        val path = buildString {
+            append("/v1/discover/videos?q=").append(URLEncoder.encode(query.trim(), "UTF-8"))
+            append("&limit=").append(limit)
+            append("&region=").append(URLEncoder.encode(regionCode, "UTF-8"))
+            if (!language.isNullOrBlank()) {
+                append("&lang=").append(URLEncoder.encode(language, "UTF-8"))
+            }
+            if (!cursor.isNullOrBlank()) {
+                append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
+            }
+        }
+        val data = request("GET", path, expectedUid = expectedUid)
+        val array = data.optJSONArray("items") ?: JSONArray()
+        val items = (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val url = item.optString("canonicalUrl")
+            if (!url.startsWith("https://www.youtube.com/watch?v=")) return@mapNotNull null
+            MobsterGlobalVideo(
+                contentId = item.optString("contentId"),
+                providerId = item.optString("providerId"),
+                providerContentId = item.optString("providerContentId"),
+                canonicalUrl = url,
+                title = item.optString("title"),
+                description = item.optString("description"),
+                creatorName = item.optString("creatorName"),
+                creatorId = item.optString("creatorId"),
+                thumbnailUrl = item.optString("thumbnailUrl"),
+                publishedAt = item.optString("publishedAt").takeIf(String::isNotBlank),
+                contentType = item.optString("contentType", "video"),
+                liveState = item.optString("liveState", "none"),
+                availabilityState = item.optString("availabilityState", "unknown")
+            )
+        }
+        return MobsterGlobalVideoPage(
+            items = items,
             nextCursor = data.optString("nextCursor").takeIf(String::isNotBlank)
         )
     }
