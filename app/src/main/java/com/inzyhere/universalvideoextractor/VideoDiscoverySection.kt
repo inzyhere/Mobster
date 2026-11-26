@@ -1355,25 +1355,18 @@ private fun FeedVideoCard(
                 }
                 val pulseStreamId = if (video.isLive) mobsterPulseStreamId(pulseProvider, video.id) else null
 
-                Box(Modifier.fillMaxWidth().aspectRatio(4f / 5f).graphicsLayer {
-                                val frameAspect = 4f / 5f
-                                val sourceAspect = video.aspectRatio.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
-                                val zoom = maxOf(sourceAspect / frameAspect, frameAspect / sourceAspect).coerceIn(1f, 2.5f)
-                                scaleX = zoom
-                                scaleY = zoom
-                            }.clipToBounds()) {
+                // Reserve the exact source aspect ratio before playback starts. The
+                // thumbnail and player now occupy identical bounds, avoiding the
+                // small-then-expand jump and preventing artificial digital zoom.
+                val feedAspectRatio = video.aspectRatio.takeIf { it.isFinite() && it in 0.45f..2.4f }
+                    ?: (16f / 9f)
+                Box(Modifier.fillMaxWidth().aspectRatio(feedAspectRatio).clipToBounds()) {
                     if (officialYouTubeId != null) {
                         YouTubeCustomPlayer(
                             videoId = officialYouTubeId,
                             mediaTitle = video.title,
                             showPlayerMenu = false,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(4f / 5f).graphicsLayer {
-                                val frameAspect = 4f / 5f
-                                val sourceAspect = video.aspectRatio.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
-                                val zoom = maxOf(sourceAspect / frameAspect, frameAspect / sourceAspect).coerceIn(1f, 2.5f)
-                                scaleX = zoom
-                                scaleY = zoom
-                            },
+                            modifier = Modifier.fillMaxSize(),
                             onPlaybackStarted = playbackStarted,
                             isFullscreen = isFullscreen,
                             onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
@@ -1389,7 +1382,7 @@ private fun FeedVideoCard(
                             pageUrl = video.url,
                             mediaTitle = video.title,
                             requestHeadersJson = headers,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(4f / 5f),
+                            modifier = Modifier.fillMaxSize(),
                             thumbnailUrl = video.thumbnail,
                             autoplayMuted = false,
                             uploader = video.uploader,
