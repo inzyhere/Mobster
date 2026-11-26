@@ -115,10 +115,13 @@ class MobsterPlaybackService : MediaSessionService() {
         ) {
             restoreJob?.cancel()
             restoreJob = null
+            val requestedMediaUri = mediaItem?.localConfiguration?.uri
+            val currentMediaUri = player.currentMediaItem?.localConfiguration?.uri
             if (activePlaybackKey == playbackKey &&
                 player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
-                player.playbackState != Player.STATE_ENDED
+                player.playbackState != Player.STATE_ENDED &&
+                (requestedMediaUri == null || requestedMediaUri == currentMediaUri)
             ) return
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
