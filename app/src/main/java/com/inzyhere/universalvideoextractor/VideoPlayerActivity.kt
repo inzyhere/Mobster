@@ -255,7 +255,7 @@ private fun PlayerScreen(
 
             // A single stable player instance serves compact and fullscreen layouts.
             Box(
-                modifier = if (fullscreen) Modifier.fillMaxSize()
+                modifier = if (fullscreen) Modifier.weight(1f).fillMaxWidth()
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             ) {
                 if (youtubeId != null) {
@@ -304,7 +304,21 @@ private fun PlayerScreen(
                 }
             }
 
-            if (!fullscreen) {
+            if (fullscreen) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                    color = androidx.compose.ui.graphics.Color.Black
+                ) {
+                    Text(
+                        title,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = 10.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = androidx.compose.ui.graphics.Color.White,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+            } else {
                 Column(
                     Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().padding(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
