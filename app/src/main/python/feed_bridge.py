@@ -975,7 +975,7 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
     """Search Commons file pages, then resolve only actual video files via videoinfo."""
     query = str(query or "").strip()
     if not query:
-        query = "popular videos"
+        return []
     count = max(1, min(16, int(per_source or 8)))
     search_params = urlencode({
         "action": "query",
@@ -1446,7 +1446,9 @@ def _parse_youtube_playlist_html(html_text, limit=8):
 
 def _fetch_youtube_playlists(query, limit=8, offset=0):
     """Discover public YouTube playlist pages separately from video search."""
-    query = (query or "").strip() or "popular videos"
+    query = (query or "").strip()
+    if not query:
+        return []
     limit = max(1, min(int(limit or 8), 16))
     offset = max(0, int(offset or 0))
     options = {
