@@ -10,6 +10,11 @@ function response(payload, ok = true, status = 200) {
   return { ok, status, json: async () => payload };
 }
 
+test("aligns discovery quota day boundaries with YouTube Pacific Time reset", () => {
+  assert.equal(youtubeQuotaDayKey(Date.parse("2026-11-26T07:59:00Z")), "2026-11-25");
+  assert.equal(youtubeQuotaDayKey(Date.parse("2026-11-26T08:01:00Z")), "2026-11-26");
+});
+
 test("normalizes and bounds global video search inputs", () => {
   assert.deepEqual(normalizeSearchRequest({
     query: "  Indian   railway  ",
