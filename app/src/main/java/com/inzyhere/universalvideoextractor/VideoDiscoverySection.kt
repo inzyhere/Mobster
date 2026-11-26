@@ -1532,6 +1532,7 @@ private fun FeedVideoCard(
                     }
                     val streamBadge = when {
                         video.isLive -> "LIVE"
+                        video.isShort -> "SHORTS"
                         video.liveStatus == "is_upcoming" -> "UPCOMING"
                         video.liveStatus == "was_live" -> "ENDED"
                         else -> ""
