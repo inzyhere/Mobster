@@ -73,8 +73,8 @@ _PROVIDER_MAX_STATES = 64
 
 # Process-wide worker budgets prevent overlapping feed requests from creating
 # unbounded nested ThreadPoolExecutors on low-memory Android devices.
-_DISCOVERY_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mobster-discovery")
-_INDEX_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mobster-index")
+_DISCOVERY_POOL = ThreadPoolExecutor(max_workers=14, thread_name_prefix="mobster-discovery")
+_INDEX_POOL = ThreadPoolExecutor(max_workers=12, thread_name_prefix="mobster-index")
 _YOUTUBE_SEARCH_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-yt-search")
 _YOUTUBE_DISCOVERY_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-yt-discovery")
 _THUMBNAIL_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-thumbnails")
