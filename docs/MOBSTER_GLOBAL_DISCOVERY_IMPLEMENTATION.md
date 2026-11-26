@@ -18,13 +18,13 @@ Live and upcoming broadcasts are identified from the official `snippet.liveBroad
 
 ## Quota and abuse controls
 
-YouTube Data API search requests are expensive (100 quota units per search request under the standard quota table). The backend therefore reserves a maximum of 70 discovery searches per UTC day by default, leaving headroom for the existing live-status verifier and other API use. Firestore transactions enforce:
+YouTube's current quota documentation assigns `search.list` its own bucket with a default limit of 100 calls per day; each search call costs one unit in that bucket. The backend therefore reserves a maximum of 70 discovery searches per UTC day by default, leaving 30 calls of headroom in that separate search bucket. Firestore transactions enforce:
 
 - Shared daily search budget across all accounts
 - Per-account daily limit of 20 searches
 - Per-account limit of 5 searches per minute
 
-The budget is a conservative initial guard, not a claim that the Google Cloud project's quota is exactly 10,000 units. Reconcile it with the project's actual quota and measured live-verification usage before launch. Quota and rate-limit documents are backend-only under Firestore rules.
+The 100-call default is subject to change and may differ for this Google Cloud project. Reconcile the configured budget with the project's actual Search Queries quota before launch. Quota and rate-limit documents are backend-only under Firestore rules.
 
 ## Important boundaries
 
