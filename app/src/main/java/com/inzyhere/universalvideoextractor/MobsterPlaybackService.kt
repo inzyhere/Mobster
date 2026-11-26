@@ -303,11 +303,17 @@ class MobsterPlaybackService : MediaSessionService() {
             override fun onCompleted(mediaItem: MediaItem) {
                 android.util.Log.d(
                     "MobsterPlaybackMetrics",
-                    "surface=home preload_completed media_id=" + mediaItem.mediaId
+                    "surface=home preload_completed media_id_hash=" +
+                        mediaItem.mediaId.hashCode().toUInt().toString(16)
                 )
             }
             override fun onError(exception: androidx.media3.exoplayer.source.preload.PreloadException) {
-                android.util.Log.w("MobsterPlaybackMetrics", "surface=home preload_error", exception)
+                // Preload exception messages can embed signed media URLs. Keep
+                // diagnostics to the exception type, never its message/stack.
+                android.util.Log.w(
+                    "MobsterPlaybackMetrics",
+                    "surface=home preload_error type=${exception.javaClass.simpleName}"
+                )
             }
         })
         val savedSpeed = preferences.getFloat("playback_speed", 1f).coerceIn(0.25f, 3f)
