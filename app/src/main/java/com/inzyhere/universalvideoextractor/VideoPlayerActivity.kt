@@ -764,17 +764,6 @@ internal fun YouTubeCustomPlayer(
             update = { webView = it }
         )
 
-        if (isFullscreen && mediaTitle.isNotBlank()) {
-            Text(
-                mediaTitle,
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
-                color = androidx.compose.ui.graphics.Color.White,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-        }
         if (!playerReady) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.CircularProgressIndicator(
