@@ -207,15 +207,19 @@ internal object PlaybackStreamResolver {
         val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec, maxVideoHeight)
         val keyMutex = mutexFor(key)
         val wasInFlight = keyMutex.isLocked
+        val lockWaitStartedAt = SystemClock.elapsedRealtime()
         keyMutex.withLock {
+            val lockWaitMs = SystemClock.elapsedRealtime() - lockWaitStartedAt
             val now = SystemClock.elapsedRealtime()
             synchronized(lock) {
                 if (forceRefresh) {
                     entries.remove(key)
                 } else {
                     entries[key]?.takeIf { it.expiresAtMs > now }?.let {
-                        Log.d("MobsterPlaybackMetrics", "resolver_cache_hit")
-                        if (wasInFlight) Log.d("MobsterPlaybackMetrics", "resolver_inflight_deduplicated")
+                        Log.d(
+                            "MobsterPlaybackMetrics",
+                            "resolver_cache_hit lock_wait_ms=$lockWaitMs inflight_deduplicated=$wasInFlight"
+                        )
                         return@withLock it.payload
                     }
                     entries.remove(key)
@@ -295,8 +299,8 @@ internal object PlaybackStreamResolver {
             val mode = json?.optString("mode").orEmpty()
             Log.d(
                 "MobsterPlaybackMetrics",
-                "resolver_ms=${SystemClock.elapsedRealtime() - startedAt} success=$hasPlayableUrl " +
-                    "mode=$mode cache_ttl_ms=$ttlMs inflight_deduplicated=$wasInFlight"
+                "resolver_ms=${SystemClock.elapsedRealtime() - startedAt} lock_wait_ms=$lockWaitMs " +
+                    "success=$hasPlayableUrl mode=$mode cache_ttl_ms=$ttlMs inflight_deduplicated=$wasInFlight"
             )
             payload
         }
