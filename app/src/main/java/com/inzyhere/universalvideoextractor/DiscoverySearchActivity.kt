@@ -311,6 +311,7 @@ private fun DiscoverySearchScreen(
             page = 0
             globalCursor = null
             globalResults = emptyList()
+            hasMore = false
             consecutiveEmptyPages = 0
             results = emptyList()
             playlists = emptyList()
@@ -535,7 +536,15 @@ private fun DiscoverySearchScreen(
                         ) {
                             Icon(Icons.Outlined.Search, contentDescription = "Search")
                         }
-                        if (query.isNotBlank()) IconButton(onClick = { query = ""; results = emptyList(); hasSearched = false }) {
+                        if (query.isNotBlank()) IconButton(onClick = {
+                            query = ""
+                            results = emptyList()
+                            globalResults = emptyList()
+                            globalCursor = null
+                            playlists = emptyList()
+                            hasMore = false
+                            hasSearched = false
+                        }) {
                             Icon(Icons.Outlined.Clear, contentDescription = "Clear search")
                         }
                         IconButton(onClick = {
