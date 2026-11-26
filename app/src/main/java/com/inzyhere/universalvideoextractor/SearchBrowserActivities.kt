@@ -267,7 +267,7 @@ class SearchActivity : ComponentActivity() {
                         try {
                             val jobDir = File(
                                 getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                                "mobster_jobs/\${UUID.randomUUID()}"
+                                "mobster_jobs/${UUID.randomUUID()}"
                             )
                             val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
                             val plannedStartAt = scheduledAtMillis ?: 0L
@@ -289,16 +289,16 @@ class SearchActivity : ComponentActivity() {
                                 .build()
                             DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
                             WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
-                                "mobster-download-\${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+                                "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
                             )
-                            status = "Single-file playlist download queued · \${playlistEntries.size} videos detected."
+                            status = "Single-file playlist download queued · ${playlistEntries.size} videos detected."
                             Toast.makeText(
                                 this@SearchActivity,
                                 "Complete playlist download started",
                                 Toast.LENGTH_SHORT
                             ).show()
                         } catch (error: Exception) {
-                            status = "Could not queue the complete playlist: \${error.message ?: "unknown error"}"
+                            status = "Could not queue the complete playlist: ${error.message ?: "unknown error"}"
                             Toast.makeText(this@SearchActivity, "Couldn't start playlist download", Toast.LENGTH_LONG).show()
                         } finally {
                             playlistQueueing = false
