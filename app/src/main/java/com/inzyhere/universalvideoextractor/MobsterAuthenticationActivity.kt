@@ -80,6 +80,23 @@ class MobsterAuthenticationActivity : ComponentActivity() {
 
 private enum class AuthPage { HOME, PHONE, OTP, USERNAME, SETUP, EMAIL_PENDING, LINK_PHONE, LINK_PHONE_OTP, RESET_PHONE, RESET_OTP, RESET_PASSWORD, MFA_OTP }
 
+private fun firebaseAuthErrorMessage(failure: Exception, fallback: String): String {
+    val code = (failure as? com.google.firebase.auth.FirebaseAuthException)?.errorCode.orEmpty()
+    return when (code) {
+        "ERROR_OPERATION_NOT_ALLOWED" ->
+            "Phone sign-in is disabled for Mobster's Firebase project. The project owner must enable Authentication > Sign-in method > Phone in Firebase Console, then retry."
+        "ERROR_INVALID_PHONE_NUMBER" ->
+            "That phone number is invalid. Include the country code, for example +91."
+        "ERROR_TOO_MANY_REQUESTS" ->
+            "Too many verification attempts. Wait a while before requesting another code."
+        "ERROR_QUOTA_EXCEEDED" ->
+            "Firebase SMS quota has been reached. Try again later."
+        "ERROR_APP_NOT_AUTHORIZED" ->
+            "This app is not authorized for Firebase Phone Authentication. Check the Android package name and SHA fingerprints in Firebase project settings."
+        else -> failure.localizedMessage ?: fallback
+    }
+}
+
 private fun usernameAuthAlias(username: String): String {
     val normalized = username.trim().removePrefix("@").lowercase()
     val digest = MessageDigest.getInstance("SHA-256")
@@ -248,13 +265,13 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                         activeResolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
                         finishMfaResolvedSignIn()
                     } catch (failure: Exception) {
-                        error = failure.localizedMessage ?: "Second-factor verification failed."
+                        error = firebaseAuthErrorMessage(failure, "Second-factor verification failed.")
                     } finally { busy = false }
                 }
             }
             override fun onVerificationFailed(exception: com.google.firebase.FirebaseException) {
                 busy = false
-                error = exception.localizedMessage ?: "Could not send the security code."
+                error = firebaseAuthErrorMessage(exception, "Could not send the security code.")
             }
             override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
                 verificationId = id
@@ -290,13 +307,13 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                         resolver.resolveSignIn(PhoneMultiFactorGenerator.getAssertion(credential)).await()
                         finishMfaResolvedSignIn()
                     } catch (failure: Exception) {
-                        error = failure.localizedMessage ?: "Second-factor verification failed."
+                        error = firebaseAuthErrorMessage(failure, "Second-factor verification failed.")
                     } finally { busy = false }
                 }
             }
             override fun onVerificationFailed(exception: com.google.firebase.FirebaseException) {
                 busy = false
-                error = exception.localizedMessage ?: "Could not resend the security code."
+                error = firebaseAuthErrorMessage(exception, "Could not resend the security code.")
             }
             override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
                 verificationId = id
@@ -336,7 +353,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                     }
                 }
             } catch (failure: Exception) {
-                error = failure.localizedMessage ?: "The verification code is invalid or expired."
+                error = firebaseAuthErrorMessage(failure, "The verification code is invalid or expired.")
             } finally { busy = false }
         }
     }
@@ -365,13 +382,13 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                             }
                         }
                     } catch (failure: Exception) {
-                        error = failure.localizedMessage ?: "Phone verification failed."
+                        error = firebaseAuthErrorMessage(failure, "Phone verification failed.")
                     } finally { busy = false }
                 }
             }
             override fun onVerificationFailed(exception: com.google.firebase.FirebaseException) {
                 busy = false
-                error = exception.localizedMessage ?: "Could not send a verification code."
+                error = firebaseAuthErrorMessage(exception, "Could not send a verification code.")
             }
             override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
                 verificationId = id
@@ -395,7 +412,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
         error = null
         scope.launch {
             try { block() }
-            catch (failure: Exception) { error = failure.localizedMessage ?: "Authentication failed." }
+            catch (failure: Exception) { error = firebaseAuthErrorMessage(failure, "Authentication failed.") }
             finally { busy = false }
         }
     }
