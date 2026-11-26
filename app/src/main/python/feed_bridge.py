@@ -1669,13 +1669,21 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # Keep first paint inside a mobile-friendly budget. Slow providers are
     # abandoned for this batch and can compete again on the next page.
     deadline = time.monotonic() + (
-        4.2 if surface == "music" else
-        (3.0 if surface in ("home", "search") else (2.8 if surface == "shorts" else 3.0))
+        5.5 if surface == "home" else
+        (4.2 if surface == "music" else
+         (3.0 if surface == "search" else (3.8 if surface == "shorts" else 3.0)))
     )
-    # Music search gets a slightly longer aggregation window so SoundCloud can
-    # contribute alongside faster sources without delaying the first results
-    # by the full provider timeout.
-    aggregation_window = 0.75 if surface == "music" else 0.35
+    # Home's web-index adapters fan out through Bing, DuckDuckGo and Google.
+    # A 350 ms collection window consistently returned only the fastest native
+    # providers (YouTube, Archive and PeerTube) and cancelled the slower web
+    # adapters before they could contribute. Cached Home pages still render
+    # immediately in Android; give independent indexes a bounded opportunity
+    # to add sources to the same batch instead of presenting a false 3-provider
+    # feed as complete.
+    aggregation_window = (
+        2.2 if surface == "home" else
+        (0.75 if surface == "music" else (1.4 if surface == "shorts" else 0.8))
+    )
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
