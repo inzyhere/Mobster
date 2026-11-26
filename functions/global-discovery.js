@@ -148,6 +148,18 @@ const GLOBAL_DAILY_SEARCH_BUDGET = 70;
 const USER_DAILY_SEARCH_LIMIT = 20;
 const USER_MINUTE_SEARCH_LIMIT = 5;
 
+function youtubeQuotaDayKey(timestampMs) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).formatToParts(new Date(timestampMs)).map(part => [part.type, part.value])
+  );
+  return parts.year + "-" + parts.month + "-" + parts.day;
+}
+
 function createGlobalDiscoveryService({
   adapters = [],
   db = null,
@@ -164,7 +176,7 @@ function createGlobalDiscoveryService({
       throw discoveryError("unauthenticated", "Sign in before searching videos.", 401);
     }
     const now = clock();
-    const dayKey = new Date(now).toISOString().slice(0, 10);
+    const dayKey = youtubeQuotaDayKey(now);
     const minuteStart = Math.floor(now / 60_000) * 60_000;
     const globalRef = db.collection("globalDiscoveryQuota").doc(dayKey);
     const userRef = db.collection("globalDiscoveryRateLimits").doc(uid);
@@ -212,5 +224,6 @@ function createGlobalDiscoveryService({
 module.exports = {
   createYouTubeDiscoveryAdapter,
   createGlobalDiscoveryService,
-  normalizeSearchRequest
+  normalizeSearchRequest,
+  youtubeQuotaDayKey
 };
