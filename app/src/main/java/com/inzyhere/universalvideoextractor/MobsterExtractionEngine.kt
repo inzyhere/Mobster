@@ -278,7 +278,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 Attempt.Failure(
                     "reddit_public_extraction_failed",
-                    error.message?.take(240) ?: "Reddit public media extraction failed",
+                    "Reddit public media extraction failed",
                     retryable = true
                 )
             }
@@ -325,7 +325,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 return@withContext Attempt.Failure(
                     "archive_connection_failed",
-                    error.message?.take(180) ?: "Internet Archive metadata request failed",
+                    "Internet Archive metadata request failed",
                     retryable = true
                 )
             }
@@ -432,7 +432,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 Attempt.Failure(
                     "archive_public_extraction_failed",
-                    error.message?.take(180) ?: "Internet Archive public media resolution failed",
+                    "Internet Archive public media resolution failed",
                     retryable = true
                 )
             } finally {
@@ -487,7 +487,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 return@withContext Attempt.Failure(
                     "peertube_connection_failed",
-                    error.message?.take(200) ?: "PeerTube API connection failed",
+                    "PeerTube API connection failed",
                     retryable = true
                 )
             }
@@ -616,7 +616,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 Attempt.Failure(
                     "peertube_public_extraction_failed",
-                    error.message?.take(220) ?: "PeerTube public extraction failed",
+                    "PeerTube public extraction failed",
                     retryable = true
                 )
             } finally {
@@ -802,7 +802,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 Attempt.Failure(
                     "public_page_metadata_failed",
-                    error.message?.take(220) ?: "Public page metadata extraction failed",
+                    "Public page metadata extraction failed",
                     retryable = true
                 )
             } finally {
@@ -971,7 +971,7 @@ internal object MobsterExtractionEngine {
                 adapterFinishedAt = System.nanoTime()
                 Attempt.Failure(
                     "provider_error",
-                    error.message?.take(240) ?: "Provider extraction failed",
+                    "Provider extraction failed (" + error.javaClass.simpleName + ")",
                     true
                 )
             }
