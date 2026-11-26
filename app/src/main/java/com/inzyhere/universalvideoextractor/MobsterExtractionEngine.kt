@@ -825,12 +825,16 @@ internal object MobsterExtractionEngine {
     class Engine(
         val registry: ProviderRegistry,
         maxConcurrentExtractions: Int = 3,
-        private val adapterTimeoutMs: Long = 12_000L
+        private val adapterTimeoutMs: Long = 12_000L,
+        private val adapterQueueTimeoutMs: Long = 3_000L
     ) {
         private val permits = Semaphore(maxConcurrentExtractions.coerceAtLeast(1))
         private val providerFailures = ConcurrentHashMap<String, FailureState>()
 
-        init { require(adapterTimeoutMs > 0L) }
+        init {
+            require(adapterTimeoutMs > 0L)
+            require(adapterQueueTimeoutMs > 0L)
+        }
 
         suspend fun resolve(request: Request): Attempt {
             val uri = parsePublicUri(request.sourceUrl)
@@ -946,15 +950,24 @@ internal object MobsterExtractionEngine {
             var permitAcquiredAt = 0L
             var adapterFinishedAt = 0L
             val result = try {
-                permits.withPermit {
-                    permitAcquiredAt = System.nanoTime()
-                    withTimeout(adapterTimeoutMs) { adapter.extract(request) }
-                        .also { adapterFinishedAt = System.nanoTime() }
+                // Bound the complete adapter attempt, not only provider execution.
+                // Without an outer deadline, semaphore contention can leave a
+                // request waiting indefinitely before its provider timeout starts.
+                withTimeout(adapterTimeoutMs + adapterQueueTimeoutMs) {
+                    permits.withPermit {
+                        permitAcquiredAt = System.nanoTime()
+                        withTimeout(adapterTimeoutMs) { adapter.extract(request) }
+                            .also { adapterFinishedAt = System.nanoTime() }
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 if (cancelled !is TimeoutCancellationException) throw cancelled
                 adapterFinishedAt = System.nanoTime()
-                Attempt.Failure("provider_timeout", adapter.id + " timed out", true)
+                if (permitAcquiredAt == 0L) {
+                    Attempt.Failure("provider_queue_timeout", adapter.id + " queue wait timed out", true)
+                } else {
+                    Attempt.Failure("provider_timeout", adapter.id + " timed out", true)
+                }
             } catch (error: Exception) {
                 adapterFinishedAt = System.nanoTime()
                 Attempt.Failure(
