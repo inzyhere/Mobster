@@ -139,6 +139,26 @@ function fakeFirestore() {
   return { db, documents };
 }
 
+test("invalid search input does not consume the provider quota", async () => {
+  const { db } = fakeFirestore();
+  let providerCalls = 0;
+  const service = createGlobalDiscoveryService({
+    db,
+    clock: () => Date.UTC(2026, 10, 26, 12, 0, 0),
+    globalDailyLimit: 1,
+    adapters: [{
+      providerId: "youtube",
+      search: async () => { providerCalls += 1; return { items: [] }; }
+    }]
+  });
+  await assert.rejects(
+    service.search({ uid: "viewer-1", query: "x" }),
+    error => error.code === "invalid_discovery_query"
+  );
+  await service.search({ uid: "viewer-1", query: "valid query" });
+  assert.equal(providerCalls, 1);
+});
+
 test("global discovery enforces per-user minute limits before provider requests", async () => {
   const { db } = fakeFirestore();
   let providerCalls = 0;
