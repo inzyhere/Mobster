@@ -18,12 +18,12 @@ test("aligns discovery quota day boundaries with YouTube Pacific Time reset", ()
 
 test("normalizes and bounds global video search inputs", () => {
   assert.deepEqual(normalizeSearchRequest({
-    query: "  Indian   railway  ",
+    query: "  Indian   railway\n\t stations  ",
     limit: 10,
     regionCode: "in",
     language: "hi"
   }), {
-    query: "Indian railway",
+    query: "Indian railway stations",
     cursor: null,
     limit: 10,
     regionCode: "IN",
