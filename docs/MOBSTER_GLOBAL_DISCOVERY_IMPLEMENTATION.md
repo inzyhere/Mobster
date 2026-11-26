@@ -40,5 +40,5 @@ The 100-call default is subject to change and may differ for this Google Cloud p
 2. Add more permitted provider adapters and a normalized canonical index with source records.
 3. Add bounded candidate retrieval and a single mixed feed endpoint.
 4. Add explicit Shorts classification using reliable metadata rather than guessing from titles or duration alone.
-5. Connect the Android discovery/search UI to this endpoint and merge supported sources without exposing provider diagnostics.
-6. Add automated integration tests, deployment checks and then manual device testing.
+5. Android discovery search now queries this endpoint in parallel with the existing local multi-provider search for All, Videos and Live tabs. Signed-out users and an undeployed/unavailable endpoint fall back to local discovery without blocking it.
+6. Add more adapter coverage and metadata enrichment, then automated integration tests, deployment checks and manual device testing.
