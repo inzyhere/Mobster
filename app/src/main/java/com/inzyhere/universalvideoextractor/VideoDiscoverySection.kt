@@ -136,10 +136,18 @@ private data class FeedVideo(
             val normalizedUrl = url.lowercase()
             val isExplicitShort = normalizedUrl.contains("/shorts/") ||
                 normalizedUrl.contains("/reel/")
-            if (!isExplicitShort) return 16f / 9f
-            if (width !in 1..16384 || height !in 1..16384) return 9f / 16f
-            val ratio = width.toFloat() / height.toFloat()
-            return if (ratio.isFinite() && ratio in 0.45f..0.85f) ratio else 9f / 16f
+            val measuredRatio = if (width in 1..16384 && height in 1..16384) {
+                width.toFloat() / height.toFloat()
+            } else 0f
+            // Some extractors normalize Shorts/Reels to a /watch URL. Use
+            // dimensions as a second signal, but never turn an ordinary
+            // long-form upload into a vertical card just because it is portrait.
+            val isMeasuredShort = duration in 1..180 &&
+                measuredRatio.isFinite() && measuredRatio in 0.45f..0.85f
+            if (!isExplicitShort && !isMeasuredShort) return 16f / 9f
+            return if (measuredRatio.isFinite() && measuredRatio in 0.45f..0.85f) {
+                measuredRatio
+            } else 9f / 16f
         }
 }
 
