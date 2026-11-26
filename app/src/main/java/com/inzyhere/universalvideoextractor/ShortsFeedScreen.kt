@@ -1309,6 +1309,7 @@ private fun ShortInlinePlayer(
 
             val mediaItem: MediaItem
             val mediaSource: androidx.media3.exoplayer.source.MediaSource
+            val mediaSourceBuildStartedAtMs = SystemClock.elapsedRealtime()
             if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
                     .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrack, result.optString("mime_type")))
@@ -1318,12 +1319,22 @@ private fun ShortInlinePlayer(
                 val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
                     .createMediaSource(MediaItem.fromUri(audioTrack))
                 mediaSource = MergingMediaSource(true, videoSource, audioSource)
+                android.util.Log.d(
+                    "MobsterPlaybackMetrics",
+                    "stage=media_source_built surface=shorts mode=merged_tracks " +
+                        "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
+                )
             } else if (stream.startsWith("https://") || stream.startsWith("http://")) {
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(stream)
                     .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(stream, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
                 mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
                     .createMediaSource(mediaItem)
+                android.util.Log.d(
+                    "MobsterPlaybackMetrics",
+                    "stage=media_source_built surface=shorts mode=single " +
+                        "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
+                )
             } else {
                 if (resolverRefreshToken < 2) {
                     resolverRefreshToken += 1
