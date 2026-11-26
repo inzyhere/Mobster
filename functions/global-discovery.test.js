@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const {
   createYouTubeDiscoveryAdapter,
   createGlobalDiscoveryService,
-  normalizeSearchRequest
+  normalizeSearchRequest,
+  youtubeQuotaDayKey
 } = require("./global-discovery");
 
 function response(payload, ok = true, status = 200) {
