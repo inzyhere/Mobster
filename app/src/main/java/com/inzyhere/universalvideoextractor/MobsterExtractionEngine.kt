@@ -412,7 +412,24 @@ internal object MobsterExtractionEngine {
                     "ogv" -> "video/ogg"
                     else -> "video/mp4"
                 }
+                val playbackHeaders = mapOf(
+                    "Referer" to request.sourceUrl,
+                    "User-Agent" to userAgent
+                )
+                // PlaybackStreamResolver preserves a provider payload verbatim.
+                // It must therefore contain the same canonical fields as every
+                // other successful resolver response, not just archive metadata.
                 val payload = JSONObject()
+                    .put("ok", true)
+                    .put("url", mediaUrl)
+                    .put("video_url", "")
+                    .put("audio_url", "")
+                    .put("title", metadata.optString("title", selected.name))
+                    .put("mime_type", mime)
+                    .put("http_headers", JSONObject(playbackHeaders))
+                    .put("mode", "direct")
+                    .put("resolution_path", "native_extraction_engine")
+                    .put("provider_id", id)
                     .put("license_url", metadata.optString("licenseurl"))
                     .put("rights", metadata.optString("rights"))
                     .put("content_length", selected.size)
@@ -424,7 +441,7 @@ internal object MobsterExtractionEngine {
                         mediaUrl = mediaUrl,
                         mimeType = mime,
                         deliveryType = DeliveryType.PROGRESSIVE,
-                        headers = mapOf("Referer" to request.sourceUrl, "User-Agent" to userAgent),
+                        headers = playbackHeaders,
                         title = metadata.optString("title", selected.name),
                         providerPayload = payload
                     )
