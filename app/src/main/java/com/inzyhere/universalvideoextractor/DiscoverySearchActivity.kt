@@ -298,6 +298,7 @@ private fun DiscoverySearchScreen(
             page = 0
             globalCursor = null
             globalResults = emptyList()
+            hasMore = false
             consecutiveEmptyPages = 0
             results = emptyList()
             playlists = emptyList()
@@ -338,10 +339,8 @@ private fun DiscoverySearchScreen(
                             liveStatus = item.liveState
                         )
                     }
-                globalResults = (if (append) globalResults else emptyList()) + discovered
-                globalResults = globalResults.distinctBy { it.url }
-                results = (if (append) results else emptyList()) + discovered
-                results = results.distinctBy { it.url }
+                globalResults = (globalResults + discovered).distinctBy { it.url }
+                results = (results + discovered).distinctBy { it.url }
                 hasMore = hasMore || globalCursor != null
                 if (discovered.isNotEmpty()) status = "${results.size} results"
             }
