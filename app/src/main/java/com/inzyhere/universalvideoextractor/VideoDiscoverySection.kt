@@ -144,63 +144,6 @@ private data class FeedPlaylist(
     val platform: String
 )
 
-private suspend fun fetchHomeSupplementalVideos(
-    context: Context,
-    surface: String,
-    page: Int
-): List<FeedVideo> = withContext(Dispatchers.IO) {
-    runCatching {
-        ensureVidzapPython(context)
-        val query = if (surface == "shorts") "popular short videos reels shorts" else "live streams"
-        val profile = FeedEngagement.profile(context)
-        val raw = Python.getInstance().getModule("feed_bridge")
-            .callAttr("search_videos", query, 8, page, profile.toString(), surface).toString()
-        val root = JSONObject(raw)
-        if (!root.optBoolean("ok")) return@withContext emptyList()
-        val array = root.optJSONArray("videos") ?: return@withContext emptyList()
-        buildList {
-            for (index in 0 until array.length()) {
-                val item = array.optJSONObject(index) ?: continue
-                val url = item.optString("url")
-                if (!url.startsWith("https://") && !url.startsWith("http://")) continue
-                add(FeedVideo(
-                    item.optString("id", url), item.optString("title", if (surface == "shorts") "Short video" else "Live stream"),
-                    url, item.optString("thumbnail"), item.optString("uploader"), item.optInt("duration"),
-                    item.optString("platform", "Web video"), item.optLong("view_count"), item.optLong("like_count"),
-                    item.optLong("channel_follower_count"), item.optString("channel_id"), item.optString("channel_url"),
-                    item.optString("creator_avatar"), item.optString("source_url"), item.optString("license"),
-                    item.optString("license_url"), item.optBoolean("is_live"), item.optString("live_status"),
-                    item.optInt("width"), item.optInt("height"), surface == "shorts"
-                ))
-            }
-        }.distinctBy { it.url }
-    }.onFailure {
-        android.util.Log.w("MobsterFeed", "Supplemental $surface lane unavailable; keeping the main Home feed", it)
-    }.getOrDefault(emptyList())
-}
-
-private fun mergeHomeFeedLanes(
-    current: List<FeedVideo>,
-    supplemental: List<FeedVideo>
-): List<FeedVideo> {
-    val videos = current.filterNot { it.isShort || it.isLive }
-    val shorts = supplemental.filter { it.isShort }
-    val live = supplemental.filter { it.isLive }
-    val result = ArrayList<FeedVideo>(current.size + supplemental.size)
-    val seen = HashSet<String>()
-    var videoIndex = 0
-    var shortIndex = 0
-    var liveIndex = 0
-    while (videoIndex < videos.size || shortIndex < shorts.size || liveIndex < live.size) {
-        repeat(3) {
-            if (videoIndex < videos.size) videos[videoIndex++].let { if (seen.add(it.url)) result.add(it) }
-        }
-        if (shortIndex < shorts.size) shorts[shortIndex++].let { if (seen.add(it.url)) result.add(it) }
-        if (liveIndex < live.size) live[liveIndex++].let { if (seen.add(it.url)) result.add(it) }
-    }
-    return result
-}
-
 private fun isGenericHomeDiscoveryQuery(value: String): Boolean {
     val query = value.trim().lowercase()
     return query.isBlank() || query in setOf("popular videos", "trending videos", "for you") ||
@@ -372,7 +315,7 @@ fun VideoDiscoverySection(
                             .put("source_url", item.sourceUrl).put("license", item.license)
                             .put("license_url", item.licenseUrl)
                             .put("is_live", item.isLive).put("live_status", item.liveStatus)
-                            .put("width", item.width).put("height", item.height))
+                            .put("width", item.width).put("height", item.height).put("is_short", item.isShort))
                     }
                 }
                 mobsterAccountPreferences(context, "mobster_discovery").edit()
@@ -548,7 +491,8 @@ fun VideoDiscoverySection(
                             item.optString("channel_id"), item.optString("channel_url"),
                             item.optString("creator_avatar"), item.optString("source_url"),
                             item.optString("license"), item.optString("license_url"),
-                            item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height")
+                            item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height"),
+                                item.optBoolean("is_short")
                         ))
                     }
                 }
@@ -590,18 +534,6 @@ fun VideoDiscoverySection(
                     if (addedCount > 0) consecutiveEmptyPages = 0
                     hasMore = json.optBoolean("has_more", false) || canRotateDiscovery
                     videos = merged
-                    if (search.isBlank() || isGenericHomeDiscoveryQuery(search)) {
-                        scope.launch {
-                            val supplemental = withContext(Dispatchers.IO) {
-                                val shorts = async { fetchHomeSupplementalVideos(context, "shorts", requestedPage) }
-                                val live = async { fetchHomeSupplementalVideos(context, "live", requestedPage) }
-                                shorts.await() + live.await()
-                            }
-                            if (requestId == requestGeneration && supplemental.isNotEmpty()) {
-                                videos = mergeHomeFeedLanes(videos, supplemental)
-                            }
-                        }
-                    }
                     val enrichmentToken = accountToken
                     val youtubeItems = found.filter { it.platform.contains("youtube", true) }
                     if (enrichmentToken != null && youtubeItems.isNotEmpty()) {
@@ -728,7 +660,8 @@ fun VideoDiscoverySection(
                             item.optString("channel_id"), item.optString("channel_url"),
                             item.optString("creator_avatar"), item.optString("source_url"),
                             item.optString("license"), item.optString("license_url"),
-                            item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height")
+                            item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height"),
+                                item.optBoolean("is_short")
                         ))
                     }
                 }
@@ -927,7 +860,7 @@ fun VideoDiscoverySection(
             .distinctUntilChanged()
             .collect { lastVisible ->
                 val total = listState.layoutInfo.totalItemsCount
-                if (!loading && hasMore && total > 0 && lastVisible >= total - 6) {
+                if (!loading && hasMore && total > 0 && lastVisible >= total - 12) {
                     load(feedQuery, page + 1, true)
                 }
             }
