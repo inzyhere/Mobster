@@ -115,10 +115,13 @@ class MobsterPlaybackService : MediaSessionService() {
         ) {
             restoreJob?.cancel()
             restoreJob = null
+            val requestedMediaUri = mediaItem?.localConfiguration?.uri
+            val currentMediaUri = player.currentMediaItem?.localConfiguration?.uri
             if (activePlaybackKey == playbackKey &&
                 player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
-                player.playbackState != Player.STATE_ENDED
+                player.playbackState != Player.STATE_ENDED &&
+                (requestedMediaUri == null || requestedMediaUri == currentMediaUri)
             ) return
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
@@ -128,7 +131,12 @@ class MobsterPlaybackService : MediaSessionService() {
             } else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
             state.putBoolean(KEY_PLAY_WHEN_READY, true).apply()
             val managedSource = mediaItem?.let { item ->
-                if (!preloadedHomeSources.containsKey(item.mediaId)) {
+                val existing = preloadedHomeSources[item.mediaId]
+                if (existing == null || existing.item != item) {
+                    // A retry can resolve the same page to a refreshed signed
+                    // media URL. Replace the old preload entry instead of handing
+                    // the player a stale source registered under the same page key.
+                    existing?.let { preloadManager.remove(it.source) }
                     val ranking = homePreloadPolicy.currentIndex.takeIf { it != C.INDEX_UNSET } ?: 0
                     preloadManager.add(source, ranking)
                     preloadedHomeSources[item.mediaId] = HomeRegisteredSource(item, source, ranking)
@@ -139,7 +147,8 @@ class MobsterPlaybackService : MediaSessionService() {
             android.util.Log.d(
                 "MobsterPlaybackMetrics",
                 "surface=home source_handoff_preloaded=" + (managedSource != null) +
-                    " media_id=" + (mediaItem?.mediaId ?: playbackKey)
+                    " media_id_hash=" +
+                    (mediaItem?.mediaId ?: playbackKey).hashCode().toUInt().toString(16)
             )
             // Reset subtitle auto-selection for every new media item. A manual
             // language choice on the previous video must not leak into this one.
@@ -295,11 +304,17 @@ class MobsterPlaybackService : MediaSessionService() {
             override fun onCompleted(mediaItem: MediaItem) {
                 android.util.Log.d(
                     "MobsterPlaybackMetrics",
-                    "surface=home preload_completed media_id=" + mediaItem.mediaId
+                    "surface=home preload_completed media_id_hash=" +
+                        mediaItem.mediaId.hashCode().toUInt().toString(16)
                 )
             }
             override fun onError(exception: androidx.media3.exoplayer.source.preload.PreloadException) {
-                android.util.Log.w("MobsterPlaybackMetrics", "surface=home preload_error", exception)
+                // Preload exception messages can embed signed media URLs. Keep
+                // diagnostics to the exception type, never its message/stack.
+                android.util.Log.w(
+                    "MobsterPlaybackMetrics",
+                    "surface=home preload_error type=${exception.javaClass.simpleName}"
+                )
             }
         })
         val savedSpeed = preferences.getFloat("playback_speed", 1f).coerceIn(0.25f, 3f)
@@ -360,7 +375,7 @@ class MobsterPlaybackService : MediaSessionService() {
         val key = preferences.getString(KEY_ACTIVE_PLAYBACK_KEY, null) ?: return
         val storedDescriptor = preferences.getString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, null) ?: return
         val descriptor = runCatching { decryptPlaybackDescriptor(storedDescriptor) }.getOrElse {
-            android.util.Log.w("MobsterPlayback", "Saved playback credentials could not be decrypted", it)
+            android.util.Log.w("MobsterPlayback", "Saved playback credentials could not be decrypted type=${it.javaClass.simpleName}")
             clearSavedPlayback()
             return
         }
@@ -370,7 +385,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(descriptor)
                 ).apply()
             }.onFailure {
-                android.util.Log.w("MobsterPlayback", "Unable to secure legacy playback descriptor", it)
+                android.util.Log.w("MobsterPlayback", "Unable to secure legacy playback descriptor type=${it.javaClass.simpleName}")
             }
         }
         val savedPosition = preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L)
@@ -428,7 +443,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    android.util.Log.w("MobsterPlayback", "Fresh playback restoration failed", error)
+                    android.util.Log.w("MobsterPlayback", "Fresh playback restoration failed type=${error.javaClass.simpleName}")
                     // Keep the encrypted source-page descriptor so a later user
                     // retry can resolve again; don't discard recoverable history.
                     player.stop()
@@ -446,7 +461,7 @@ class MobsterPlaybackService : MediaSessionService() {
             player.prepare()
             player.playWhenReady = wasPlaying
         }.onFailure {
-            android.util.Log.w("MobsterPlayback", "Unable to restore previous playback source", it)
+            android.util.Log.w("MobsterPlayback", "Unable to restore previous playback source type=${it.javaClass.simpleName}")
             clearSavedPlayback()
         }
     }
@@ -568,7 +583,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     " count=" + preloadedHomeSources.size
             )
         } catch (error: Exception) {
-            android.util.Log.w("MobsterPreload", "Unable to register Home media source", error)
+            android.util.Log.w("MobsterPreload", "Unable to register Home media source type=${error.javaClass.simpleName}")
         }
     }
 
