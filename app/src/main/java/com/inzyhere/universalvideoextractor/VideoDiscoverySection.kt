@@ -218,7 +218,7 @@ fun VideoDiscoverySection(
     // loading placeholders, and playlists). Compute the true first video index
     // instead of assuming a fixed offset; the old hard-coded -4 skipped the
     // first visible videos and prevented Home autoplay on a normal feed.
-    val videoItemsStartIndex = 1 +
+    val videoItemsStartIndex = 0 +
         (if (message.isNotBlank() && videos.isEmpty() && playlists.isEmpty()) 1 else 0) +
         (if (videos.isEmpty() && playlists.isEmpty() && loading) 1 else 0) +
         playlists.size
