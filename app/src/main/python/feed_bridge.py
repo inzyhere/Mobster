@@ -622,7 +622,13 @@ def _parse_public_search_results(html, label, domain, limit):
             host = host[4:]
         if parsed.scheme not in ("http", "https"):
             continue
-        if not (host == domain or host.endswith("." + domain)):
+        aliases = {
+            "youtube.com": {"youtu.be"},
+            "facebook.com": {"fb.watch"},
+            "dailymotion.com": {"dai.ly"},
+            "bilibili.com": {"b23.tv"},
+        }
+        if not (host == domain or host.endswith("." + domain) or host in aliases.get(domain, set())):
             continue
         if not _is_video_page_url(label, domain, candidate):
             continue
