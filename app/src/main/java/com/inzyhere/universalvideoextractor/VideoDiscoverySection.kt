@@ -129,12 +129,17 @@ private data class FeedVideo(
     val width: Int = 0,
     val height: Int = 0
 ) {
-    /** Preserve a reliable provider ratio; fall back safely for indexed/legacy entries. */
+    /** Home uses a landscape frame for long-form videos; only explicit Shorts/Reels
+     * routes retain a vertical frame. The dedicated Shorts surface is always vertical. */
     val aspectRatio: Float
         get() {
-            if (width !in 1..16384 || height !in 1..16384) return 16f / 9f
+            val normalizedUrl = url.lowercase()
+            val isExplicitShort = normalizedUrl.contains("/shorts/") ||
+                normalizedUrl.contains("/reel/")
+            if (!isExplicitShort) return 16f / 9f
+            if (width !in 1..16384 || height !in 1..16384) return 9f / 16f
             val ratio = width.toFloat() / height.toFloat()
-            return if (ratio.isFinite() && ratio in 0.45f..2.4f) ratio else 16f / 9f
+            return if (ratio.isFinite() && ratio in 0.45f..0.85f) ratio else 9f / 16f
         }
 }
 
@@ -215,7 +220,7 @@ fun VideoDiscoverySection(
     // first visible videos and prevented Home autoplay on a normal feed.
     val videoItemsStartIndex = 2 +
         (if (message.isNotBlank() && videos.isEmpty() && playlists.isEmpty()) 1 else 0) +
-        (if (videos.isEmpty() && playlists.isEmpty() && loading) 4 else 0) +
+        (if (videos.isEmpty() && playlists.isEmpty() && loading) 1 else 0) +
         playlists.size
     var refreshing by remember { mutableStateOf(false) }
     var refreshMode by remember { mutableStateOf(false) }
@@ -941,7 +946,7 @@ fun VideoDiscoverySection(
             }
         }
         if (videos.isEmpty() && playlists.isEmpty() && loading) {
-            items(4, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
+            items(1, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
         }
         items(playlists, key = { "playlist:${it.url}" }) { playlist ->
             Card(
