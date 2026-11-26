@@ -877,7 +877,7 @@ internal object MobsterExtractionEngine {
                         )
                     }
                     is Attempt.Failure -> {
-                        if (result.retryable) recordFailure(fallback, request)
+                        if (result.retryable && result.code != "provider_queue_timeout") recordFailure(fallback, request)
                         return result
                     }
                     is Attempt.Unsupported -> providerFailures.remove(failureKey(fallback, request))
@@ -932,7 +932,7 @@ internal object MobsterExtractionEngine {
                     is Attempt.Unsupported -> providerFailures.remove(failureKey(adapter, request))
                     is Attempt.Failure -> {
                         lastFailure = result
-                        if (result.retryable) recordFailure(adapter, request)
+                        if (result.retryable && result.code != "provider_queue_timeout") recordFailure(adapter, request)
                         else terminalFailure = result
                     }
                 }
