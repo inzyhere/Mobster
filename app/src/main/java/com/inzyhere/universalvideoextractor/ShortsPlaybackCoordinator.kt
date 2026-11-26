@@ -173,7 +173,13 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index)
         preloadManager.add(mediaSource, index)
         preloadManager.invalidate()
-        trimToWindow(preloadPolicy.currentIndex.takeIf { it != C.INDEX_UNSET } ?: index)
+        // Before the first page activates there is no authoritative center index.
+        // Trimming around whichever async resolution finishes last can evict the
+        // actual first-visible source when offscreen pages resolve out of order.
+        // The first activate() establishes the center and applies the bounded window.
+        if (preloadPolicy.currentIndex != C.INDEX_UNSET) {
+            trimToWindow(preloadPolicy.currentIndex)
+        }
         Log.d("MobsterPlaybackMetrics", "shorts_source_registered index=$index sources=${preloadManager.sourceCount}")
     }
 
