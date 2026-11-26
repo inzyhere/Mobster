@@ -1094,11 +1094,11 @@ fun VideoDiscoverySection(
         }
     }
     }
-    if (refreshing) {
-        androidx.compose.material3.LinearProgressIndicator(
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-        )
-    }
+    androidx.compose.material.pullrefresh.PullRefreshIndicator(
+        refreshing = refreshing,
+        state = pullRefreshState,
+        modifier = Modifier.align(Alignment.TopCenter)
+    )
     }
     downloadTarget?.let { video ->
         val cookie = runCatching { CookieManager.getInstance().getCookie(video.url).orEmpty() }.getOrDefault("")
