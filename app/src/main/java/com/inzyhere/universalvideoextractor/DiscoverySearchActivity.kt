@@ -337,6 +337,7 @@ private fun DiscoverySearchScreen(
                     }
                 }.getOrNull()
                 val globalPage = globalSearch.await()
+                if (requestId != searchGeneration) return@launch
                 if (globalPage != null) globalCursor = globalPage.nextCursor
                 val globalFound = globalPage?.items.orEmpty()
                     .filter { tab != "Live" || it.liveState == "live" || it.liveState == "upcoming" }
