@@ -209,6 +209,9 @@ private fun PlayerScreen(
     val originalRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
+    val originalSystemUiVisibility = remember(activity) {
+        activity?.window?.decorView?.systemUiVisibility ?: View.SYSTEM_UI_FLAG_VISIBLE
+    }
 
     // Keep the same player mounted while explicitly switching to landscape
     // and sticky immersive mode. Restore the prior orientation on exit/dispose.
@@ -225,11 +228,11 @@ private fun PlayerScreen(
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         } else {
             activity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            decor?.systemUiVisibility = originalSystemUiVisibility
         }
         onDispose {
             activity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            decor?.systemUiVisibility = originalSystemUiVisibility
         }
     }
 
