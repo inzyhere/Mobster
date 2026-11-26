@@ -218,7 +218,7 @@ fun VideoDiscoverySection(
     // loading placeholders, and playlists). Compute the true first video index
     // instead of assuming a fixed offset; the old hard-coded -4 skipped the
     // first visible videos and prevented Home autoplay on a normal feed.
-    val videoItemsStartIndex = 2 +
+    val videoItemsStartIndex = 1 +
         (if (message.isNotBlank() && videos.isEmpty() && playlists.isEmpty()) 1 else 0) +
         (if (videos.isEmpty() && playlists.isEmpty() && loading) 1 else 0) +
         playlists.size
@@ -903,6 +903,32 @@ fun VideoDiscoverySection(
                 Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, contentDescription = if (darkMode) "Switch to light theme" else "Switch to dark theme")
             }
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            feedCategories.forEach { category ->
+                Surface(
+                    onClick = {
+                        val term = if (category == "For you") "" else "$category videos"
+                        query = term
+                        feedQuery = term
+                        if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)
+                        page = 0; hasMore = true
+                        scope.launch { load(term, 0, false) }
+                    },
+                    shape = RoundedCornerShape(MobsterCorners.control),
+                    color = if ((category == "For you" && feedQuery.isBlank()) ||
+                        (category != "For you" && feedQuery == "$category videos")) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(category, Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if ((category == "For you" && feedQuery.isBlank()) ||
+                            (category != "For you" && feedQuery == "$category videos")) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        }
     LazyColumn(
         modifier = Modifier.weight(1f).fillMaxWidth(),
         state = listState,
@@ -911,34 +937,6 @@ fun VideoDiscoverySection(
         ),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
-        item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                feedCategories.forEach { category ->
-                    Surface(
-                        onClick = {
-                            val term = if (category == "For you") "" else "$category videos"
-                            query = term
-                            feedQuery = term
-                            if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)
-                            page = 0; hasMore = true
-                            scope.launch { load(term, 0, false) }
-                        },
-                        shape = RoundedCornerShape(MobsterCorners.control),
-                        color = if ((category == "For you" && feedQuery.isBlank()) ||
-                            (category != "For you" && feedQuery == "$category videos")) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(category, Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if ((category == "For you" && feedQuery.isBlank()) ||
-                                (category != "For you" && feedQuery == "$category videos")) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else MaterialTheme.colorScheme.onSurface)
-                    }
-                }
-            }
-        }
         if (message.isNotBlank() && videos.isEmpty() && playlists.isEmpty()) {
             item {
                 Text(message, style = MaterialTheme.typography.bodySmall,
@@ -1377,7 +1375,7 @@ private fun FeedVideoCard(
                             onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
                             onDownload = downloadAction,
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
-                            autoplayMuted = true,
+                            autoplayMuted = false,
                             shouldPlay = isPlaying,
                             onPlayingChanged = { playerIsActuallyPlaying = it },
                             onUserInteraction = ::revealPlayerOverlay
