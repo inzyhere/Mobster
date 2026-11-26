@@ -11,8 +11,8 @@
 ## Features
 
 - **Home discovery:** public/indexed video discovery with cross-platform source labels, cached-feed fallback, and pagination.
-- **Cross-platform search:** search fans out to YouTube, Facebook, Instagram, TikTok, Vimeo, Dailymotion, Reddit, X, Rumble and Twitch public/indexed video results; the All tab can also include SoundCloud. Search status reports per-platform result counts and provider failures rather than silently implying every source responded.
-- **Search defaults and browser routing:** opening discovery search with no query automatically runs `popular videos`. Ordinary website addresses and profile/pages open in Mobster's built-in browser; recognized video/playlist URLs open the analyzer; plain keywords such as `instagram` stay in cross-platform discovery search.
+- **Cross-platform search:** local discovery searches YouTube, Facebook, Instagram, TikTok, Vimeo, Dailymotion, Reddit, X, Rumble and Twitch public/indexed video results; the All tab can also include SoundCloud. Signed-in users can receive supplemental results from the authenticated, quota-bounded YouTube Data API adapter. Local discovery remains available when the backend adapter is unavailable.
+- **Search defaults and browser routing:** opening Search with no query shows the approved Mobster empty state, Popular Topics and recent searches; it does not automatically run `popular videos`. Home discovery loads independently of the search field. Results retain All, Videos, Music, Shorts and Live tabs. The Live tab includes only streams verified as currently live; upcoming and ended streams are not labelled live. Ordinary website addresses and profile/pages open in Mobster's built-in browser; recognized video/playlist URLs open the analyzer; plain keywords such as `instagram` stay in cross-platform discovery search.
 - **Home playback and downloads:** direct Play action plus an in-place download-options sheet, so choosing a format does not take the user away from the feed.
 - **URL extraction:** Analyze supported page or media URLs with the bundled yt-dlp engine.
 - **Format selection:** Inspect available formats before starting a download.
@@ -73,11 +73,11 @@ The implementation notes and current platform capability table are in [docs/plat
 
 The feature branch adds two discovery surfaces:
 
-- **Home feed:** searches public, indexable video results across the configured search providers, interleaves and de-duplicates candidates, and supports topic searches, refresh, and page-based loading as the list approaches its end.
+- **Home feed:** loads public, indexable discovery independently of the search field, restores cached content first, interleaves and de-duplicates candidates across configured providers, and supports regional/topic discovery, refresh and cursor/page-based loading as the list approaches its end. It presents a single mixed feed rather than exposing provider diagnostics.
 - **Shorts:** a vertical, mixed-source feed that filters for short-form URLs and videos up to three minutes where duration is known. It has its own pagination and an optional auto-advance setting.
 - **Shorts downloads:** open the shared quality/format and schedule sheet from a Short, rather than silently selecting the first available format.
 - **Loading states:** Home and Shorts show skeleton placeholders while the first batch is loading; later pages show an in-feed loading indicator.
-- **One-tap playback:** tap a feed card's central Play icon (or thumbnail) to open the Mobster player and start resolving playback. Playback remains source-dependent; a search result is not proof that its stream is playable.
+- **One-tap playback:** Home, Search and Shorts use the shared Mobster resolution, source-cache and playback lifecycle. The Home surface can play in-feed where supported; dedicated player handoff remains available for search and other routes. Playback remains source-dependent; a search result is not proof that its stream is playable.
 - **Inline download options:** tap a feed card's Download icon to open the quality/format selector as a bottom sheet over Home. Mobster analyzes the page in place, lets the user choose an available format, queues the download with WorkManager, and dismisses the sheet after queueing. The Home feed stays underneath; the feed download action no longer navigates to the separate analyzer Activity.
 - **Back behavior:** Back from a non-Home tab returns to Home. Back while already on Home backgrounds the task instead of finishing the main Activity.
 - **Local preference signals:** the app records feed impressions, swipe-away events, search terms, playback starts, native-player watch duration/completion, replay actions, likes, dislikes, saves, and "Not interested" actions. Creator and topic affinity are derived when those fields are available.
@@ -85,7 +85,7 @@ The feature branch adds two discovery surfaces:
 
 ### Recommendation data and privacy
 
-Feed engagement is stored locally in Mobster's app-private SharedPreferences, bounded to the most recent 1,000 events. When the user signs in, selected recommendation signals and Watch Later entries sync to their UID-scoped Firestore collections. Watch history is restored and merged across signed-in devices. The local profile remains available without an account; clearing app data removes the local copy.
+Device preferences, download state, playback caches and bounded ranker/model caches remain local. Signed-in account-owned saves, likes/dislikes, watch history, non-YouTube creator follows and bounded feed/search/playback learning events use private UID-scoped Firestore collections. Anonymous browsing signals remain in session memory. Aggregate recommendation-model synchronization is a separate explicit opt-in and does not upload raw event logs. Local UI state is a cache, not the authority for another account. Clearing or switching accounts must not expose the previous account's private data.
 
 Signals are best-effort, not complete analytics: watch duration and completion are measured for Mobster's native Media3 player; the embedded YouTube player does not expose equivalent reliable duration/completion callbacks to this implementation. Swipe-away is inferred from feed visibility/page changes, so it should not be interpreted as proof that a user disliked a video.
 
@@ -118,27 +118,20 @@ Download only content you own or have permission to save, and follow the source 
 | Python runtime | Python 3.11 via Chaquopy |
 | Extractor | yt-dlp 2026.10.26 |
 
-## Build an Android review APK locally in Termux
+## Unified Android review APK and acceptance
 
-The review APK is built on your Android device. This path does not use GitHub Actions runners or artifact storage and does not run backend, Python unit, browser-extension or emulator test suites.
+The final review APK is built **through the OpenCode Android GUI** from the single reconciled `feature/mobster-discovery-feed` branch. Do not use Termux Gradle/TUI workflows or GitHub Actions to build the final APK.
 
-1. Clone the repository into Termux's private home directory (not shared Android storage) and switch to `feature/mobster-discovery-feed`.
-2. Make sure Java 17+, Gradle, Python 3.8–3.13, Android SDK Platform 37 and Android SDK Build Tools (including `apksigner`) are installed. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` to the SDK directory.
-3. From the repository root, run:
+Before the build:
+1. Inspect all repository branches and commit/path differences.
+2. Integrate reviewed, non-duplicated playback, download, authentication, profile/social, discovery, Shorts, Live/Pulse and notification changes into this branch. Do not blindly merge historical branches.
+3. Resolve source conflicts and the Chaquopy/Python 3.11 toolchain blocker without discarding working downloader/player behavior.
+4. Run the staged Python, Firebase Functions, Android compile, manifest/package/signature and available emulator/device checks from the OpenCode workspace. Record exact commands, results and SHAs in `docs/MOBSTER_COMPLETION_TRACKER.md`.
+5. Keep physical-device-only checks unverified until an actual device run confirms them.
 
-   ```bash
-   bash scripts/build-android-termux.sh
-   ```
+Then use OpenCode to build one fresh APK from this unified source tree, inspect its package/signature, install and exercise the acceptance checklist, and copy the verified APK to Android Downloads. The APK must contain the reviewed upgrades in the same source tree; separate branch commits do not automatically appear in the build.
 
-4. The script checks the toolchain, downloads the pinned ARM64 QuickJS runtime if it is absent, runs `:app:assembleDebug`, verifies the APK signature and copies the APK to Android's Download folder when Termux storage access is available.
-
-Expected output: `app/build/outputs/apk/debug/app-debug.apk` and, when shared storage is accessible, `/storage/emulated/0/Download/Mobster-Android-Review-ARM64-debug.apk`.
-
-The build is ARM64-only, debug-signed and intended for hands-on review on Android 10 (API 29) or newer. It is not a Play Store release. First-time builds need network access to resolve Gradle/Maven and Chaquopy dependencies. Keep the checkout and Gradle cache in Termux's private filesystem for better performance and fewer shared-storage permission issues.
-
-If Google sign-in is tested, the SHA-1 printed by `apksigner` must be registered on the matching Firebase/Google Android OAuth client. Do not change the application ID to solve signing issues.
-
-The separate full-validation workflow remains available for a later validation milestone; production Firebase deployment remains separately gated.
+Termux may host the OpenCode server for the Android GUI, but it is not the APK build environment. Do not claim a build or device pass without tool/device evidence. Do not enable billing or deploy production Firebase resources without explicit owner approval.
 ## Technology
 
 - Kotlin
@@ -181,7 +174,7 @@ The Android app is built with Gradle. The CI workflow is at [`.github/workflows/
 
 ## Watch history and native playback
 
-- The app includes a local, on-device watch history with search, chronological day grouping, per-item removal, and clear-all controls. History is recorded when a Mobster player session is opened and stores the source URL, title, thumbnail, uploader, platform, and last-opened timestamp.
+- Watch History provides search, chronological day grouping, per-item removal and clear-all controls. Signed-in history is account-scoped and syncs through the private UID-owned data path; local state is a cache and anonymous activity remains session-local.
 - The native Media3 player is used when the source extractor exposes a single stream containing both audio and video. Adaptive-only sources that expose separate tracks without a directly playable combined stream may not play in this implementation.
 - YouTube stream extraction is best-effort and may stop working when YouTube changes its delivery/player implementation. It does not bypass DRM, sign-in restrictions, or other access controls. Users should only access or download content they are authorized to use.
 
@@ -196,10 +189,12 @@ Before testing, the project owner must enable **YouTube Data API v3** in the Goo
 
 The API does **not** expose a supported way to read or write a user's actual YouTube watch history, search history, playback progress, or Watch Later list. Mobster's own history and search events remain Mobster data; they are not represented as YouTube account history. Google Takeout can be considered separately for a user-initiated historical import, but it is not live synchronization. See the [YouTube authorization guide](https://developers.google.com/youtube/data/guides/authentication), [playlist API guide](https://developers.google.com/youtube/v3/guides/implementation/playlists), and [Android authorization guide](https://developer.android.com/identity/authorization).
 
-## Firebase account and administrator setup
+## Firebase account, privacy and backend boundary
 
-The Android app currently uses the Google Play Services sign-in account chooser to obtain a Google ID token for Firebase Authentication. This is distinct from a device passkey or biometric screen-lock prompt. Firestore rules must be deployed before account sync can work. User documents are scoped to the authenticated UID; client writes cannot assign the `admin`, `role`, or `isAdmin` fields.
+Mobster authentication supports phone OTP, verified-contact-email setup for username/password credentials, phone-based recovery, optional Google sign-in/linking and SMS MFA where Firebase's verified-contact prerequisites are met. The optional YouTube connection is a separate provider authorization; a Mobster sign-in does not silently connect a YouTube account.
 
-The optional administrator bootstrap is a Firebase callable Cloud Function in `functions/index.js`. Its server-side allowlist is configured to `mr.inzyhere@gmail.com`. It grants the Firebase custom claim `admin: true` only when the caller has a verified Google email matching that address. No admin password or service-account key is stored in the APK or repository.
+Private account data is UID-scoped. Public profiles are separate, opt-in and discoverable only according to explicit privacy settings. Email, phone, authentication credentials, provider tokens, private history and raw engagement data must never appear in public profiles or public API responses. The backend verifies Firebase ID tokens and derives the principal from the verified token; clients cannot choose their own UID or assign staff privileges.
 
-A trusted project maintainer must deploy the function with `firebase use mobster-cac5b` and `firebase deploy --only functions:claimMobsterAdmin`. The function source is included, but a repository commit does not deploy backend code to Firebase. Deployment may require Cloud Functions billing/plan setup. Never commit service-account private keys. After deployment, sign in to Mobster with the approved account and tap **Verify administrator access** in Me.
+Administrator bootstrap uses a server-side UID allowlist stored outside source control. Do not hard-code an email address, password, service-account key or administrator identity in the APK, README or public repository. Staff memberships and permissions are server-controlled and auditable.
+
+The Functions, Firestore and Storage source is not proof of deployment. No production deployment or billing activation is authorized by a source commit. A repository owner must explicitly approve any production deployment or paid-resource change. See [the platform architecture](docs/platform-architecture.md), [backend architecture](docs/backend-architecture.md) and [privacy/security baseline](docs/privacy-security-baseline.md).
