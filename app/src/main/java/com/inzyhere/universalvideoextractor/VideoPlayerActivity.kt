@@ -1675,7 +1675,7 @@ fun ResolvedMediaPlayer(
                                 subtitlesEnabled = nextEnabled
                             }
                         }.onFailure { error ->
-                            android.util.Log.e("MobsterPlayer", "Could not toggle subtitles", error)
+                            android.util.Log.e("MobsterPlayer", "Could not toggle subtitles type=${error.javaClass.simpleName}")
                             Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
                         }
                     }) {
@@ -1895,7 +1895,7 @@ private fun showSafeTrackSelectionDialog(
             .filter { group -> group.type == trackType && group.isSupported }
             .sumOf { group -> group.length }
     }.getOrElse { error ->
-        android.util.Log.e("MobsterPlayer", "Could not inspect $title tracks", error)
+        android.util.Log.e("MobsterPlayer", "Could not inspect $title tracks type=${error.javaClass.simpleName}")
         0
     }
     // A single video format is not a quality choice. Text tracks remain useful
@@ -1918,7 +1918,7 @@ private fun showSafeTrackSelectionDialog(
     runCatching {
         TrackSelectionDialogBuilder(context, title, player, trackType).build().show()
     }.onFailure { error ->
-        android.util.Log.e("MobsterPlayer", "Could not open $title selector", error)
+        android.util.Log.e("MobsterPlayer", "Could not open $title selector type=${error.javaClass.simpleName}")
         onUnavailable("Couldn't open $title options")
     }
 }
