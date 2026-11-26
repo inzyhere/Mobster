@@ -86,7 +86,10 @@ internal object MobsterInstantPlaybackEngine {
                     })
                     monitoringStarted = true
                 }.onFailure {
-                    Log.w("MobsterPlaybackMetrics", "network_monitor_registration_failed", it)
+                    Log.w(
+                        "MobsterPlaybackMetrics",
+                        "network_monitor_registration_failed type=${it.javaClass.simpleName}"
+                    )
                 }
             }
         }
