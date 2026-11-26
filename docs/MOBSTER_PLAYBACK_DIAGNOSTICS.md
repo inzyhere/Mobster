@@ -4,7 +4,8 @@
 
 The Android player emits structured log lines under `MobsterPlaybackMetrics` and `MobsterExtractionMetrics`. These are diagnostic measurements, not yet a production telemetry pipeline.
 
-- Resolver: cache hit/miss, in-flight deduplication and lock wait.
+- Resolver: cache hit/miss, in-flight deduplication and lock wait. Keyed mutex entries use caller leases so an idle-looking lock cannot be evicted while a caller is waiting to acquire it.
+- Source construction: separate `media_source_build_ms` measurements for Home preload, full-screen playback and Shorts, distinct from resolver time and player preparation.
 - Long-form: resolution completion, media-source submission and first-frame timestamps.
 - Shorts: resolution completion, source registration and activation-to-first-frame.
 - Delivery: upstream open latency by host, rolling p50/p95, request count and failures.
@@ -30,13 +31,13 @@ Before the first visible page activates, source registrations can finish out of 
 
 ## Playback log privacy
 
-Playback failure logs should record provider/host, Media3 error code and exception class—not exception messages, stack traces, page URLs or resolved media URLs. Exception text and stack traces can contain request URLs with expiring signatures. The full player and Shorts retry paths were updated to avoid emitting those values. Do not reintroduce raw throwable logging in playback paths; add structured, explicitly allowlisted fields when new diagnostics are needed.
+Playback failure logs should record provider/host, Media3 error code and exception class—not exception messages, stack traces, page URLs, raw media identifiers or resolved media URLs. Exception text and stack traces can contain request URLs with expiring signatures. The full player and Shorts retry paths were updated to avoid emitting those values. Do not reintroduce raw throwable logging in playback paths; add structured, explicitly allowlisted fields when new diagnostics are needed.
 
 ## How to validate on a device later
 
 After implementation is complete, collect logs for the same set of test videos across long-form, Shorts and live:
 
-1. Compare `resolve_to_frame_ms` and `activation_to_frame_ms` separately from resolver duration.
+1. Compare resolver duration, `media_source_build_ms`, source submission/registration, player preparation and first-frame timing as separate stages.
 2. Compare `queue_wait_ms` with `execution_ms`; queue time points to local concurrency pressure, execution time points to adapter/provider latency.
 3. Compare `upstream_open_ms` and host p50/p95 to distinguish resolution delay from media-delivery delay.
 4. Repeat on Wi-Fi and cellular, with Data Saver on and off, and with warm and cold cache.
