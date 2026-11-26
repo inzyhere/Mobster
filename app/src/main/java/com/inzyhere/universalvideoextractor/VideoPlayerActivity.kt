@@ -1346,6 +1346,7 @@ fun ResolvedMediaPlayer(
             fun mediaSourceFactory(headers: Map<String, String>): DefaultMediaSourceFactory =
                 MediaPlaybackCache.mediaSourceFactory(context, headers)
             try {
+                val mediaSourceBuildStartedAtMs = SystemClock.elapsedRealtime()
                 if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
                     val videoFactory = mediaSourceFactory(videoHeaders)
                     val audioFactory = mediaSourceFactory(audioHeaders)
@@ -1355,6 +1356,12 @@ fun ResolvedMediaPlayer(
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     val videoSource = videoFactory.createMediaSource(videoItem)
                     val audioSource = audioFactory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
+                    val mergedSource = MergingMediaSource(true, videoSource, audioSource)
+                    android.util.Log.d(
+                        "MobsterPlaybackMetrics",
+                        "stage=media_source_built surface=$recommendationSurface mode=merged_tracks " +
+                            "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
+                    )
                     val restoreDescriptor = JSONObject()
                         .put("page_url", pageUrl)
                         .put("video_url", videoTrackUrl).put("audio_url", audioTrackUrl)
@@ -1368,7 +1375,7 @@ fun ResolvedMediaPlayer(
                             (mediaSourceSubmittedAtMs - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
                     )
                     playbackBinder?.play(
-                        MergingMediaSource(true, videoSource, audioSource),
+                        mergedSource,
                         pageUrl,
                         restoreDescriptor,
                         videoItem
@@ -1379,6 +1386,12 @@ fun ResolvedMediaPlayer(
                         .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(streamUrl, resolvedMimeType))
                         .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(mediaTitle).setDisplayTitle(mediaTitle).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
+                    val mediaSource = factory.createMediaSource(item)
+                    android.util.Log.d(
+                        "MobsterPlaybackMetrics",
+                        "stage=media_source_built surface=$recommendationSurface mode=single " +
+                            "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
+                    )
                     val restoreDescriptor = JSONObject()
                         .put("page_url", pageUrl)
                         .put("stream_url", streamUrl).put("headers", JSONObject(httpHeaders)).toString()
@@ -1389,7 +1402,7 @@ fun ResolvedMediaPlayer(
                             "resolve_to_submit_ms=" +
                             (mediaSourceSubmittedAtMs - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
                     )
-                    playbackBinder?.play(factory.createMediaSource(item), pageUrl, restoreDescriptor, item)
+                    playbackBinder?.play(mediaSource, pageUrl, restoreDescriptor, item)
                 }
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${playbackError.javaClass.simpleName}")
