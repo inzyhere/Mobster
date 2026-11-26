@@ -512,11 +512,7 @@ internal fun YouTubeCustomPlayer(
     }
 
     Box(
-        modifier.fillMaxSize()
-            .pointerInput(isFullscreen, fullscreenControlsVisible) {
-                detectTapGestures(onTap = { revealFullscreenControls() })
-            }
-            .then(
+        modifier.fillMaxSize().then(
             if (isFullscreen) Modifier.pointerInput(isFullscreen, onToggleFullscreen) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -721,8 +717,8 @@ internal fun YouTubeCustomPlayer(
                     detectTapGestures(
                         onTap = {
                             onUserInteraction()
+                            revealFullscreenControls()
                             if (isFullscreen) {
-                                revealFullscreenControls()
                             } else if (playing) {
                                 webView?.evaluateJavascript("mobsterPause()", null)
                                 showPlaybackFeedback("pause")
@@ -1456,11 +1452,7 @@ fun ResolvedMediaPlayer(
                     delay(250)
                 }
             }
-            Box(
-                surfaceModifier.pointerInput(isFullscreen, fullscreenControlsVisible) {
-                    detectTapGestures(onTap = { revealFullscreenControls() })
-                }
-            ) {
+            Box(surfaceModifier) {
                 if (isFullscreen && mediaTitle.isNotBlank()) {
                     Text(
                         mediaTitle,
@@ -1606,8 +1598,8 @@ fun ResolvedMediaPlayer(
                             detectTapGestures(
                                 onTap = {
                                     onUserInteraction()
+                                    revealFullscreenControls()
                                     if (isFullscreen) {
-                                        revealFullscreenControls()
                                     } else if (player.isPlaying) {
                                         player.pause()
                                         showPlaybackFeedback("pause")
