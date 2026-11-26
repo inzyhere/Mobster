@@ -215,8 +215,9 @@ function createGlobalDiscoveryService({
       if (!adapter) {
         throw discoveryError("discovery_unavailable", "No supported video discovery provider is configured.", 503);
       }
+      const request = normalizeSearchRequest({ query, cursor, limit, regionCode, language });
       await consumeQuota(uid);
-      return adapter.search({ query, cursor, limit, regionCode, language });
+      return adapter.search(request);
     }
   };
 }
