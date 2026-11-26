@@ -143,14 +143,66 @@ function createYouTubeDiscoveryAdapter({
   };
 }
 
-function createGlobalDiscoveryService({ adapters = [] } = {}) {
+const GLOBAL_DAILY_SEARCH_BUDGET = 70;
+const USER_DAILY_SEARCH_LIMIT = 20;
+const USER_MINUTE_SEARCH_LIMIT = 5;
+
+function createGlobalDiscoveryService({
+  adapters = [],
+  db = null,
+  clock = () => Date.now(),
+  globalDailyLimit = GLOBAL_DAILY_SEARCH_BUDGET,
+  userDailyLimit = USER_DAILY_SEARCH_LIMIT,
+  userMinuteLimit = USER_MINUTE_SEARCH_LIMIT
+} = {}) {
   const registry = new Map(adapters.map(adapter => [adapter.providerId, adapter]));
+
+  async function consumeQuota(uid) {
+    if (!db) return;
+    if (typeof uid !== "string" || !uid || uid.length > 128 || uid.includes("/")) {
+      throw discoveryError("unauthenticated", "Sign in before searching videos.", 401);
+    }
+    const now = clock();
+    const dayKey = new Date(now).toISOString().slice(0, 10);
+    const minuteStart = Math.floor(now / 60_000) * 60_000;
+    const globalRef = db.collection("globalDiscoveryQuota").doc(dayKey);
+    const userRef = db.collection("globalDiscoveryRateLimits").doc(uid);
+    await db.runTransaction(async transaction => {
+      const [globalSnapshot, userSnapshot] = await Promise.all([
+        transaction.get(globalRef),
+        transaction.get(userRef)
+      ]);
+      const globalCount = globalSnapshot.exists ? Number(globalSnapshot.data().requestCount || 0) : 0;
+      const userData = userSnapshot.exists ? userSnapshot.data() : {};
+      const userDayCount = userData.dayKey === dayKey ? Number(userData.dayCount || 0) : 0;
+      const userMinuteCount = userData.minuteStart === minuteStart ? Number(userData.minuteCount || 0) : 0;
+      if (globalCount >= globalDailyLimit) {
+        throw discoveryError("discovery_quota_exhausted", "Video search has reached today's shared provider quota. Try again tomorrow.", 429);
+      }
+      if (userDayCount >= userDailyLimit || userMinuteCount >= userMinuteLimit) {
+        throw discoveryError("discovery_rate_limited", "You're searching too quickly. Wait a little and try again.", 429);
+      }
+      transaction.set(globalRef, {
+        requestCount: globalCount + 1,
+        updatedAt: new Date(now)
+      }, { merge: true });
+      transaction.set(userRef, {
+        dayKey,
+        dayCount: userDayCount + 1,
+        minuteStart,
+        minuteCount: userMinuteCount + 1,
+        updatedAt: new Date(now)
+      }, { merge: true });
+    });
+  }
+
   return {
-    async search({ query, cursor = null, limit = 20, regionCode, language }) {
+    async search({ uid, query, cursor = null, limit = 20, regionCode, language }) {
       const adapter = registry.get("youtube");
       if (!adapter) {
         throw discoveryError("discovery_unavailable", "No supported video discovery provider is configured.", 503);
       }
+      await consumeQuota(uid);
       return adapter.search({ query, cursor, limit, regionCode, language });
     }
   };
