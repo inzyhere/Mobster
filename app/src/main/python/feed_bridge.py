@@ -443,12 +443,8 @@ def _is_short_candidate(item):
         return False
     if explicit_short_route:
         return True
-    # Public search indexes frequently omit duration. Keep their concrete,
-    # platform-validated video routes provisionally eligible so Shorts discovery
-    # can refill across providers; generic extractor results without duration
-    # remain ambiguous and are rejected.
-    if duration <= 0 and bool(item.get("_indexed_result")):
-        return True
+    # Unknown duration is not proof of short-form content. Reject it unless
+    # the provider URL explicitly identifies a Shorts/Reels route.
     return 0 < duration <= 180
 
 
