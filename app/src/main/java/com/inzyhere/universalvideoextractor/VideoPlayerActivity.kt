@@ -356,6 +356,24 @@ private fun PlayerScreen(
                     )
                 }
 
+                if (fullscreen && title.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
+                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .68f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            title,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            color = androidx.compose.ui.graphics.Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
                 // Pulse is mounted only for an eligible currently-live session opened in Mobster.
                 // Ordinary VOD and third-party playback never receive this layer.
                 if (!liveStreamId.isNullOrBlank() &&
@@ -1551,23 +1569,7 @@ fun ResolvedMediaPlayer(
                 }
             }
             Box(surfaceModifier) {
-                if (isFullscreen && mediaTitle.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
-                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            mediaTitle,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            color = androidx.compose.ui.graphics.Color.White,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                    }
-                }
+
                 if (isLiveStream) {
                     Surface(
                         modifier = Modifier.align(
@@ -1736,7 +1738,7 @@ fun ResolvedMediaPlayer(
 
                 // Keep the two minimal controls and hairline seek track available
                 // over the poster as well as after the first decoded frame.
-                if (!isFullscreen || fullscreenControlsVisible) {
+                if (fullscreenControlsVisible) {
                 Row(
                     Modifier.align(Alignment.TopEnd).padding(4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1817,7 +1819,7 @@ fun ResolvedMediaPlayer(
                         }
                 }
                 }
-                if (!isFullscreen || fullscreenControlsVisible) {
+                if (fullscreenControlsVisible) {
                     IconButton(
                         onClick = { revealFullscreenControls(); onToggleFullscreen() },
                         modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
@@ -1871,7 +1873,7 @@ fun ResolvedMediaPlayer(
                         )
                     }
                 }
-                if (!isFullscreen || fullscreenControlsVisible) {
+                if (fullscreenControlsVisible) {
                 MobsterSlimSeekBar(
                     positionMs = currentPosition,
                     durationMs = totalDuration,
@@ -1914,8 +1916,8 @@ private fun MobsterSlimSeekBar(
     val progress = if (durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
-    Box(
-        modifier = modifier.height(18.dp).pointerInput(durationMs) {
+    Column(
+        modifier = modifier.pointerInput(durationMs) {
             if (durationMs > 0L) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1936,21 +1938,39 @@ private fun MobsterSlimSeekBar(
             }
         }
     ) {
-        Box(
-            Modifier.align(Alignment.CenterStart).fillMaxWidth()
-                .height(2.dp)
-                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = .32f))
-        )
-        Box(
-            Modifier.align(Alignment.CenterStart).fillMaxWidth(progress)
-                .height(2.5.dp)
-                .background(androidx.compose.ui.graphics.Color.White)
-        )
-        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(10.dp)) {
-            Box(
-                Modifier.align(Alignment.CenterEnd).size(5.dp)
-                    .background(androidx.compose.ui.graphics.Color.White, CircleShape)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                formatPlayerTime(positionMs),
+                color = androidx.compose.ui.graphics.Color.White,
+                style = MaterialTheme.typography.labelSmall
             )
+            Text(
+                if (durationMs > 0L) "-${formatPlayerTime((durationMs - positionMs).coerceAtLeast(0L))}" else "LIVE",
+                color = androidx.compose.ui.graphics.Color.White,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(18.dp)) {
+            Box(
+                Modifier.align(Alignment.CenterStart).fillMaxWidth()
+                    .height(2.dp)
+                    .background(androidx.compose.ui.graphics.Color.White.copy(alpha = .32f))
+            )
+            Box(
+                Modifier.align(Alignment.CenterStart).fillMaxWidth(progress)
+                    .height(2.5.dp)
+                    .background(androidx.compose.ui.graphics.Color.White)
+            )
+            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(10.dp)) {
+                Box(
+                    Modifier.align(Alignment.CenterEnd).size(5.dp)
+                        .background(androidx.compose.ui.graphics.Color.White, CircleShape)
+                )
+            }
         }
     }
 }
