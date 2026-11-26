@@ -1724,6 +1724,137 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
     return json.dumps({"path": path, "title": info.get("title") or "Video"})
 
 
+
+def download_playlist(url, quality, output_dir, progress_path=None, control_path=None,
+                      qjs_path=None, headers_json=None):
+    """Download every available playlist entry in order for native FFmpeg concatenation."""
+    os.makedirs(output_dir, exist_ok=True)
+    quality = str(quality or "Best available")
+    request_headers = _parse_http_headers(headers_json)
+
+    entries = []
+    start = 1
+    playlist_title = "Complete playlist"
+    expected_count = 0
+    while True:
+        page = json.loads(analyze_playlist(url, qjs_path, headers_json, 50, start))
+        if not page.get("ok") or not page.get("is_playlist"):
+            raise RuntimeError(page.get("error") or "The link is not a supported playlist.")
+        playlist_title = page.get("title") or playlist_title
+        expected_count = max(expected_count, int(page.get("playlist_count") or 0))
+        page_entries = page.get("entries") or []
+        if not page_entries:
+            break
+        entries.extend(page_entries)
+        if len(entries) > 1000:
+            raise RuntimeError("This playlist has more than 1,000 entries. Single-file downloads are limited to 1,000 videos.")
+        if not page.get("has_more"):
+            break
+        next_start = int(page.get("next_start") or (start + len(page_entries)))
+        if next_start <= start:
+            raise RuntimeError("Playlist pagination stopped making progress.")
+        start = next_start
+
+    if not entries:
+        raise RuntimeError("No downloadable videos were found in this playlist.")
+    if expected_count > 0 and len(entries) < expected_count:
+        raise RuntimeError(
+            "Only %d of %d playlist entries could be resolved. Mobster stopped rather than creating an incomplete video."
+            % (len(entries), expected_count)
+        )
+
+    items = []
+    total = len(entries)
+    for index, entry in enumerate(entries, 1):
+        if control_path and os.path.isfile(control_path):
+            try:
+                command = open(control_path, "r", encoding="utf-8").read().strip().lower()
+            except OSError:
+                command = ""
+            if command == "pause":
+                return json.dumps({"ok": True, "paused": True, "items": items})
+            if command == "cancel":
+                return json.dumps({"ok": True, "cancelled": True, "items": items})
+
+        video_url = str(entry.get("url") or "").strip()
+        if not video_url.startswith(("https://", "http://")):
+            raise RuntimeError("Playlist item %d has no valid media URL." % index)
+
+        analysis = json.loads(analyze(
+            video_url, qjs_path, None, "playlist_single_file", headers_json
+        ))
+        if not analysis.get("ok"):
+            raise RuntimeError(
+                "Video %d of %d could not be analyzed: %s"
+                % (index, total, analysis.get("error") or "unknown extraction error")
+            )
+
+        formats = [
+            item for item in (analysis.get("formats") or [])
+            if isinstance(item, dict) and item.get("format_id") and int(item.get("height") or 0) > 0
+        ]
+        if not formats:
+            raise RuntimeError("Video %d of %d has no downloadable video format." % (index, total))
+
+        selected = None
+        if quality == "Best available":
+            default_id = str(analysis.get("default_format_id") or "")
+            selected = next((item for item in formats if str(item.get("format_id")) == default_id), None)
+            if selected is None:
+                selected = max(formats, key=lambda item: int(item.get("height") or 0))
+        else:
+            match = re.search(r"\d+", quality)
+            target_height = int(match.group(0)) if match else 0
+            eligible = [item for item in formats if int(item.get("height") or 0) <= target_height]
+            selected = max(eligible, key=lambda item: int(item.get("height") or 0)) if eligible else min(
+                formats, key=lambda item: int(item.get("height") or 0)
+            )
+
+        item_dir = os.path.join(output_dir, "item_%05d" % index)
+        os.makedirs(item_dir, exist_ok=True)
+        result = json.loads(download(
+            video_url, str(selected["format_id"]), item_dir,
+            progress_path, control_path, qjs_path, headers_json
+        ))
+        if result.get("paused") or result.get("cancelled"):
+            return json.dumps({"ok": True, "paused": bool(result.get("paused")),
+                               "cancelled": bool(result.get("cancelled")), "items": items})
+        if not result.get("path") and not result.get("needs_merge"):
+            raise RuntimeError(
+                "Video %d of %d did not produce a downloadable file." % (index, total)
+            )
+
+        items.append({
+            "index": index,
+            "title": str(analysis.get("title") or entry.get("title") or ("Video %d" % index)),
+            "path": result.get("path") or "",
+            "needs_merge": bool(result.get("needs_merge")),
+            "video_path": result.get("video_path") or "",
+            "audio_path": result.get("audio_path") or "",
+            "output_ext": result.get("output_ext") or "mp4",
+        })
+        if progress_path:
+            try:
+                with open(progress_path, "w", encoding="utf-8") as stream:
+                    json.dump({
+                        "percent": int(index * 100 / total),
+                        "downloaded_bytes": 0,
+                        "total_bytes": 0,
+                        "speed": "",
+                        "status": "Downloaded video %d of %d" % (index, total),
+                        "playlist_index": index,
+                        "playlist_count": total,
+                    }, stream)
+            except OSError:
+                pass
+
+    return json.dumps({
+        "ok": True,
+        "title": playlist_title,
+        "count": total,
+        "items": items,
+    })
+
 def download_subtitles(url, output_dir, qjs_path=None, headers_json=None):
     """Download public subtitle sidecars without downloading or modifying the media."""
     os.makedirs(output_dir, exist_ok=True)
