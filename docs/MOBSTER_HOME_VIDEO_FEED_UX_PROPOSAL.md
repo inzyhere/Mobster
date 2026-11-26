@@ -2,6 +2,14 @@
 
 Status: approved for implementation on 2026-11-24. The user authorized implementation of this proposal. The first Android layout slice is committed; overlay auto-hide/reveal behavior and device validation remain in progress.
 
+## Later approved mockup direction — 2026-11-25
+
+The user subsequently asked to restore Mobster's Android UI to the uploaded dark/light UI showcase while preserving the rest of the application. That later, explicit visual direction supersedes this proposal's full-width-card and permanently-hidden-creator-metadata recommendations wherever they conflict.
+
+For the current Android layout, `docs/MOBSTER_VISUAL_SYSTEM.md` is authoritative: Home uses the mockup's inset rounded feed cards and visible creator/video metadata; the primary navigation is a compact flat five-destination bar; Search opens to its blank mockup state. Do not reintroduce full-bleed cards or remove creator/follow context solely to satisfy this older proposal.
+
+Keep compatible behavior from this proposal where it does not conflict with the mockup: source aspect-ratio preservation, a lightweight transparent player overlay, reliable overlay reveal/hide, correct playback lifecycle, and preservation of all like/dislike/save/share/download actions. This note changes the visual priority; it does not authorize replacing the player, downloader, discovery engine or account/social behavior.
+
 ## Scope
 
 This proposal applies only to full-length videos in the Home video feed. It does not redesign Shorts, search results, profile pages, external browser playback, or live streams. The only live-stream interaction change separately approved is Pulse; this Home feed proposal does not add live-stream controls.
