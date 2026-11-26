@@ -1926,6 +1926,19 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # from another. The ranker now scores globally and applies platform,
     # creator and topic diversity as a final constrained re-rank.
     mixed = recommendation_engine.rank_candidates(videos, profile, surface)
+    if surface == "home":
+        # Keep Home genuinely mixed when providers return these content types.
+        # Preserve the ranker order within each type, but prevent all Shorts or
+        # confirmed live streams from being pushed below the first page.
+        for predicate, slot in (
+            (lambda item: _explicit_true(item.get("is_short")) or _is_short_candidate(item), 2),
+            (lambda item: _live_search_priority(item) == 0, 5),
+        ):
+            visible = mixed[:limit]
+            candidate = next((item for item in mixed if predicate(item) and item not in visible), None)
+            if candidate is not None:
+                mixed.remove(candidate)
+                mixed.insert(min(slot, len(mixed)), candidate)
     # A query explicitly asking for live streams should not bury confirmed live
     # broadcasts under popular VOD results. Keep the adaptive ranker order within
     # each state bucket; upcoming streams remain visible but never labelled LIVE.
