@@ -869,15 +869,26 @@ private fun SearchResultCard(
                     fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (item.isLive) {
+                val liveLabel = when (item.liveStatus.lowercase()) {
+                    "live", "is_live" -> "LIVE"
+                    "upcoming" -> "UPCOMING"
+                    "ended", "was_live" -> "ENDED"
+                    else -> if (item.isLive) "LIVE" else null
+                }
+                if (liveLabel != null) {
                     Surface(
                         shape = RoundedCornerShape(5.dp),
-                        color = Color(0xFFD92D3A)
+                        color = when (liveLabel) {
+                            "LIVE" -> Color(0xFFD92D3A)
+                            "UPCOMING" -> MaterialTheme.colorScheme.secondaryContainer
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        }
                     ) {
                         Text(
-                            "LIVE",
+                            liveLabel,
                             Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            color = Color.White,
+                            color = if (liveLabel == "LIVE") Color.White
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold
                         )
