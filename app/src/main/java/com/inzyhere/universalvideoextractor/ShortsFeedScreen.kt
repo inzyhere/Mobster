@@ -420,21 +420,53 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(screenResumed, initialVideos) {
         if (!screenResumed || initialVideos.isNotEmpty()) return@LaunchedEffect
         val prefs = mobsterAccountPreferences(context, "mobster_shorts")
-        // A fresh activity/resume starts a new discovery lane instead of
-        // replaying the same persisted 8–20 items from the previous session.
-        val freshPage = prefs.getInt("refresh_seed", 0) + 1
-        prefs.edit().putInt("refresh_seed", freshPage).apply()
-        requestGeneration += 1
-        playbackCoordinator.resetFeed()
-        videos = emptyList()
-        page = freshPage
-        hasMore = true
-        consecutiveEmptyPages = 0
-        lastPage = -1
-        error = "Finding fresh Shorts across platforms…"
-        loading = false
-        scope.launch { runCatching { pager.scrollToPage(0) } }
-        load(freshPage, false)
+        // Restore the last usable Shorts batch before requesting fresh candidates.
+        // This prevents a full-screen skeleton on every return to the Shorts tab.
+        val restored = withContext(Dispatchers.IO) {
+            runCatching {
+                val array = JSONArray(prefs.getString("shorts_items", "[]"))
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val url = item.optString("url")
+                        val duration = item.optInt("duration")
+                        if ((url.startsWith("https://") || url.startsWith("http://")) &&
+                            isShortFeedCandidate(url, duration)) {
+                            add(ShortFeedVideo(url, item.optString("title", "Short video"),
+                                item.optString("thumbnail"), item.optString("uploader"),
+                                item.optString("platform", "Video"), duration,
+                                item.optLong("channel_follower_count"), item.optString("channel_id"),
+                                item.optString("channel_url"), item.optString("creator_avatar"),
+                                item.optLong("like_count"), item.optString("source_url"),
+                                item.optString("license"), item.optString("license_url")))
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+        if (restored.isNotEmpty()) {
+            videos = restored.distinctBy(::shortsDedupKey)
+            page = prefs.getInt("last_page", 0)
+            hasMore = true
+            loading = false
+            error = ""
+            scope.launch { runCatching { pager.scrollToPage(0) } }
+            load(page + 1, true)
+        } else {
+            val freshPage = prefs.getInt("refresh_seed", 0) + 1
+            prefs.edit().putInt("refresh_seed", freshPage).apply()
+            requestGeneration += 1
+            playbackCoordinator.resetFeed()
+            videos = emptyList()
+            page = freshPage
+            hasMore = true
+            consecutiveEmptyPages = 0
+            lastPage = -1
+            error = "Finding fresh Shorts across platforms…"
+            loading = false
+            scope.launch { runCatching { pager.scrollToPage(0) } }
+            load(freshPage, false)
+        }
     }
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, retryScheduled) {
         val current = videos.getOrNull(pager.currentPage)
@@ -449,7 +481,7 @@ internal fun ShortsFeedScreen(
                 surface = "shorts", position = pager.currentPage, thumbnail = current.thumbnail)
             lastPage = pager.currentPage
         }
-        if (videos.isNotEmpty() && pager.currentPage >= videos.size - 4 &&
+        if (videos.isNotEmpty() && pager.currentPage >= videos.size - 8 &&
             hasMore && !loading && !retryScheduled) {
             load(page + 1, true)
         }
