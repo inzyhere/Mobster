@@ -1245,15 +1245,14 @@ fun ResolvedMediaPlayer(
                     // Do not log source URLs: signed CDN URLs may contain temporary tokens.
                     android.util.Log.e(
                         "MobsterPlayer",
-                        "Media3 error=${playbackError.errorCodeName} code=${playbackError.errorCode}",
-                        playbackError
+                        "Media3 error=${playbackError.errorCodeName} code=${playbackError.errorCode}"
                     )
                     firstFrameRendered = false
                     playbackBuffering = false
                     val causes = generateSequence(playbackError as Throwable?) { it.cause }
                         .take(12).toList()
                     val causeSummary = causes.joinToString(" | ") { cause ->
-                        cause.javaClass.simpleName + ":" + (cause.message ?: "").take(140)
+                        cause.javaClass.simpleName
                     }
                     android.util.Log.w("MobsterPlayer", "Playback cause chain: " + causeSummary)
                     val recoverableNetworkFailure =
