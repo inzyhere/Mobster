@@ -193,6 +193,21 @@ class VideoPlayerActivity : ComponentActivity() {
  * embedded YouTube WebView. Taps and horizontal player gestures still reach
  * the iframe; a vertical swipe is handed back to the parent scroll container.
  */
+/**
+ * PlayerView is a display surface here; Compose owns feed scrolling and
+ * overlays own playback controls. Do not let the native view capture swipes.
+ */
+private class SwipeThroughMediaPlayerView(context: Context) : PlayerView(context) {
+    init {
+        useController = false
+        isClickable = false
+        isFocusable = false
+        isFocusableInTouchMode = false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean = false
+}
+
 private class SwipeAwareYouTubeWebView(context: Context) : WebView(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -1629,7 +1644,7 @@ fun ResolvedMediaPlayer(
                                 }
                             }
                         },
-                                        factory = { ctx -> PlayerView(ctx).apply {
+                                        factory = { ctx -> SwipeThroughMediaPlayerView(ctx).apply {
                         this.player = player
                         configureMobsterSubtitleStyle(18f)
                         useController = false
