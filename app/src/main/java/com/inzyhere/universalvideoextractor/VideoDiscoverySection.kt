@@ -944,7 +944,7 @@ fun VideoDiscoverySection(
             }
         }
         if (videos.isEmpty() && playlists.isEmpty() && loading) {
-            items(4, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
+            items(1, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
         }
         items(playlists, key = { "playlist:${it.url}" }) { playlist ->
             Card(
