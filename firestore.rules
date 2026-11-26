@@ -196,6 +196,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Provider search budgets and per-account discovery throttles are backend-only.
+    match /globalDiscoveryQuota/{dayKey} { allow read, write: if false; }
+    match /globalDiscoveryRateLimits/{uid} { allow read, write: if false; }
+
     // Staff roles, explicit permission grants, and their audit trail are
     // server-authoritative. No Android/web client can read or mutate them directly.
     // Account deletion leases and recovery markers are backend-only.
