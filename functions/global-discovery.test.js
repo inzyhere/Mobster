@@ -94,6 +94,7 @@ test("rejects malformed provider items and unsafe thumbnail hosts", async () => 
   assert.equal(result.items.length, 2);
   assert.equal(result.items[0].thumbnailUrl, "");
   assert.equal(result.items[1].thumbnailUrl, "");
+  assert.equal(result.items[0].contentType, "video");
 });
 
 test("fails closed when provider credentials or API responses are unavailable", async () => {
