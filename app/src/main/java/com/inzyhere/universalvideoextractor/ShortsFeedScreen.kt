@@ -1344,7 +1344,7 @@ private fun ShortInlinePlayer(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            android.util.Log.e("MobsterShorts", "Short playback preparation failed: $pageUrl", error)
+            android.util.Log.e("MobsterShorts", "Short playback preparation failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${error.javaClass.simpleName}")
             val detail = error.message ?: "Playback unavailable"
             if (resolverRefreshToken < 2 && isTransientResolverFailure(detail)) {
                 delay(400L * (resolverRefreshToken + 1))
@@ -1439,7 +1439,7 @@ private fun ShortInlinePlayer(
                 }
 
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    android.util.Log.e("MobsterShorts", "Shorts playback failed: $pageUrl", error)
+                    android.util.Log.e("MobsterShorts", "Shorts playback failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${error.javaClass.simpleName}")
                     buffering = false
                     if (resolverRefreshToken < 2 && shouldRefreshShortStream(error)) {
                         android.util.Log.w(
