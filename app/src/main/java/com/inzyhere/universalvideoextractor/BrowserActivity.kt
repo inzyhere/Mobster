@@ -79,6 +79,12 @@ class BrowserActivity : ComponentActivity() {
                         putExtra(SearchActivity.EXTRA_ANALYZE_URL, mediaUrl)
                         putExtra(SearchActivity.EXTRA_REQUEST_HEADERS, headersJson)
                     })
+                }, onDownloadPlaylist = { playlistUrl, headersJson ->
+                    startActivity(android.content.Intent(this, SearchActivity::class.java).apply {
+                        putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlistUrl)
+                        putExtra(SearchActivity.EXTRA_REQUEST_HEADERS, headersJson)
+                        putExtra(SearchActivity.EXTRA_SOURCE_KIND, "in_app_browser")
+                    })
                 }, onPlay = { mediaUrl, headersJson ->
                     startActivity(android.content.Intent(this, VideoPlayerActivity::class.java).apply {
                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
@@ -95,7 +101,12 @@ class BrowserActivity : ComponentActivity() {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Unit, onPlay: (String, String) -> Unit) {
+private fun MobsterBrowser(
+    startUrl: String,
+    onDownload: (String, String) -> Unit,
+    onDownloadPlaylist: (String, String) -> Unit,
+    onPlay: (String, String) -> Unit
+) {
     val context = LocalContext.current
     val currentUrl = remember { mutableStateOf(startUrl) }
     val address = remember { mutableStateOf(startUrl) }
@@ -294,25 +305,36 @@ private fun MobsterBrowser(startUrl: String, onDownload: (String, String) -> Uni
             update = { if (it.url.isNullOrBlank()) it.loadUrl(currentUrl.value.ifBlank { startUrl }) }
         )
         }
-        if (detectedMedia.value.isNotBlank()) {
+        if (detectedMedia.value.isNotBlank() || isProbablePlaylistUrl(currentUrl.value)) {
             Column(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.End
             ) {
-                SmallFloatingActionButton(
-                    onClick = { onPlay(detectedMedia.value, detectedHeaders.value) },
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                ) {
-                    Icon(Icons.Outlined.PlayArrow, contentDescription = "Play in Mobster")
+                if (detectedMedia.value.isNotBlank()) {
+                    SmallFloatingActionButton(
+                        onClick = { onPlay(detectedMedia.value, detectedHeaders.value) },
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Play in Mobster")
+                    }
+                    SmallFloatingActionButton(
+                        onClick = { onDownload(detectedMedia.value, detectedHeaders.value) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = "Download detected media")
+                    }
                 }
-                SmallFloatingActionButton(
-                    onClick = { onDownload(detectedMedia.value, detectedHeaders.value) },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ) {
-                    Icon(Icons.Outlined.Download, contentDescription = "Download detected media")
+                if (isProbablePlaylistUrl(currentUrl.value)) {
+                    SmallFloatingActionButton(
+                        onClick = { onDownloadPlaylist(currentUrl.value, detectedHeaders.value) },
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = "Download complete playlist as one video")
+                    }
                 }
             }
         }
