@@ -1115,7 +1115,7 @@ fun ResolvedMediaPlayer(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            android.util.Log.e("MobsterPlayer", "Playback URL resolution failed: $pageUrl", e)
+            android.util.Log.e("MobsterPlayer", "Playback URL resolution failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${e.javaClass.simpleName}")
             val detail = e.message ?: "Could not resolve this video."
             if (isTransientPlaybackResolutionFailure(detail) && automaticNetworkRecoveryAttempts < 2) {
                 automaticNetworkRecoveryAttempts++
@@ -1245,15 +1245,14 @@ fun ResolvedMediaPlayer(
                     // Do not log source URLs: signed CDN URLs may contain temporary tokens.
                     android.util.Log.e(
                         "MobsterPlayer",
-                        "Media3 error=${playbackError.errorCodeName} code=${playbackError.errorCode}",
-                        playbackError
+                        "Media3 error=${playbackError.errorCodeName} code=${playbackError.errorCode}"
                     )
                     firstFrameRendered = false
                     playbackBuffering = false
                     val causes = generateSequence(playbackError as Throwable?) { it.cause }
                         .take(12).toList()
                     val causeSummary = causes.joinToString(" | ") { cause ->
-                        cause.javaClass.simpleName + ":" + (cause.message ?: "").take(140)
+                        cause.javaClass.simpleName
                     }
                     android.util.Log.w("MobsterPlayer", "Playback cause chain: " + causeSummary)
                     val recoverableNetworkFailure =
@@ -1347,6 +1346,7 @@ fun ResolvedMediaPlayer(
             fun mediaSourceFactory(headers: Map<String, String>): DefaultMediaSourceFactory =
                 MediaPlaybackCache.mediaSourceFactory(context, headers)
             try {
+                val mediaSourceBuildStartedAtMs = SystemClock.elapsedRealtime()
                 if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
                     val videoFactory = mediaSourceFactory(videoHeaders)
                     val audioFactory = mediaSourceFactory(audioHeaders)
@@ -1356,6 +1356,12 @@ fun ResolvedMediaPlayer(
                         .setSubtitleConfigurations(subtitleConfigurations).build()
                     val videoSource = videoFactory.createMediaSource(videoItem)
                     val audioSource = audioFactory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
+                    val mergedSource = MergingMediaSource(true, videoSource, audioSource)
+                    android.util.Log.d(
+                        "MobsterPlaybackMetrics",
+                        "stage=media_source_built surface=$recommendationSurface mode=merged_tracks " +
+                            "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
+                    )
                     val restoreDescriptor = JSONObject()
                         .put("page_url", pageUrl)
                         .put("video_url", videoTrackUrl).put("audio_url", audioTrackUrl)
@@ -1369,7 +1375,7 @@ fun ResolvedMediaPlayer(
                             (mediaSourceSubmittedAtMs - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
                     )
                     playbackBinder?.play(
-                        MergingMediaSource(true, videoSource, audioSource),
+                        mergedSource,
                         pageUrl,
                         restoreDescriptor,
                         videoItem
@@ -1380,6 +1386,12 @@ fun ResolvedMediaPlayer(
                         .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(streamUrl, resolvedMimeType))
                         .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(mediaTitle).setDisplayTitle(mediaTitle).build())
                         .setSubtitleConfigurations(subtitleConfigurations).build()
+                    val mediaSource = factory.createMediaSource(item)
+                    android.util.Log.d(
+                        "MobsterPlaybackMetrics",
+                        "stage=media_source_built surface=$recommendationSurface mode=single " +
+                            "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
+                    )
                     val restoreDescriptor = JSONObject()
                         .put("page_url", pageUrl)
                         .put("stream_url", streamUrl).put("headers", JSONObject(httpHeaders)).toString()
@@ -1390,10 +1402,10 @@ fun ResolvedMediaPlayer(
                             "resolve_to_submit_ms=" +
                             (mediaSourceSubmittedAtMs - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
                     )
-                    playbackBinder?.play(factory.createMediaSource(item), pageUrl, restoreDescriptor, item)
+                    playbackBinder?.play(mediaSource, pageUrl, restoreDescriptor, item)
                 }
             } catch (playbackError: Exception) {
-                android.util.Log.e("MobsterPlayer", "Could not prepare media source: $pageUrl", playbackError)
+                android.util.Log.e("MobsterPlayer", "Could not prepare media source host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${playbackError.javaClass.simpleName}")
                 playerFailure = playbackError.message ?: "This video could not be prepared."
             }
             onDispose {
@@ -1676,7 +1688,7 @@ fun ResolvedMediaPlayer(
                                 subtitlesEnabled = nextEnabled
                             }
                         }.onFailure { error ->
-                            android.util.Log.e("MobsterPlayer", "Could not toggle subtitles", error)
+                            android.util.Log.e("MobsterPlayer", "Could not toggle subtitles type=${error.javaClass.simpleName}")
                             Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
                         }
                     }) {
@@ -1896,7 +1908,7 @@ private fun showSafeTrackSelectionDialog(
             .filter { group -> group.type == trackType && group.isSupported }
             .sumOf { group -> group.length }
     }.getOrElse { error ->
-        android.util.Log.e("MobsterPlayer", "Could not inspect $title tracks", error)
+        android.util.Log.e("MobsterPlayer", "Could not inspect $title tracks type=${error.javaClass.simpleName}")
         0
     }
     // A single video format is not a quality choice. Text tracks remain useful
@@ -1919,7 +1931,7 @@ private fun showSafeTrackSelectionDialog(
     runCatching {
         TrackSelectionDialogBuilder(context, title, player, trackType).build().show()
     }.onFailure { error ->
-        android.util.Log.e("MobsterPlayer", "Could not open $title selector", error)
+        android.util.Log.e("MobsterPlayer", "Could not open $title selector type=${error.javaClass.simpleName}")
         onUnavailable("Couldn't open $title options")
     }
 }
