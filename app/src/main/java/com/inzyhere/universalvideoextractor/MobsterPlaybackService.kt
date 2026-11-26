@@ -561,7 +561,13 @@ class MobsterPlaybackService : MediaSessionService() {
                 preloadManager.remove(existing.source)
                 preloadedHomeSources.remove(pageUrl)
             }
+            val mediaSourceBuildStartedAtMs = SystemClock.elapsedRealtime()
             val source = createResolvedMediaSource(json, item)
+            android.util.Log.d(
+                "MobsterPlaybackMetrics",
+                "stage=media_source_built surface=home mode=preload " +
+                    "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
+            )
             preloadedHomeSources[pageUrl] = HomeRegisteredSource(item, source, index)
             preloadManager.add(source, index)
             preloadManager.setCurrentPlayingIndex(homePreloadPolicy.currentIndex)
