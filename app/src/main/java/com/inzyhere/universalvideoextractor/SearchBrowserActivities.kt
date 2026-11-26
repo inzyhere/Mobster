@@ -109,6 +109,7 @@ class SearchActivity : ComponentActivity() {
                 var playlistHasMore by remember { mutableStateOf(false) }
                 var playlistLoadingMore by remember { mutableStateOf(false) }
                 var showPlaylistQuality by remember { mutableStateOf(false) }
+                var showSingleFileQuality by remember { mutableStateOf(false) }
                 var playlistQuality by remember { mutableStateOf(getSharedPreferences("vidzap_settings", 0).getString("default_quality", "Best available") ?: "Best available") }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
@@ -252,6 +253,53 @@ class SearchActivity : ComponentActivity() {
                         } catch (error: Exception) {
                             status = "Could not queue playlist: ${error.message ?: "unknown error"}"
                             Toast.makeText(this@SearchActivity, "Couldn't start playlist downloads", Toast.LENGTH_LONG).show()
+                        } finally {
+                            playlistQueueing = false
+                        }
+                    }
+                }
+
+                fun queueSingleFilePlaylist(quality: String = playlistQuality) {
+                    if (resolvedUrl.isBlank() || !isProbablePlaylistUrl(resolvedUrl) || playlistQueueing) return
+                    scope.launch {
+                        playlistQueueing = true
+                        status = "Preparing the complete playlist for one video file…"
+                        try {
+                            val jobDir = File(
+                                getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                                "mobster_jobs/\${UUID.randomUUID()}"
+                            )
+                            val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
+                            val plannedStartAt = scheduledAtMillis ?: 0L
+                            val input = Data.Builder()
+                                .putString(DownloadWorker.KEY_URL, resolvedUrl)
+                                .putString(DownloadWorker.KEY_FORMAT, quality)
+                                .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Complete playlist" })
+                                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                .putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, true)
+                                .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
+                            headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
+                            val requestData = input.build()
+                            val initialDelay = (plannedStartAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                                .setConstraints(DownloadWorker.networkConstraints(this@SearchActivity))
+                                .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
+                                .setInputData(requestData)
+                                .addTag(DownloadWorker.TAG)
+                                .build()
+                            DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
+                            WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
+                                "mobster-download-\${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+                            )
+                            status = "Single-file playlist download queued · \${playlistEntries.size} videos detected."
+                            Toast.makeText(
+                                this@SearchActivity,
+                                "Complete playlist download started",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } catch (error: Exception) {
+                            status = "Could not queue the complete playlist: \${error.message ?: "unknown error"}"
+                            Toast.makeText(this@SearchActivity, "Couldn't start playlist download", Toast.LENGTH_LONG).show()
                         } finally {
                             playlistQueueing = false
                         }
@@ -571,6 +619,45 @@ class SearchActivity : ComponentActivity() {
                                 Spacer(Modifier.padding(horizontal = 4.dp))
                                 Text(if (playlistLoadingMore || playlistHasMore) "Loading playlist…" else "Download all (${if (playlistTotalCount > 0) playlistTotalCount else playlistEntries.size})")
                             }
+                            OutlinedButton(
+                                onClick = { showSingleFileQuality = true },
+                                enabled = !playlistQueueing && !analyzing && !playlistLoadingMore && !playlistHasMore,
+                                modifier = Modifier.fillMaxWidth().height(52.dp)
+                            ) {
+                                Icon(Icons.Outlined.Download, null)
+                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Text("Download complete playlist as one video")
+                            }
+                            if (showSingleFileQuality) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(MobsterCorners.card),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                                        Text("Choose video quality", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        listOf("Best available", "1080p", "720p", "480p", "360p").forEach { quality ->
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                RadioButton(selected = playlistQuality == quality, onClick = { playlistQuality = quality })
+                                                Text(quality, style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        }
+                                        Button(
+                                            onClick = { queueSingleFilePlaylist(playlistQuality); showSingleFileQuality = false },
+                                            enabled = !playlistQueueing && resolvedUrl.isNotBlank(),
+                                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                                        ) {
+                                            if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                                            else Icon(Icons.Outlined.Download, null)
+                                            Spacer(Modifier.padding(horizontal = 4.dp))
+                                            Text("Download as one MP4")
+                                        }
+                                        OutlinedButton(onClick = { showSingleFileQuality = false }, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Cancel")
+                                        }
+                                    }
+                                }
+                            }
                             if (showPlaylistQuality) {
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
@@ -746,7 +833,7 @@ private fun selectPlaylistFormatId(result: JSONObject, preferredQuality: String)
     return preferred?.optString("format_id")?.takeIf { it.isNotBlank() } ?: fallback
 }
 
-private fun isProbablePlaylistUrl(value: String): Boolean {
+internal fun isProbablePlaylistUrl(value: String): Boolean {
     val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
     val path = uri.path.orEmpty().lowercase()
     val query = uri.rawQuery.orEmpty().lowercase()
