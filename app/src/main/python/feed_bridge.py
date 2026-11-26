@@ -39,6 +39,10 @@ VIDEO_PLATFORM_SEARCHES = [
     ("websearch", "Rumble", "rumble.com"),
     ("websearch", "Twitch", "twitch.tv"),
     ("websearch", "Kick", "kick.com"),
+    ("websearch", "Odysee", "odysee.com"),
+    ("websearch", "Bilibili", "bilibili.com"),
+    ("websearch", "VK", "vk.com"),
+    ("websearch", "BitChute", "bitchute.com"),
 ]
 
 # Only providers whose discovery responses carry an explicit live-state field
@@ -72,8 +76,8 @@ _PROVIDER_MAX_STATES = 64
 
 # Process-wide worker budgets prevent overlapping feed requests from creating
 # unbounded nested ThreadPoolExecutors on low-memory Android devices.
-_DISCOVERY_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mobster-discovery")
-_INDEX_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mobster-index")
+_DISCOVERY_POOL = ThreadPoolExecutor(max_workers=12, thread_name_prefix="mobster-discovery")
+_INDEX_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="mobster-index")
 _YOUTUBE_SEARCH_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-yt-search")
 _YOUTUBE_DISCOVERY_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-yt-discovery")
 _THUMBNAIL_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-thumbnails")
@@ -376,6 +380,10 @@ def _platform_name(url, extractor="", fallback=""):
         (("rumble.com",), "Rumble"),
         (("twitch.tv",), "Twitch"),
         (("kick.com",), "Kick"),
+        (("odysee.com",), "Odysee"),
+        (("bilibili.com", "b23.tv"), "Bilibili"),
+        (("vk.com",), "VK"),
+        (("bitchute.com",), "BitChute"),
         (("soundcloud.com",), "SoundCloud"),
         (("bandcamp.com",), "Bandcamp"),
         (("wikimedia.org",), "Wikimedia Commons"),
@@ -435,9 +443,13 @@ def _is_short_candidate(item):
         duration = int(float(item.get("duration") or 0))
     except (TypeError, ValueError, OverflowError):
         duration = 0
+    host = (urlparse(url).hostname or "").lower()
     explicit_short_route = (
         "/shorts/" in url
         or "/reel/" in url
+        or (host.endswith("tiktok.com") and "/video/" in url)
+        or (host.endswith("twitch.tv") and ("/clip/" in url or host.startswith("clips.")))
+        or (host.endswith("kick.com") and ("/clip/" in url or "/clips/" in url))
     )
     if duration > 180:
         return False
@@ -530,6 +542,10 @@ def _is_video_page_url(label, domain, candidate):
         "rumble.com": ("rumble.com",),
         "twitch.tv": ("twitch.tv",),
         "kick.com": ("kick.com",),
+        "odysee.com": ("odysee.com",),
+        "bilibili.com": ("bilibili.com", "b23.tv"),
+        "vk.com": ("vk.com",),
+        "bitchute.com": ("bitchute.com",),
     }.get(domain, (domain,))
     if not any(host == item or host.endswith("." + item) for item in allowed_hosts):
         return False
@@ -578,6 +594,14 @@ def _is_video_page_url(label, domain, candidate):
         return (len(segments) == 1 and segments[0] not in reserved) or (
             len(segments) >= 2 and segments[0] in ("video", "videos", "clip", "clips")
         )
+    if domain == "odysee.com":
+        return len(segments) >= 2 and segments[0].startswith("@")
+    if domain == "bilibili.com":
+        return (host == "b23.tv" and len(segments) >= 1) or (len(segments) >= 2 and segments[0] == "video")
+    if domain == "vk.com":
+        return any(segment.startswith("video") for segment in segments)
+    if domain == "bitchute.com":
+        return len(segments) >= 2 and segments[0] in ("video", "embed")
     return False
 
 
@@ -1289,11 +1313,12 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
     if prefix == "ia_search":
         return _fetch_internet_archive_videos(query, per_source, offset)
     if prefix == "websearch" and domain:
-        search_query = (query + " short video").strip() if surface == "shorts" else query
+        is_short_query = surface == "shorts" or (surface == "home" and re.search(r"\b(short|shorts|reels)\b", query, re.I))
+        search_query = (query + " short video").strip() if is_short_query else query
         return _fetch_indexed_platform_page(label, domain, search_query, per_source, offset)
 
     search_query = query if not domain or prefix == "scsearch" else "%s site:%s" % (query, domain)
-    if surface == "shorts":
+    if surface == "shorts" or (surface == "home" and re.search(r"\b(short|shorts|reels)\b", query, re.I)):
         search_query = (search_query + (" #shorts" if prefix == "ytsearch" else " short video")).strip()
     search_term = "%s%d:%s" % (prefix, offset + per_source, search_query)
 
@@ -1582,6 +1607,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         "dance videos", "viral creator videos", "documentary clips",
         "food and travel videos", "live streams", "live sports streams",
         "live music streams", "live news streams", "animation videos",
+        "viral short videos #shorts", "trending reels short videos",
+        "creator shorts and vertical clips", "gaming shorts and highlights",
     )
     shorts_lanes = (
         "viral dance shorts", "funny comedy shorts", "gaming shorts",
@@ -1600,7 +1627,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # never silently diverge between feed surfaces.
         search_sources = VIDEO_PLATFORM_SEARCHES
     per_source = max(
-        12 if surface == "music" else 8,
+        12 if surface == "music" else (3 if surface in ("home", "shorts") else 8),
         (limit + max(1, len(search_sources)) - 1) // max(1, len(search_sources))
     )
     offset = page * per_source
@@ -1652,12 +1679,12 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # abandoned for this batch and can compete again on the next page.
     deadline = time.monotonic() + (
         4.2 if surface == "music" else
-        (3.0 if surface in ("home", "search") else (2.8 if surface == "shorts" else 3.0))
+        (5.8 if surface == "home" else (4.8 if surface == "shorts" else (3.0 if surface == "search" else 3.0)))
     )
     # Music search gets a slightly longer aggregation window so SoundCloud can
     # contribute alongside faster sources without delaying the first results
     # by the full provider timeout.
-    aggregation_window = 0.75 if surface == "music" else (1.35 if surface in ("home", "shorts") else 0.9)
+    aggregation_window = 0.75 if surface == "music" else (4.5 if surface == "home" else (3.2 if surface == "shorts" else 0.9))
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
@@ -1718,6 +1745,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                             "height": _safe_nonnegative_int(entry.get("height")),
                             "is_live": _explicit_true(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live",
                             "live_status": str(entry.get("live_status") or ""),
+                            "is_short": _is_short_candidate({"url": url, "duration": entry.get("duration")}),
                             "upload_date": entry.get("upload_date") or "",
                             "category": entry.get("category") or (
                                 (entry.get("categories") or [""])[0]
