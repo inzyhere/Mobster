@@ -1216,6 +1216,12 @@ private fun ShortInlinePlayer(
     LaunchedEffect(pageUrl, shouldPrepare, resolverRefreshToken) {
         if (youtubeId != null || !shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
         try {
+            val resolverStartedAtMs = SystemClock.elapsedRealtime()
+            android.util.Log.i(
+                "MobsterPlaybackMetrics",
+                "stage=resolve_start surface=shorts attempt=$resolverRefreshToken host=" +
+                    runCatching { android.net.Uri.parse(pageUrl).host.orEmpty() }.getOrDefault("unknown")
+            )
             val fallbackHeight = when (resolverRefreshToken) {
                 0 -> null
                 1 -> 720
@@ -1230,6 +1236,12 @@ private fun ShortInlinePlayer(
                 maxVideoHeight = fallbackHeight
             )
             val result = JSONObject(raw)
+            android.util.Log.i(
+                "MobsterPlaybackMetrics",
+                "stage=resolve_complete surface=shorts attempt=$resolverRefreshToken " +
+                    "duration_ms=${SystemClock.elapsedRealtime() - resolverStartedAtMs} " +
+                    "success=${result.optBoolean("ok")} provider=${result.optString("provider_id", "unknown")}"
+            )
             if (!result.optBoolean("ok")) {
                 val detail = result.optString("error", "This source did not provide a playable video stream.")
                 val errorCode = result.optString("error_code")
@@ -1321,6 +1333,11 @@ private fun ShortInlinePlayer(
                 return@LaunchedEffect
             }
 
+            android.util.Log.d(
+                "MobsterPlaybackMetrics",
+                "stage=source_registered surface=shorts resolve_to_register_ms=" +
+                    (SystemClock.elapsedRealtime() - resolverStartedAtMs)
+            )
             coordinator.register(mediaItem, mediaSource, index)
             prepared = true
             buffering = true
@@ -1416,7 +1433,7 @@ private fun ShortInlinePlayer(
                     buffering = false
                     if (prepareStartedAt > 0L) {
                         android.util.Log.i("MobsterPlaybackMetrics",
-                            "surface=shorts first_frame_ms=${SystemClock.elapsedRealtime() - prepareStartedAt}")
+                            "stage=first_frame surface=shorts activation_to_frame_ms=${SystemClock.elapsedRealtime() - prepareStartedAt}")
                         prepareStartedAt = 0L
                     }
                 }
