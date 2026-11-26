@@ -1355,7 +1355,13 @@ private fun FeedVideoCard(
                 }
                 val pulseStreamId = if (video.isLive) mobsterPulseStreamId(pulseProvider, video.id) else null
 
-                Box(Modifier.fillMaxWidth().aspectRatio(4f / 5f).clipToBounds()) {
+                Box(Modifier.fillMaxWidth().aspectRatio(4f / 5f).graphicsLayer {
+                                val frameAspect = 4f / 5f
+                                val sourceAspect = video.aspectRatio.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
+                                val zoom = maxOf(sourceAspect / frameAspect, frameAspect / sourceAspect).coerceIn(1f, 2.5f)
+                                scaleX = zoom
+                                scaleY = zoom
+                            }.clipToBounds()) {
                     if (officialYouTubeId != null) {
                         YouTubeCustomPlayer(
                             videoId = officialYouTubeId,
