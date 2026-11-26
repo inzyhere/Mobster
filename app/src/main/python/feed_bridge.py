@@ -1549,12 +1549,12 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
     """
     profile = profile if isinstance(profile, dict) else {}
     suffix = "shorts" if surface == "shorts" else "videos"
-    weighted = Counter()
+    weighted = collections.Counter()
 
     topic_affinity = profile.get("topic_affinity") or {}
     if isinstance(topic_affinity, dict):
         for topic, score in topic_affinity.items():
-            value = _safe_float(score)
+            value = recommendation_engine._safe_float(score)
             if str(topic or "").strip() and value > 0:
                 weighted[str(topic).strip()] += min(12.0, value) * 2.0
 
@@ -1569,7 +1569,7 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
             continue
         for rank, value in enumerate(reversed(values[-80:])):
             decay = max(0.25, 1.0 - rank / 100.0)
-            for token in _tokens(value):
+            for token in recommendation_engine._tokens(value):
                 weighted[token] += decay * (2.0 if field in ("liked_titles", "saved_titles") else 1.0)
 
     events = profile.get("feedback_events") or []
@@ -1581,19 +1581,19 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
             if kind not in ("like", "save", "watch_complete", "watch_progress", "impression"):
                 continue
             weight = 2.0 if kind in ("like", "save", "watch_complete") else 0.5
-            for token in _tokens(event.get("title")):
+            for token in recommendation_engine._tokens(event.get("title")):
                 weighted[token] += weight
 
     if isinstance(creator_affinity, dict):
         for creator, score in creator_affinity.items():
-            if _safe_float(score) > 0 and str(creator or "").strip():
-                for token in _tokens(creator):
-                    weighted[token] += min(5.0, _safe_float(score)) * 0.35
+            if recommendation_engine._safe_float(score) > 0 and str(creator or "").strip():
+                for token in recommendation_engine._tokens(creator):
+                    weighted[token] += min(5.0, recommendation_engine._safe_float(score)) * 0.35
     for creator in followed:
-        for token in _tokens(creator):
+        for token in recommendation_engine._tokens(creator):
             weighted[token] += 1.5
 
-    blocked = set(_tokens("video videos shorts reels popular trending latest for you watch clips"))
+    blocked = set(recommendation_engine._tokens("video videos shorts reels popular trending latest for you watch clips"))
     topics = []
     for token, score in weighted.most_common(24):
         if token in blocked or len(token) < 3:
