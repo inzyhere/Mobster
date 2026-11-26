@@ -472,12 +472,13 @@ internal fun ShortsFeedScreen(
             VerticalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = minOf(1, playbackTuning.preloadDepth),
+                beyondViewportPageCount = playbackTuning.preloadDepth,
                 userScrollEnabled = true,
                 key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
             ) { index ->
                 val video = videos[index]
-                val shouldPrepare = screenResumed && index >= pager.currentPage && index <= pager.currentPage + 1
+                val shouldPrepare = screenResumed && index >= pager.currentPage &&
+                    index <= pager.currentPage + playbackTuning.preloadDepth
                 ShortVideoPage(
                     video = video,
                     index = index,
