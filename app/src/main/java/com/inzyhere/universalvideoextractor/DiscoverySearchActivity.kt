@@ -313,7 +313,7 @@ private fun DiscoverySearchScreen(
                 // signed out or the endpoint is not deployed yet, local discovery
                 // continues normally.
                 val globalSearch = async {
-                    if (signedInUid != null && tab != "Shorts" && tab != "Music") {
+                    if (signedInUid != null && tab != "Shorts" && tab != "Music" && (!append || globalCursor != null)) {
                         runCatching {
                             MobsterApi.discoverVideos(
                                 clean,
