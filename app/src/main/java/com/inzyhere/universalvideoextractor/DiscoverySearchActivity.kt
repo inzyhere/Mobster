@@ -141,6 +141,7 @@ class DiscoverySearchActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_QUERY = "com.inzyhere.mobster.DISCOVERY_QUERY"
+        const val EXTRA_INITIAL_TAB = "com.inzyhere.mobster.DISCOVERY_INITIAL_TAB"
         const val EXTRA_RESULTS_JSON = "com.inzyhere.mobster.DISCOVERY_RESULTS_JSON"
         const val EXTRA_RESULT_QUERY = "com.inzyhere.mobster.DISCOVERY_RESULT_QUERY"
     }
@@ -157,7 +158,12 @@ private fun DiscoverySearchScreen(
     val focusManager = LocalFocusManager.current
     val defaultQuery = initialQuery.trim()
     var query by remember { mutableStateOf(defaultQuery) }
-    var selectedTab by remember { mutableStateOf("All") }
+    var selectedTab by remember {
+        mutableStateOf(
+            intent.getStringExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB)
+                ?.takeIf { it in setOf("All", "Videos", "Music", "Shorts", "Live") } ?: "All"
+        )
+    }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
