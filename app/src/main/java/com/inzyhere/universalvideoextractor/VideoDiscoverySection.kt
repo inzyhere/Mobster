@@ -82,6 +82,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -1354,13 +1355,19 @@ private fun FeedVideoCard(
                 }
                 val pulseStreamId = if (video.isLive) mobsterPulseStreamId(pulseProvider, video.id) else null
 
-                Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().aspectRatio(4f / 5f).clipToBounds()) {
                     if (officialYouTubeId != null) {
                         YouTubeCustomPlayer(
                             videoId = officialYouTubeId,
                             mediaTitle = video.title,
                             showPlayerMenu = false,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(4f / 5f),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(4f / 5f).graphicsLayer {
+                                val frameAspect = 4f / 5f
+                                val sourceAspect = video.aspectRatio.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
+                                val zoom = maxOf(sourceAspect / frameAspect, frameAspect / sourceAspect).coerceIn(1f, 2.5f)
+                                scaleX = zoom
+                                scaleY = zoom
+                            },
                             onPlaybackStarted = playbackStarted,
                             isFullscreen = isFullscreen,
                             onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
