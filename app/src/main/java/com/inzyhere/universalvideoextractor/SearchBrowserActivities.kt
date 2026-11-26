@@ -636,6 +636,11 @@ class SearchActivity : ComponentActivity() {
                                 ) {
                                     Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                                         Text("Choose video quality", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "Mobster combines the videos in playlist order and normalizes them into one MP4. This can take longer and needs extra free storage.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                         listOf("Best available", "1080p", "720p", "480p", "360p").forEach { quality ->
                                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                                 RadioButton(selected = playlistQuality == quality, onClick = { playlistQuality = quality })
