@@ -106,11 +106,18 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return Result.success(jobResult("paused", 0).build())
             }
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+            val playlistMode = inputData.getBoolean(KEY_PLAYLIST_MODE, false)
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
-                Python.getInstance().getModule("ytdlp_bridge")
-                    .callAttr("download", url, format, jobDir.absolutePath,
+                val module = Python.getInstance().getModule("ytdlp_bridge")
+                if (playlistMode) {
+                    module.callAttr("download_playlist", url, format, jobDir.absolutePath,
                         progressFile.absolutePath, controlFile.absolutePath,
                         applicationContext.applicationInfo.nativeLibraryDir + "/libqjs.so", headersJson).toString()
+                } else {
+                    module.callAttr("download", url, format, jobDir.absolutePath,
+                        progressFile.absolutePath, controlFile.absolutePath,
+                        applicationContext.applicationInfo.nativeLibraryDir + "/libqjs.so", headersJson).toString()
+                }
             }
             while (!downloader.isCompleted) {
                 val progress = readProgress(progressFile)
@@ -141,7 +148,41 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
             }
             if (!json.optBoolean("ok", true)) throw IllegalStateException(json.optString("error", "Download failed"))
-            var source = if (json.optBoolean("needs_merge", false)) {
+            var source = if (playlistMode) {
+                val items = json.optJSONArray("items")
+                    ?: throw IllegalStateException("The playlist downloader returned no video list.")
+                if (items.length() == 0) throw IllegalStateException("No playlist videos were downloaded.")
+                val partsDir = File(jobDir, "playlist_parts").apply { mkdirs() }
+                val normalizedParts = ArrayList<File>(items.length())
+                for (index in 0 until items.length()) {
+                    val item = items.getJSONObject(index)
+                    val itemNumber = item.optInt("index", index + 1)
+                    val statusText = "Preparing video $itemNumber of \${items.length()} for the final file"
+                    setProgress(jobProgress((index * 100 / items.length()).coerceIn(0, 99), statusText))
+                    publishDownloadStatus((index * 100 / items.length()).coerceIn(0, 99), statusText)
+                    val clip = if (item.optBoolean("needs_merge", false)) {
+                        val video = File(item.getString("video_path"))
+                        val audio = File(item.getString("audio_path"))
+                        val merged = withContext(Dispatchers.IO) {
+                            mergeWithFfmpeg(video, audio, item.optString("output_ext", "mp4"), controlFile)
+                        }
+                        video.delete()
+                        audio.delete()
+                        merged
+                    } else File(item.getString("path"))
+                    val normalized = File(partsDir, "part_%05d.mp4".format(itemNumber))
+                    withContext(Dispatchers.IO) { normalizePlaylistPart(clip, normalized, controlFile) }
+                    if (clip != normalized) clip.delete()
+                    normalizedParts.add(normalized)
+                }
+                val concatList = File(partsDir, "concat.txt")
+                concatList.writeText(normalizedParts.joinToString("\n") { "file '\${it.name}'" } + "\n")
+                val combined = File(jobDir, "Complete_Course.mp4")
+                setProgress(jobProgress(99, "Combining \${items.length()} videos into one MP4"))
+                publishDownloadStatus(99, "Combining \${items.length()} videos into one MP4")
+                withContext(Dispatchers.IO) { concatenatePlaylistParts(concatList, combined, controlFile) }
+                combined
+            } else if (json.optBoolean("needs_merge", false)) {
                 val video = File(json.getString("video_path"))
                 val audio = File(json.getString("audio_path"))
                 setProgress(jobProgress(99, "Merging audio and video with FFmpeg"))
@@ -165,7 +206,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // Subtitle sidecars are optional: a source may expose none, or its
             // subtitle endpoint may reject a second metadata request. Never fail
             // an otherwise successful media download because captions are absent.
-            val subtitleUris = withContext(Dispatchers.IO) {
+            val subtitleUris = if (playlistMode) emptyList() else withContext(Dispatchers.IO) {
                 runCatching {
                     val subtitleDir = File(jobDir, "subtitles").apply { mkdirs() }
                     val subtitleJson = Python.getInstance().getModule("ytdlp_bridge")
@@ -190,6 +231,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             removeHeadersAfterFinish = true
             val result = jobResult("completed", 100).putString("uri", uri.toString())
             if (subtitleUris.isNotEmpty()) result.putString("subtitle_uris", subtitleUris.joinToString("\n"))
+            if (playlistMode) {
+                runCatching {
+                    File(jobDir, "playlist_parts").deleteRecursively()
+                    jobDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("item_") }?.forEach { it.deleteRecursively() }
+                }
+            }
             return Result.success(result.build())
         } catch (e: kotlinx.coroutines.CancellationException) {
             // Keep request headers and partial transfer files so an interrupted
@@ -249,6 +296,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         .putString(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
         .putString(KEY_THUMBNAIL, inputData.getString(KEY_THUMBNAIL))
+        .putBoolean(KEY_PLAYLIST_MODE, inputData.getBoolean(KEY_PLAYLIST_MODE, false))
         .putLong(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
         .build()
 
@@ -261,6 +309,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         .putString(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
         .putString(KEY_THUMBNAIL, inputData.getString(KEY_THUMBNAIL))
+        .putBoolean(KEY_PLAYLIST_MODE, inputData.getBoolean(KEY_PLAYLIST_MODE, false))
         .putLong(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
 
     private fun readProgress(file: File): JSONObject = try {
@@ -433,6 +482,55 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
+    private suspend fun normalizePlaylistPart(source: File, output: File, controlFile: File) {
+        output.delete()
+        val command = "-y -i '\${source.absolutePath}' -map 0:v:0 -map 0:a:0? " +
+            "-c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p " +
+            "-c:a aac -b:a 128k -movflags +faststart '\${output.absolutePath}'"
+        val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
+        val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
+        while (completed.get() == null) {
+            val control = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
+            if (control == "pause" || control == "cancel") {
+                FFmpegKit.cancel(session.sessionId)
+                while (completed.get() == null) kotlinx.coroutines.delay(100)
+                output.delete()
+                throw IllegalStateException(if (control == "pause") "VIDZAP_PAUSE_REQUESTED" else "VIDZAP_CANCEL_REQUESTED")
+            }
+            kotlinx.coroutines.delay(250)
+        }
+        val finished = completed.get() ?: session
+        if (!ReturnCode.isSuccess(finished.returnCode) || !output.exists() || output.length() == 0L) {
+            output.delete()
+            throw IllegalStateException("Could not normalize a playlist video for concatenation: " +
+                (finished.failStackTrace ?: finished.returnCode))
+        }
+    }
+
+    private suspend fun concatenatePlaylistParts(listFile: File, output: File, controlFile: File) {
+        output.delete()
+        val command = "-y -f concat -safe 0 -i '\${listFile.absolutePath}' -c copy " +
+            "-movflags +faststart '\${output.absolutePath}'"
+        val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
+        val session = FFmpegKit.executeAsync(command, { finished -> completed.set(finished) }, null, null)
+        while (completed.get() == null) {
+            val control = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
+            if (control == "pause" || control == "cancel") {
+                FFmpegKit.cancel(session.sessionId)
+                while (completed.get() == null) kotlinx.coroutines.delay(100)
+                output.delete()
+                throw IllegalStateException(if (control == "pause") "VIDZAP_PAUSE_REQUESTED" else "VIDZAP_CANCEL_REQUESTED")
+            }
+            kotlinx.coroutines.delay(250)
+        }
+        val finished = completed.get() ?: session
+        if (!ReturnCode.isSuccess(finished.returnCode) || !output.exists() || output.length() == 0L) {
+            output.delete()
+            throw IllegalStateException("Could not combine the playlist videos: " +
+                (finished.failStackTrace ?: finished.returnCode))
+        }
+    }
+
     private suspend fun convertAudioToFormat(source: File, targetFormat: String, controlFile: File): File {
         val format = targetFormat.lowercase()
         val output = File(source.parentFile, source.nameWithoutExtension + "." + format)
@@ -503,7 +601,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     companion object {
-        const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"; const val KEY_AUDIO_CONVERSION = "audio_conversion"; const val KEY_THUMBNAIL = "thumbnail"; const val KEY_SCHEDULED_AT = "scheduled_at"
+        const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"; const val KEY_AUDIO_CONVERSION = "audio_conversion"; const val KEY_THUMBNAIL = "thumbnail"; const val KEY_PLAYLIST_MODE = "playlist_mode"; const val KEY_SCHEDULED_AT = "scheduled_at"
         const val TAG = "vidzap-download"
         private const val completedChannelId = "mobster_downloads_completed"
         private const val failedChannelId = "mobster_downloads_failed"
