@@ -3,6 +3,7 @@ import os
 import re
 import hashlib
 from collections import OrderedDict
+import collections
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from html.parser import HTMLParser
