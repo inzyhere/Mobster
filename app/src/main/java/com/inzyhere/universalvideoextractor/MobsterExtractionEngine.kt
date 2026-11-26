@@ -9,7 +9,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -279,7 +278,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 Attempt.Failure(
                     "reddit_public_extraction_failed",
-                    error.message?.take(240) ?: "Reddit public media extraction failed",
+                    "Reddit public media extraction failed",
                     retryable = true
                 )
             }
@@ -326,7 +325,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 return@withContext Attempt.Failure(
                     "archive_connection_failed",
-                    error.message?.take(180) ?: "Internet Archive metadata request failed",
+                    "Internet Archive metadata request failed",
                     retryable = true
                 )
             }
@@ -433,7 +432,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 Attempt.Failure(
                     "archive_public_extraction_failed",
-                    error.message?.take(180) ?: "Internet Archive public media resolution failed",
+                    "Internet Archive public media resolution failed",
                     retryable = true
                 )
             } finally {
@@ -488,7 +487,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 return@withContext Attempt.Failure(
                     "peertube_connection_failed",
-                    error.message?.take(200) ?: "PeerTube API connection failed",
+                    "PeerTube API connection failed",
                     retryable = true
                 )
             }
@@ -617,7 +616,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 Attempt.Failure(
                     "peertube_public_extraction_failed",
-                    error.message?.take(220) ?: "PeerTube public extraction failed",
+                    "PeerTube public extraction failed",
                     retryable = true
                 )
             } finally {
@@ -803,7 +802,7 @@ internal object MobsterExtractionEngine {
             } catch (error: Exception) {
                 Attempt.Failure(
                     "public_page_metadata_failed",
-                    error.message?.take(220) ?: "Public page metadata extraction failed",
+                    "Public page metadata extraction failed",
                     retryable = true
                 )
             } finally {
@@ -825,12 +824,16 @@ internal object MobsterExtractionEngine {
     class Engine(
         val registry: ProviderRegistry,
         maxConcurrentExtractions: Int = 3,
-        private val adapterTimeoutMs: Long = 12_000L
+        private val adapterTimeoutMs: Long = 12_000L,
+        private val adapterQueueTimeoutMs: Long = 3_000L
     ) {
         private val permits = Semaphore(maxConcurrentExtractions.coerceAtLeast(1))
         private val providerFailures = ConcurrentHashMap<String, FailureState>()
 
-        init { require(adapterTimeoutMs > 0L) }
+        init {
+            require(adapterTimeoutMs > 0L)
+            require(adapterQueueTimeoutMs > 0L)
+        }
 
         suspend fun resolve(request: Request): Attempt {
             val uri = parsePublicUri(request.sourceUrl)
@@ -873,7 +876,7 @@ internal object MobsterExtractionEngine {
                         )
                     }
                     is Attempt.Failure -> {
-                        if (result.retryable) recordFailure(fallback, request)
+                        if (result.retryable && result.code != "provider_queue_timeout") recordFailure(fallback, request)
                         return result
                     }
                     is Attempt.Unsupported -> providerFailures.remove(failureKey(fallback, request))
@@ -928,7 +931,7 @@ internal object MobsterExtractionEngine {
                     is Attempt.Unsupported -> providerFailures.remove(failureKey(adapter, request))
                     is Attempt.Failure -> {
                         lastFailure = result
-                        if (result.retryable) recordFailure(adapter, request)
+                        if (result.retryable && result.code != "provider_queue_timeout") recordFailure(adapter, request)
                         else terminalFailure = result
                     }
                 }
@@ -946,20 +949,29 @@ internal object MobsterExtractionEngine {
             var permitAcquiredAt = 0L
             var adapterFinishedAt = 0L
             val result = try {
-                permits.withPermit {
-                    permitAcquiredAt = System.nanoTime()
+                // Bound queue admission separately from provider execution. This
+                // keeps local contention from consuming the provider's full timeout.
+                withTimeout(adapterQueueTimeoutMs) { permits.acquire() }
+                permitAcquiredAt = System.nanoTime()
+                try {
                     withTimeout(adapterTimeoutMs) { adapter.extract(request) }
                         .also { adapterFinishedAt = System.nanoTime() }
+                } finally {
+                    permits.release()
                 }
             } catch (cancelled: CancellationException) {
                 if (cancelled !is TimeoutCancellationException) throw cancelled
                 adapterFinishedAt = System.nanoTime()
-                Attempt.Failure("provider_timeout", adapter.id + " timed out", true)
+                if (permitAcquiredAt == 0L) {
+                    Attempt.Failure("provider_queue_timeout", adapter.id + " queue wait timed out", true)
+                } else {
+                    Attempt.Failure("provider_timeout", adapter.id + " timed out", true)
+                }
             } catch (error: Exception) {
                 adapterFinishedAt = System.nanoTime()
                 Attempt.Failure(
                     "provider_error",
-                    error.message?.take(240) ?: "Provider extraction failed",
+                    "Provider extraction failed (" + error.javaClass.simpleName + ")",
                     true
                 )
             }
