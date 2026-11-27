@@ -74,6 +74,7 @@ fun MeScreen(
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
     notificationId: String? = null,
     notificationLaunchSequence: Int = 0
 ) {
@@ -530,6 +531,8 @@ fun MeScreen(
                         MeQuickAction(Icons.Outlined.Settings, "Settings",
                             "Appearance, downloads and automatic detection", onOpenSettings)
                     }
+                    MeQuickAction(Icons.Outlined.Info, "About Mobster",
+                        "App information and project links", onOpenAbout)
                 }
                 Spacer(Modifier.weight(1f))
                 Text("Your Mobster space", Modifier.fillMaxWidth(),
