@@ -1,19 +1,29 @@
 # Mobster completion tracker
 
-Updated: 2026-11-26  
+Updated: 2026-11-27  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source head at this checkpoint, immediately before this tracker update: `36748d3657bb10dc34ba9e2cd83d13e93ef3dce6`
+Source head at this checkpoint, immediately before this tracker update: `7e27f779d57c5ecd961f8518a26238de5c4b4ae3`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
-## Current checkpoint — 2026-11-26
+## Current checkpoint — 2026-11-27
 
 - The active Mobster implementation remains on `feature/mobster-discovery-feed`. The original branch and all historical branches were read-only during this reconciliation; no branch was reset, deleted, force-updated or merged wholesale.
-- Eight live repository branches were audited: the six-branch baseline plus `feature/mobster-account-auth-cloud-data` and `recovery/mobster-ui-mockup`. Exact heads, merge bases, ahead/behind counts and changed paths are recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md`.
+- Nine live repository branches were audited: the six-branch baseline plus `feature/mobster-account-auth-cloud-data`, `recovery/mobster-ui-mockup` and `feature/playlist-single-video-download`. Exact heads, merge-base comparisons, tree counts and changed paths are recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md`.
 - The account/cloud branch was reviewed at head `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305`. Runtime, tests, Firestore rules, global-discovery and playback changes were selectively ported; the two branch-specific CI workflows were not copied. Its Android search-screen implementation was not copied wholesale because it referenced Activity state from a top-level composable; the global provider behavior was merged into the active Search screen while preserving its approved navigation and empty state.
-- The 29-commit playlist/recovery branch is a prefix of the 78-commit playback/Shorts branch, not a separate implementation line. The older device-local creator-follow store and duplicate single-item Shorts activity remain unported because active Mobster uses the server-authoritative social graph and the session-based Shorts player.
+- The 29-commit playlist/recovery branch is a prefix of the 78-commit playback/Shorts branch, not a separate implementation line. The older device-local creator-follow store and duplicate single-item Shorts activity remain unported because active Mobster uses the server-authoritative social graph and the session-based Shorts player. The new playlist branch is 10 commits beyond that recovery prefix and contains the user's approved complete-playlist-to-one-MP4 flow; it is not yet integrated into the active worker.
 - The browser/search branch is superseded by the more developed active BrowserActivity and discovery-first Home/Search routing. The VidMate research branch remains isolated to research documentation/workflow; no proprietary assets or source were copied. The main branch's guarded Firebase deployment workflow has a safer active-branch counterpart; no workflow was dispatched.
-- Current Home/Search/Profile/Notifications/Downloads/Settings and playback source remains implementation-only until the staged validation gate is completed.
+- Current Home/Search/Profile/Notifications/Settings and playback source remains implementation-only until the staged validation gate is completed. The UI-recovery branch also contains a reviewed privacy-preserving topic-lane retrieval feature that is absent from active `feed_bridge.py`; selective port is pending.
+
+## Live reconciliation — 2026-11-27
+
+- Audit source head: `7e27f779d57c5ecd961f8518a26238de5c4b4ae3`; the audit-document commit is recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md`.
+- The active branch contains 178 tracked blobs at that checkpoint. All nine live branch heads and their commit/path differences were inspected. Commit-ahead counts are ancestry facts, not instructions to merge.
+- Account/cloud source is already represented in active code for the sampled API, rules and account surfaces; newer active discovery/playback files remain authoritative.
+- The recovery UI branch's later privacy fix is not in active `feed_bridge.py`: provider query lanes must use only whitelisted coarse `topic_affinity` categories. Watch titles, searches and creator identities must remain local and must not be sent to provider search endpoints. This selective port is pending.
+- The approved playlist branch contributes a separate-file / one-ordered-MP4 choice. The one-MP4 path is pending selective port; its old build script and workflow changes are not imported.
+- The active source currently contains a stale Downloads-tab mismatch and a few legacy Vidzap strings in extraction diagnostics/path helpers. Those are source cleanup items, not evidence that the previously user-reviewed APK showed old branding.
+- Latest checked active/playlist commits have no GitHub status checks or workflow runs. No tests, Android build, APK, emulator/device test or deployment is claimed.
 
 ## Locked visual direction — uploaded Mobster dark/light showcase
 
@@ -69,7 +79,9 @@ Status key: `USER-CONFIRMED` = the user previously reported the behavior working
 7. **Downloads and playback stability**
    - [IMPLEMENTED / UNVERIFIED] Existing URL extraction, yt-dlp fallback, native adapters, Media3 playback, queue persistence, WorkManager recovery, resumable range downloads, torrent controls, format selection and quality/schedule sheet remain in source.
    - [IMPLEMENTED / UNVERIFIED] Download quality, progress, pause/resume/retry/cancel, background/reopen recovery, MediaStore/SAF open/delete and completion notification require device verification.
-   - [IMPLEMENTED / UNVERIFIED] Automatic subtitle sidecar downloads remain removed; completion notification routes to Mobster's local player; Downloads retains All / Downloading / Completed and thumbnail-grid actions.
+   - [IMPLEMENTED / UNVERIFIED] Automatic subtitle sidecar downloads remain removed; completion notification routes to Mobster's local player; saved-file thumbnail-grid actions exist.
+   - [PENDING] The current `DownloadsScreen` still exposes only `In progress` / `Saved files`, not the approved All / Downloading / Completed filters. The completion tracker must not mark the three-filter contract implemented until the source is changed.
+   - [PENDING] Port and validate the approved complete-playlist-as-one-MP4 mode from `feature/playlist-single-video-download`, including Android sharesheet and in-app browser entry points, quality selection, ordered concatenation, pause/resume and a hard 1,000-entry cap.
    - [PENDING] No unexpected crashes, audio overlap, resource leaks or major battery/thermal regressions.
 
 8. **Privacy, backend and platform portability**
@@ -147,7 +159,7 @@ This tracker separates code implementation from verified behaviour. A pushed cha
 ## Implemented in the feature branch; build/device verification pending
 
 - Home discovery restores cached content, then on a genuinely fresh install starts with regional trending and entertainment queries. Approximate location is optional; locale-country discovery is the fallback when permission is declined or no recent location is available.
-- Shorts discovery uses explicit short routes plus provisional unknown-duration indexed candidates, while rejecting known clips longer than three minutes. A populated feed continues past duplicate/empty provider pages with exponential backoff instead of stopping after three pages; an empty first-load still has a bounded retry limit.
+- Shorts discovery requires an explicit Shorts/Reels route or a known duration from 1–180 seconds; unknown-duration generic indexed candidates and known clips longer than three minutes are rejected. A populated feed continues past duplicate/empty provider pages with exponential backoff instead of stopping after three pages; an empty first-load still has a bounded retry limit.
 - Home and Shorts carry creator channel IDs, profile URLs, avatars and available audience counts through their feed caches and search handoffs.
 - Non-YouTube creator follows are UID-scoped Firestore account data; YouTube subscriptions remain managed through the connected YouTube account/API.
 - Connected YouTube accounts can subscribe/unsubscribe and like/dislike/clear ratings through the official YouTube Data API. The UI updates platform state only after API success.
