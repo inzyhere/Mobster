@@ -505,7 +505,7 @@ private fun ExtractorScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            if (activeTab != 2) {
+            if (activeTab !in setOf(2, 4, 8)) {
                 MobsterBottomBar(selectedTab = activeTab) { destination ->
                     if (destination == 6) {
                         context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
