@@ -1344,3 +1344,22 @@ Compared the current canonical ShortsFeedScreen.kt and VideoPlayerActivity.kt wi
 - GitHub created both workflow runs for commit 946be86904993c855f9454d13ebdefbdbd033de2, but both jobs completed as failures within roughly 2–3 seconds. The Jobs API reports empty step arrays and no runner name; the connector could not retrieve job logs. This looks like a runner/job-start failure, but the available evidence is insufficient to identify the root cause. It is not evidence of a source compilation or test failure.
 - The next source commit aligned the three download-root/job-directory declarations. It does not alter download behavior.
 - No Android compilation, Python unit tests, Node tests, emulator/device tests, or APK build has been verified in this session. The APK remains an OpenCode-only deliverable.
+
+## Integration branch UI restoration — 2026-11-27
+
+Work continues on `integration/mobster-nov27`, based on the current `feature/mobster-discovery-feed` branch. The approved mockup is being restored through small presentation-only changes; the stale recovery branch is not being merged or copied wholesale.
+
+- Home category chips now match the approved set: For You, Trending, Music and Live. Existing feed discovery, pagination and personalized ranking remain in place.
+- Home video cards and playlist cards now use inset horizontal spacing and rounded content surfaces rather than edge-to-edge rectangular surfaces.
+- Home header actions now expose Notifications and Search. Notifications routes to the existing inbox destination. Theme selection remains available in Settings.
+- Search empty-state Popular Topics now match the mockup: Gaming, Music, Movies, Travel, Tech and Sports, arranged in two rows. Search remains blank on entry and the All / Videos / Music / Shorts / Live result filters remain intact.
+- Me now has direct Activity and Library entry points; the existing own-profile and saved/liked library screens remain the destinations.
+- The current theme palette and flat five-destination bottom navigation already match the visual contract. The old UI recovery branch is substantially behind current feed code and contains stale Home/Shorts logic; only safe visual details are being ported.
+- Source inspection only. GitHub Actions jobs for this branch continue to fail before exposing any steps; the latest job has no step data and its log endpoint returns 404. This does not establish whether the Android source compiles. No tests, Android build, emulator/device validation or APK build is claimed.
+
+### Remaining before merge
+
+- Finish a screen-by-screen comparison of Player, Shorts, Live/Pulse, Downloads, Me/Profile, Create Post/Community, Notifications and Settings against the approved mockup and visual contract.
+- Review both light and dark states, small screens, large text, navigation/back behavior and accessibility.
+- Obtain a usable Android validation run and resolve any source failures it reports. Device playback and download behavior still require real-device verification.
+- Recheck the complete integration diff against the latest canonical head. Merge only after these gates are satisfied; do not merge the stale recovery branch or claim unverified behavior as complete.
