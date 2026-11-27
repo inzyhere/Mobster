@@ -363,6 +363,8 @@ private fun ExtractorScreen(
         } else if (activeTab == 3) {
             // Downloads can be opened from Home, Me, or the bottom navigation.
             activeTab = downloadsReturnTab
+        } else if (activeTab == 4) {
+            activeTab = 5
         } else if (activeTab != 0) {
             activeTab = 0
         } else {
@@ -539,7 +541,7 @@ private fun ExtractorScreen(
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
             2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
-            4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
+            4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange, onBack = { activeTab = 5 }) }
             7 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MobsterNotificationsSection(startExpanded = true)
             }
@@ -550,6 +552,7 @@ private fun ExtractorScreen(
                         else { historyReturnTab = 5; activeTab = 1 }
                     },
                     onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
+                    onOpenSettings = { activeTab = 4 },
                     notificationId = initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence
                 )
