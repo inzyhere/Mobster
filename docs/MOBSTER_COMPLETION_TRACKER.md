@@ -1373,3 +1373,20 @@ Work continues on `integration/mobster-nov27`, based on the current `feature/mob
 - These are explicit remaining UI/product integration items. Do not invent comments, viewers, chat messages, creator counts or live status to make the mockup look populated.
 
 Current integration comparison: 25 commits ahead of `feature/mobster-discovery-feed`, 0 behind. Latest Android Actions run (`46044782062`) failed with no job step data; its job logs are unavailable (404). This remains a validation blocker, not a source-level pass or compile diagnostic.
+
+### Screen-by-screen review update — 2026-11-27
+
+Additional presentation work:
+- Shorts now exposes Share directly in its vertical action rail; the existing event tracking and Android share sheet are retained. The duplicate Share item was removed from the overflow menu.
+- Home's selected category label now matches the mockup's exact capitalization: For You.
+- Player details now expose Like, Dislike, Save and Share using existing engagement storage/cloud synchronization. Live streams keep Like/Dislike hidden; Pulse remains the live audience-interaction surface.
+- Me already contains working text-post publishing, audio-post upload, voice recording/publishing, own-profile activity, community post display and post comments. The new Activity and Library entry points surface existing destinations rather than creating duplicate systems.
+- Downloads already has All / Downloading / Completed filters.
+- Notifications already has an inbox and notification detail routing. Live interaction is implemented as the Pulse overlay on eligible live streams, not a separate Live tab screen.
+
+Known mockup gaps that are intentionally not fabricated:
+- The current full Player screen does not expose a general video-comments panel or an Up Next queue. Existing comments are tied to Mobster community posts; no generic video-comment/queue source was found in the current player contract.
+- Settings currently has functional General, Downloads and Automatic Detection groups. The mockup's broader Privacy, Playback, Notifications, Accessibility and Help groupings are not all backed by separate settings controls; do not add inert rows merely to imitate the screenshot.
+- Shorts has Like, Share, Download, Save/Dislike/Feedback in More actions, and creator follow/subscribe controls. It does not have a Shorts comments system in the current feature contract.
+
+Validation status remains blocked: the latest Android Actions run (`46045268741`, commit `6829b26`) failed before exposing any job steps; its job record has no step data and the log endpoint returns 404. This still does not establish a Kotlin compilation result. No tests, emulator/device validation or APK build are claimed.
