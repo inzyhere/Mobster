@@ -94,6 +94,7 @@ fun MeScreen(
     var nameDraft by remember(displayName) { mutableStateOf(displayName) }
     var showSettings by remember { mutableStateOf(false) }
     var showDiscoverUsers by remember { mutableStateOf(false) }
+    var showCommunity by remember { mutableStateOf(false) }
     var profileLookupTarget by remember { mutableStateOf<String?>(null) }
     var profileLookupSequence by remember { mutableIntStateOf(0) }
     var pendingNotificationPostId by remember { mutableStateOf<String?>(null) }
@@ -160,11 +161,12 @@ fun MeScreen(
 
     // Android system Back should unwind nested Me destinations before leaving
     // the parent tab/activity. The handler is disabled on the root profile view.
-    BackHandler(enabled = showDiscoverUsers || showLibrary || showSettings || showOwnProfile) {
+    BackHandler(enabled = showCommunity || showDiscoverUsers || showLibrary || showSettings || showOwnProfile) {
         when {
             showOwnProfile -> showOwnProfile = false
             showDiscoverUsers -> showDiscoverUsers = false
             showLibrary -> showLibrary = false
+            showCommunity -> showCommunity = false
             showSettings -> showSettings = false
         }
     }
@@ -187,6 +189,27 @@ fun MeScreen(
                     showDiscoverUsers = false
                 }
             )
+        }
+        showCommunity -> {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { showCommunity = false }) {
+                        Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
+                    }
+                    Text("Community & posts", style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold)
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                ) {
+                    item { MobsterSocialSection() }
+                }
+            }
         }
         showSettings -> {
             Column(Modifier.fillMaxSize()) {
@@ -531,6 +554,8 @@ fun MeScreen(
                         MeQuickAction(Icons.Outlined.Settings, "Settings",
                             "Appearance, downloads and automatic detection", onOpenSettings)
                     }
+                    MeQuickAction(Icons.Outlined.Groups, "Community & posts",
+                        "Publish text, audio or voice and follow updates") { showCommunity = true }
                     MeQuickAction(Icons.Outlined.Info, "About Mobster",
                         "App information and project links", onOpenAbout)
                 }
