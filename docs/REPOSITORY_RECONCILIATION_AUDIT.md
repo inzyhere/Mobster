@@ -309,3 +309,40 @@ Same-path changes were compared through the GitHub compare endpoint and reviewed
 - PR #4 remains open and draft, targets `main`, points at the current active head, and GitHub reports `mergeable=false`.
 
 No historical branch was merged, deleted, reset, force-updated or rewritten. No tests, builds, emulator checks, APK creation, device checks, billing enablement or production deployment were run. The current implementation remains below the staged-validation readiness gate.
+
+
+## Live branch audit refresh — 2026-11-27
+
+This refresh supersedes the older six-branch inventory above without deleting its historical findings. The repository now exposes **nine live branches**: the original six-branch baseline plus the account/cloud, UI-recovery and single-file-playlist branches. All nine exact refs were read at the heads below. Tree counts are Git blob counts (tracked files), not directory entries.
+
+| Branch | Exact head | Blobs | Historical-only commits vs active merge base | Active-only commits | Changed paths vs active |
+|---|---|---:|---:|---:|---:|
+| `feature/mobster-discovery-feed` | `2e5e03d72f6dd8eb6f70975f45973374e6012cdb` | 178 | — | — | — |
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | 178 | 64 | 56 | 21 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | 83 | 39 | 2,508 | 22 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | 78 | 2,508 | 25 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | 1 | 3,428 | 1 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | 8 | 3,428 | 4 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 83 | 29 | 2,508 | 21 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | 163 | 24 | 388 | 4 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 48 | 6 | 3,288 | 2 |
+
+Ahead/behind values above are Git commit-graph differences from the merge base; they are **not** counts of missing features and must not be used as a merge recommendation.
+
+### Branch-by-branch reconciliation decisions
+
+- **Account/cloud:** all 21 changed paths were enumerated. The active branch already has the account/API/rules foundation; sampled `MobsterApi.kt`, Functions API/router/package and `firestore.rules` blobs match the account branch. The differing discovery/playback files are retained from the newer active line rather than copied wholesale. No branch-specific CI workflow was imported.
+- **Single-file playlist:** compare against `recovery/f8bc40a-playlist-playback` proves this branch is exactly 10 commits ahead and changes six paths: Android workflow, `BrowserActivity.kt`, `DownloadTaskManager.kt`, `DownloadWorker.kt`, `SearchBrowserActivities.kt` and `ytdlp_bridge.py`. The feature is a user-approved product requirement: offer both separate-file downloads and one ordered continuous MP4, including the Android sharesheet and built-in browser. It is not present in the active worker. The feature will be selectively ported with durable resume metadata, bounded playlist size, explicit quality selection and native Mobster storage/worker safeguards. The branch's standalone `scripts/build-apk.sh` is not imported.
+- **Playback/Shorts stability:** the 29-commit playlist-recovery branch is a strict prefix of this 78-commit line; the playback branch adds 49 commits beyond it. The unique device-local `CreatorSubscriptions.kt` store is not imported because active Mobster uses the server-authoritative social graph. The duplicate `ShortsPlayerActivity.kt` is not imported because active Mobster uses the existing session-based Shorts player. Current active Shorts/player/feed sources are retained where their later guards and lifecycle handling differ.
+- **UI recovery:** no new tracked paths are introduced. The current active branch already contains the later approved mockup layout and newer Shorts/player/Home changes. One reviewed recovery-only feature is missing from active `feed_bridge.py`: provider-query lanes guided only by the user's coarse, whitelisted topic affinity while personal watch titles, searches and creator identities remain local. This privacy-preserving candidate-retrieval behavior is approved for selective port; unknown-duration Shorts relaxation is not ported because the active branch later explicitly rejects unverified generic-duration candidates.
+- **Browser/search experiment:** no new paths and no feature is missing from the current discovery-first Search and built-in Browser implementation. Retain active code.
+- **Main:** the only changed path is `.github/workflows/firebase-deploy.yml`. The active counterpart is retained; deployment still requires the explicit confirmation input and no deployment is authorized by this audit.
+- **VidMate research:** two changed paths are research workflow/documentation only. No proprietary source/assets or research-only build script are imported into the Android runtime.
+- **Playlist recovery:** verified as the 29-commit prefix of playback/Shorts stability; no independent runtime delta beyond that prefix.
+
+### Validation evidence and blockers at this refresh
+
+- GitHub tree, branch refs, commit histories and compare endpoints were read successfully. No branch was reset, deleted, force-updated or wholesale-merged.
+- The single-file-playlist branch's latest checked commit `8f921151b7ba74306b8e602e4571e5c0e9ba99e1` has no associated workflow runs or combined status checks. The active head `2e5e03d72f6dd8eb6f70975f45973374e6012cdb` also has no combined status checks.
+- No Android build, Python/Node test, emulator/device test or APK creation is claimed. The final APK remains an OpenCode Android-GUI build; this audit environment cannot install or exercise the user's physical Android device.
+- No production resource, Firebase deployment, billing change or workflow dispatch was performed.
