@@ -73,6 +73,7 @@ import androidx.media3.exoplayer.ExoPlayer
 fun MeScreen(
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     notificationId: String? = null,
     notificationLaunchSequence: Int = 0
 ) {
@@ -515,8 +516,10 @@ fun MeScreen(
                             "Pick up where you left off", onOpenHistory)
                         MeQuickAction(Icons.Outlined.PersonSearch, "Find people",
                             "Discover public and opt-in private profiles") { showDiscoverUsers = true }
-                        MeQuickAction(Icons.Outlined.Settings, "Account & settings",
-                            "Profile, connections and preferences") { showSettings = true }
+                        MeQuickAction(Icons.Outlined.Person, "Account & privacy",
+                            "Profile, connections and privacy controls") { showSettings = true }
+                        MeQuickAction(Icons.Outlined.Settings, "Settings",
+                            "Appearance, downloads and automatic detection", onOpenSettings)
                     } else {
                         MeQuickAction(Icons.Outlined.Person, "Sign in or create account",
                             "Access your saved videos and profile") {
@@ -524,6 +527,8 @@ fun MeScreen(
                         }
                         MeQuickAction(Icons.Outlined.Download, "Downloads",
                             "Offline videos and transfers", onOpenDownloads)
+                        MeQuickAction(Icons.Outlined.Settings, "Settings",
+                            "Appearance, downloads and automatic detection", onOpenSettings)
                     }
                 }
                 Spacer(Modifier.weight(1f))
