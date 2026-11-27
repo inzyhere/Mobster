@@ -363,7 +363,7 @@ private fun ExtractorScreen(
         } else if (activeTab == 3) {
             // Downloads can be opened from Home, Me, or the bottom navigation.
             activeTab = downloadsReturnTab
-        } else if (activeTab == 4) {
+        } else if (activeTab == 4 || activeTab == 6) {
             activeTab = 5
         } else if (activeTab != 0) {
             activeTab = 0
@@ -552,9 +552,13 @@ private fun ExtractorScreen(
                     },
                     onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
                     onOpenSettings = { activeTab = 4 },
+                    onOpenAbout = { activeTab = 6 },
                     notificationId = initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence
                 )
+            }
+            6 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                AboutScreen(onBack = { activeTab = 5 })
             }
         }
         if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
