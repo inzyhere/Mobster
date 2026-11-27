@@ -754,13 +754,6 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: 
         ActivityResultContracts.StartActivityForResult()
     ) { mediaSessionAccessEnabled = isMediaSessionAccessEnabled(context) }
     val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
-    val powerManager = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager }
-    val batteryUnrestricted = remember {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
-            powerManager.isIgnoringBatteryOptimizations(context.packageName)
-        else true
-    }
-
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
