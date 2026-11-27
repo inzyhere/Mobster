@@ -28,10 +28,10 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Enforce canonical Mobster build branch
-        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/feature/mobster-discovery-feed' }}
+      - name: Enforce canonical Mobster APK build branch
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk && github.ref != 'refs/heads/feature/mobster-discovery-feed' }}
         run: |
-          echo "Dispatch builds must use feature/mobster-discovery-feed; selected ref was $GITHUB_REF" >&2
+          echo "APK builds must use feature/mobster-discovery-feed; selected ref was $GITHUB_REF" >&2
           exit 1
 
       - name: Set up Java
