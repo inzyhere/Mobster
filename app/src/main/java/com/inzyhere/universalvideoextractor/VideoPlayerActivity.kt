@@ -430,29 +430,31 @@ private fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = {
-                            FeedEngagement.toggleReaction(
-                                context, "like", url, title, uploader, platform,
-                                surface = recommendationSurface
-                            )
-                            liked = FeedEngagement.isLiked(context, url)
-                            disliked = FeedEngagement.isDisliked(context, url)
-                        }) {
-                            Icon(Icons.Outlined.FavoriteBorder, contentDescription = null,
-                                tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(if (liked) "Liked" else "Like")
-                        }
-                        TextButton(onClick = {
-                            FeedEngagement.toggleReaction(
-                                context, "dislike", url, title, uploader, platform,
-                                surface = recommendationSurface
-                            )
-                            liked = FeedEngagement.isLiked(context, url)
-                            disliked = FeedEngagement.isDisliked(context, url)
-                        }) {
-                            Icon(Icons.Outlined.ThumbDown, contentDescription = null,
-                                tint = if (disliked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(if (disliked) "Disliked" else "Dislike")
+                        if (liveStreamId.isNullOrBlank()) {
+                            TextButton(onClick = {
+                                FeedEngagement.toggleReaction(
+                                    context, "like", url, title, uploader, platform,
+                                    surface = recommendationSurface
+                                )
+                                liked = FeedEngagement.isLiked(context, url)
+                                disliked = FeedEngagement.isDisliked(context, url)
+                            }) {
+                                Icon(Icons.Outlined.FavoriteBorder, contentDescription = null,
+                                    tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if (liked) "Liked" else "Like")
+                            }
+                            TextButton(onClick = {
+                                FeedEngagement.toggleReaction(
+                                    context, "dislike", url, title, uploader, platform,
+                                    surface = recommendationSurface
+                                )
+                                liked = FeedEngagement.isLiked(context, url)
+                                disliked = FeedEngagement.isDisliked(context, url)
+                            }) {
+                                Icon(Icons.Outlined.ThumbDown, contentDescription = null,
+                                    tint = if (disliked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if (disliked) "Disliked" else "Dislike")
+                            }
                         }
                         TextButton(onClick = {
                             saved = FeedEngagement.toggleSaved(
