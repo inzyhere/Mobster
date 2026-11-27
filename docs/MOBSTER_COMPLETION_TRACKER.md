@@ -1390,3 +1390,11 @@ Known mockup gaps that are intentionally not fabricated:
 - Shorts has Like, Share, Download, Save/Dislike/Feedback in More actions, and creator follow/subscribe controls. It does not have a Shorts comments system in the current feature contract.
 
 Validation status remains blocked: the latest Android Actions run (`46045268741`, commit `6829b26`) failed before exposing any job steps; its job record has no step data and the log endpoint returns 404. This still does not establish a Kotlin compilation result. No tests, emulator/device validation or APK build are claimed.
+
+### Settings and Me navigation follow-up — 2026-11-27
+
+- Removed the nonfunctional Language row instead of presenting a setting that does not work.
+- Split notification controls into a Notifications group: smart download suggestions retain their existing permission-aware behavior, and App notifications opens Android's app-notification settings.
+- Added a Playback group with a Media session access entry that opens Android's notification-listener settings and refreshes its enabled state on return. This exposes the existing media-session capture permission rather than creating a duplicate permission flow.
+- Connected the existing About Mobster screen from Me and added a Back to Me route; Android back navigation also returns to Me from About and Settings.
+- These are source-level navigation and settings changes. Compilation and device behavior remain unverified because GitHub Actions jobs continue to terminate without runner/step/log information.
