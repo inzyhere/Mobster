@@ -7,7 +7,6 @@ import android.widget.Toast
 import android.content.Intent
 import android.content.ComponentName
 import android.net.Uri
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -638,7 +637,7 @@ private fun isMediaSessionAccessEnabled(context: android.content.Context): Boole
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
+fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val accountScope = rememberCoroutineScope()
@@ -754,17 +753,11 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         ActivityResultContracts.StartActivityForResult()
     ) { mediaSessionAccessEnabled = isMediaSessionAccessEnabled(context) }
     val qualities = listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only")
-    val powerManager = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager }
-    val batteryUnrestricted = remember {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
-            powerManager.isIgnoringBatteryOptimizations(context.packageName)
-        else true
-    }
-
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
+        TextButton(onClick = onBack) { Text("Back to Me") }
         MobsterPageHeading(
             kicker = "MAKE IT YOURS",
             title = "Settings",
@@ -775,8 +768,38 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
             SettingsPreferenceRow("Appearance", if (darkMode) "Dark mode" else "Light mode") {
                 onThemeChange(!darkMode)
             }
+        }
+
+        SettingsGroup("NOTIFICATIONS") {
+            SettingsPreferenceRow(
+                "Smart download suggestions",
+                if (downloadRecommendations) "Occasional suggestions based on videos you watch, replay or save" else "Disabled",
+                trailing = {
+                    Switch(checked = downloadRecommendations, onCheckedChange = ::updateDownloadRecommendations)
+                },
+                onClick = { updateDownloadRecommendations(!downloadRecommendations) }
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-            SettingsPreferenceRow("Language", "System default") { }
+            SettingsPreferenceRow(
+                "App notifications",
+                "Manage Mobster notification permissions in Android settings"
+            ) {
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                )
+            }
+        }
+
+        SettingsGroup("PLAYBACK") {
+            SettingsPreferenceRow(
+                "Media session access",
+                if (mediaSessionAccessEnabled) "Enabled · Mobster can read Android media session metadata" else "Disabled · Enable to detect media sessions from other apps",
+                trailing = { Text("Manage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) },
+                onClick = {
+                    mediaSessionSettingsLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+            )
         }
 
         SettingsGroup("DOWNLOADS") {
@@ -787,14 +810,6 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
                     Switch(checked = wifiOnlyDownloads, onCheckedChange = ::updateWifiOnlyDownloads)
                 },
                 onClick = { updateWifiOnlyDownloads(!wifiOnlyDownloads) }
-            )
-            SettingsPreferenceRow(
-                "Smart download suggestions",
-                if (downloadRecommendations) "Occasional suggestions based on videos you watch, replay or save" else "Disabled",
-                trailing = {
-                    Switch(checked = downloadRecommendations, onCheckedChange = ::updateDownloadRecommendations)
-                },
-                onClick = { updateDownloadRecommendations(!downloadRecommendations) }
             )
             ExposedDropdownMenuBox(expanded = qualityOpen, onExpandedChange = { qualityOpen = !qualityOpen }) {
                 TextField(
@@ -897,12 +912,13 @@ private fun SettingsPreferenceRow(
 }
 
 @Composable
-fun AboutScreen() {
+fun AboutScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     fun open(url: String) {
         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        TextButton(onClick = onBack) { Text("Back to Me") }
         MobsterPageHeading(
             kicker = "THE APP",
             title = "About Mobster",

@@ -47,11 +47,10 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -212,11 +211,9 @@ fun VideoDiscoverySection(
     homeReselectKey: Int = 0,
     onSearch: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
-    onOpenSettings: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenShorts: () -> Unit = {},
-    onToggleTheme: () -> Unit = {},
-    darkMode: Boolean = false
+    onOpenNotifications: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -237,8 +234,7 @@ fun VideoDiscoverySection(
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     var message by remember { mutableStateOf("Loading your feed…") }
-    var categoriesRevision by remember { mutableIntStateOf(0) }
-    val feedCategories = remember(categoriesRevision) { personalizedFeedCategories(context) }
+    val feedCategories = remember { homeFeedCategories() }
     // LazyColumn has a variable number of non-video rows (empty-state text,
     // loading placeholders, and playlists). Compute the true first video index
     // instead of assuming a fixed offset; the old hard-coded -4 skipped the
@@ -304,7 +300,6 @@ fun VideoDiscoverySection(
                 hasMore = false
                 feedQuery = term.trim()
                 query = feedQuery
-                categoriesRevision += 1
                 message = "Search results"
                 activePlayer = null
                 manuallyClosedVideo = ""
@@ -926,18 +921,18 @@ fun VideoDiscoverySection(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
+            IconButton(onClick = onOpenNotifications) {
+                Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
+            }
             IconButton(onClick = onSearch) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search")
-            }
-            IconButton(onClick = onToggleTheme) {
-                Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, contentDescription = if (darkMode) "Switch to light theme" else "Switch to dark theme")
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             feedCategories.forEach { category ->
                 Surface(
                     onClick = {
-                        val term = if (category == "For you") "" else "$category videos"
+                        val term = if (category == "For You") "" else "$category videos"
                         query = term
                         feedQuery = term
                         if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)
@@ -945,15 +940,15 @@ fun VideoDiscoverySection(
                         scope.launch { load(term, 0, false) }
                     },
                     shape = RoundedCornerShape(MobsterCorners.control),
-                    color = if ((category == "For you" && feedQuery.isBlank()) ||
-                        (category != "For you" && feedQuery == "$category videos")) {
+                    color = if ((category == "For You" && feedQuery.isBlank()) ||
+                        (category != "For You" && feedQuery == "$category videos")) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(category, Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                         style = MaterialTheme.typography.labelLarge,
-                        color = if ((category == "For you" && feedQuery.isBlank()) ||
-                            (category != "For you" && feedQuery == "$category videos")) {
+                        color = if ((category == "For You" && feedQuery.isBlank()) ||
+                            (category != "For You" && feedQuery == "$category videos")) {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else MaterialTheme.colorScheme.onSurface)
                 }
@@ -978,12 +973,15 @@ fun VideoDiscoverySection(
         }
         items(playlists, key = { "playlist:${it.url}" }) { playlist ->
             Card(
-                modifier = Modifier.fillMaxWidth().clickable {
-                    context.startActivity(Intent(context, SearchActivity::class.java).apply {
-                        putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
-                        putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
-                    })
-                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MobsterSpacing.md)
+                    .clickable {
+                        context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                            putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
+                            putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
+                        })
+                    },
                 shape = RoundedCornerShape(MobsterCorners.card),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
@@ -1032,7 +1030,6 @@ fun VideoDiscoverySection(
                         video.uploader, video.platform, feedQuery, surface = "home",
                         duration = video.duration.toLong(), position = videos.indexOf(video),
                         thumbnail = video.thumbnail)
-                    categoriesRevision += 1
                     Toast.makeText(context, if (selected) "Added to your likes" else "Like removed", Toast.LENGTH_SHORT).show()
                 },
                 onDislike = {
@@ -1040,7 +1037,6 @@ fun VideoDiscoverySection(
                         video.uploader, video.platform, feedQuery, surface = "home",
                         duration = video.duration.toLong(), position = videos.indexOf(video),
                         thumbnail = video.thumbnail)
-                    categoriesRevision += 1
                     Toast.makeText(context, if (selected) "Feedback saved · showing less like this" else "Dislike removed", Toast.LENGTH_SHORT).show()
                 },
                 onSave = {
@@ -1048,13 +1044,11 @@ fun VideoDiscoverySection(
                         video.uploader, video.platform, feedQuery, surface = "home",
                         duration = video.duration.toLong(), position = videos.indexOf(video),
                         thumbnail = video.thumbnail)
-                    categoriesRevision += 1
                     Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
                 },
                 onPlay = {
                     FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video), thumbnail = video.thumbnail)
                     rememberWatched(context, video.title)
-                    categoriesRevision += 1
                     // Explicit user play overrides a previous "Open original" suppression.
                     suppressedAutoPlayUrl = ""
                     manuallyClosedVideo = ""
@@ -1359,9 +1353,12 @@ private fun FeedVideoCard(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth().clipToBounds(),
-        shape = RoundedCornerShape(0.dp),
-        color = MaterialTheme.colorScheme.surface
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MobsterSpacing.md)
+            .clipToBounds(),
+        shape = RoundedCornerShape(MobsterCorners.card),
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
@@ -1691,31 +1688,12 @@ private fun FeedVideoOverflowMenu(
     }
 }
 
-private fun personalizedFeedCategories(context: Context): List<String> {
-    val profile = FeedEngagement.profile(context)
-    val signals = buildList {
-        listOf("watched_titles", "searched_queries", "liked_titles", "saved_titles").forEach { key ->
-            val values = profile.optJSONArray(key) ?: return@forEach
-            for (i in 0 until values.length()) add(values.optString(i).lowercase())
-        }
-    }
-    if (signals.isEmpty()) return listOf("For you", "Music", "Gaming", "Sports", "Technology", "Comedy")
-    val topics = linkedMapOf(
-        "Music" to listOf("music", "song", "singer", "album", "concert", "guitar", "piano", "rap"),
-        "Gaming" to listOf("game", "gaming", "minecraft", "fortnite", "pubg", "gameplay", "gamer"),
-        "Sports" to listOf("sport", "cricket", "football", "soccer", "basketball", "tennis", "ipl"),
-        "Technology" to listOf("tech", "android", "iphone", "ai", "coding", "software", "computer"),
-        "Comedy" to listOf("comedy", "funny", "standup", "humor", "meme", "prank"),
-        "Education" to listOf("learn", "tutorial", "science", "history", "education", "explained"),
-        "Film" to listOf("movie", "film", "cinema", "trailer", "actor", "filmmaking")
-    )
-    val ranked = topics.mapNotNull { (category, terms) ->
-        val score = signals.sumOf { signal -> terms.count { term -> signal.contains(term) } }
-        if (score > 0) category to score else null
-    }.sortedByDescending { it.second }.map { it.first }
-    return (listOf("For you") + ranked + listOf("Music", "Gaming", "Sports", "Technology", "Comedy", "Education", "Film"))
-        .distinct().take(7)
-}
+private fun homeFeedCategories(): List<String> = listOf(
+    "For You",
+    "Trending",
+    "Music",
+    "Live"
+)
 
 private fun rememberWatched(context: Context, title: String) {
     val prefs = mobsterAccountPreferences(context, "mobster_discovery")

@@ -155,10 +155,8 @@ class SearchActivity : ComponentActivity() {
                     scope.launch {
                         try {
                             withContext(Dispatchers.IO) {
-                                val jobDir = File(
-                                    getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                                    "mobster_jobs/${UUID.randomUUID()}"
-                                )
+                                val downloadRoot = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                                val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
                                 val headerFile = MediaRequestHeaders.persist(jobDir, headersSnapshot)
                                 val input = Data.Builder()
                                     .putString(DownloadWorker.KEY_URL, urlSnapshot)
@@ -236,10 +234,8 @@ class SearchActivity : ComponentActivity() {
                                 val entry = preparedItem.first
                                 val formatId = preparedItem.second
                                 val extractedTitle = preparedItem.third
-                                val jobDir = File(
-                                    getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                                    "mobster_jobs/${UUID.randomUUID()}"
-                                )
+                                val downloadRoot = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                                val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
                                 val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
                                 val input = Data.Builder()
                                     .putString(DownloadWorker.KEY_URL, entry.url)
@@ -290,10 +286,8 @@ class SearchActivity : ComponentActivity() {
                         playlistQueueing = true
                         status = "Preparing the complete playlist for one MP4 file…"
                         try {
-                            val jobDir = File(
-                                getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                                "mobster_jobs/${UUID.randomUUID()}"
-                            )
+                            val downloadRoot = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                            val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
                             val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
                             val plannedStartAt = scheduledAtMillis ?: 0L
                             val input = Data.Builder()

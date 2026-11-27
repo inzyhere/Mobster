@@ -6,14 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 
 @Composable
 fun HomeDashboard(
-    darkMode: Boolean,
     onSearch: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onToggleTheme: () -> Unit,
     onOpenSource: (String) -> Unit,
     onOpenHistory: () -> Unit = {},
     onOpenShorts: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
     homeReselectKey: Int = 0
 ) {
     VideoDiscoverySection(
@@ -21,10 +19,8 @@ fun HomeDashboard(
         homeReselectKey = homeReselectKey,
         onSearch = onSearch,
         onOpenDownloads = onOpenDownloads,
-        onOpenSettings = onOpenSettings,
         onOpenHistory = onOpenHistory,
         onOpenShorts = onOpenShorts,
-        onToggleTheme = onToggleTheme,
-        darkMode = darkMode
+        onOpenNotifications = onOpenNotifications
     )
 }

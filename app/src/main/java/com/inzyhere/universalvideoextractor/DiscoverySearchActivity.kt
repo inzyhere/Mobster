@@ -526,7 +526,7 @@ private fun DiscoverySearchScreen(
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent
                 ),
-                placeholder = { Text("Search videos, music or creators") },
+                placeholder = { Text("Search videos, creators, music...") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -590,10 +590,23 @@ private fun DiscoverySearchScreen(
         if (!hasSearched && suggestions.isEmpty() && query.isBlank()) {
             Text("Popular Topics", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.lg, bottom = MobsterSpacing.sm),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                listOf("Trending", "Music", "Gaming", "Comedy").forEach { term ->
-                    FilterChip(selected = false, onClick = { runSearch(term) }, label = { Text(term) })
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+            ) {
+                listOf(
+                    listOf("Gaming", "Music", "Movies"),
+                    listOf("Travel", "Tech", "Sports")
+                ).forEach { rowTerms ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                        rowTerms.forEach { term ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { runSearch(term) },
+                                label = { Text(term) }
+                            )
+                        }
+                    }
                 }
             }
             if (history.isNotEmpty()) {
@@ -646,7 +659,7 @@ private fun DiscoverySearchScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Discover videos across the web",
+                        "Discover millions of videos across the web",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

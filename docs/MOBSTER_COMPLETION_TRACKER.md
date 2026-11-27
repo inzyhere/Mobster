@@ -13,16 +13,16 @@ This tracker separates source implementation from verified behavior. A commit, a
 - The account/cloud branch was reviewed at head `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305`. Runtime, tests, Firestore rules, global-discovery and playback changes were selectively ported; the two branch-specific CI workflows were not copied. Its Android search-screen implementation was not copied wholesale because it referenced Activity state from a top-level composable; the global provider behavior was merged into the active Search screen while preserving its approved navigation and empty state.
 - The 29-commit playlist/recovery branch is a prefix of the 78-commit playback/Shorts branch, not a separate implementation line. The older device-local creator-follow store and duplicate single-item Shorts activity remain unported because active Mobster uses the server-authoritative social graph and the session-based Shorts player. The new playlist branch is 10 commits beyond that recovery prefix and contains the user's approved complete-playlist-to-one-MP4 flow; it is not yet integrated into the active worker.
 - The browser/search branch is superseded by the more developed active BrowserActivity and discovery-first Home/Search routing. The VidMate research branch remains isolated to research documentation/workflow; no proprietary assets or source were copied. The main branch's guarded Firebase deployment workflow has a safer active-branch counterpart; no workflow was dispatched.
-- Current Home/Search/Profile/Notifications/Settings and playback source remains implementation-only until the staged validation gate is completed. The UI-recovery branch also contains a reviewed privacy-preserving topic-lane retrieval feature that is absent from active `feed_bridge.py`; selective port is pending.
+- Current Home/Search/Profile/Notifications/Settings and playback source remains implementation-only until the staged validation gate is completed. The UI-recovery branch's privacy-preserving topic-lane retrieval is now present in active `feed_bridge.py`; see the source reconciliation follow-up below.
 
 ## Live reconciliation — 2026-11-27
 
 - Audit source head: `7e27f779d57c5ecd961f8518a26238de5c4b4ae3`; the audit-document commit is recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md`.
 - The active branch contains 178 tracked blobs at that checkpoint. All nine live branch heads and their commit/path differences were inspected. Commit-ahead counts are ancestry facts, not instructions to merge.
 - Account/cloud source is already represented in active code for the sampled API, rules and account surfaces; newer active discovery/playback files remain authoritative.
-- The recovery UI branch's later privacy fix is not in active `feed_bridge.py`: provider query lanes must use only whitelisted coarse `topic_affinity` categories. Watch titles, searches and creator identities must remain local and must not be sent to provider search endpoints. This selective port is pending.
-- The approved playlist branch contributes a separate-file / one-ordered-MP4 choice. The Python one-MP4 core is now ported in `22c0f69baff8c0b4958567eb768a2032a9e5f154`; Android worker, queue metadata, Search UI and browser entry-point integration remain pending. The old build script and workflow changes are not imported.
-- The active source currently contains a stale Downloads-tab mismatch and a few legacy Vidzap strings in extraction diagnostics/path helpers. Those are source cleanup items, not evidence that the previously user-reviewed APK showed old branding.
+- The recovery UI branch's privacy fix is now present in active `feed_bridge.py`: provider query lanes use only whitelisted coarse `topic_affinity` categories. Watch titles, searches and creator identities remain local and are not sent to provider search endpoints. The corresponding offline tests are present but not executed.
+- The approved playlist branch contributes a separate-file / one-ordered-MP4 choice. The Python core was ported in `22c0f69baff8c0b4958567eb768a2032a9e5f154`; the current source now also contains the Android worker, queue metadata, Search quality UI and browser/share entry-point wiring. End-to-end verification remains pending. The old build script and workflow changes are not imported.
+- The Downloads-tab mismatch is corrected in current source: All / Downloading / Completed filters are present. A few legacy Vidzap strings remain in extraction diagnostics/path helpers; these are source cleanup items, not evidence that the previously user-reviewed APK showed old branding.
 - Latest checked active/playlist commits have no GitHub status checks or workflow runs. No tests, Android build, APK, emulator/device test or deployment is claimed.
 
 ## Locked visual direction — uploaded Mobster dark/light showcase
@@ -80,8 +80,8 @@ Status key: `USER-CONFIRMED` = the user previously reported the behavior working
    - [IMPLEMENTED / UNVERIFIED] Existing URL extraction, yt-dlp fallback, native adapters, Media3 playback, queue persistence, WorkManager recovery, resumable range downloads, torrent controls, format selection and quality/schedule sheet remain in source.
    - [IMPLEMENTED / UNVERIFIED] Download quality, progress, pause/resume/retry/cancel, background/reopen recovery, MediaStore/SAF open/delete and completion notification require device verification.
    - [IMPLEMENTED / UNVERIFIED] Automatic subtitle sidecar downloads remain removed; completion notification routes to Mobster's local player; saved-file thumbnail-grid actions exist.
-   - [PENDING] The current `DownloadsScreen` still exposes only `In progress` / `Saved files`, not the approved All / Downloading / Completed filters. The completion tracker must not mark the three-filter contract implemented until the source is changed.
-   - [PENDING] Port and validate the approved complete-playlist-as-one-MP4 mode from `feature/playlist-single-video-download`, including Android sharesheet and in-app browser entry points, quality selection, ordered concatenation, pause/resume and a hard 1,000-entry cap.
+   - [IMPLEMENTED / UNVERIFIED] `DownloadsScreen` exposes All / Downloading / Completed filters and applies the matching job lists; device verification remains pending.
+   - [IMPLEMENTED / UNVERIFIED] The complete-playlist-as-one-MP4 mode is wired through Android sharesheet and in-app browser entry points, quality selection, ordered concatenation, pause/resume and a hard 1,000-entry cap. Python tests are present but not executed; Android compile and device verification remain pending.
    - [PENDING] No unexpected crashes, audio overlap, resource leaks or major battery/thermal regressions.
 
 8. **Privacy, backend and platform portability**
@@ -133,7 +133,7 @@ Status key: `USER-CONFIRMED` = the user previously reported the behavior working
 - `22c0f69baff8c0b4958567eb768a2032a9e5f154` — add a complete-playlist downloader with a 1,000-entry cap, ordered item analysis, explicit quality selection, direct-video URL support and a private manifest keyed by URL/playlist fingerprints. The manifest stores hashes rather than signed source URLs or request headers.
 - Resume reuses validated completed items and continues partially downloaded items through the existing downloader's range-resume path. Missing playlist entries fail closed; no incomplete combined output is accepted.
 - `46ca9184d4bfbc647a08f890185f787406298b69` — add offline regression tests for pause/resume without duplicate downloads, direct media without height metadata, incomplete-playlist rejection and source-token exclusion from the manifest.
-- Status: **Python source and tests added; test execution pending.** Kotlin normalization/concatenation, MediaStore publication and UI entry points are not yet integrated.
+- Status: **Python and Android source integration present; automated tests, Android compilation and device verification pending.** The Android worker normalizes and concatenates the ordered playlist parts, publishes the combined MP4 through the existing media publication path, and exposes Search, in-app browser and shared-link entry points.
 
 ## Build and validation policy
 
@@ -1306,3 +1306,105 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Security hardening: account-deletion reauthentication and MFA continuation are bound to the UID that initiated deletion, preventing an account switch during the challenge from redirecting the destructive action.
 - MFA eligibility is gated to Firebase users with a verified non-alias contact email. The synthetic username/password alias is not deliverable and cannot satisfy Firebase's MFA prerequisite; a first-class verified contact-email path remains outstanding before SMS MFA can be offered to every account.
 - Firebase Console configuration, deployment of the updated Functions and Firestore rules, Android compilation, automated test execution, Firebase emulator checks, real SMS/MFA delivery, provider collision recovery, account-switch testing and physical-device UX remain outstanding. No tests/builds/deployments are claimed as completed.
+
+## Source reconciliation follow-up — 2026-11-27
+
+This follow-up corrects implementation statuses that became stale after the 2026-11-27 checkpoint above. It is based on source inspection on the integration branch forked from the current `feature/mobster-discovery-feed` head. It does not represent a build or runtime test.
+
+### Confirmed present in current source (still unverified at runtime)
+
+- **Privacy-preserving provider discovery lanes:** `feed_bridge.py` derives provider search lanes only from whitelisted coarse `topic_affinity` categories, blends editorial fallback lanes, and keeps watch titles, search phrases and creator identities out of provider query strings. `PrivacyPreservingDiscoveryLaneTests` covers topic whitelisting, private-history exclusion, Shorts suffixes and cold-start fallbacks.
+- **Complete playlist as one MP4:** the current Android path is wired through `SearchActivity` quality selection, the in-app browser's playlist handoff, and MainActivity's external shared-link routing. `KEY_PLAYLIST_MODE` is persisted by `DownloadTaskManager`; `DownloadWorker` invokes `ytdlp_bridge.download_playlist`, validates item count/order and the 1,000-item ceiling, normalizes each item and concatenates the ordered parts before publishing one MP4. The Python suite contains pause/resume, direct-media-without-height, incomplete-playlist rejection and manifest token-redaction tests. This supersedes the earlier statement that the Android worker/UI entry points were still pending.
+- **Downloads filters:** `VidzapScreens.kt` currently renders All / Downloading / Completed filters and applies the corresponding job lists. This supersedes the earlier stale-tab mismatch note.
+- **External sharing:** MainActivity extracts supported shared URLs from Android SEND / SEND_MULTIPLE / PROCESS_TEXT / VIEW payloads and routes the URL into SearchActivity. This is source evidence only; actual app chooser/share behavior remains unverified.
+- **Download workspace fallback:** SearchActivity's single-video, selected-playlist and combined-playlist queue paths now use app-internal `filesDir` when Android's app-specific external Downloads directory is unavailable. This matches the worker's allowed storage roots and avoids creating a relative job path that the worker would reject. Compilation/device verification remains pending.
+
+### Branch disposition update
+
+- `feature/mobster-discovery-feed` remains the canonical implementation source. A separate working branch, `integration/mobster-nov27`, was created from it to keep subsequent reconciliation changes isolated.
+- The recovery branch's privacy-preserving topic-lane change is now present in the canonical source. Its remaining changed Kotlin files overlap newer active Home, Shorts and player implementations; do not merge or cherry-pick those files wholesale. Any candidate must be compared against current source and proven to add a still-missing behavior.
+- The playlist branch remains a historical source of the approved feature, but its whole branch must not be merged. The relevant Python and Android integration is now present in the canonical source.
+- No source changes were made to the original feature branch. No branches were reset, force-updated or merged.
+
+### Verification boundary
+
+- Python test cases are present in source but have **not been executed** in this session.
+- Node/Functions tests, Android compilation, manifest/package/signature checks, emulator/device tests and the final OpenCode APK build remain outstanding.
+- Do not treat the source-level confirmations above as acceptance passes. Preserve the existing build gate and OpenCode-only final APK policy.
+
+## Playback branch and CI follow-up — 2026-11-27
+
+### Older playback/Shorts branch review
+
+Compared the current canonical ShortsFeedScreen.kt and VideoPlayerActivity.kt with fix/playback-shorts-stability. The older branch's 18-second Shorts timeout and previous player implementation do not form a safe drop-in patch: the current branch has since changed the feed request lifecycle, cache/preferences, engagement sync, ranking inputs, video model, playback callbacks and progress reporting. The current player also already contains the WebView transparent-background handling that appears as a fix in the older branch. No older Kotlin playback or Shorts files were cherry-picked. A timeout should be designed against the current coroutine/Chaquopy call boundary rather than copied over the newer flow.
+
+### Integration CI attempt
+
+- Added integration/mobster-nov27 to the push triggers for Android validation and Functions CI so the working branch can be checked without pushing to the canonical feature branch or building an APK.
+- GitHub created both workflow runs for commit 946be86904993c855f9454d13ebdefbdbd033de2, but both jobs completed as failures within roughly 2–3 seconds. The Jobs API reports empty step arrays and no runner name; the connector could not retrieve job logs. This looks like a runner/job-start failure, but the available evidence is insufficient to identify the root cause. It is not evidence of a source compilation or test failure.
+- The next source commit aligned the three download-root/job-directory declarations. It does not alter download behavior.
+- No Android compilation, Python unit tests, Node tests, emulator/device tests, or APK build has been verified in this session. The APK remains an OpenCode-only deliverable.
+
+## Integration branch UI restoration — 2026-11-27
+
+Work continues on `integration/mobster-nov27`, based on the current `feature/mobster-discovery-feed` branch. The approved mockup is being restored through small presentation-only changes; the stale recovery branch is not being merged or copied wholesale.
+
+- Home category chips now match the approved set: For You, Trending, Music and Live. Existing feed discovery, pagination and personalized ranking remain in place.
+- Home video cards and playlist cards now use inset horizontal spacing and rounded content surfaces rather than edge-to-edge rectangular surfaces.
+- Home header actions now expose Notifications and Search. Notifications routes to the existing inbox destination. Theme selection remains available in Settings.
+- Search empty-state Popular Topics now match the mockup: Gaming, Music, Movies, Travel, Tech and Sports, arranged in two rows. Search remains blank on entry and the All / Videos / Music / Shorts / Live result filters remain intact.
+- Me now has direct Activity and Library entry points; the existing own-profile and saved/liked library screens remain the destinations.
+- The current theme palette and flat five-destination bottom navigation already match the visual contract. The old UI recovery branch is substantially behind current feed code and contains stale Home/Shorts logic; only safe visual details are being ported.
+- Source inspection only. GitHub Actions jobs for this branch continue to fail before exposing any steps; the latest job has no step data and its log endpoint returns 404. This does not establish whether the Android source compiles. No tests, Android build, emulator/device validation or APK build is claimed.
+
+### Remaining before merge
+
+- Finish a screen-by-screen comparison of Player, Shorts, Live/Pulse, Downloads, Me/Profile, Create Post/Community, Notifications and Settings against the approved mockup and visual contract.
+- Review both light and dark states, small screens, large text, navigation/back behavior and accessibility.
+- Obtain a usable Android validation run and resolve any source failures it reports. Device playback and download behavior still require real-device verification.
+- Recheck the complete integration diff against the latest canonical head. Merge only after these gates are satisfied; do not merge the stale recovery branch or claim unverified behavior as complete.
+
+## Latest screen audit — 2026-11-27
+
+- Me now exposes Activity and Library entry points. Settings is reachable from Me and returns to Me through both the screen's Back control and Android Back. Account/privacy controls remain in their existing nested surface.
+- The native player details area now exposes Like, Dislike, Save and Share using the existing FeedEngagement state/actions. Like and Dislike are hidden for verified Mobster live sessions so Pulse remains the only native live reaction surface.
+- Remaining mockup gaps are not being papered over with fake controls: the native player currently has title, creator/uploader, source description and download options, but no native video comments, channel Subscribe control or Up Next/autoplay detail surface. The player launch contract currently lacks channel identifiers and a video-comments data source.
+- Create Post and the following Community Feed are implemented in the account/social section and now also have a direct Me → Community & posts entry point. They are not a separate bottom-navigation destination. Live playback/Pulse exists; a separate native live-chat surface is not present. Account & privacy remains separate from app Settings because the controls belong to different permission/data domains.
+- These are explicit remaining UI/product integration items. Do not invent comments, viewers, chat messages, creator counts or live status to make the mockup look populated.
+
+Current integration comparison: 25 commits ahead of `feature/mobster-discovery-feed`, 0 behind. Latest Android Actions run (`46044782062`) failed with no job step data; its job logs are unavailable (404). This remains a validation blocker, not a source-level pass or compile diagnostic.
+
+### Screen-by-screen review update — 2026-11-27
+
+Additional presentation work:
+- Shorts now exposes Share directly in its vertical action rail; the existing event tracking and Android share sheet are retained. The duplicate Share item was removed from the overflow menu.
+- Home's selected category label now matches the mockup's exact capitalization: For You.
+- Player details now expose Like, Dislike, Save and Share using existing engagement storage/cloud synchronization. Live streams keep Like/Dislike hidden; Pulse remains the live audience-interaction surface.
+- Me already contains working text-post publishing, audio-post upload, voice recording/publishing, own-profile activity, community post display and post comments. The new Activity and Library entry points surface existing destinations rather than creating duplicate systems.
+- Downloads already has All / Downloading / Completed filters.
+- Notifications already has an inbox and notification detail routing. Live interaction is implemented as the Pulse overlay on eligible live streams, not a separate Live tab screen.
+
+Known mockup gaps that are intentionally not fabricated:
+- The current full Player screen does not expose a general video-comments panel or an Up Next queue. Existing comments are tied to Mobster community posts; no generic video-comment/queue source was found in the current player contract.
+- Settings currently has functional General, Downloads and Automatic Detection groups. The mockup's broader Privacy, Playback, Notifications, Accessibility and Help groupings are not all backed by separate settings controls; do not add inert rows merely to imitate the screenshot.
+- Shorts has Like, Share, Download, Save/Dislike/Feedback in More actions, and creator follow/subscribe controls. It does not have a Shorts comments system in the current feature contract.
+
+Validation status remains blocked: the latest Android Actions run (`46045268741`, commit `6829b26`) failed before exposing any job steps; its job record has no step data and the log endpoint returns 404. This still does not establish a Kotlin compilation result. No tests, emulator/device validation or APK build are claimed.
+
+### Settings and Me navigation follow-up — 2026-11-27
+
+- Removed the nonfunctional Language row instead of presenting a setting that does not work.
+- Split notification controls into a Notifications group: smart download suggestions retain their existing permission-aware behavior, and App notifications opens Android's app-notification settings.
+- Added a Playback group with a Media session access entry that opens Android's notification-listener settings and refreshes its enabled state on return. This exposes the existing media-session capture permission rather than creating a duplicate permission flow.
+- Connected the existing About Mobster screen from Me and added a Back to Me route; Android back navigation also returns to Me from About and Settings.
+- These are source-level navigation and settings changes. Compilation and device behavior remain unverified because GitHub Actions jobs continue to terminate without runner/step/log information.
+
+### Latest integration checkpoint — 2026-11-27
+
+- Integration branch head at this checkpoint: `c001885c05860af97bde3cf00470e206d571d476`; canonical base head: `e20b4bfb1ee737a3e4c204036e374e26c0ef8d00`.
+- Compare result: 45 commits ahead, 0 behind; 12 changed paths. The 43 commits are the isolated working branch's accumulated source/documentation edits, not 43 unrelated feature merges.
+- Static source audit confirms the approved Home category set, inset Home cards, Search empty state/topics/result filters, Shorts Share rail, Player Like/Dislike/Save/Share with live reaction guard, Me Activity/Library/About and Community & posts entry points, Notifications/Playback/Downloads/Automatic Detection settings groups, About back route, and download storage fallback.
+- Latest Android Actions run `46047565088` for the current integration head failed in approximately three seconds. The Jobs API exposes no runner name, no steps and no log URL; the log endpoint returns BlobNotFound. This is a validation blocker with no source-level diagnostic. Repeated pushes and one job rerun have shown the same pattern.
+- Android pull-request validation now also targets `feature/mobster-discovery-feed`, so a future PR into the canonical branch will trigger the Android workflow.
+- Remaining product gaps that must not be faked: generic video comments, player Up Next/autoplay queue, channel-specific Subscribe from the player launch contract, and a separate native live-chat surface. Existing post comments and Pulse reactions are not substitutes for those systems.
+- Still required before merge: successful Kotlin/backend/Python validation, screenshot and interaction review in both themes and responsive sizes, and physical-device regression of playback, Shorts, downloads, live/Pulse, account and navigation. No APK has been built; final APK creation remains OpenCode-only.

@@ -363,6 +363,8 @@ private fun ExtractorScreen(
         } else if (activeTab == 3) {
             // Downloads can be opened from Home, Me, or the bottom navigation.
             activeTab = downloadsReturnTab
+        } else if (activeTab == 4 || activeTab == 8) {
+            activeTab = 5
         } else if (activeTab != 0) {
             activeTab = 0
         } else {
@@ -503,7 +505,7 @@ private fun ExtractorScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            if (activeTab != 2) {
+            if (activeTab !in setOf(2, 4, 8)) {
                 MobsterBottomBar(selectedTab = activeTab) { destination ->
                     if (destination == 6) {
                         context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
@@ -519,11 +521,8 @@ private fun ExtractorScreen(
         when (activeTab) {
             0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
-                    darkMode = darkMode,
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
                     onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },
-                    onOpenSettings = { activeTab = 4 },
-                    onToggleTheme = { onThemeChange(!darkMode) },
                     onOpenSource = { target ->
                         context.startActivity(android.content.Intent(context, BrowserActivity::class.java).apply {
                             putExtra(BrowserActivity.EXTRA_START_URL, target)
@@ -534,13 +533,14 @@ private fun ExtractorScreen(
                         else { historyReturnTab = 0; activeTab = 1 }
                     },
                     onOpenShorts = { activeTab = 2 },
+                    onOpenNotifications = { activeTab = 7 },
                     homeReselectKey = homeReselectKey
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
             2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
-            4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange) }
+            4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange, onBack = { activeTab = 5 }) }
             7 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MobsterNotificationsSection(startExpanded = true)
             }
@@ -551,9 +551,14 @@ private fun ExtractorScreen(
                         else { historyReturnTab = 5; activeTab = 1 }
                     },
                     onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
+                    onOpenSettings = { activeTab = 4 },
+                    onOpenAbout = { activeTab = 8 },
                     notificationId = initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence
                 )
+            }
+            8 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                AboutScreen(onBack = { activeTab = 5 })
             }
         }
         if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
