@@ -976,12 +976,15 @@ fun VideoDiscoverySection(
         }
         items(playlists, key = { "playlist:${it.url}" }) { playlist ->
             Card(
-                modifier = Modifier.fillMaxWidth().clickable {
-                    context.startActivity(Intent(context, SearchActivity::class.java).apply {
-                        putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
-                        putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
-                    })
-                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MobsterSpacing.md)
+                    .clickable {
+                        context.startActivity(Intent(context, SearchActivity::class.java).apply {
+                            putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
+                            putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
+                        })
+                    },
                 shape = RoundedCornerShape(MobsterCorners.card),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
