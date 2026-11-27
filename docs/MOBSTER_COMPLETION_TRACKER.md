@@ -1363,3 +1363,13 @@ Work continues on `integration/mobster-nov27`, based on the current `feature/mob
 - Review both light and dark states, small screens, large text, navigation/back behavior and accessibility.
 - Obtain a usable Android validation run and resolve any source failures it reports. Device playback and download behavior still require real-device verification.
 - Recheck the complete integration diff against the latest canonical head. Merge only after these gates are satisfied; do not merge the stale recovery branch or claim unverified behavior as complete.
+
+## Latest screen audit — 2026-11-27
+
+- Me now exposes Activity and Library entry points. Settings is reachable from Me and returns to Me through both the screen's Back control and Android Back. Account/privacy controls remain in their existing nested surface.
+- The native player details area now exposes Like, Dislike, Save and Share using the existing FeedEngagement state/actions. Like and Dislike are hidden for verified Mobster live sessions so Pulse remains the only native live reaction surface.
+- Remaining mockup gaps are not being papered over with fake controls: the native player currently has title, creator/uploader, source description and download options, but no native video comments, channel Subscribe control or Up Next/autoplay detail surface. The player launch contract currently lacks channel identifiers and a video-comments data source.
+- Create Post and the following Community Feed exist inside the account/social section, but are not yet first-class destinations. Live playback/Pulse exists; a separate native live-chat surface is not present. Settings preferences are split between the app Settings screen and Account & privacy, rather than the mockup's single consolidated section list.
+- These are explicit remaining UI/product integration items. Do not invent comments, viewers, chat messages, creator counts or live status to make the mockup look populated.
+
+Current integration comparison: 25 commits ahead of `feature/mobster-discovery-feed`, 0 behind. Latest Android Actions run (`46044782062`) failed with no job step data; its job logs are unavailable (404). This remains a validation blocker, not a source-level pass or compile diagnostic.
