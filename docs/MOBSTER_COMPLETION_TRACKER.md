@@ -133,7 +133,7 @@ Status key: `USER-CONFIRMED` = the user previously reported the behavior working
 - `22c0f69baff8c0b4958567eb768a2032a9e5f154` — add a complete-playlist downloader with a 1,000-entry cap, ordered item analysis, explicit quality selection, direct-video URL support and a private manifest keyed by URL/playlist fingerprints. The manifest stores hashes rather than signed source URLs or request headers.
 - Resume reuses validated completed items and continues partially downloaded items through the existing downloader's range-resume path. Missing playlist entries fail closed; no incomplete combined output is accepted.
 - `46ca9184d4bfbc647a08f890185f787406298b69` — add offline regression tests for pause/resume without duplicate downloads, direct media without height metadata, incomplete-playlist rejection and source-token exclusion from the manifest.
-- Status: **Python source and tests added; test execution pending.** Kotlin normalization/concatenation, MediaStore publication and UI entry points are not yet integrated.
+- Status: **Python and Android source integration present; automated tests, Android compilation and device verification pending.** The Android worker normalizes and concatenates the ordered playlist parts, publishes the combined MP4 through the existing media publication path, and exposes Search, in-app browser and shared-link entry points.
 
 ## Build and validation policy
 
