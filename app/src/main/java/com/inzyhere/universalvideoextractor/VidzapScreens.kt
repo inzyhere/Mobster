@@ -638,7 +638,7 @@ private fun isMediaSessionAccessEnabled(context: android.content.Context): Boole
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
+fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val accountScope = rememberCoroutineScope()
@@ -765,6 +765,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
+        TextButton(onClick = onBack) { Text("Back to Me") }
         MobsterPageHeading(
             kicker = "MAKE IT YOURS",
             title = "Settings",
