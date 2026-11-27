@@ -211,7 +211,6 @@ fun VideoDiscoverySection(
     homeReselectKey: Int = 0,
     onSearch: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
-    onOpenSettings: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenShorts: () -> Unit = {},
     onOpenNotifications: () -> Unit = {}
