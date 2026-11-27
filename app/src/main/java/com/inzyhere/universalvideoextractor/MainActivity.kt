@@ -519,11 +519,9 @@ private fun ExtractorScreen(
         when (activeTab) {
             0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
-                    darkMode = darkMode,
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
                     onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },
                     onOpenSettings = { activeTab = 4 },
-                    onToggleTheme = { onThemeChange(!darkMode) },
                     onOpenSource = { target ->
                         context.startActivity(android.content.Intent(context, BrowserActivity::class.java).apply {
                             putExtra(BrowserActivity.EXTRA_START_URL, target)
@@ -534,6 +532,7 @@ private fun ExtractorScreen(
                         else { historyReturnTab = 0; activeTab = 1 }
                     },
                     onOpenShorts = { activeTab = 2 },
+                    onOpenNotifications = { activeTab = 7 },
                     homeReselectKey = homeReselectKey
                 )
             }
