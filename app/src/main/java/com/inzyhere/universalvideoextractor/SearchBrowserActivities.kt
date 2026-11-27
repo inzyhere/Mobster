@@ -156,7 +156,7 @@ class SearchActivity : ComponentActivity() {
                         try {
                             withContext(Dispatchers.IO) {
                                 val downloadRoot = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
-                            val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
+                                val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
                                 val headerFile = MediaRequestHeaders.persist(jobDir, headersSnapshot)
                                 val input = Data.Builder()
                                     .putString(DownloadWorker.KEY_URL, urlSnapshot)
@@ -287,7 +287,7 @@ class SearchActivity : ComponentActivity() {
                         status = "Preparing the complete playlist for one MP4 file…"
                         try {
                             val downloadRoot = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
-                                val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
+                            val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
                             val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
                             val plannedStartAt = scheduledAtMillis ?: 0L
                             val input = Data.Builder()
