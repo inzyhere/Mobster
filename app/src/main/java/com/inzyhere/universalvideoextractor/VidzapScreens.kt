@@ -49,7 +49,7 @@ fun DownloadsScreen() {
     val torrentDownloads by MobsterTorrentEngine.downloads.collectAsState()
     val hasSavedTorrentTasks by MobsterTorrentEngine.hasSavedTasks.collectAsState()
     var showAddTorrent by remember { mutableStateOf(false) }
-    var selectedDownloadsTab by remember { mutableStateOf("In progress") }
+    var selectedDownloadsTab by remember { mutableStateOf("All") }
     var magnetDraft by remember { mutableStateOf("") }
     var sequentialTorrent by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -188,6 +188,19 @@ fun DownloadsScreen() {
         it.state == WorkInfo.State.ENQUEUED ||
             (it.state == WorkInfo.State.RUNNING && it.progress.getString("status") == "Waiting for a download slot")
     }
+    val completedJobs = visibleJobs.filter {
+        it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "completed"
+    }
+    val downloadingJobs = visibleJobs.filter {
+        it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED ||
+            it.state == WorkInfo.State.BLOCKED ||
+            (it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "paused")
+    }
+    val jobsForTab = when (selectedDownloadsTab) {
+        "Downloading" -> downloadingJobs
+        "Completed" -> completedJobs
+        else -> visibleJobs
+    }
     Column(
         Modifier.fillMaxSize()
             .verticalScroll(rememberScrollState())
@@ -212,7 +225,7 @@ fun DownloadsScreen() {
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
         ) {
-            listOf("In progress", "Saved files").forEach { tab ->
+            listOf("All", "Downloading", "Completed").forEach { tab ->
                 FilterChip(
                     selected = selectedDownloadsTab == tab,
                     onClick = { selectedDownloadsTab = tab },
@@ -221,7 +234,7 @@ fun DownloadsScreen() {
             }
         }
 
-        if (selectedDownloadsTab == "In progress") {
+        if (selectedDownloadsTab != "Completed") {
         if (wifiOnlyEnabled && !isWifi && (queuedCount > 0 || torrentDownloads.isNotEmpty())) {
             Surface(
                 Modifier.fillMaxWidth(),
@@ -243,8 +256,8 @@ fun DownloadsScreen() {
             }
         }
 
-        if (torrentDownloads.isNotEmpty() || visibleJobs.isNotEmpty()) {
-            Text("IN PROGRESS", style = MaterialTheme.typography.labelSmall,
+        if (torrentDownloads.isNotEmpty()) {
+            Text("DOWNLOADING", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary)
         }
 
@@ -301,7 +314,23 @@ fun DownloadsScreen() {
             }
         }
 
-        visibleJobs.sortedByDescending { it.runAttemptCount }.forEach { work ->
+        if (selectedDownloadsTab == "Downloading" && torrentDownloads.isEmpty() && jobsForTab.isEmpty()) {
+            Text("No downloads in progress.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        }
+    if (jobsForTab.isNotEmpty()) {
+        Text(
+            when (selectedDownloadsTab) {
+                "Downloading" -> "DOWNLOADING"
+                "Completed" -> "COMPLETED"
+                else -> "DOWNLOAD ACTIVITY"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+        jobsForTab.sortedByDescending { it.runAttemptCount }.forEach { work ->
             val jobData = DownloadTaskManager.dataFor(work, context)
             val name = jobData.getString(DownloadWorker.KEY_TITLE) ?: "Mobster download"
             val scheduledAt = jobData.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
@@ -408,23 +437,18 @@ fun DownloadsScreen() {
             }
         }
 
-        if (torrentDownloads.isEmpty() && visibleJobs.isEmpty()) {
-            Text("No downloads in progress.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-
-        }
-        if (selectedDownloadsTab == "Saved files") {
+        if (selectedDownloadsTab != "Downloading") {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("SAVED FILES", style = MaterialTheme.typography.labelSmall,
+            Text("COMPLETED FILES", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary)
             TextButton(onClick = { refresh++ }) { Text("Refresh") }
         }
         if (items.isEmpty()) {
-            Text("Your downloaded files will appear here.",
+            Text("Completed downloads will appear here.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
