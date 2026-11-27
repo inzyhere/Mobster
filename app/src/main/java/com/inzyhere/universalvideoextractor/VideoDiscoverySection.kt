@@ -933,7 +933,7 @@ fun VideoDiscoverySection(
             feedCategories.forEach { category ->
                 Surface(
                     onClick = {
-                        val term = if (category == "For you") "" else "$category videos"
+                        val term = if (category == "For You") "" else "$category videos"
                         query = term
                         feedQuery = term
                         if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)
@@ -941,15 +941,15 @@ fun VideoDiscoverySection(
                         scope.launch { load(term, 0, false) }
                     },
                     shape = RoundedCornerShape(MobsterCorners.control),
-                    color = if ((category == "For you" && feedQuery.isBlank()) ||
-                        (category != "For you" && feedQuery == "$category videos")) {
+                    color = if ((category == "For You" && feedQuery.isBlank()) ||
+                        (category != "For You" && feedQuery == "$category videos")) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(category, Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                         style = MaterialTheme.typography.labelLarge,
-                        color = if ((category == "For you" && feedQuery.isBlank()) ||
-                            (category != "For you" && feedQuery == "$category videos")) {
+                        color = if ((category == "For You" && feedQuery.isBlank()) ||
+                            (category != "For You" && feedQuery == "$category videos")) {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else MaterialTheme.colorScheme.onSurface)
                 }
@@ -1690,7 +1690,7 @@ private fun FeedVideoOverflowMenu(
 }
 
 private fun homeFeedCategories(): List<String> = listOf(
-    "For you",
+    "For You",
     "Trending",
     "Music",
     "Live"
