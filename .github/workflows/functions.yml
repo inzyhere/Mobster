@@ -2,7 +2,7 @@ name: Functions CI
 
 on:
   push:
-    branches: [feature/mobster-discovery-feed]
+    branches: [feature/mobster-discovery-feed, integration/mobster-nov27]
     paths: ["functions/**", "firestore.rules", ".github/workflows/functions.yml"]
   pull_request:
     branches: [main, feature/mobster-discovery-feed]
