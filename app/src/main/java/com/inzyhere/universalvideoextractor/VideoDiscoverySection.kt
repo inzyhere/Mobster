@@ -47,11 +47,10 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -215,8 +214,7 @@ fun VideoDiscoverySection(
     onOpenSettings: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenShorts: () -> Unit = {},
-    onToggleTheme: () -> Unit = {},
-    darkMode: Boolean = false
+    onOpenNotifications: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -924,11 +922,11 @@ fun VideoDiscoverySection(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
+            IconButton(onClick = onOpenNotifications) {
+                Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
+            }
             IconButton(onClick = onSearch) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search")
-            }
-            IconButton(onClick = onToggleTheme) {
-                Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, contentDescription = if (darkMode) "Switch to light theme" else "Switch to dark theme")
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
