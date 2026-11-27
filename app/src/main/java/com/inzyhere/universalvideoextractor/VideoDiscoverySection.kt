@@ -237,8 +237,7 @@ fun VideoDiscoverySection(
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     var message by remember { mutableStateOf("Loading your feed…") }
-    var categoriesRevision by remember { mutableIntStateOf(0) }
-    val feedCategories = remember(categoriesRevision) { personalizedFeedCategories(context) }
+    val feedCategories = remember { homeFeedCategories() }
     // LazyColumn has a variable number of non-video rows (empty-state text,
     // loading placeholders, and playlists). Compute the true first video index
     // instead of assuming a fixed offset; the old hard-coded -4 skipped the
@@ -304,7 +303,6 @@ fun VideoDiscoverySection(
                 hasMore = false
                 feedQuery = term.trim()
                 query = feedQuery
-                categoriesRevision += 1
                 message = "Search results"
                 activePlayer = null
                 manuallyClosedVideo = ""
@@ -1032,7 +1030,6 @@ fun VideoDiscoverySection(
                         video.uploader, video.platform, feedQuery, surface = "home",
                         duration = video.duration.toLong(), position = videos.indexOf(video),
                         thumbnail = video.thumbnail)
-                    categoriesRevision += 1
                     Toast.makeText(context, if (selected) "Added to your likes" else "Like removed", Toast.LENGTH_SHORT).show()
                 },
                 onDislike = {
@@ -1040,7 +1037,6 @@ fun VideoDiscoverySection(
                         video.uploader, video.platform, feedQuery, surface = "home",
                         duration = video.duration.toLong(), position = videos.indexOf(video),
                         thumbnail = video.thumbnail)
-                    categoriesRevision += 1
                     Toast.makeText(context, if (selected) "Feedback saved · showing less like this" else "Dislike removed", Toast.LENGTH_SHORT).show()
                 },
                 onSave = {
@@ -1048,13 +1044,11 @@ fun VideoDiscoverySection(
                         video.uploader, video.platform, feedQuery, surface = "home",
                         duration = video.duration.toLong(), position = videos.indexOf(video),
                         thumbnail = video.thumbnail)
-                    categoriesRevision += 1
                     Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
                 },
                 onPlay = {
                     FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video), thumbnail = video.thumbnail)
                     rememberWatched(context, video.title)
-                    categoriesRevision += 1
                     // Explicit user play overrides a previous "Open original" suppression.
                     suppressedAutoPlayUrl = ""
                     manuallyClosedVideo = ""
@@ -1691,31 +1685,12 @@ private fun FeedVideoOverflowMenu(
     }
 }
 
-private fun personalizedFeedCategories(context: Context): List<String> {
-    val profile = FeedEngagement.profile(context)
-    val signals = buildList {
-        listOf("watched_titles", "searched_queries", "liked_titles", "saved_titles").forEach { key ->
-            val values = profile.optJSONArray(key) ?: return@forEach
-            for (i in 0 until values.length()) add(values.optString(i).lowercase())
-        }
-    }
-    if (signals.isEmpty()) return listOf("For you", "Music", "Gaming", "Sports", "Technology", "Comedy")
-    val topics = linkedMapOf(
-        "Music" to listOf("music", "song", "singer", "album", "concert", "guitar", "piano", "rap"),
-        "Gaming" to listOf("game", "gaming", "minecraft", "fortnite", "pubg", "gameplay", "gamer"),
-        "Sports" to listOf("sport", "cricket", "football", "soccer", "basketball", "tennis", "ipl"),
-        "Technology" to listOf("tech", "android", "iphone", "ai", "coding", "software", "computer"),
-        "Comedy" to listOf("comedy", "funny", "standup", "humor", "meme", "prank"),
-        "Education" to listOf("learn", "tutorial", "science", "history", "education", "explained"),
-        "Film" to listOf("movie", "film", "cinema", "trailer", "actor", "filmmaking")
-    )
-    val ranked = topics.mapNotNull { (category, terms) ->
-        val score = signals.sumOf { signal -> terms.count { term -> signal.contains(term) } }
-        if (score > 0) category to score else null
-    }.sortedByDescending { it.second }.map { it.first }
-    return (listOf("For you") + ranked + listOf("Music", "Gaming", "Sports", "Technology", "Comedy", "Education", "Film"))
-        .distinct().take(7)
-}
+private fun homeFeedCategories(): List<String> = listOf(
+    "For you",
+    "Trending",
+    "Music",
+    "Live"
+)
 
 private fun rememberWatched(context: Context, title: String) {
     val prefs = mobsterAccountPreferences(context, "mobster_discovery")
