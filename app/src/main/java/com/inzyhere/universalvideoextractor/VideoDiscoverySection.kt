@@ -1353,9 +1353,12 @@ private fun FeedVideoCard(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth().clipToBounds(),
-        shape = RoundedCornerShape(0.dp),
-        color = MaterialTheme.colorScheme.surface
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MobsterSpacing.md)
+            .clipToBounds(),
+        shape = RoundedCornerShape(MobsterCorners.card),
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
