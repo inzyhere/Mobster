@@ -7,7 +7,6 @@ import android.widget.Toast
 import android.content.Intent
 import android.content.ComponentName
 import android.net.Uri
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
