@@ -952,6 +952,23 @@ private fun ShortVideoPage(
                 Text(formatShortCount(video.likeCount), color = Color.White,
                     style = MaterialTheme.typography.labelSmall)
             }
+            ShortActionButton(Icons.Outlined.Share, "Share") {
+                FeedEngagement.record(
+                    context, "share_intent", video.url, video.title,
+                    video.uploader, video.platform, surface = "shorts",
+                    duration = video.duration.toLong(), position = index,
+                    thumbnail = video.thumbnail
+                )
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, video.url)
+                }
+                runCatching {
+                    context.startActivity(Intent.createChooser(send, "Share short"))
+                }.onFailure {
+                    Toast.makeText(context, "Unable to share this video.", Toast.LENGTH_SHORT).show()
+                }
+            }
             Box {
                 ShortActionButton(Icons.Outlined.MoreVert, "More actions") {
                     moreExpanded = true
@@ -1002,22 +1019,6 @@ private fun ShortVideoPage(
                         text = { Text("Not interested") },
                         leadingIcon = { Icon(Icons.Outlined.Block, null) },
                         onClick = { moreExpanded = false; onNotInterested() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Share") },
-                        leadingIcon = { Icon(Icons.Outlined.Share, null) },
-                        onClick = {
-                            moreExpanded = false
-                            FeedEngagement.record(context, "share_intent", video.url, video.title,
-                                video.uploader, video.platform, surface = "shorts",
-                                duration = video.duration.toLong(), position = index,
-                                thumbnail = video.thumbnail)
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, video.url)
-                            }
-                            context.startActivity(Intent.createChooser(send, "Share short"))
-                        }
                     )
                     DropdownMenuItem(
                         text = { Text("Download") },
