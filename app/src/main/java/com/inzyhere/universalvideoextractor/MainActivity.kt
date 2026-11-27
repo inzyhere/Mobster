@@ -523,7 +523,6 @@ private fun ExtractorScreen(
                 HomeDashboard(
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
                     onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },
-                    onOpenSettings = { activeTab = 4 },
                     onOpenSource = { target ->
                         context.startActivity(android.content.Intent(context, BrowserActivity::class.java).apply {
                             putExtra(BrowserActivity.EXTRA_START_URL, target)
