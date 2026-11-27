@@ -640,7 +640,7 @@ class SearchActivity : ComponentActivity() {
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            "Mobster downloads the playlist in order, normalizes the videos and combines them into one MP4. It can take longer and needs extra free storage. The limit is 1,000 videos.",
+                                            "Mobster downloads the playlist in order, uses the best common quality (up to 1080p), normalizes the videos and combines them into one MP4. It can take longer and needs extra free storage. The limit is 1,000 videos.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
