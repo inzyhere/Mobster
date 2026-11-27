@@ -64,6 +64,14 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Set up Gradle for Android source validation
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.7.1"
+
+      - name: Compile Mobster Android sources
+        run: gradle --no-daemon --stacktrace --warning-mode all :app:compileDebugKotlin
+
       - name: Validate Firebase admin function syntax
         run: node --check functions/index.js
 
