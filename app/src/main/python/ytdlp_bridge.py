@@ -1600,11 +1600,12 @@ def _playlist_progress(progress_path, percent, status, index, total):
         pass
 
 
-def _playlist_result_item(index, analysis_record, completed_record):
+def _playlist_result_item(index, analysis_record, completed_record, fingerprint=""):
     completed_record = completed_record if isinstance(completed_record, dict) else {}
     analysis_record = analysis_record if isinstance(analysis_record, dict) else {}
     return {
         "index": index,
+        "fingerprint": str(fingerprint or ""),
         "title": str(completed_record.get("title") or analysis_record.get("title") or ("Video %d" % index)),
         "format_id": str(completed_record.get("format_id") or analysis_record.get("selected_format_id") or ""),
         "height": int(completed_record.get("height") or analysis_record.get("selected_height") or 0),
@@ -1754,7 +1755,7 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
             record = manifest["completed"].get(completion_key)
             if _playlist_completed_record_is_valid(output_dir, item_index, record):
                 results.append(_playlist_result_item(
-                    item_index, manifest["analysis"].get(fingerprint), record
+                    item_index, manifest["analysis"].get(fingerprint), record, fingerprint
                 ))
         return results
 
@@ -1886,7 +1887,7 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
         completion_key = "%d:%s" % (item_index, fingerprint)
         cached = manifest["completed"].get(completion_key)
         if _playlist_completed_record_is_valid(output_dir, item_index, cached):
-            result_item = _playlist_result_item(item_index, analysis_record, cached)
+            result_item = _playlist_result_item(item_index, analysis_record, cached, fingerprint)
             results.append(result_item)
             _playlist_progress(
                 progress_path, int(item_index * 100 / total),
@@ -1951,6 +1952,7 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
 
         completed_record = {
             "index": item_index,
+            "fingerprint": fingerprint,
             "title": str(analysis_record.get("title") or entry.get("title") or ("Video %d" % item_index)),
             "format_id": analysis_record["selected_format_id"],
             "height": int(analysis_record.get("selected_height") or 0),
@@ -1972,7 +1974,7 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
 
         manifest["completed"][completion_key] = completed_record
         _write_playlist_manifest(output_dir, manifest)
-        result_item = _playlist_result_item(item_index, analysis_record, completed_record)
+        result_item = _playlist_result_item(item_index, analysis_record, completed_record, fingerprint)
         results.append(result_item)
         _playlist_progress(
             progress_path, int(item_index * 100 / total),
