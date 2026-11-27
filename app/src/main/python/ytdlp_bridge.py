@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 import requests
 from urllib.parse import unquote
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import yt_dlp
 from yt_dlp import YoutubeDL
 from download_format_selection import dedupe_download_formats
@@ -1489,3 +1489,501 @@ def download(url, format_id, output_dir, progress_path=None, control_path=None, 
     if not os.path.isfile(path):
         raise RuntimeError("Download finished but the output file could not be located.")
     return json.dumps({"path": path, "title": info.get("title") or "Video"})
+
+
+def _playlist_url_identity(value):
+    """Return a stable URL identity without persisting short-lived credentials."""
+    raw = str(value or "").strip()
+    try:
+        parsed = urlsplit(raw)
+        sensitive = {
+            "token", "access_token", "auth", "authorization", "signature",
+            "sig", "expires", "expiry", "policy", "key", "session",
+            "sessionid", "download_token", "jwt", "hdnea",
+        }
+        query = []
+        for key, item in parse_qsl(parsed.query, keep_blank_values=True):
+            lowered = key.lower()
+            if lowered in sensitive or lowered.startswith(("x-amz-", "x-goog-", "x-ms-")):
+                continue
+            query.append((key, item))
+        return urlunsplit((
+            parsed.scheme.lower(),
+            (parsed.netloc or "").lower(),
+            parsed.path,
+            urlencode(query, doseq=True),
+            "",
+        ))
+    except Exception:
+        return raw
+
+
+def _playlist_fingerprint(value):
+    identity = _playlist_url_identity(value)
+    return hashlib.sha256(identity.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _playlist_control_command(control_path):
+    if not control_path or not os.path.isfile(control_path):
+        return ""
+    try:
+        with open(control_path, "r", encoding="utf-8") as stream:
+            command = stream.read().strip().lower()
+        return command if command in ("pause", "cancel") else ""
+    except OSError:
+        return ""
+
+
+def _write_playlist_manifest(output_dir, manifest):
+    manifest_path = os.path.join(output_dir, "playlist_manifest.json")
+    temporary_path = manifest_path + ".tmp"
+    with open(temporary_path, "w", encoding="utf-8") as stream:
+        json.dump(manifest, stream, ensure_ascii=False, sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary_path, manifest_path)
+
+
+def _playlist_path_is_valid(item_dir, path):
+    if not isinstance(path, str) or not path.strip():
+        return False
+    try:
+        root = os.path.realpath(item_dir)
+        target = os.path.realpath(path)
+        return (
+            os.path.commonpath((root, target)) == root
+            and os.path.isfile(target)
+            and os.path.getsize(target) > 0
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def _playlist_completed_record_is_valid(output_dir, index, record):
+    if not isinstance(record, dict):
+        return False
+    item_dir = os.path.join(output_dir, "item_%05d" % index)
+    if record.get("needs_merge"):
+        return (
+            _playlist_path_is_valid(item_dir, record.get("video_path"))
+            and _playlist_path_is_valid(item_dir, record.get("audio_path"))
+        )
+    return _playlist_path_is_valid(item_dir, record.get("path"))
+
+
+def _playlist_progress(progress_path, percent, status, index, total):
+    if not progress_path:
+        return
+    payload = {
+        "percent": max(0, min(int(percent), 100)),
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "speed": "",
+        "status": str(status or "Preparing playlist"),
+        "playlist_index": max(0, int(index)),
+        "playlist_count": max(0, int(total)),
+    }
+    try:
+        temporary_path = progress_path + ".tmp"
+        with open(temporary_path, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream)
+        os.replace(temporary_path, progress_path)
+    except OSError:
+        pass
+
+
+def _playlist_result_item(index, analysis_record, completed_record):
+    completed_record = completed_record if isinstance(completed_record, dict) else {}
+    analysis_record = analysis_record if isinstance(analysis_record, dict) else {}
+    return {
+        "index": index,
+        "title": str(completed_record.get("title") or analysis_record.get("title") or ("Video %d" % index)),
+        "format_id": str(completed_record.get("format_id") or analysis_record.get("selected_format_id") or ""),
+        "height": int(completed_record.get("height") or analysis_record.get("selected_height") or 0),
+        "path": str(completed_record.get("path") or ""),
+        "needs_merge": bool(completed_record.get("needs_merge")),
+        "video_path": str(completed_record.get("video_path") or ""),
+        "audio_path": str(completed_record.get("audio_path") or ""),
+        "output_ext": str(completed_record.get("output_ext") or "mp4"),
+    }
+
+
+def download_playlist(url, quality, output_dir, progress_path=None, control_path=None,
+                      qjs_path=None, headers_json=None):
+    """Download a complete playlist into resumable, ordered source files.
+
+    Android normalizes the downloaded items to a common MP4 profile and
+    concatenates them. The manifest stores only one-way URL fingerprints,
+    selected format metadata and app-owned local paths; request URLs and
+    browser headers are never persisted.
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    quality_label = str(quality or "Best available").strip() or "Best available"
+    requested_match = re.search(r"(\d{3,4})\s*p?", quality_label, re.IGNORECASE)
+    requested_height = int(requested_match.group(1)) if requested_match else 0
+    if requested_height and not 144 <= requested_height <= 4320:
+        raise RuntimeError("Choose a supported playlist quality between 144p and 4320p.")
+
+    entries = []
+    expected_count = 0
+    playlist_title = "Complete playlist"
+    playlist_id = ""
+    start = 1
+    while True:
+        command = _playlist_control_command(control_path)
+        if command == "pause":
+            return json.dumps({"ok": True, "paused": True, "items": []})
+        if command == "cancel":
+            return json.dumps({"ok": True, "cancelled": True, "items": []})
+
+        page_raw = analyze_playlist(url, qjs_path, headers_json, 50, start)
+        try:
+            page = json.loads(page_raw)
+        except (TypeError, ValueError) as error:
+            raise RuntimeError("Playlist analysis returned an invalid response.") from error
+        if not page.get("ok") or not page.get("is_playlist"):
+            raise RuntimeError(page.get("error") or "The link is not a supported playlist.")
+
+        playlist_title = str(page.get("title") or playlist_title)
+        playlist_id = str(page.get("playlist_id") or playlist_id)
+        try:
+            page_count = int(page.get("playlist_count") or 0)
+        except (TypeError, ValueError):
+            page_count = 0
+        expected_count = max(expected_count, page_count)
+        if expected_count > 1000:
+            raise RuntimeError("Single-file playlist downloads are limited to 1,000 videos.")
+
+        page_entries = page.get("entries") or []
+        if not isinstance(page_entries, list):
+            raise RuntimeError("Playlist analysis returned an invalid entry list.")
+        if not page_entries:
+            if page.get("has_more"):
+                raise RuntimeError("Playlist pagination stopped before all entries could be resolved.")
+            break
+
+        for entry in page_entries:
+            if not isinstance(entry, dict):
+                raise RuntimeError("A playlist entry could not be resolved; Mobster stopped rather than creating an incomplete video.")
+            entry_url = str(entry.get("url") or "").strip()
+            parsed_entry = urlsplit(entry_url)
+            if parsed_entry.scheme not in ("http", "https") or not parsed_entry.hostname:
+                raise RuntimeError("A playlist entry has no valid public media URL; Mobster stopped rather than creating an incomplete video.")
+            entries.append({
+                "url": entry_url,
+                "title": str(entry.get("title") or ("Video %d" % len(entries) + 1)),
+                "id": str(entry.get("id") or ""),
+                "extractor": str(entry.get("extractor") or ""),
+            })
+            if len(entries) > 1000:
+                raise RuntimeError("Single-file playlist downloads are limited to 1,000 videos.")
+
+        if not page.get("has_more"):
+            break
+        try:
+            next_start = int(page.get("next_start") or (start + len(page_entries)))
+        except (TypeError, ValueError):
+            next_start = start
+        if next_start <= start:
+            raise RuntimeError("Playlist pagination stopped making progress.")
+        start = next_start
+
+    if not entries:
+        raise RuntimeError("No downloadable videos were found in this playlist.")
+    if expected_count > 0 and len(entries) < expected_count:
+        raise RuntimeError(
+            "Only %d of %d playlist entries could be resolved; Mobster stopped rather than creating an incomplete video."
+            % (len(entries), expected_count)
+        )
+    if expected_count > 0 and len(entries) != expected_count:
+        raise RuntimeError("The resolved playlist count changed; Mobster stopped rather than creating an incomplete video.")
+
+    playlist_identity = _playlist_url_identity(url)
+    if playlist_id:
+        host = (urlsplit(url).hostname or "").lower()
+        playlist_identity = host + "|" + playlist_id
+    playlist_key = hashlib.sha256(playlist_identity.encode("utf-8", errors="replace")).hexdigest()
+    entry_fingerprints = [_playlist_fingerprint(entry["url"]) for entry in entries]
+
+    manifest_path = os.path.join(output_dir, "playlist_manifest.json")
+    manifest = None
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as stream:
+            previous = json.load(stream)
+        if (
+            isinstance(previous, dict)
+            and previous.get("version") == 1
+            and previous.get("playlist_fingerprint") == playlist_key
+            and previous.get("quality") == quality_label
+            and previous.get("entry_fingerprints") == entry_fingerprints
+        ):
+            manifest = previous
+    except (OSError, ValueError, TypeError):
+        manifest = None
+
+    if manifest is None:
+        manifest = {
+            "version": 1,
+            "playlist_fingerprint": playlist_key,
+            "quality": quality_label,
+            "entry_fingerprints": entry_fingerprints,
+            "target_height": None,
+            "analysis": {},
+            "completed": {},
+        }
+    if not isinstance(manifest.get("analysis"), dict):
+        manifest["analysis"] = {}
+    if not isinstance(manifest.get("completed"), dict):
+        manifest["completed"] = {}
+
+    def completed_items():
+        results = []
+        for item_index, fingerprint in enumerate(entry_fingerprints, 1):
+            record = manifest["completed"].get(fingerprint)
+            if _playlist_completed_record_is_valid(output_dir, item_index, record):
+                results.append(_playlist_result_item(
+                    item_index, manifest["analysis"].get(fingerprint), record
+                ))
+        return results
+
+    _write_playlist_manifest(output_dir, manifest)
+
+    # Analyze the full list before downloading so every item can share one
+    # achievable output height. Completed analysis is reused after a pause.
+    for item_index, (entry, fingerprint) in enumerate(zip(entries, entry_fingerprints), 1):
+        if fingerprint in manifest["analysis"]:
+            continue
+        command = _playlist_control_command(control_path)
+        if command == "pause":
+            _write_playlist_manifest(output_dir, manifest)
+            return json.dumps({
+                "ok": True, "paused": True, "title": playlist_title,
+                "count": len(entries), "items": completed_items(),
+            })
+        if command == "cancel":
+            _write_playlist_manifest(output_dir, manifest)
+            return json.dumps({
+                "ok": True, "cancelled": True, "title": playlist_title,
+                "count": len(entries), "items": completed_items(),
+            })
+
+        analysis_raw = analyze(
+            entry["url"], qjs_path, None, "playlist_single_file", headers_json
+        )
+        try:
+            analysis = json.loads(analysis_raw)
+        except (TypeError, ValueError) as error:
+            raise RuntimeError("Video %d of %d returned invalid analysis." % (item_index, len(entries))) from error
+        if not analysis.get("ok", False):
+            raise RuntimeError(
+                "Video %d of %d could not be analyzed: %s"
+                % (item_index, len(entries), analysis.get("error") or "unknown extraction error")
+            )
+
+        raw_formats = dedupe_download_formats(analysis.get("formats") or [])
+        direct_media = (
+            bool(analysis.get("direct_media"))
+            and str(analysis.get("mime_type") or "").lower().startswith("video/")
+        )
+        safe_formats = []
+        for raw_format in raw_formats:
+            if not isinstance(raw_format, dict) or not raw_format.get("format_id"):
+                continue
+            try:
+                height = max(0, int(raw_format.get("height") or 0))
+            except (TypeError, ValueError):
+                height = 0
+            resolution = str(raw_format.get("resolution") or "")
+            if height <= 0 and (
+                not direct_media or resolution.lower().startswith("audio only")
+            ):
+                continue
+            try:
+                bitrate = max(0.0, float(raw_format.get("tbr") or 0))
+            except (TypeError, ValueError):
+                bitrate = 0.0
+            try:
+                size = max(0, int(raw_format.get("filesize") or 0))
+            except (TypeError, ValueError):
+                size = 0
+            safe_formats.append({
+                "format_id": str(raw_format.get("format_id")),
+                "height": height,
+                "tbr": bitrate,
+                "filesize": size,
+                "ext": str(raw_format.get("ext") or ""),
+                "separate": bool(raw_format.get("separate")),
+                "resolution": resolution,
+            })
+        if not safe_formats:
+            raise RuntimeError("Video %d of %d has no downloadable video format." % (item_index, len(entries)))
+
+        manifest["analysis"][fingerprint] = {
+            "title": str(analysis.get("title") or entry.get("title") or ("Video %d" % item_index)),
+            "formats": safe_formats,
+            "default_format_id": str(analysis.get("default_format_id") or ""),
+            "direct_media": direct_media,
+            "max_height": max((item["height"] for item in safe_formats), default=0),
+        }
+        _write_playlist_manifest(output_dir, manifest)
+
+    available_heights = [
+        int(manifest["analysis"][fingerprint].get("max_height") or 0)
+        for fingerprint in entry_fingerprints
+        if int(manifest["analysis"][fingerprint].get("max_height") or 0) > 0
+    ]
+    if requested_height:
+        target_height = min([requested_height] + available_heights) if available_heights else requested_height
+    else:
+        target_height = min(available_heights) if available_heights else 0
+
+    for fingerprint in entry_fingerprints:
+        record = manifest["analysis"][fingerprint]
+        formats = record.get("formats") or []
+        video_formats = [item for item in formats if int(item.get("height") or 0) > 0]
+        if video_formats:
+            eligible = [
+                item for item in video_formats
+                if target_height <= 0 or int(item.get("height") or 0) <= target_height
+            ]
+            candidates = eligible or video_formats
+            selected = max(candidates, key=lambda item: (
+                int(item.get("height") or 0),
+                float(item.get("tbr") or 0),
+                int(item.get("filesize") or 0),
+                not bool(item.get("separate")),
+                str(item.get("ext") or "").lower() == "mp4",
+            ))
+        else:
+            default_id = record.get("default_format_id")
+            selected = next(
+                (item for item in formats if str(item.get("format_id")) == str(default_id)),
+                formats[0] if formats else None,
+            )
+        if selected is None:
+            raise RuntimeError("A playlist video has no compatible downloadable format.")
+        record["selected_format_id"] = str(selected.get("format_id") or "")
+        record["selected_height"] = int(selected.get("height") or 0)
+    manifest["target_height"] = target_height
+    _write_playlist_manifest(output_dir, manifest)
+
+    results = []
+    total = len(entries)
+    for item_index, (entry, fingerprint) in enumerate(zip(entries, entry_fingerprints), 1):
+        analysis_record = manifest["analysis"][fingerprint]
+        cached = manifest["completed"].get(fingerprint)
+        if _playlist_completed_record_is_valid(output_dir, item_index, cached):
+            result_item = _playlist_result_item(item_index, analysis_record, cached)
+            results.append(result_item)
+            _playlist_progress(
+                progress_path, int(item_index * 100 / total),
+                "Downloaded video %d of %d" % (item_index, total), item_index, total
+            )
+            continue
+        if cached is not None:
+            manifest["completed"].pop(fingerprint, None)
+            _write_playlist_manifest(output_dir, manifest)
+
+        command = _playlist_control_command(control_path)
+        if command == "pause":
+            return json.dumps({
+                "ok": True, "paused": True, "title": playlist_title,
+                "count": total, "target_height": target_height, "items": results,
+            })
+        if command == "cancel":
+            return json.dumps({
+                "ok": True, "cancelled": True, "title": playlist_title,
+                "count": total, "target_height": target_height, "items": results,
+            })
+
+        item_dir = os.path.join(output_dir, "item_%05d" % item_index)
+        os.makedirs(item_dir, exist_ok=True)
+        try:
+            download_raw = download(
+                entry["url"],
+                analysis_record["selected_format_id"],
+                item_dir,
+                progress_path,
+                control_path,
+                qjs_path,
+                headers_json,
+            )
+            download_result = json.loads(download_raw)
+        except Exception:
+            command = _playlist_control_command(control_path)
+            if command == "pause":
+                return json.dumps({
+                    "ok": True, "paused": True, "title": playlist_title,
+                    "count": total, "target_height": target_height, "items": results,
+                })
+            if command == "cancel":
+                return json.dumps({
+                    "ok": True, "cancelled": True, "title": playlist_title,
+                    "count": total, "target_height": target_height, "items": results,
+                })
+            raise
+
+        if download_result.get("paused"):
+            return json.dumps({
+                "ok": True, "paused": True, "title": playlist_title,
+                "count": total, "target_height": target_height, "items": results,
+            })
+        if download_result.get("cancelled"):
+            return json.dumps({
+                "ok": True, "cancelled": True, "title": playlist_title,
+                "count": total, "target_height": target_height, "items": results,
+            })
+        if download_result.get("ok") is False:
+            raise RuntimeError(download_result.get("error") or "A playlist video download failed.")
+
+        completed_record = {
+            "index": item_index,
+            "title": str(analysis_record.get("title") or entry.get("title") or ("Video %d" % item_index)),
+            "format_id": analysis_record["selected_format_id"],
+            "height": int(analysis_record.get("selected_height") or 0),
+            "needs_merge": bool(download_result.get("needs_merge")),
+            "output_ext": str(download_result.get("output_ext") or "mp4"),
+        }
+        if completed_record["needs_merge"]:
+            video_path = download_result.get("video_path")
+            audio_path = download_result.get("audio_path")
+            if not _playlist_path_is_valid(item_dir, video_path) or not _playlist_path_is_valid(item_dir, audio_path):
+                raise RuntimeError("A playlist video is missing one of its downloaded streams.")
+            completed_record["video_path"] = video_path
+            completed_record["audio_path"] = audio_path
+        else:
+            media_path = download_result.get("path")
+            if not _playlist_path_is_valid(item_dir, media_path):
+                raise RuntimeError("A playlist video did not produce a valid media file.")
+            completed_record["path"] = media_path
+
+        manifest["completed"][fingerprint] = completed_record
+        _write_playlist_manifest(output_dir, manifest)
+        result_item = _playlist_result_item(item_index, analysis_record, completed_record)
+        results.append(result_item)
+        _playlist_progress(
+            progress_path, int(item_index * 100 / total),
+            "Downloaded video %d of %d" % (item_index, total), item_index, total
+        )
+
+        command = _playlist_control_command(control_path)
+        if command == "pause":
+            return json.dumps({
+                "ok": True, "paused": True, "title": playlist_title,
+                "count": total, "target_height": target_height, "items": results,
+            })
+        if command == "cancel":
+            return json.dumps({
+                "ok": True, "cancelled": True, "title": playlist_title,
+                "count": total, "target_height": target_height, "items": results,
+            })
+
+    manifest["status"] = "downloaded"
+    _write_playlist_manifest(output_dir, manifest)
+    return json.dumps({
+        "ok": True,
+        "title": playlist_title,
+        "count": total,
+        "target_height": target_height,
+        "items": results,
+    })
