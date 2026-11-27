@@ -2,7 +2,7 @@
 
 Updated: 2026-11-27  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source head at this checkpoint, immediately before this tracker update: `7e27f779d57c5ecd961f8518a26238de5c4b4ae3`
+Source head at this checkpoint, immediately before this tracker update: `abea47ad87ff2f9782b30a9573ee082034670635`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -121,6 +121,12 @@ Status key: `USER-CONFIRMED` = the user previously reported the behavior working
 - `be9e96e974739ec007074a4181d7eb775cda9fef` — correct README search, account/privacy and OpenCode-only APK build guidance; remove the obsolete hard-coded administrator email/deploy instructions.
 - `248a4614e0eec4e2911d9ae0a0cc5d2008828067` — mark the older full-width Home UX proposal as superseded where it conflicts with the later mockup.
 - `b88828c7aff5760d6f77a1463bda53620d6ebad5` and `3c56084d78f8d7376fcf53500eb91e188e86bf01` — add global-discovery implementation and playback-diagnostics evidence.
+
+## Privacy-preserving discovery query lanes — 2026-11-27
+
+- `9ebf3db5e30fb3371e747b5555fc82c33321ac69` — port the reviewed recovery-branch topic-lane retrieval into active `feed_bridge.py`. Only a whitelist of coarse categories from local `topic_affinity` may guide provider queries; personal titles, search history, creator identities and followed-creator names are not included in external search terms.
+- `abea47ad87ff2f9782b30a9573ee082034670635` — add offline unit coverage for topic whitelist, local-history privacy, surface suffixes and cold-start fallback lanes.
+- Status: **implemented in source; tests added but not executed**. No feed latency or on-device personalization claim is made.
 
 ## Build and validation policy
 
