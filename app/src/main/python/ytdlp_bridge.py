@@ -1523,6 +1523,14 @@ def _playlist_fingerprint(value):
     return hashlib.sha256(identity.encode("utf-8", errors="replace")).hexdigest()
 
 
+def _playlist_entry_fingerprint(entry):
+    identity = _playlist_url_identity(entry.get("url"))
+    stable_id = str(entry.get("id") or "")
+    extractor = str(entry.get("extractor") or "")
+    material = extractor + "|" + stable_id + "|" + identity
+    return hashlib.sha256(material.encode("utf-8", errors="replace")).hexdigest()
+
+
 def _playlist_control_command(control_path):
     if not control_path or not os.path.isfile(control_path):
         return ""
@@ -1617,6 +1625,9 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
     selected format metadata and app-owned local paths; request URLs and
     browser headers are never persisted.
     """
+    parsed_playlist = urlsplit(str(url or "").strip())
+    if parsed_playlist.scheme not in ("http", "https") or not parsed_playlist.hostname:
+        raise RuntimeError("Enter a valid public http or https playlist URL.")
     os.makedirs(output_dir, exist_ok=True)
     quality_label = str(quality or "Best available").strip() or "Best available"
     requested_match = re.search(r"(\d{3,4})\s*p?", quality_label, re.IGNORECASE)
@@ -1703,7 +1714,7 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
         host = (urlsplit(url).hostname or "").lower()
         playlist_identity = host + "|" + playlist_id
     playlist_key = hashlib.sha256(playlist_identity.encode("utf-8", errors="replace")).hexdigest()
-    entry_fingerprints = [_playlist_fingerprint(entry["url"]) for entry in entries]
+    entry_fingerprints = [_playlist_entry_fingerprint(entry) for entry in entries]
 
     manifest_path = os.path.join(output_dir, "playlist_manifest.json")
     manifest = None
