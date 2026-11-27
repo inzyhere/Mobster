@@ -4,7 +4,7 @@ on:
   push:
     branches: [ feature/mobster-discovery-feed, integration/mobster-nov27 ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, feature/mobster-discovery-feed ]
   workflow_dispatch:
     inputs:
       build_apk:
