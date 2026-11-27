@@ -590,10 +590,23 @@ private fun DiscoverySearchScreen(
         if (!hasSearched && suggestions.isEmpty() && query.isBlank()) {
             Text("Popular Topics", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.lg, bottom = MobsterSpacing.sm),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                listOf("Trending", "Music", "Gaming", "Comedy").forEach { term ->
-                    FilterChip(selected = false, onClick = { runSearch(term) }, label = { Text(term) })
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+            ) {
+                listOf(
+                    listOf("Gaming", "Music", "Movies"),
+                    listOf("Travel", "Tech", "Sports")
+                ).forEach { rowTerms ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                        rowTerms.forEach { term ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { runSearch(term) },
+                                label = { Text(term) }
+                            )
+                        }
+                    }
                 }
             }
             if (history.isNotEmpty()) {
