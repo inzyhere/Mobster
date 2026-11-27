@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 fun HomeDashboard(
     onSearch: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenSettings: () -> Unit,
     onOpenSource: (String) -> Unit,
     onOpenHistory: () -> Unit = {},
     onOpenShorts: () -> Unit = {},
@@ -20,7 +19,6 @@ fun HomeDashboard(
         homeReselectKey = homeReselectKey,
         onSearch = onSearch,
         onOpenDownloads = onOpenDownloads,
-        onOpenSettings = onOpenSettings,
         onOpenHistory = onOpenHistory,
         onOpenShorts = onOpenShorts,
         onOpenNotifications = onOpenNotifications
