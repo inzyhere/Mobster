@@ -1331,3 +1331,16 @@ This follow-up corrects implementation statuses that became stale after the 2026
 - Python test cases are present in source but have **not been executed** in this session.
 - Node/Functions tests, Android compilation, manifest/package/signature checks, emulator/device tests and the final OpenCode APK build remain outstanding.
 - Do not treat the source-level confirmations above as acceptance passes. Preserve the existing build gate and OpenCode-only final APK policy.
+
+## Playback branch and CI follow-up — 2026-11-27
+
+### Older playback/Shorts branch review
+
+Compared the current canonical ShortsFeedScreen.kt and VideoPlayerActivity.kt with fix/playback-shorts-stability. The older branch's 18-second Shorts timeout and previous player implementation do not form a safe drop-in patch: the current branch has since changed the feed request lifecycle, cache/preferences, engagement sync, ranking inputs, video model, playback callbacks and progress reporting. The current player also already contains the WebView transparent-background handling that appears as a fix in the older branch. No older Kotlin playback or Shorts files were cherry-picked. A timeout should be designed against the current coroutine/Chaquopy call boundary rather than copied over the newer flow.
+
+### Integration CI attempt
+
+- Added integration/mobster-nov27 to the push triggers for Android validation and Functions CI so the working branch can be checked without pushing to the canonical feature branch or building an APK.
+- GitHub created both workflow runs for commit 946be86904993c855f9454d13ebdefbdbd033de2, but both jobs completed as failures within roughly 2–3 seconds. The Jobs API reports empty step arrays and no runner name; the connector could not retrieve job logs. This looks like a runner/job-start failure, but the available evidence is insufficient to identify the root cause. It is not evidence of a source compilation or test failure.
+- The next source commit aligned the three download-root/job-directory declarations. It does not alter download behavior.
+- No Android compilation, Python unit tests, Node tests, emulator/device tests, or APK build has been verified in this session. The APK remains an OpenCode-only deliverable.
