@@ -1401,10 +1401,10 @@ Validation status remains blocked: the latest Android Actions run (`46045268741`
 
 ### Latest integration checkpoint — 2026-11-27
 
-- Integration branch head: `20d22501d4493c5c6415460c7c03c90b9668bb94`; canonical base head: `e20b4bfb1ee737a3e4c204036e374e26c0ef8d00`.
-- Compare result: 43 commits ahead, 0 behind; 12 changed paths. The 43 commits are the isolated working branch's accumulated source/documentation edits, not 43 unrelated feature merges.
+- Integration branch head at this checkpoint: `c001885c05860af97bde3cf00470e206d571d476`; canonical base head: `e20b4bfb1ee737a3e4c204036e374e26c0ef8d00`.
+- Compare result: 45 commits ahead, 0 behind; 12 changed paths. The 43 commits are the isolated working branch's accumulated source/documentation edits, not 43 unrelated feature merges.
 - Static source audit confirms the approved Home category set, inset Home cards, Search empty state/topics/result filters, Shorts Share rail, Player Like/Dislike/Save/Share with live reaction guard, Me Activity/Library/About and Community & posts entry points, Notifications/Playback/Downloads/Automatic Detection settings groups, About back route, and download storage fallback.
-- Android Actions run `46047208217` for the preceding integration head failed in approximately three seconds. The Jobs API exposes no runner name, no steps and no log URL; the log endpoint returns BlobNotFound. This is a validation blocker with no source-level diagnostic. Repeated pushes and one job rerun have shown the same pattern.
+- Latest Android Actions run `46047565088` for the current integration head failed in approximately three seconds. The Jobs API exposes no runner name, no steps and no log URL; the log endpoint returns BlobNotFound. This is a validation blocker with no source-level diagnostic. Repeated pushes and one job rerun have shown the same pattern.
 - Android pull-request validation now also targets `feature/mobster-discovery-feed`, so a future PR into the canonical branch will trigger the Android workflow.
 - Remaining product gaps that must not be faked: generic video comments, player Up Next/autoplay queue, channel-specific Subscribe from the player launch contract, and a separate native live-chat surface. Existing post comments and Pulse reactions are not substitutes for those systems.
 - Still required before merge: successful Kotlin/backend/Python validation, screenshot and interaction review in both themes and responsive sizes, and physical-device regression of playback, Shorts, downloads, live/Pulse, account and navigation. No APK has been built; final APK creation remains OpenCode-only.
