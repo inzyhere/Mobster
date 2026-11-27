@@ -688,13 +688,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private suspend fun normalizePlaylistPart(source: File, output: File, controlFile: File, requestedHeight: Int) {
-        val height = requestedHeight.coerceIn(360, 1080)
+        val height = requestedHeight.coerceIn(144, 1080)
         val width = ((height * 16 / 9) / 2) * 2
         output.delete()
         val filter = "scale=${width}:${height}:force_original_aspect_ratio=decrease," +
             "pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        // Use FFmpeg's built-in MPEG-4 encoder. The app ships the LGPL full
+        // artifact, not the GPL x264 variant, so libx264 is not a safe assumption.
         val command = "-y -i '${source.absolutePath}' -map 0:v:0 -map 0:a:0? " +
-            "-vf '${filter}' -c:v libx264 -preset ultrafast -crf 23 " +
+            "-vf '${filter}' -c:v mpeg4 -q:v 4 " +
             "-pix_fmt yuv420p -r 30 -c:a aac -b:a 128k -ar 48000 -ac 2 " +
             "-map_metadata -1 -movflags +faststart '${output.absolutePath}'"
         val completed = AtomicReference<com.arthenica.ffmpegkit.FFmpegSession?>(null)
