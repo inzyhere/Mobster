@@ -2,7 +2,7 @@ import json
 import os
 import re
 import hashlib
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from html.parser import HTMLParser
@@ -1565,6 +1565,47 @@ def _discovery_has_more(source_has_more, generic_discovery):
     return bool(source_has_more or generic_discovery)
 
 
+def _personalized_discovery_lanes(profile, surface, fallback_lanes):
+    """Use coarse, approved topic affinity to guide provider candidate retrieval.
+
+    Personal watch titles, searches and creator identities stay local. The full
+    profile is still used by the local ranker after candidates return; only
+    whitelisted topic categories are included in public provider search terms.
+    """
+    profile = profile if isinstance(profile, dict) else {}
+    suffix = "shorts" if surface == "shorts" else "videos"
+    allowed_topics = {
+        "gaming", "sports", "music", "comedy", "technology", "movies",
+        "dance", "food", "travel", "science", "news", "education",
+        "animation", "fitness", "animals", "fashion", "documentary",
+        "cooking", "history", "automotive", "business", "art",
+    }
+    weighted = Counter()
+    topic_affinity = profile.get("topic_affinity") or {}
+    if isinstance(topic_affinity, dict):
+        for topic, score in topic_affinity.items():
+            value = recommendation_engine._safe_float(score)
+            if value <= 0:
+                continue
+            for category in dict.fromkeys(recommendation_engine._tokens(topic)):
+                if category in allowed_topics:
+                    weighted[category] += min(12.0, value)
+
+    topics = []
+    for category, _score in weighted.most_common(8):
+        phrase = "%s %s" % (category, suffix)
+        if phrase not in topics:
+            topics.append(phrase)
+
+    # Keep exploration alive for cold starts and blend it with learned topics.
+    for lane in fallback_lanes:
+        if len(topics) >= 10:
+            break
+        if lane not in topics:
+            topics.append(lane)
+    return topics or list(fallback_lanes)
+
+
 def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='home'):
     """Build one mixed feed from provider candidates, then rank the combined pool."""
     query = (query or "").strip()
@@ -1622,6 +1663,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         "food shorts", "satisfying videos shorts", "pet videos shorts",
         "movie scene shorts", "travel shorts", "tech shorts",
     )
+    home_lanes = _personalized_discovery_lanes(profile, "home", home_lanes)
+    shorts_lanes = _personalized_discovery_lanes(profile, "shorts", shorts_lanes)
     # Home discovery fans out across independent video platforms. YouTube uses
     # yt-dlp's native search; other providers use domain-targeted public-index
     # searches. Unavailable providers are allowed to fail independently.
