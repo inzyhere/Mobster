@@ -53,6 +53,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.ClosedCaption
@@ -267,6 +271,9 @@ private fun PlayerScreen(
     var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
+    var liked by remember(url) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
+    var disliked by remember(url) { mutableStateOf(FeedEngagement.isDisliked(context, url)) }
+    var saved by remember(url) { mutableStateOf(FeedEngagement.isSaved(context, url)) }
     val activity = context as? Activity
     val originalRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -416,6 +423,64 @@ private fun PlayerScreen(
                             }
                             Text(uploader, style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = {
+                            FeedEngagement.toggleReaction(
+                                context, "like", url, title, uploader, platform,
+                                surface = recommendationSurface
+                            )
+                            liked = FeedEngagement.isLiked(context, url)
+                            disliked = FeedEngagement.isDisliked(context, url)
+                        }) {
+                            Icon(Icons.Outlined.FavoriteBorder, contentDescription = null,
+                                tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (liked) "Liked" else "Like")
+                        }
+                        TextButton(onClick = {
+                            FeedEngagement.toggleReaction(
+                                context, "dislike", url, title, uploader, platform,
+                                surface = recommendationSurface
+                            )
+                            liked = FeedEngagement.isLiked(context, url)
+                            disliked = FeedEngagement.isDisliked(context, url)
+                        }) {
+                            Icon(Icons.Outlined.ThumbDown, contentDescription = null,
+                                tint = if (disliked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (disliked) "Disliked" else "Dislike")
+                        }
+                        TextButton(onClick = {
+                            saved = FeedEngagement.toggleSaved(
+                                context, url, title, uploader, platform,
+                                surface = recommendationSurface
+                            )
+                        }) {
+                            Icon(Icons.Outlined.BookmarkBorder, contentDescription = null,
+                                tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (saved) "Saved" else "Save")
+                        }
+                        TextButton(onClick = {
+                            FeedEngagement.record(
+                                context, "share_intent", url, title, uploader, platform,
+                                surface = recommendationSurface
+                            )
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, url)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(send, "Share video"))
+                            }.onFailure {
+                                Toast.makeText(context, "Unable to share this video.", Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Icon(Icons.Outlined.Share, contentDescription = null)
+                            Text("Share")
                         }
                     }
                     if (description.isNotBlank()) {
