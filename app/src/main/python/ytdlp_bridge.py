@@ -1671,7 +1671,7 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
                 raise RuntimeError("A playlist entry has no valid public media URL; Mobster stopped rather than creating an incomplete video.")
             entries.append({
                 "url": entry_url,
-                "title": str(entry.get("title") or ("Video %d" % len(entries) + 1)),
+                "title": str(entry.get("title") or ("Video %d" % (len(entries) + 1))),
                 "id": str(entry.get("id") or ""),
                 "extractor": str(entry.get("extractor") or ""),
             })
@@ -1739,7 +1739,8 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
     def completed_items():
         results = []
         for item_index, fingerprint in enumerate(entry_fingerprints, 1):
-            record = manifest["completed"].get(fingerprint)
+            completion_key = "%d:%s" % (item_index, fingerprint)
+            record = manifest["completed"].get(completion_key)
             if _playlist_completed_record_is_valid(output_dir, item_index, record):
                 results.append(_playlist_result_item(
                     item_index, manifest["analysis"].get(fingerprint), record
@@ -1871,7 +1872,8 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
     total = len(entries)
     for item_index, (entry, fingerprint) in enumerate(zip(entries, entry_fingerprints), 1):
         analysis_record = manifest["analysis"][fingerprint]
-        cached = manifest["completed"].get(fingerprint)
+        completion_key = "%d:%s" % (item_index, fingerprint)
+        cached = manifest["completed"].get(completion_key)
         if _playlist_completed_record_is_valid(output_dir, item_index, cached):
             result_item = _playlist_result_item(item_index, analysis_record, cached)
             results.append(result_item)
@@ -1881,7 +1883,7 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
             )
             continue
         if cached is not None:
-            manifest["completed"].pop(fingerprint, None)
+            manifest["completed"].pop(completion_key, None)
             _write_playlist_manifest(output_dir, manifest)
 
         command = _playlist_control_command(control_path)
@@ -1957,7 +1959,7 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
                 raise RuntimeError("A playlist video did not produce a valid media file.")
             completed_record["path"] = media_path
 
-        manifest["completed"][fingerprint] = completed_record
+        manifest["completed"][completion_key] = completed_record
         _write_playlist_manifest(output_dir, manifest)
         result_item = _playlist_result_item(item_index, analysis_record, completed_record)
         results.append(result_item)
