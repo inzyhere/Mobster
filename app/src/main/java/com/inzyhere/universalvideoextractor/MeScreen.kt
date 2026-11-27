@@ -475,6 +475,22 @@ fun MeScreen(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                 ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { showOwnProfile = true },
+                        label = { Text("Activity") }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { libraryTab = "Watch later"; showLibrary = true },
+                        label = { Text("Library") }
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                ) {
                     if (signedInUid != null) {
                         MeStatTile("Saved", saved.size.toString(), Icons.Outlined.BookmarkBorder,
                             Modifier.weight(1f)) {
