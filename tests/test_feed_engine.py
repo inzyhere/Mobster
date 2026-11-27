@@ -3304,3 +3304,51 @@ class MobsterLiveDiscoverySurfaceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class PrivacyPreservingDiscoveryLaneTests(unittest.TestCase):
+    def test_provider_lanes_use_only_whitelisted_coarse_topic_affinity(self):
+        profile = {
+            "topic_affinity": {
+                "Science": 8,
+                "Gaming": 4,
+                "Celebrity gossip": 12,
+                "unapproved-private-category": 10,
+            },
+            "liked_titles": ["Private watch title alpha"],
+            "watched_titles": ["Private watch title beta"],
+            "searched_queries": ["Private search phrase"],
+            "creator_affinity": {"Private Creator Name": 9},
+            "followed_creators": ["Private Creator Name"],
+        }
+
+        lanes = feed_bridge._personalized_discovery_lanes(
+            profile, "home", ["music performances", "gaming highlights"]
+        )
+
+        self.assertEqual(lanes[0], "science videos")
+        self.assertIn("gaming videos", lanes)
+        self.assertIn("music performances", lanes)
+        self.assertLessEqual(len(lanes), 10)
+        joined = " ".join(lanes).lower()
+        for private_value in (
+            "private watch title",
+            "private search phrase",
+            "private creator name",
+            "celebrity",
+            "unapproved",
+        ):
+            self.assertNotIn(private_value, joined)
+
+    def test_discovery_lane_suffix_matches_surface(self):
+        lanes = feed_bridge._personalized_discovery_lanes(
+            {"topic_affinity": {"Sports": 3}}, "shorts", ["gaming shorts"]
+        )
+        self.assertEqual(lanes[0], "sports shorts")
+        self.assertIn("gaming shorts", lanes)
+
+    def test_cold_start_keeps_editorial_fallback_lanes(self):
+        fallback = ["music performances", "science videos", "travel videos"]
+        self.assertEqual(
+            feed_bridge._personalized_discovery_lanes({}, "home", fallback),
+            fallback,
+        )
