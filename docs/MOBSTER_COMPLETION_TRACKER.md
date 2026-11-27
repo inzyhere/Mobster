@@ -2,7 +2,7 @@
 
 Updated: 2026-11-27  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source head at this checkpoint, immediately before this tracker update: `abea47ad87ff2f9782b30a9573ee082034670635`
+Source head at this checkpoint, immediately before this tracker update: `46ca9184d4bfbc647a08f890185f787406298b69`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -21,7 +21,7 @@ This tracker separates source implementation from verified behavior. A commit, a
 - The active branch contains 178 tracked blobs at that checkpoint. All nine live branch heads and their commit/path differences were inspected. Commit-ahead counts are ancestry facts, not instructions to merge.
 - Account/cloud source is already represented in active code for the sampled API, rules and account surfaces; newer active discovery/playback files remain authoritative.
 - The recovery UI branch's later privacy fix is not in active `feed_bridge.py`: provider query lanes must use only whitelisted coarse `topic_affinity` categories. Watch titles, searches and creator identities must remain local and must not be sent to provider search endpoints. This selective port is pending.
-- The approved playlist branch contributes a separate-file / one-ordered-MP4 choice. The one-MP4 path is pending selective port; its old build script and workflow changes are not imported.
+- The approved playlist branch contributes a separate-file / one-ordered-MP4 choice. The Python one-MP4 core is now ported in `22c0f69baff8c0b4958567eb768a2032a9e5f154`; Android worker, queue metadata, Search UI and browser entry-point integration remain pending. The old build script and workflow changes are not imported.
 - The active source currently contains a stale Downloads-tab mismatch and a few legacy Vidzap strings in extraction diagnostics/path helpers. Those are source cleanup items, not evidence that the previously user-reviewed APK showed old branding.
 - Latest checked active/playlist commits have no GitHub status checks or workflow runs. No tests, Android build, APK, emulator/device test or deployment is claimed.
 
@@ -127,6 +127,13 @@ Status key: `USER-CONFIRMED` = the user previously reported the behavior working
 - `9ebf3db5e30fb3371e747b5555fc82c33321ac69` — port the reviewed recovery-branch topic-lane retrieval into active `feed_bridge.py`. Only a whitelist of coarse categories from local `topic_affinity` may guide provider queries; personal titles, search history, creator identities and followed-creator names are not included in external search terms.
 - `abea47ad87ff2f9782b30a9573ee082034670635` — add offline unit coverage for topic whitelist, local-history privacy, surface suffixes and cold-start fallback lanes.
 - Status: **implemented in source; tests added but not executed**. No feed latency or on-device personalization claim is made.
+
+## Single-file playlist Python layer — 2026-11-27
+
+- `22c0f69baff8c0b4958567eb768a2032a9e5f154` — add a complete-playlist downloader with a 1,000-entry cap, ordered item analysis, explicit quality selection, direct-video URL support and a private manifest keyed by URL/playlist fingerprints. The manifest stores hashes rather than signed source URLs or request headers.
+- Resume reuses validated completed items and continues partially downloaded items through the existing downloader's range-resume path. Missing playlist entries fail closed; no incomplete combined output is accepted.
+- `46ca9184d4bfbc647a08f890185f787406298b69` — add offline regression tests for pause/resume without duplicate downloads, direct media without height metadata, incomplete-playlist rejection and source-token exclusion from the manifest.
+- Status: **Python source and tests added; test execution pending.** Kotlin normalization/concatenation, MediaStore publication and UI entry points are not yet integrated.
 
 ## Build and validation policy
 
