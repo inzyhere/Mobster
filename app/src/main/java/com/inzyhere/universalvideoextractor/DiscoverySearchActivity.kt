@@ -526,7 +526,7 @@ private fun DiscoverySearchScreen(
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent
                 ),
-                placeholder = { Text("Search videos, music or creators") },
+                placeholder = { Text("Search videos, creators, music...") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -659,7 +659,7 @@ private fun DiscoverySearchScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Discover videos across the web",
+                        "Discover millions of videos across the web",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
