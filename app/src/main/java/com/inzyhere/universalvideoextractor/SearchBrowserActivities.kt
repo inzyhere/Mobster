@@ -109,6 +109,7 @@ class SearchActivity : ComponentActivity() {
                 var playlistHasMore by remember { mutableStateOf(false) }
                 var playlistLoadingMore by remember { mutableStateOf(false) }
                 var showPlaylistQuality by remember { mutableStateOf(false) }
+                var showSingleFileQuality by remember { mutableStateOf(false) }
                 var playlistQuality by remember { mutableStateOf(getSharedPreferences("vidzap_settings", 0).getString("default_quality", "Best available") ?: "Best available") }
                 var formats by remember { mutableStateOf(emptyList<VideoFormat>()) }
                 var selected by remember { mutableStateOf("") }
@@ -133,6 +134,8 @@ class SearchActivity : ComponentActivity() {
                         playlistEntries = emptyList()
                         playlistTotalCount = 0
                         selectedPlaylistUrls = emptySet()
+                        showPlaylistQuality = false
+                        showSingleFileQuality = false
                         playlistNextStart = 1
                         playlistHasMore = false
                         formats = emptyList()
@@ -281,6 +284,59 @@ class SearchActivity : ComponentActivity() {
                     }
                 }
 
+                fun queueSingleFilePlaylist(quality: String = playlistQuality) {
+                    if (resolvedUrl.isBlank() || !isProbablePlaylistUrl(resolvedUrl) || playlistQueueing) return
+                    scope.launch {
+                        playlistQueueing = true
+                        status = "Preparing the complete playlist for one MP4 file…"
+                        try {
+                            val jobDir = File(
+                                getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                                "mobster_jobs/${UUID.randomUUID()}"
+                            )
+                            val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
+                            val plannedStartAt = scheduledAtMillis ?: 0L
+                            val input = Data.Builder()
+                                .putString(DownloadWorker.KEY_URL, resolvedUrl)
+                                .putString(DownloadWorker.KEY_FORMAT, quality)
+                                .putString(DownloadWorker.KEY_TITLE, title.ifBlank { "Complete playlist" })
+                                .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
+                                .putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, true)
+                                .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
+                            headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
+                            val requestData = input.build()
+                            val initialDelay = (plannedStartAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                            withContext(Dispatchers.IO) {
+                                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                                    .setConstraints(DownloadWorker.networkConstraints(this@SearchActivity))
+                                    .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
+                                    .setInputData(requestData)
+                                    .addTag(DownloadWorker.TAG)
+                                    .build()
+                                DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
+                                WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
+                                    DownloadWorker.uniqueName(jobDir.name), ExistingWorkPolicy.REPLACE, request
+                                ).result.get()
+                            }
+                            status = "Complete playlist download queued · the final output will be one MP4."
+                            Toast.makeText(
+                                this@SearchActivity,
+                                "Complete playlist download started",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } catch (error: Exception) {
+                            status = "Could not queue the complete playlist: ${error.message ?: "unknown error"}"
+                            Toast.makeText(
+                                this@SearchActivity,
+                                "Couldn't start the complete playlist download",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } finally {
+                            playlistQueueing = false
+                        }
+                    }
+                }
+
                 fun loadMorePlaylist() {
                     if (!playlistHasMore || playlistLoadingMore || resolvedUrl.isBlank()) return
                     scope.launch {
@@ -342,6 +398,8 @@ class SearchActivity : ComponentActivity() {
                         playlistEntries = emptyList()
                         playlistTotalCount = 0
                         selectedPlaylistUrls = emptySet()
+                        showPlaylistQuality = false
+                        showSingleFileQuality = false
                         selected = ""
                         resolvedUrl = ""
                         status = if (candidates.size > 1) "Checking page and detected player source…" else "Analyzing link…"
@@ -557,6 +615,69 @@ class SearchActivity : ComponentActivity() {
                         }
                         if (playlistEntries.isNotEmpty()) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            OutlinedButton(
+                                onClick = { showSingleFileQuality = true },
+                                enabled = !playlistQueueing && !analyzing,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Outlined.Download, null)
+                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Text("Download complete playlist as one MP4")
+                            }
+                            if (showSingleFileQuality) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(MobsterCorners.card),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Column(
+                                        Modifier.padding(MobsterSpacing.md),
+                                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                                    ) {
+                                        Text(
+                                            "Choose video quality",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            "Mobster downloads the playlist in order, normalizes the videos and combines them into one MP4. It can take longer and needs extra free storage. The limit is 1,000 videos.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        listOf("Best available", "1080p", "720p", "480p", "360p").forEach { quality ->
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                RadioButton(
+                                                    selected = playlistQuality == quality,
+                                                    onClick = { playlistQuality = quality }
+                                                )
+                                                Text(quality, style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                queueSingleFilePlaylist(playlistQuality)
+                                                showSingleFileQuality = false
+                                            },
+                                            enabled = !playlistQueueing && resolvedUrl.isNotBlank(),
+                                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                                        ) {
+                                            if (playlistQueueing) {
+                                                CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                                            } else {
+                                                Icon(Icons.Outlined.Download, null)
+                                            }
+                                            Spacer(Modifier.padding(horizontal = 4.dp))
+                                            Text("Download as one MP4")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { showSingleFileQuality = false },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Cancel")
+                                        }
+                                    }
+                                }
+                            }
                             Button(
                                 onClick = {
                                     selectedPlaylistUrls = playlistEntries.map { it.url }.toSet()
