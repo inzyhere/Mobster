@@ -1,8 +1,11 @@
 name: Functions CI
 
 on:
-  pull_request:
+  push:
     branches: [feature/mobster-discovery-feed]
+    paths: ["functions/**", "firestore.rules", ".github/workflows/functions.yml"]
+  pull_request:
+    branches: [main, feature/mobster-discovery-feed]
     paths: ["functions/**", "firestore.rules", ".github/workflows/functions.yml"]
 
 permissions:
