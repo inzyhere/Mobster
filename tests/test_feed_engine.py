@@ -3352,3 +3352,112 @@ class PrivacyPreservingDiscoveryLaneTests(unittest.TestCase):
             feed_bridge._personalized_discovery_lanes({}, "home", fallback),
             fallback,
         )
+
+class ResumablePlaylistDownloadTests(unittest.TestCase):
+    def test_combined_playlist_download_resumes_without_redownloading_completed_items(self):
+        entries = [
+            {"url": "https://media.example.test/one.mp4?token=private-one", "title": "Lesson one"},
+            {"url": "https://media.example.test/two.mp4?token=private-two", "title": "Lesson two"},
+        ]
+        page = {
+            "ok": True, "is_playlist": True, "title": "Course playlist",
+            "playlist_count": 2, "has_more": False, "entries": entries,
+        }
+        downloaded = []
+        analyzed = []
+        with tempfile.TemporaryDirectory() as output_dir:
+            control_path = os.path.join(output_dir, "control")
+
+            def fake_analyze(video_url, *args):
+                analyzed.append(video_url)
+                height = 720 if "one.mp4" in video_url else 480
+                return json.dumps({
+                    "ok": True,
+                    "title": "Lesson one" if height == 720 else "Lesson two",
+                    "formats": [{"format_id": "best", "height": height, "tbr": 1000}],
+                    "default_format_id": "best",
+                })
+
+            def fake_download(video_url, format_id, item_dir, progress_path, control, qjs, headers):
+                downloaded.append(video_url)
+                os.makedirs(item_dir, exist_ok=True)
+                path = os.path.join(item_dir, "clip.mp4")
+                with open(path, "wb") as stream:
+                    stream.write(b"verified-media")
+                if len(downloaded) == 1:
+                    with open(control_path, "w", encoding="utf-8") as stream:
+                        stream.write("pause")
+                return json.dumps({"path": path})
+
+            with patch.object(ytdlp_bridge, "analyze_playlist", return_value=json.dumps(page)), \
+                 patch.object(ytdlp_bridge, "analyze", side_effect=fake_analyze), \
+                 patch.object(ytdlp_bridge, "download", side_effect=fake_download):
+                paused = json.loads(ytdlp_bridge.download_playlist(
+                    "https://www.youtube.com/playlist?list=course123456",
+                    "Best available", output_dir, control_path=control_path
+                ))
+                self.assertTrue(paused["paused"])
+                self.assertEqual(len(paused["items"]), 1)
+                self.assertEqual(len(downloaded), 1)
+
+                os.remove(control_path)
+                completed = json.loads(ytdlp_bridge.download_playlist(
+                    "https://www.youtube.com/playlist?list=course123456",
+                    "Best available", output_dir, control_path=control_path
+                ))
+
+            self.assertTrue(completed["ok"])
+            self.assertEqual(completed["count"], 2)
+            self.assertEqual(completed["target_height"], 480)
+            self.assertEqual([item["index"] for item in completed["items"]], [1, 2])
+            self.assertEqual(len(downloaded), 2)
+            self.assertEqual(len(analyzed), 2)
+            with open(os.path.join(output_dir, "playlist_manifest.json"), "r", encoding="utf-8") as stream:
+                manifest_text = stream.read()
+            self.assertNotIn("private-one", manifest_text)
+            self.assertNotIn("private-two", manifest_text)
+
+    def test_combined_playlist_accepts_direct_video_formats_without_height(self):
+        entry = {"url": "https://media.example.test/stream", "title": "Direct stream"}
+        page = {
+            "ok": True, "is_playlist": True, "title": "Direct playlist",
+            "playlist_count": 1, "has_more": False, "entries": [entry],
+        }
+        with tempfile.TemporaryDirectory() as output_dir:
+            def fake_download(video_url, format_id, item_dir, progress_path, control, qjs, headers):
+                os.makedirs(item_dir, exist_ok=True)
+                path = os.path.join(item_dir, "direct.mp4")
+                with open(path, "wb") as stream:
+                    stream.write(b"direct-media")
+                self.assertEqual(format_id, "best")
+                return json.dumps({"path": path})
+
+            with patch.object(ytdlp_bridge, "analyze_playlist", return_value=json.dumps(page)), \
+                 patch.object(ytdlp_bridge, "analyze", return_value=json.dumps({
+                     "ok": True, "direct_media": True, "mime_type": "video/mp4",
+                     "formats": [{"format_id": "best", "height": 0}],
+                     "default_format_id": "best",
+                 })), \
+                 patch.object(ytdlp_bridge, "download", side_effect=fake_download):
+                result = json.loads(ytdlp_bridge.download_playlist(
+                    "https://www.youtube.com/playlist?list=direct123456",
+                    "720p", output_dir
+                ))
+
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["target_height"], 720)
+            self.assertEqual(len(result["items"]), 1)
+
+    def test_combined_playlist_fails_closed_when_entries_are_missing(self):
+        page = {
+            "ok": True, "is_playlist": True, "title": "Incomplete course",
+            "playlist_count": 2, "has_more": False,
+            "entries": [{"url": "https://media.example.test/one.mp4", "title": "Lesson one"}],
+        }
+        with tempfile.TemporaryDirectory() as output_dir:
+            with patch.object(ytdlp_bridge, "analyze_playlist", return_value=json.dumps(page)):
+                with self.assertRaisesRegex(RuntimeError, "rather than creating an incomplete video"):
+                    ytdlp_bridge.download_playlist(
+                        "https://www.youtube.com/playlist?list=incomplete123",
+                        "Best available", output_dir
+                    )
