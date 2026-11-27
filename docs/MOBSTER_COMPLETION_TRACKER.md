@@ -1306,3 +1306,27 @@ This scan examined the repository metadata, recursive tracked-file trees, core a
 - Security hardening: account-deletion reauthentication and MFA continuation are bound to the UID that initiated deletion, preventing an account switch during the challenge from redirecting the destructive action.
 - MFA eligibility is gated to Firebase users with a verified non-alias contact email. The synthetic username/password alias is not deliverable and cannot satisfy Firebase's MFA prerequisite; a first-class verified contact-email path remains outstanding before SMS MFA can be offered to every account.
 - Firebase Console configuration, deployment of the updated Functions and Firestore rules, Android compilation, automated test execution, Firebase emulator checks, real SMS/MFA delivery, provider collision recovery, account-switch testing and physical-device UX remain outstanding. No tests/builds/deployments are claimed as completed.
+
+## Source reconciliation follow-up — 2026-11-27
+
+This follow-up corrects implementation statuses that became stale after the 2026-11-27 checkpoint above. It is based on source inspection on the integration branch forked from the current `feature/mobster-discovery-feed` head. It does not represent a build or runtime test.
+
+### Confirmed present in current source (still unverified at runtime)
+
+- **Privacy-preserving provider discovery lanes:** `feed_bridge.py` derives provider search lanes only from whitelisted coarse `topic_affinity` categories, blends editorial fallback lanes, and keeps watch titles, search phrases and creator identities out of provider query strings. `PrivacyPreservingDiscoveryLaneTests` covers topic whitelisting, private-history exclusion, Shorts suffixes and cold-start fallbacks.
+- **Complete playlist as one MP4:** the current Android path is wired through `SearchActivity` quality selection, the in-app browser's playlist handoff, and MainActivity's external shared-link routing. `KEY_PLAYLIST_MODE` is persisted by `DownloadTaskManager`; `DownloadWorker` invokes `ytdlp_bridge.download_playlist`, validates item count/order and the 1,000-item ceiling, normalizes each item and concatenates the ordered parts before publishing one MP4. The Python suite contains pause/resume, direct-media-without-height, incomplete-playlist rejection and manifest token-redaction tests. This supersedes the earlier statement that the Android worker/UI entry points were still pending.
+- **Downloads filters:** `VidzapScreens.kt` currently renders All / Downloading / Completed filters and applies the corresponding job lists. This supersedes the earlier stale-tab mismatch note.
+- **External sharing:** MainActivity extracts supported shared URLs from Android SEND / SEND_MULTIPLE / PROCESS_TEXT / VIEW payloads and routes the URL into SearchActivity. This is source evidence only; actual app chooser/share behavior remains unverified.
+
+### Branch disposition update
+
+- `feature/mobster-discovery-feed` remains the canonical implementation source. A separate working branch, `integration/mobster-nov27`, was created from it to keep subsequent reconciliation changes isolated.
+- The recovery branch's privacy-preserving topic-lane change is now present in the canonical source. Its remaining changed Kotlin files overlap newer active Home, Shorts and player implementations; do not merge or cherry-pick those files wholesale. Any candidate must be compared against current source and proven to add a still-missing behavior.
+- The playlist branch remains a historical source of the approved feature, but its whole branch must not be merged. The relevant Python and Android integration is now present in the canonical source.
+- No source changes were made to the original feature branch. No branches were reset, force-updated or merged.
+
+### Verification boundary
+
+- Python test cases are present in source but have **not been executed** in this session.
+- Node/Functions tests, Android compilation, manifest/package/signature checks, emulator/device tests and the final OpenCode APK build remain outstanding.
+- Do not treat the source-level confirmations above as acceptance passes. Preserve the existing build gate and OpenCode-only final APK policy.
