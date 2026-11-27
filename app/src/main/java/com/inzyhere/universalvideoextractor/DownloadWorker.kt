@@ -285,6 +285,17 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             setProgress(jobProgress(100, "Completed"))
             postCompletionNotification(title, uri)
+            if (playlistMode) {
+                runCatching {
+                    File(jobDir, "playlist_parts").deleteRecursively()
+                    File(jobDir, "playlist_manifest.json").delete()
+                    jobDir.listFiles()
+                        ?.filter { it.isDirectory && it.name.startsWith("item_") }
+                        ?.forEach { it.deleteRecursively() }
+                }.onFailure {
+                    android.util.Log.w("MobsterDownload", "Completed playlist was published, but temporary parts could not all be removed.", it)
+                }
+            }
             removeHeadersAfterFinish = true
             val result = jobResult("completed", 100).putString("uri", uri.toString())
             return Result.success(result.build())
