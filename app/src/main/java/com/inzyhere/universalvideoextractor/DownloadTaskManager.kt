@@ -43,6 +43,9 @@ object DownloadTaskManager {
             DownloadWorker.KEY_HEADERS_FILE,
             DownloadWorker.KEY_AUDIO_CONVERSION
         ).forEach { key -> data.getString(key)?.let { json.put(key, it) } }
+        if (data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false)) {
+            json.put(DownloadWorker.KEY_PLAYLIST_MODE, true)
+        }
         data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
             .takeIf { it > 0L }?.let { json.put(DownloadWorker.KEY_SCHEDULED_AT, it) }
         val persisted = context.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
@@ -68,6 +71,7 @@ object DownloadTaskManager {
             ).forEach { key ->
                 if (json.has(key)) putString(key, json.optString(key).takeIf(String::isNotEmpty))
             }
+            putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, json.optBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
             putLong(DownloadWorker.KEY_SCHEDULED_AT, json.optLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
         }.build()
     }
@@ -196,6 +200,7 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_JOB_DIR, dir.path)
             .putString(DownloadWorker.KEY_HEADERS_FILE, headerFile?.path)
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
+            .putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
             .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
             .build()
         val scheduledAt = requestData.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L)
