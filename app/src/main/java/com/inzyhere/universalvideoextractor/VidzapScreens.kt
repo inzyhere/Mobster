@@ -795,9 +795,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: 
             SettingsPreferenceRow(
                 "Media session access",
                 if (mediaSessionAccessEnabled) "Enabled · Mobster can read Android media session metadata" else "Disabled · Enable to detect media sessions from other apps",
-                trailing = { TextButton(onClick = {
-                    mediaSessionSettingsLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }) { Text("Manage") } },
+                trailing = { Text("Manage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) },
                 onClick = {
                     mediaSessionSettingsLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
