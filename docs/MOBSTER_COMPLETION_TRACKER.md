@@ -1608,3 +1608,14 @@ Static source inspection confirmed:
 These are source checks only. No automated tests, Node/Python suite, Firestore emulator, Kotlin/Gradle compile, APK, emulator or physical-device test was executed. The final review APK remains OpenCode-only; this runtime has no OpenCode Android GUI, local checkout, ADB session or attached device. No production deployment, Firebase secret provisioning or billing change was performed.
 
 **Completion state: incomplete.** The source slice and 10-branch reconciliation are committed, but automated validation, the OpenCode fresh APK build and device regression remain mandatory. Do not send a completion notification until those gates have verified evidence.
+
+
+### Validation runner retry — 2026-11-28
+
+- Push-triggered Android workflow run `46139099243` targeted tracker commit `49304c311b606b7844978cde24ccdcc35c82727d`.
+- The first attempt failed before exposing any job steps. A single retry was requested through the available GitHub job-rerun action; attempt 2 also failed before any step ran.
+- First-attempt job: `140960856659`. Retry job: `140961179780`. The Jobs API returned an empty step list for both. The job-log endpoint returned HTTP 404 / `BlobNotFound`; no runner or executable step was exposed.
+- Combined commit status for `49304c311b606b7844978cde24ccdcc35c82727d` returned an empty status list.
+- This is an Actions runner/job-start blocker, not a Kotlin, Node or Python test failure. No validation command ran, so there is no pass/fail diagnostic about source correctness. No further rerun was issued in this slice to avoid repeatedly spending attempts on a job that never starts.
+
+The automated validation gate remains open. Continue source review and implementation independently, but do not mark any automated suite, Kotlin compile, APK, emulator or device criterion as passed.
