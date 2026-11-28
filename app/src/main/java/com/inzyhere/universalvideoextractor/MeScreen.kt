@@ -76,7 +76,9 @@ fun MeScreen(
     onOpenSettings: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     notificationId: String? = null,
-    notificationLaunchSequence: Int = 0
+    notificationLaunchSequence: Int = 0,
+    startInCommunity: Boolean = false,
+    onExitCommunity: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val saved by MobsterCloudInteractions.savedFlow.collectAsState()
@@ -94,7 +96,7 @@ fun MeScreen(
     var nameDraft by remember(displayName) { mutableStateOf(displayName) }
     var showSettings by remember { mutableStateOf(false) }
     var showDiscoverUsers by remember { mutableStateOf(false) }
-    var showCommunity by remember { mutableStateOf(false) }
+    var showCommunity by remember(startInCommunity) { mutableStateOf(startInCommunity) }
     var profileLookupTarget by remember { mutableStateOf<String?>(null) }
     var profileLookupSequence by remember { mutableIntStateOf(0) }
     var pendingNotificationPostId by remember { mutableStateOf<String?>(null) }
@@ -166,7 +168,7 @@ fun MeScreen(
             showOwnProfile -> showOwnProfile = false
             showDiscoverUsers -> showDiscoverUsers = false
             showLibrary -> showLibrary = false
-            showCommunity -> showCommunity = false
+            showCommunity -> if (startInCommunity) onExitCommunity() else showCommunity = false
             showSettings -> showSettings = false
         }
     }
@@ -196,7 +198,9 @@ fun MeScreen(
                     Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { showCommunity = false }) {
+                    IconButton(onClick = {
+                        if (startInCommunity) onExitCommunity() else showCommunity = false
+                    }) {
                         Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
                     }
                     Text("Community & posts", style = MaterialTheme.typography.titleLarge,
