@@ -54,7 +54,7 @@ private val MobsterDarkColors = darkColorScheme(
     inverseSurface = DarkInk, inverseOnSurface = DarkCanvas, inversePrimary = MobsterAccent
 )
 
-// Editorial serif for display moments; clean sans-serif for controls and reading.
+// Clean sans-serif hierarchy keeps the media-first interface readable at every size.
 private val MobsterTypography = Typography().copy(
     displayLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-1.1).sp),
     displayMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.9).sp),
