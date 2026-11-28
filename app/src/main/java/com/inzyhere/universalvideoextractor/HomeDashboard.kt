@@ -12,6 +12,7 @@ fun HomeDashboard(
     onOpenHistory: () -> Unit = {},
     onOpenShorts: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
+    onOpenCommunity: () -> Unit = {},
     homeReselectKey: Int = 0
 ) {
     VideoDiscoverySection(
@@ -21,6 +22,7 @@ fun HomeDashboard(
         onOpenDownloads = onOpenDownloads,
         onOpenHistory = onOpenHistory,
         onOpenShorts = onOpenShorts,
-        onOpenNotifications = onOpenNotifications
+        onOpenNotifications = onOpenNotifications,
+        onOpenCommunity = onOpenCommunity
     )
 }
