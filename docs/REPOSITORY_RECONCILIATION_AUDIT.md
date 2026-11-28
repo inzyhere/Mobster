@@ -473,3 +473,48 @@ No branch merge, deletion, reset, force-update or rewrite was performed. The ear
 - No production deployment, Firebase configuration, billing enablement or workflow dispatch was performed.
 
 The Mobster Home navigation now covers the mockup's three top-level destinations without duplicating existing feature systems. The branch remains below review-build acceptance until automated and OpenCode/device validation succeeds.
+
+## Settings, account/privacy and help navigation slice — 2026-11-28
+
+**Active source head before this audit update:** `f94aa4678a0f770e4b4cf0076c7a44f8bd64ff04`.  
+**Visual-contract update:** `c4b2fd83b5e8faa1f251acabf05ba56908f049cb`.
+
+### Implemented
+
+- `bbdd05696341785d4c73fcf31b10e7a08e743b21` — `MeScreen` can open its existing authenticated Account & settings panel as a dedicated nested destination and return to Settings.
+- `ed962d18595bc9eceeae441e51dadfc2eb1aa85e` — Settings now exposes a real Account & privacy entry, Appearance, Notifications, Playback & Data, Downloads & Storage, Accessibility & Automatic Detection, and Help & Support / About Mobster.
+- `3015b43e23333dce630d3ac3d9dc1c5dcb9491f7` — MainActivity routes Settings into the existing account/security surface, hides the primary bottom bar on nested Settings/account routes, and tracks the correct About return destination.
+- `f94aa4678a0f770e4b4cf0076c7a44f8bd64ff04` — About uses a context-neutral Back label because it can now be opened from Me, Settings or Account & privacy.
+- `c4b2fd83b5e8faa1f251acabf05ba56908f049cb` — the visual system contract now describes the actual Watch/Discover/Connect actions and the functional Settings groups.
+
+Account & privacy reuses the existing authenticated `MobsterAccountSection`, contact-email and username credentials, two-factor, social/privacy, notification and YouTube connection controls. It does not create another account store, credential path or authorization system. Help & Support currently links to About Mobster and project information; no pretend support form or unimplemented preference was added.
+
+Nested navigation is now explicit: Me → Settings → Account & privacy → Settings → Me. About returns to the surface that opened it. No playback, downloader, extraction, player or backend code was changed.
+
+### Current branch graph at this checkpoint
+
+The active branch head before this audit update was `c4b2fd83b5e8faa1f251acabf05ba56908f049cb`. The tree remains 178 tracked blobs / 33 documentation files.
+
+| Branch | Exact head | Branch-only commits | Active-only commits | Compare changed paths |
+|---|---|---:|---:|---:|
+| `feature/mobster-discovery-feed` | `c4b2fd83b5e8faa1f251acabf05ba56908f049cb` | — | — | — |
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | 64 | 110 | 43 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | 39 | 2,562 | 140 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 78 | 2,562 | 140 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | 46 | 31 | 19 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 1 | 3,482 | 160 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 8 | 3,482 | 160 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 29 | 2,562 | 140 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | 24 | 442 | 67 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 6 | 3,342 | 160 |
+
+The branch-only commit counts and branch heads are unchanged. Compare changed-path counts are relative to each merge base and do not represent missing files. No historical branch was merged, deleted, reset, force-updated or rewritten.
+
+### Static inspection and validation boundary
+
+- Static source checks passed for the direct Account & privacy route, Settings group labels, About route return state, generic About Back label and matching visual-contract descriptions.
+- Combined commit status was empty and the available workflow lookup returned no runs for source commits `3015b43e23333dce630d3ac3d9dc1c5dcb9491f7`, `f94aa4678a0f770e4b4cf0076c7a44f8bd64ff04` and visual-contract commit `c4b2fd83b5e8faa1f251acabf05ba56908f049cb`.
+- No Kotlin/Gradle compilation, automated suite, APK, emulator or physical-device test ran. Static source checks are not runtime verification. The current tool runtime still has no workflow-dispatch action, local checkout, OpenCode GUI or ADB/device session.
+- No production deployment, Firebase secret provisioning or billing enablement occurred.
+
+This closes the Settings navigation wiring in source, not the review-build acceptance gate. Real account switching, permission flows, Back behavior, accessibility, light/dark rendering and Settings persistence still require automated and device verification.
