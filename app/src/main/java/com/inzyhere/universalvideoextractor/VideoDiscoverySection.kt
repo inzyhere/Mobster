@@ -1015,6 +1015,8 @@ fun VideoDiscoverySection(
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
                             putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, false)
                         })
