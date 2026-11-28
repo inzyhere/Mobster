@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.grid.items
 import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
@@ -277,7 +278,12 @@ private fun ExtractorApp(
     navigationSequence: Int = 0
 ) {
     val context = LocalContext.current
-    var darkMode by remember { mutableStateOf(context.getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)) }
+    val themePreferences = remember { context.getSharedPreferences("vidzap_settings", 0) }
+    val systemDarkMode = isSystemInDarkTheme()
+    // Respect the device theme on first launch. A stored user choice always wins.
+    var darkMode by remember {
+        mutableStateOf(themePreferences.getBoolean("dark_mode", systemDarkMode))
+    }
     val setupPrefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     var showPermissionSetup by remember {
         mutableStateOf(!setupPrefs.getBoolean("permission_setup_seen", false))
