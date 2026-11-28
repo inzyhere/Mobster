@@ -1497,3 +1497,40 @@ The backend remains modular at the API/domain-service level, with Firebase Funct
 - No production deployment, Firebase secret provisioning, billing enablement or release build was performed.
 
 **Completion state: incomplete.** Source navigation correction and live branch/documentation refresh are committed, but the automated validation and review-build acceptance gates remain open. The active branch is not declared buildable or device-verified.
+
+## Home top-level navigation implementation — 2026-11-28
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Source head before the documentation updates:** `bea85dd3a9a323e3e0c032ed525ae1b8a09e3cf1`  
+**Reconciliation audit commit:** `7aef4c64c874599d3fc49ca6c965574f6221c9bd`  
+**Source/documentation head immediately before this tracker update:** `7aef4c64c874599d3fc49ca6c965574f6221c9bd`
+
+### Implemented
+
+- `6620968ecbe3c5f85a4667f0b35bb377a4414b39` — add the mockup's Home-level Watch / Discover / Connect row while retaining the existing category chips below it.
+- `25f716d5bbb7a41f5c34a05acad136a80004ea1b` — wire the new Connect callback through `HomeDashboard`.
+- `dc334cc6f4a8800bbfd81bb0d018ed4cacd14bf1` — allow the existing Me/community surface to open directly in Community & posts and return to its caller without changing the normal Me route.
+- `bea85dd3a9a323e3e0c032ed525ae1b8a09e3cf1` — connect Discover to the existing blank Search activity and Connect to the existing social/community surface. The Connect route returns to Home and keeps Home selected in bottom navigation.
+- Watch remains the current Home feed; For You / Trending / Music / Live filters and all discovery loading/pagination remain in place.
+- The new tabs are entry points into existing Search and social systems. No new social graph, API endpoint, storage model or account credential path was introduced.
+- No playback, downloader, WorkManager, extraction, resolver or backend behavior was changed.
+
+### Source inspection
+
+Static presence checks passed for:
+- Watch / Discover / Connect labels and the existing Search callback.
+- Community callback from the Home feed through HomeDashboard.
+- MeScreen's initial Community state and dedicated exit callback.
+- MainActivity's Connect route and Home-selected bottom navigation.
+
+These are source-presence checks only. They do not prove Kotlin compilation, rendering, touch behavior, Back handling or account/session behavior on device.
+
+### Reconciliation and validation refresh
+
+- The live repository still contains 10 branches. The active branch remains the canonical implementation; exact current heads, merge bases, unique commit counts and compare path counts are in `docs/REPOSITORY_RECONCILIATION_AUDIT.md` at `7aef4c64c874599d3fc49ca6c965574f6221c9bd`.
+- No whole-branch merge or destructive Git operation was performed. Historical branch-only code remains excluded where it duplicates or regresses the active account/social, playback, Shorts, Home or branding implementation.
+- Combined commit status for `bea85dd3a9a323e3e0c032ed525ae1b8a09e3cf1` is empty, and the available pull-request workflow lookup returned no runs.
+- No Node/Python/Firestore tests, Kotlin/Gradle build, APK build, emulator test or physical-device test was run. This runtime has no workflow-dispatch action, local checkout, OpenCode Android GUI or ADB/device session.
+- No production deployment, Firebase secret provisioning or billing change was performed.
+
+**Completion state: incomplete.** The Home mockup's top-level navigation is now implemented in source, but the complete Android review-build acceptance gate remains open until the automated suites, Kotlin compilation, OpenCode fresh APK build and real-device regression are actually completed.
