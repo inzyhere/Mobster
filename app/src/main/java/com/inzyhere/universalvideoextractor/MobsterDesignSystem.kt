@@ -210,8 +210,8 @@ internal fun MobsterBottomBar(
 }
 
 /**
- * Selective glass treatment for identity and social context panels.
- * Keep the content itself opaque and readable; glass is a supporting surface.
+ * Solid, low-noise surface for identity and social context panels.
+ * Keep content opaque and readable; avoid translucent glass effects.
  */
 @Composable
 internal fun MobsterGlassSurface(
