@@ -382,3 +382,51 @@ The `vidzap_settings` SharedPreferences namespace and legacy job-directory recog
 - Pulse's current single-moment aggregate write path is still documented as an initial functional slice with a write hotspot, not a large-audience production architecture. The required sharded/coalesced, privacy-filtered materialization is not complete. Non-YouTube live providers remain fail-closed until an official verifier adapter exists. No production deployment or billing change is authorized or performed.
 
 No historical branch was merged, deleted, reset, force-updated or rewritten. Only `feature/mobster-discovery-feed` received changes. The branch remains below review-build acceptance: generic video comments and a player Up Next/autoplay queue still lack an approved data/lifecycle contract, and automated/device/build validation has not run. Do not add fake comments, queue rows, live chat, audience counts or monetization controls to make the screens look complete.
+
+## Live ref refresh after nested-navigation correction — 2026-11-28
+
+This refresh was performed against the live GitHub refs after the Android navigation correction. The active branch head at the time of this comparison was `96166be3edd020056a655f20b9fe1b3dd97ff390`. The active tree remains 178 tracked blobs / 33 documentation files; this slice changes an existing Kotlin file and adds no paths.
+
+The repository exposes **10 live branches**. The original six-branch baseline is still present, and four additional working/recovery branches also remain. The user asked for six-branch reconciliation; the audit covers all 10 rather than silently omitting the later branches.
+
+| Branch | Exact head | Tree blobs / docs | Branch-only commits from merge base | Active-only commits from merge base | Compare changed paths |
+|---|---|---:|---:|---:|---:|
+| `feature/mobster-discovery-feed` | `96166be3edd020056a655f20b9fe1b3dd97ff390` | 178 / 33 | — | — | — |
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | 178 / 33 | 64 | 97 | 43 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | 83 / 8 | 39 | 2,549 | 140 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 / 8 | 78 | 2,549 | 140 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | 178 / 33 | 46 | 18 | 18 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 / 1 | 1 | 3,469 | 160 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 / 1 | 8 | 3,469 | 160 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 83 / 8 | 29 | 2,549 | 140 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | 163 / 26 | 24 | 429 | 67 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 48 / 2 | 6 | 3,329 | 160 |
+
+The “compare changed paths” column counts paths with content changes relative to the relevant merge base; it is **not** a count of missing files or missing features. The exact merge bases and unique-path dispositions remain in the preceding live-refresh section. No branch was merged, deleted, reset, force-updated or rewritten.
+
+### Current same-path review: integration branch
+
+The current integration head was compared against the active source on the principal UI files. The sampled differences support retaining the active implementation:
+
+- `MeScreen.kt` is byte-identical at both refs (`59e8d75ab66ea8abff0d34cd9bfec66ffdea63d8`).
+- The integration `MainActivity.kt` retains legacy `Vidzap` download-folder defaults; active `MainActivity.kt` uses Mobster paths.
+- Integration `ShortsFeedScreen.kt` and `VideoDiscoverySection.kt` do not pass the provider channel ID/URL to the player. The active versions do.
+- Integration `VideoPlayerActivity.kt` lacks the active creator Follow/Subscribe flow and is shorter by 124 source lines.
+- Integration `VidzapScreens.kt` still describes a lightweight video downloader and hard-codes version 0.5.1; active About Mobster describes the social/discovery platform and reads the installed version from PackageManager.
+
+These are same-path alternatives, not missing code to merge. The active source remains authoritative. This sample does not claim that every changed line in all 18 integration compare paths was independently reviewed.
+
+### Active Android navigation correction
+
+- `96166be3edd020056a655f20b9fe1b3dd97ff390` — keep the persistent Mobster bottom bar's selected root destination aligned with the route that opened Watch History or Downloads. History now keeps Home or Me selected according to its return origin; Downloads does the same. Back behavior and download/history work routing are unchanged.
+- This is a presentation/navigation correction only. It does not alter download scheduling, WorkManager state, player lifecycle, API calls or backend behavior.
+
+### Validation snapshot for this source commit
+
+- `get_commit_combined_status` returned an empty status list for `96166be3edd020056a655f20b9fe1b3dd97ff390`.
+- The available commit-to-workflow lookup returned no pull-request workflow runs for that commit.
+- No Node, Python, Firestore emulator, Kotlin/Gradle, APK, emulator or physical-device test was executed in this run. The GitHub tool surface available here exposes workflow status/run inspection and rerun actions, but no workflow-dispatch action; this runtime also has no OpenCode Android GUI, local checkout, ADB session or attached device.
+- The known Android/Functions workflow failures in the preceding checkpoint had no runner allocation or executable steps. They are infrastructure-start failures, not passing tests and not source diagnostics.
+- No production deployment, Firebase secret provisioning, billing enablement or release build was performed.
+
+The implementation remains **incomplete and unverified**. The review-build gate is still blocked on a usable validation/build environment and the user's OpenCode-only fresh APK workflow. Generic video comments and player Up Next/autoplay remain intentionally unimplemented until a real shared data and lifecycle contract exists; no fake controls were added.
