@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -330,6 +331,7 @@ private fun PulseExpressionPicker(
     onChoose: (String) -> Unit,
     onLeave: (() -> Unit)? = null
 ) {
+    var showMoreFeelings by remember { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -338,24 +340,31 @@ private fun PulseExpressionPicker(
     ) {
         Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("Add your expression", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 pulseChoices.take(4).forEach { choice ->
                     PulseChoiceChip(choice, busy, onChoose)
                 }
             }
+            if (showMoreFeelings) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    pulseChoices.drop(4).forEach { choice ->
+                        PulseChoiceChip(choice, busy, onChoose)
+                    }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                pulseChoices.drop(4).forEach { choice ->
-                    PulseChoiceChip(choice, busy, onChoose)
+                TextButton(onClick = { showMoreFeelings = !showMoreFeelings }, enabled = !busy) {
+                    Text(if (showMoreFeelings) "Fewer feelings" else "More feelings")
                 }
                 if (onLeave != null) {
-                    Surface(
-                        modifier = Modifier.clickable(enabled = !busy, onClick = onLeave),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("Leave", modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer)
+                    TextButton(onClick = onLeave, enabled = !busy) {
+                        Text("Leave moment", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
