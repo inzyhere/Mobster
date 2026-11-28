@@ -943,7 +943,7 @@ fun AboutScreen(onBack: () -> Unit) {
         try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        TextButton(onClick = onBack) { Text("Back to Me") }
+        TextButton(onClick = onBack) { Text("Back") }
         MobsterPageHeading(
             kicker = "THE PLATFORM",
             title = "About Mobster",
