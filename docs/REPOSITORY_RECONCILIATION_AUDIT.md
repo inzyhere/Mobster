@@ -518,3 +518,31 @@ The branch-only commit counts and branch heads are unchanged. Compare changed-pa
 - No production deployment, Firebase secret provisioning or billing enablement occurred.
 
 This closes the Settings navigation wiring in source, not the review-build acceptance gate. Real account switching, permission flows, Back behavior, accessibility, light/dark rendering and Settings persistence still require automated and device verification.
+
+## Account/privacy destination label correction — 2026-11-28
+
+**Active source head before this audit update:** `e1382cd75ecab633e15b682a7d7d8a91f52928af`.
+
+- `e1382cd75ecab633e15b682a7d7d8a91f52928af` makes the nested Me header read **Account & privacy** when reached from Settings, while preserving **Account & settings** for the existing Me entry point. This avoids showing a different destination name from the Settings row.
+- The change is label-only; it does not change account state, credentials, permissions, API behavior or data ownership.
+
+### Latest live branch comparison
+
+The current active ref is `e1382cd75ecab633e15b682a7d7d8a91f52928af`. Tree size remains 178 tracked blobs / 33 documentation files. The current merge-base comparisons are:
+
+| Branch | Exact head | Branch-only commits | Active-only commits | Compare changed paths |
+|---|---|---:|---:|---:|
+| `feature/mobster-discovery-feed` | `e1382cd75ecab633e15b682a7d7d8a91f52928af` | — | — | — |
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | 64 | 113 | 43 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | 39 | 2,565 | 140 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 78 | 2,565 | 140 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | 46 | 34 | 19 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 1 | 3,485 | 160 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 8 | 3,485 | 160 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 29 | 2,565 | 140 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | 24 | 445 | 67 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 6 | 3,345 | 160 |
+
+Branch-only commit counts and branch heads are unchanged. Compare path counts are merge-base differences, not counts of missing files. No historical branch was modified.
+
+Combined status for `e1382cd75ecab633e15b682a7d7d8a91f52928af` returned no status entries, and the available commit-to-workflow lookup returned no runs. No Kotlin/Gradle, automated, APK or device test was run. This is source evidence only; review-build acceptance remains open.
