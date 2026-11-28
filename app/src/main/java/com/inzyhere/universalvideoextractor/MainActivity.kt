@@ -361,7 +361,7 @@ private fun ExtractorScreen(
             // Return to the surface that opened History (Home or Me).
             activeTab = historyReturnTab
         } else if (activeTab == 3) {
-            // Downloads can be opened from Home, Me, or the bottom navigation.
+            // Downloads return to the Home or Me surface that opened them.
             activeTab = downloadsReturnTab
         } else if (activeTab == 4 || activeTab == 8) {
             activeTab = 5
@@ -506,7 +506,13 @@ private fun ExtractorScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             if (activeTab !in setOf(2, 4, 8)) {
-                MobsterBottomBar(selectedTab = activeTab) { destination ->
+                MobsterBottomBar(
+                    selectedTab = when (activeTab) {
+                        1 -> historyReturnTab
+                        3 -> downloadsReturnTab
+                        else -> activeTab
+                    }
+                ) { destination ->
                     if (destination == 6) {
                         context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
                     } else if (destination == 0 && activeTab == 0) homeReselectKey++
