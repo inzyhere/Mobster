@@ -213,7 +213,8 @@ fun VideoDiscoverySection(
     onOpenDownloads: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenShorts: () -> Unit = {},
-    onOpenNotifications: () -> Unit = {}
+    onOpenNotifications: () -> Unit = {},
+    onOpenCommunity: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -926,6 +927,36 @@ fun VideoDiscoverySection(
             }
             IconButton(onClick = onSearch) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search")
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                Modifier.weight(1f).padding(vertical = MobsterSpacing.xs),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    "Watch",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Box(
+                    Modifier.fillMaxWidth().height(2.dp).background(
+                        MaterialTheme.colorScheme.primary,
+                        RoundedCornerShape(2.dp)
+                    )
+                )
+            }
+            TextButton(onClick = onSearch, modifier = Modifier.weight(1f)) {
+                Text("Discover")
+            }
+            TextButton(onClick = onOpenCommunity, modifier = Modifier.weight(1f)) {
+                Text("Connect")
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
