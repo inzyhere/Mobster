@@ -336,6 +336,7 @@ private fun ExtractorScreen(
     }
     var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
     var downloadsReturnTab by remember { mutableIntStateOf(0) }
+    var aboutReturnTab by remember { mutableIntStateOf(5) }
     var homeReselectKey by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
@@ -363,8 +364,12 @@ private fun ExtractorScreen(
         } else if (activeTab == 3) {
             // Downloads return to the Home or Me surface that opened them.
             activeTab = downloadsReturnTab
-        } else if (activeTab == 4 || activeTab == 8) {
+        } else if (activeTab == 10) {
+            activeTab = 4
+        } else if (activeTab == 4) {
             activeTab = 5
+        } else if (activeTab == 8) {
+            activeTab = aboutReturnTab
         } else if (activeTab != 0) {
             activeTab = 0
         } else {
@@ -505,7 +510,7 @@ private fun ExtractorScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            if (activeTab !in setOf(2, 4, 8)) {
+            if (activeTab !in setOf(2, 4, 8, 10)) {
                 MobsterBottomBar(
                     selectedTab = when (activeTab) {
                         1 -> historyReturnTab
@@ -548,7 +553,15 @@ private fun ExtractorScreen(
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
             2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
-            4 -> Box(Modifier.fillMaxSize().padding(padding)) { SettingsScreen(darkMode = darkMode, onThemeChange = onThemeChange, onBack = { activeTab = 5 }) }
+            4 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                SettingsScreen(
+                    darkMode = darkMode,
+                    onThemeChange = onThemeChange,
+                    onBack = { activeTab = 5 },
+                    onOpenAccountPrivacy = { activeTab = 10 },
+                    onOpenAbout = { aboutReturnTab = 4; activeTab = 8 }
+                )
+            }
             7 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MobsterNotificationsSection(startExpanded = true)
             }
@@ -560,13 +573,13 @@ private fun ExtractorScreen(
                     },
                     onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
                     onOpenSettings = { activeTab = 4 },
-                    onOpenAbout = { activeTab = 8 },
+                    onOpenAbout = { aboutReturnTab = 5; activeTab = 8 },
                     notificationId = initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence
                 )
             }
             8 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                AboutScreen(onBack = { activeTab = 5 })
+                AboutScreen(onBack = { activeTab = aboutReturnTab })
             }
             9 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
@@ -576,9 +589,22 @@ private fun ExtractorScreen(
                     },
                     onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },
                     onOpenSettings = { activeTab = 4 },
-                    onOpenAbout = { activeTab = 8 },
+                    onOpenAbout = { aboutReturnTab = 0; activeTab = 8 },
                     startInCommunity = true,
                     onExitCommunity = { activeTab = 0 }
+                )
+            }
+            10 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                MeScreen(
+                    onOpenHistory = {
+                        if (MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
+                        else { historyReturnTab = 5; activeTab = 1 }
+                    },
+                    onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
+                    onOpenSettings = { activeTab = 4 },
+                    onOpenAbout = { aboutReturnTab = 10; activeTab = 8 },
+                    startInAccountSettings = true,
+                    onExitAccountSettings = { activeTab = 4 }
                 )
             }
         }
