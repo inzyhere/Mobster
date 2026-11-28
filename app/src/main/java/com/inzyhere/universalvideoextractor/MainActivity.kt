@@ -510,6 +510,7 @@ private fun ExtractorScreen(
                     selectedTab = when (activeTab) {
                         1 -> historyReturnTab
                         3 -> downloadsReturnTab
+                        9 -> 0
                         else -> activeTab
                     }
                 ) { destination ->
@@ -540,6 +541,7 @@ private fun ExtractorScreen(
                     },
                     onOpenShorts = { activeTab = 2 },
                     onOpenNotifications = { activeTab = 7 },
+                    onOpenCommunity = { activeTab = 9 },
                     homeReselectKey = homeReselectKey
                 )
             }
@@ -565,6 +567,19 @@ private fun ExtractorScreen(
             }
             8 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 AboutScreen(onBack = { activeTab = 5 })
+            }
+            9 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                MeScreen(
+                    onOpenHistory = {
+                        if (MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
+                        else { historyReturnTab = 0; activeTab = 1 }
+                    },
+                    onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },
+                    onOpenSettings = { activeTab = 4 },
+                    onOpenAbout = { activeTab = 8 },
+                    startInCommunity = true,
+                    onExitCommunity = { activeTab = 0 }
+                )
             }
         }
         if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
