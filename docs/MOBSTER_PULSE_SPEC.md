@@ -96,6 +96,7 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 - Android overlay filters moment expiry against a ticking local clock; Firestore query listeners do not automatically re-evaluate time-based predicates as wall-clock time passes. Realtime listener failures clear stale audience visuals rather than leaving an old crowd state on screen.
 - Private raw aggregate state separated from the realtime-readable moment document, with a five-viewer privacy floor for public audience counts and expression breakdowns.
 - Android Pulse overlay with live aggregate updates, peripheral audience-energy visuals, expression selection, joining, and withdrawal.
+- The expression picker shows four candidate feelings by default and reveals the remaining candidates only after an explicit “More feelings” action. This keeps the live surface compact without freezing the provisional vocabulary or removing expressive nuance.
 - The authenticated active-moments API response includes a boolean for the caller's own participation in each returned moment. The Android overlay restores this state after player recreation so a viewer can still withdraw; it never returns another participant's identity or expression.
 - Android participation restoration is keyed to the authenticated Firebase UID, not a generic signed-in flag. Switching accounts clears the previous viewer's local Leave state before restoring the new viewer's own participation.
 - Live discovery results pass a provider-qualified stream key into the full player; ordinary VOD playback does not mount Pulse.
