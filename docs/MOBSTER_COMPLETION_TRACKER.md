@@ -1575,3 +1575,36 @@ The latest 10-branch comparison, exact heads, merge-base divergence and compare-
 Combined commit status for `e1382cd75ecab633e15b682a7d7d8a91f52928af` was empty and the workflow lookup returned no runs. No build, automated suite, APK, emulator or device test was run. This remains source-only verification.
 
 **Completion state: incomplete.** The Android review-build gate remains open pending a working automated runner and the required OpenCode fresh APK/device-validation workflow.
+
+
+## Current checkpoint — 2026-11-28 (system appearance, compact Pulse picker and live branch audit)
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Source head immediately before this tracker update:** `a62c479a0cd48f910264275c390385087e49c12b`  
+**Latest reconciliation audit commit:** `a62c479a0cd48f910264275c390385087e49c12b` (`docs/REPOSITORY_RECONCILIATION_AUDIT.md`).
+
+### Implemented and committed
+
+- `bb84377658fea10c3852b170b2d4503ca918a722` — `MainActivity.kt` now follows Android's system appearance on a fresh install until the user explicitly chooses light or dark. Existing persisted preferences still win, and the legacy preference namespace remains intact for existing installations.
+- `dcfb94833e226baa4309d8d2d99ab1af4fb1bad7` — `MobsterPulse.kt` now shows four expressive choices by default. The other provisional choices appear only after the viewer selects “More feelings”; the existing join, change and leave API actions are unchanged.
+- `03f14edd46a77daa689884dad6707f2725a0a1e3` — `MOBSTER_VISUAL_SYSTEM.md` records the system-theme fallback and persisted-choice precedence.
+- `46f89895537d7a7daeb25a518df7a4e8033cc22c` — `MOBSTER_PULSE_SPEC.md` records the compact expression-picker behavior without treating the candidate vocabulary as frozen.
+- `a62c479a0cd48f910264275c390385087e49c12b` — refreshes the live 10-branch comparison, path counts, reviewed dispositions and validation boundary in `REPOSITORY_RECONCILIATION_AUDIT.md`.
+
+### Reconciliation result
+
+The live repository has **10 branches**, not six. All 10 heads, tree sizes, merge bases, branch-only/active-only commit counts and compare-path counts are recorded in the audit at `a62c479a0cd48f910264275c390385087e49c12b`.
+
+The account/cloud branch's API, cache, playback service, resolver, Shorts coordinator, Firestore rules and API tests are byte-identical to active source at the inspected refs. The active extractor and global-discovery implementation contain newer canonical playback and fail-closed configuration handling. The integration branch lacks current Home Watch/Discover/Connect wiring, nested Me destinations and player creator actions. The playlist branch's single-MP4 mode is already integrated in active source. The old device-local creator-follow store, duplicate Shorts Activity, stale browser experiment, research-only VidMate files, guarded deployment workflow and older build script remain excluded. No historical branch was merged, deleted, reset, force-updated or rewritten.
+
+### Verification performed
+
+Static source inspection confirmed:
+- the system appearance fallback is used only when no saved `dark_mode` value exists;
+- the existing Settings callback still persists explicit user choices;
+- four Pulse choices are shown initially, the remaining choices are conditional on the explicit expansion control, and the existing Leave moment action remains available;
+- the visual-system and Pulse specifications describe those behaviors.
+
+These are source checks only. No automated tests, Node/Python suite, Firestore emulator, Kotlin/Gradle compile, APK, emulator or physical-device test was executed. The final review APK remains OpenCode-only; this runtime has no OpenCode Android GUI, local checkout, ADB session or attached device. No production deployment, Firebase secret provisioning or billing change was performed.
+
+**Completion state: incomplete.** The source slice and 10-branch reconciliation are committed, but automated validation, the OpenCode fresh APK build and device regression remain mandatory. Do not send a completion notification until those gates have verified evidence.
