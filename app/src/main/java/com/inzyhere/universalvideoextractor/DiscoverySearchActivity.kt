@@ -237,6 +237,8 @@ private fun DiscoverySearchScreen(
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
             // A provider-qualified stable key lets Mobster viewers watching the
             // same live broadcast share one Pulse audience. VOD stays untouched.
             if (item.isLive && item.id.isNotBlank()) {
