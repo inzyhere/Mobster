@@ -546,3 +546,50 @@ The current active ref is `e1382cd75ecab633e15b682a7d7d8a91f52928af`. Tree size 
 Branch-only commit counts and branch heads are unchanged. Compare path counts are merge-base differences, not counts of missing files. No historical branch was modified.
 
 Combined status for `e1382cd75ecab633e15b682a7d7d8a91f52928af` returned no status entries, and the available commit-to-workflow lookup returned no runs. No Kotlin/Gradle, automated, APK or device test was run. This is source evidence only; review-build acceptance remains open.
+
+
+## Live reconciliation refresh — 2026-11-28 (active head `46f89895537d7a7daeb25a518df7a4e8033cc22c`)
+
+The repository currently exposes **10 branches**, not six. The audit keeps the original six-branch baseline and also includes the four later account/cloud, playlist, integration and UI-recovery branches. All branch heads, recursive tree sizes, merge bases, commit divergence and compare-path lists below were read from live GitHub refs at this checkpoint.
+
+| Branch | Exact head | Tree blobs / docs | Merge base with active | Branch-only commits | Active-only commits | Compare paths |
+|---|---|---:|---|---:|---:|---:|
+| `feature/mobster-discovery-feed` | `46f89895537d7a7daeb25a518df7a4e8033cc22c` | 178 / 33 | — | — | — | — |
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | 178 / 33 | `0399a0623a607b8b7a4847d7e0997b0403961575` | 64 | 119 | 21 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | 83 / 8 | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 39 | 2,571 | 22 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 / 8 | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 78 | 2,571 | 26 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | 178 / 33 | `e20b4bfb1ee737a3e4c204036e374e26c0ef8d00` | 46 | 40 | 12 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 / 1 | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 1 | 3,491 | 1 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 / 1 | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 8 | 3,491 | 4 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 83 / 8 | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 29 | 2,571 | 21 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | 163 / 26 | `4f53eb8b00e15399d53c3b7befc21ea46700323b` | 24 | 451 | 4 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 48 / 2 | `da3fd02f2f3b671beb917ffe0a571247e8a64667` | 6 | 3,351 | 2 |
+
+“Branch-only” and “active-only” are commit counts relative to each merge base. “Compare paths” are the files changed from that merge base to the branch head; they are not missing-file counts. Tree blob counts include all tracked files; docs counts are recursive `docs/` blobs. The active branch contains 178 tracked blobs and 33 documentation files at this head.
+
+### Reviewed branch dispositions
+
+- **Account/cloud branch:** No missing account, identity, social, notification, Pulse or global-discovery runtime module was found. The active and account branch versions of `MobsterApi.kt`, `MediaPlaybackCache.kt`, `MobsterInstantPlaybackEngine.kt`, `MobsterPlaybackService.kt`, `PlaybackStreamResolver.kt`, `ShortsPlaybackCoordinator.kt`, `firestore.rules`, `functions/api.js` and `functions/api.test.js` are byte-identical at the inspected refs. Active `MobsterExtractionEngine.kt` adds a canonical playback response/header contract. Active `global-discovery.js` uses a trimmed, fail-closed API-key reader and rejects missing configuration before consuming provider budget; the branch version lacks that guard. The account branch's Search implementation also predates the current blank-state/navigation and anonymous-session handling. No port was needed.
+- **Playlist single-video branch:** The approved separate-file and ordered single-MP4 modes are already represented in active Search/browser entry points, persisted task metadata, the worker, Python bridge and offline tests. The branch's old build script is not imported; the final APK remains OpenCode-only. No downloader behavior was replaced with the older branch copy.
+- **Playback/Shorts stability branch:** Its 29-commit recovery branch is a prefix of this 78-commit line. The branch-only device-local `CreatorSubscriptions.kt` and duplicate `ShortsPlayerActivity.kt` are not imported because active Mobster uses the server-authoritative follow graph and current session-based Shorts lifecycle. Active Shorts rejects unknown-duration generic videos instead of treating missing duration as proof that an item is a Short. Active player, preload, playback-service and account-bound engagement implementations are retained.
+- **Integration branch:** Its 12 compare paths were reviewed against active source. Active Search and Shorts pass channel IDs/URLs into the player; active Home has Watch / Discover / Connect; active Me supports nested Community and Account & privacy entry/return; active player has creator Follow/Subscribe; active Settings/About uses Mobster platform copy and the installed package version. The integration branch lacks these newer contracts and retains legacy Vidzap download destinations and downloader-only About copy. No integration files were ported.
+- **UI recovery branch:** Its four changed paths are older alternatives to the active Home/player/Shorts and feed-privacy code. Active source retains the newer provider-channel, playback lifecycle and privacy-preserving topic-lane behavior. No port was needed.
+- **Browser/search branch:** The early browser experiment is superseded by active BrowserActivity and discovery-first Home/Search routing. No port was needed.
+- **Main branch:** Its only branch-side addition is the guarded Firebase deployment workflow. It remains a historical comparison and was not copied or dispatched.
+- **VidMate research branch:** Its two branch-side additions are research documentation and a research workflow. No proprietary assets or source were copied into runtime code.
+- **Recovery playlist branch:** It is the 29-commit prefix of the playback/Shorts line; its candidate changes were reviewed with that line and no separate port was required.
+
+No branch was merged, deleted, reset, force-updated or rewritten. Only the active branch was changed.
+
+### Current Android source slice
+
+- `bb84377658fea10c3852b170b2d4503ca918a722` updates `MainActivity.kt` so a fresh install follows Android system light/dark appearance until the user explicitly selects a theme. Existing stored choices continue to take precedence; the legacy preference namespace is preserved for existing installs.
+- `dcfb94833e226baa4309d8d2d99ab1af4fb1bad7` changes the Pulse expression picker to show four candidate feelings by default and reveal the remaining provisional choices only after “More feelings”. Joining, changing and leaving a moment continue to use the same server API; no second reaction system was added.
+- `03f14edd46a77daa689884dad6707f2725a0a1e3` records the system-appearance default in the visual contract.
+- `46f89895537d7a7daeb25a518df7a4e8033cc22c` records the compact Pulse picker in the Pulse specification.
+
+Static source inspection confirms the theme fallback and persisted-choice precedence, plus the four-choice default, explicit expansion, and leave action. These checks do not establish compilation or runtime behavior.
+
+### Validation and deployment boundary
+
+No automated suite, Kotlin/Gradle compile, APK, emulator or physical-device test was executed in this slice. The final APK remains OpenCode-only; this runtime has no OpenCode Android GUI, local checkout, ADB session or attached device. No Firebase deployment, secret provisioning, billing enablement or production resource change was performed. Completion remains **incomplete** until automated validation, OpenCode fresh APK build and device regression have real evidence.
