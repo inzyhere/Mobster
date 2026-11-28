@@ -78,7 +78,9 @@ fun MeScreen(
     notificationId: String? = null,
     notificationLaunchSequence: Int = 0,
     startInCommunity: Boolean = false,
-    onExitCommunity: () -> Unit = {}
+    onExitCommunity: () -> Unit = {},
+    startInAccountSettings: Boolean = false,
+    onExitAccountSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val saved by MobsterCloudInteractions.savedFlow.collectAsState()
@@ -94,7 +96,7 @@ fun MeScreen(
     var displayName by remember(signedInUid) { mutableStateOf(auth.currentUser?.displayName?.takeIf(String::isNotBlank) ?: "Mobster user") }
     var showEditName by remember { mutableStateOf(false) }
     var nameDraft by remember(displayName) { mutableStateOf(displayName) }
-    var showSettings by remember { mutableStateOf(false) }
+    var showSettings by remember(startInAccountSettings) { mutableStateOf(startInAccountSettings) }
     var showDiscoverUsers by remember { mutableStateOf(false) }
     var showCommunity by remember(startInCommunity) { mutableStateOf(startInCommunity) }
     var profileLookupTarget by remember { mutableStateOf<String?>(null) }
@@ -169,7 +171,7 @@ fun MeScreen(
             showDiscoverUsers -> showDiscoverUsers = false
             showLibrary -> showLibrary = false
             showCommunity -> if (startInCommunity) onExitCommunity() else showCommunity = false
-            showSettings -> showSettings = false
+            showSettings -> if (startInAccountSettings) onExitAccountSettings() else showSettings = false
         }
     }
 
@@ -221,7 +223,9 @@ fun MeScreen(
                     Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { showSettings = false }) {
+                    IconButton(onClick = {
+                        if (startInAccountSettings) onExitAccountSettings() else showSettings = false
+                    }) {
                         Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
                     }
                     Text("Account & settings", style = MaterialTheme.typography.titleLarge,
