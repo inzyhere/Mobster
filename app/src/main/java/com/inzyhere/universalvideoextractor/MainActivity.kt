@@ -580,11 +580,11 @@ private fun formatSize(bytes: Long): String {
 private fun copyToDownloads(source: File, context: android.content.Context): Uri? {
     if (android.os.Build.VERSION.SDK_INT < 29) return null
     val folder = context.getSharedPreferences("vidzap_settings", 0)
-        .getString("download_location", "Downloads/Vidzap") ?: "Downloads/Vidzap"
+        .getString("download_location", "Downloads/Mobster") ?: "Downloads/Mobster"
     val relativePath = if (folder.startsWith("Movies/")) {
-        Environment.DIRECTORY_MOVIES + "/Vidzap"
+        Environment.DIRECTORY_MOVIES + "/Mobster"
     } else {
-        Environment.DIRECTORY_DOWNLOADS + "/Vidzap"
+        Environment.DIRECTORY_DOWNLOADS + "/Mobster"
     }
     val mime = when (source.extension.lowercase()) {
         "mp4", "m4v" -> "video/mp4"
@@ -620,7 +620,7 @@ private fun mergeSeparateStreams(videoFile: File, audioFile: File): File {
         throw IllegalStateException("One of the downloaded media streams is missing.")
     }
 
-    val outputFile = File(videoFile.parentFile, videoFile.nameWithoutExtension + "_Vidzap.mp4")
+    val outputFile = File(videoFile.parentFile, videoFile.nameWithoutExtension + "_Mobster.mp4")
     if (outputFile.exists()) outputFile.delete()
 
     val videoExtractor = MediaExtractor()
