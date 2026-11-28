@@ -637,7 +637,13 @@ private fun isMediaSessionAccessEnabled(context: android.content.Context): Boole
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(
+    darkMode: Boolean,
+    onThemeChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onOpenAccountPrivacy: () -> Unit = {},
+    onOpenAbout: () -> Unit = {}
+) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val accountScope = rememberCoroutineScope()
@@ -764,7 +770,14 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: 
             description = "Make Mobster work the way you want."
         )
 
-        SettingsGroup("GENERAL") {
+        SettingsGroup("ACCOUNT & PRIVACY") {
+            SettingsPreferenceRow(
+                "Account & privacy",
+                "Profile, credentials, security and social settings"
+            ) { onOpenAccountPrivacy() }
+        }
+
+        SettingsGroup("APPEARANCE") {
             SettingsPreferenceRow("Appearance", if (darkMode) "Dark mode" else "Light mode") {
                 onThemeChange(!darkMode)
             }
@@ -791,7 +804,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: 
             }
         }
 
-        SettingsGroup("PLAYBACK") {
+        SettingsGroup("PLAYBACK & DATA") {
             SettingsPreferenceRow(
                 "Media session access",
                 if (mediaSessionAccessEnabled) "Enabled · Mobster can read Android media session metadata" else "Disabled · Enable to detect media sessions from other apps",
@@ -802,7 +815,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: 
             )
         }
 
-        SettingsGroup("DOWNLOADS") {
+        SettingsGroup("DOWNLOADS & STORAGE") {
             SettingsPreferenceRow(
                 "Download on Wi-Fi only",
                 if (wifiOnlyDownloads) "Queued and resumed downloads wait for a Wi-Fi connection before starting" else "Downloads may use mobile data",
@@ -854,7 +867,7 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: 
             }
         }
 
-        SettingsGroup("AUTOMATIC DETECTION") {
+        SettingsGroup("ACCESSIBILITY & AUTOMATIC DETECTION") {
             SettingsPreferenceRow(
                 "Detect media in other apps",
                 if (autoDetect) "Enabled" else "Disabled",
@@ -884,6 +897,13 @@ fun SettingsScreen(darkMode: Boolean, onThemeChange: (Boolean) -> Unit, onBack: 
                 onClick = { requestAccessibilitySetup() },
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection") }
+        }
+
+        SettingsGroup("HELP & SUPPORT") {
+            SettingsPreferenceRow(
+                "About Mobster",
+                "App information and project links"
+            ) { onOpenAbout() }
         }
     }
 }
