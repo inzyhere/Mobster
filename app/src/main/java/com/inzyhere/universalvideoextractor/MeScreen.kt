@@ -228,8 +228,11 @@ fun MeScreen(
                     }) {
                         Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
                     }
-                    Text("Account & settings", style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (startInAccountSettings) "Account & privacy" else "Account & settings",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
