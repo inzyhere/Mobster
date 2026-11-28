@@ -1560,3 +1560,18 @@ The Settings shortcut reuses the existing authenticated account, profile, contac
 - No production deployment, Firebase secret provisioning or billing enablement was performed.
 
 **Completion state: incomplete.** Settings and account navigation are implemented in source, but compilation, automated tests, OpenCode fresh APK creation and real-device validation remain mandatory before review-build acceptance.
+
+## Account & privacy label correction — 2026-11-28
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Source commit:** `e1382cd75ecab633e15b682a7d7d8a91f52928af`  
+**Reconciliation audit commit:** `506d3bf6513a067465792e441f248a684adbf698`  
+**Source/documentation head immediately before this tracker update:** `506d3bf6513a067465792e441f248a684adbf698`
+
+The dedicated account destination now uses the matching **Account & privacy** heading when opened from Settings. The original Me → Account & settings entry keeps its existing heading. This is a label-only correction on top of the previously recorded route and does not alter account behavior.
+
+The latest 10-branch comparison, exact heads, merge-base divergence and compare-path counts are recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md` at `506d3bf6513a067465792e441f248a684adbf698`. No branch was merged or rewritten.
+
+Combined commit status for `e1382cd75ecab633e15b682a7d7d8a91f52928af` was empty and the workflow lookup returned no runs. No build, automated suite, APK, emulator or device test was run. This remains source-only verification.
+
+**Completion state: incomplete.** The Android review-build gate remains open pending a working automated runner and the required OpenCode fresh APK/device-validation workflow.
