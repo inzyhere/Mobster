@@ -1408,3 +1408,56 @@ Validation status remains blocked: the latest Android Actions run (`46045268741`
 - Android pull-request validation now also targets `feature/mobster-discovery-feed`, so a future PR into the canonical branch will trigger the Android workflow.
 - Remaining product gaps that must not be faked: generic video comments, player Up Next/autoplay queue, channel-specific Subscribe from the player launch contract, and a separate native live-chat surface. Existing post comments and Pulse reactions are not substitutes for those systems.
 - Still required before merge: successful Kotlin/backend/Python validation, screenshot and interaction review in both themes and responsive sizes, and physical-device regression of playback, Shorts, downloads, live/Pulse, account and navigation. No APK has been built; final APK creation remains OpenCode-only.
+
+## Active-branch implementation checkpoint — 2026-11-28
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Source/documentation checkpoint before this tracker update:** `f7569d02abc8d52d668c786e9502aa02756a585f`  
+**Reconciliation audit:** `docs/REPOSITORY_RECONCILIATION_AUDIT.md` at `f7569d02abc8d52d668c786e9502aa02756a585f`.
+
+### Implemented and committed on the active branch
+
+**Mobster branding and UI cleanup**
+- `f8929901162038ea0e5169db9f3d803fcfc6f1ba` — About Mobster now describes the relationship-first platform rather than presenting the app as only a video downloader; installed version is read from PackageManager instead of a stale hard-coded string.
+- `5eb887fd766d15b24b69aa23700d60ff79aa5479` — MediaStore fallback folders and merged-file suffix use Mobster naming.
+- `6ef331e94fd8ad00a0176ff21e913f748f29cdd1` and `48a1177e1dc7fc1737a4eb702ef40bf4181d190c` — theme/surface documentation now matches the actual sans-serif and solid-surface implementation.
+- `db7b6da4e7951ee971ca2f4bd427a1149a76023e`, `e4c9cf33b2bee348e7f9422a8d9d7212e9b8e74d`, `ebd04127ca95d9f9ba0514c10646a1d9c8d15f98` — added `ic_mobster.xml`, updated the Android manifest and removed `ic_vidzap.xml`.
+- `4723c9fc564f9f8bcf8cdf18a851053d614abd0b` — README now documents both separate-file playlist downloads and the ordered single-MP4 option, including its 1,000-item cap and fail-closed behavior.
+
+**Player creator identity and social actions**
+- `95eb9dc88b7bbf670aecefc688d89ab8419624f3` — native player details now expose Follow for supported non-YouTube creators and Subscribe for YouTube channels, using the existing Mobster account follow state and official YouTube subscription client.
+- `612d9e22ee3b244a92b729ee92c6343ee9c53ac8` — Home passes provider channel ID/URL into the player.
+- `88df482b316c53a044dd4d03b7fb8432d3ee4a66` — Search passes provider channel ID/URL into the player.
+- `54cfa1fd4114fe1a7cf08d1fe56eafc61e43d046` — Shorts passes provider channel ID/URL into the player.
+- The new player control uses existing auth/account state and does not add a new backend endpoint or persist access tokens. Older Watch History/Library entries without channel identity continue to open normally; the creator action is omitted when the launch source has no usable identity.
+
+### Repository reconciliation status
+
+The current live repository has 10 branches: the original six-branch baseline plus `feature/mobster-account-auth-cloud-data`, `feature/playlist-single-video-download`, `integration/mobster-nov27` and `recovery/mobster-ui-mockup`. All 10 refs, recursive trees and compare results are recorded in the reconciliation audit at the SHA above.
+
+Key corrections to earlier tracker statements:
+- The single-file playlist feature is **already present** in the active source. `SearchBrowserActivities.kt` exposes selected-item and single-MP4 modes; `DownloadTaskManager.kt` persists mode; `DownloadWorker.kt` validates complete output and only publishes after successful assembly; `ytdlp_bridge.py` enforces the 1,000-item limit and maintains a resumable manifest. Python tests cover resume, direct-media entries and incomplete-playlist rejection. The tests have not been executed in this run.
+- `integration/mobster-nov27` had an identical tree to active head `2b014703a419dbb2c1aff616de79c1afd65c0aed` before this source slice. It is not a missing code branch to merge.
+- The account/cloud branch has no unique runtime module missing from active. Auth, account, API, social, notifications, Pulse and Firestore security foundations are already present.
+- The UI-recovery branch is stale; the active branch retains newer feed/player code and the privacy-preserving discovery-lane logic. Tests assert that private watch titles, search phrases and creator identities are not sent in provider search lanes.
+- The playback/Shorts branch's device-local `CreatorSubscriptions.kt` and duplicate `ShortsPlayerActivity.kt` are not copied. The recovery playlist branch is a strict 29-commit prefix of that playback branch.
+- The old VidZap launcher asset is replaced. The `vidzap_settings` preference namespace and legacy job-directory recognition remain for backward compatibility. `VidzapTheme`, `VidzapApplication` and `VidzapScreens.kt` are internal source identifiers, not visible old-brand screens.
+
+### Current screen/product status
+
+Source inspection confirms the active app routes the Mobster experience through Home discovery/feed, blank Search and result filters, Shorts, eligible Live/Pulse, player, downloads, Me/Activity/Library, Community & posts, Notifications, Settings and About. Authentication, profiles/social and the backend API modules remain integrated in the active source.
+
+The player Follow/Subscribe gap is now closed for Home, Search and Shorts launch sources. Remaining unimplemented player surfaces are **generic video comments** and **Up Next/autoplay**. The current player has no generic video-comment data source or queue/ended-event contract shared by the YouTube iframe and Media3 paths. Do not add fake comments, inert queue rows or a pretend autoplay toggle. A separate native live-chat/reaction system is intentionally excluded: the locked product decision makes Pulse the sole native Mobster live audience-expression system. Do not add chat, generic reaction rails, likes/dislikes or applause alongside Pulse.
+
+The backend remains modular at the API/domain-service level, with Firebase Functions/Firestore as the current deployment adapter. Do not claim that a fully interchangeable non-Firebase storage adapter is already proven. Pulse is still an initial functional aggregate implementation with a documented shared-document write hotspot; its sharded/coalesced privacy-filtered materialization and large-audience load validation remain production blockers. Non-YouTube live providers fail closed until official verifier adapters exist.
+
+### Validation evidence — not acceptance passes
+
+- Latest Android Actions run: `46135260478`, head `f7569d02abc8d52d668c786e9502aa02756a585f`. Job `140949017953` completed as failure with an empty runner name and **zero steps**. No Android/Node/Python command ran.
+- Latest available Functions CI run: `46048552021`, source head `2b014703a419dbb2c1aff616de79c1afd65c0aed`. Job `140673825826` completed as failure with an empty runner name and **zero steps**.
+- Combined status for the active source checkpoint returned no status entries. These failures are runner/job-start evidence, not source diagnostics and not test passes.
+- The Android workflow is configured for Node 22 lint/tests, Java 17, Python 3.11, Gradle 9.7.1 Kotlin compilation, Python unit tests and extension syntax checks. Project configuration pins AGP 9.4.0, Kotlin Compose 2.4.10, Chaquopy 17.2.0, Python 3.11 and compileSdk 37. The Termux build script requires Python 3.11, Android SDK Platform 37 and native AAPT2. There is no Gradle wrapper; CI provisions Gradle and the local script uses system Gradle.
+- No Functions tests, Python unit tests, Kotlin compilation, APK build, emulator/device test, install or playback/download regression has been executed or verified in this run. The final review APK remains OpenCode-only; this automation has no OpenCode Android GUI or connected device/ADB session.
+- No production deployment, Firebase secret provisioning, billing enablement or release build was performed.
+
+**Completion state: incomplete.** Branch reconciliation is documented and the source slice is committed, but review-build acceptance is not met. The next gates are a working validation runner, successful automated suites and Kotlin compilation, review of the missing player queue/comments contract, OpenCode fresh APK build, and real-device regression of authentication, Home/Search, Shorts, Live/Pulse, playback, downloads, profile/social and notifications. Do not send a completion notification until those gates are genuinely verified.
