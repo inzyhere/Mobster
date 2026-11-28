@@ -62,8 +62,8 @@
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:label="Mobster"
-        android:icon="@drawable/ic_vidzap"
-        android:roundIcon="@drawable/ic_vidzap"
+        android:icon="@drawable/ic_mobster"
+        android:roundIcon="@drawable/ic_mobster"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <service
