@@ -1454,6 +1454,7 @@ The backend remains modular at the API/domain-service level, with Firebase Funct
 ### Validation evidence — not acceptance passes
 
 - Latest Android Actions run: `46135260478`, head `f7569d02abc8d52d668c786e9502aa02756a585f`. Job `140949017953` completed as failure with an empty runner name and **zero steps**. No Android/Node/Python command ran.
+- The documentation-only tracker checkpoint `c1ead05de5e465f41bf06e36010f48d4cec296fb` triggered run `46135335647`; job `140949262559` also failed before runner allocation with an empty runner name and **zero steps**. This adds no source-validation evidence.
 - Latest available Functions CI run: `46048552021`, source head `2b014703a419dbb2c1aff616de79c1afd65c0aed`. Job `140673825826` completed as failure with an empty runner name and **zero steps**.
 - Combined status for the active source checkpoint returned no status entries. These failures are runner/job-start evidence, not source diagnostics and not test passes.
 - The Android workflow is configured for Node 22 lint/tests, Java 17, Python 3.11, Gradle 9.7.1 Kotlin compilation, Python unit tests and extension syntax checks. Project configuration pins AGP 9.4.0, Kotlin Compose 2.4.10, Chaquopy 17.2.0, Python 3.11 and compileSdk 37. The Termux build script requires Python 3.11, Android SDK Platform 37 and native AAPT2. There is no Gradle wrapper; CI provisions Gradle and the local script uses system Gradle.
