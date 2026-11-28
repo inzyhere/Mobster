@@ -430,3 +430,46 @@ These are same-path alternatives, not missing code to merge. The active source r
 - No production deployment, Firebase secret provisioning, billing enablement or release build was performed.
 
 The implementation remains **incomplete and unverified**. The review-build gate is still blocked on a usable validation/build environment and the user's OpenCode-only fresh APK workflow. Generic video comments and player Up Next/autoplay remain intentionally unimplemented until a real shared data and lifecycle contract exists; no fake controls were added.
+
+## Home Watch / Discover / Connect navigation slice — 2026-11-28
+
+**Active source head before this audit update:** `bea85dd3a9a323e3e0c032ed525ae1b8a09e3cf1`.
+
+The approved Home mockup's top-level **Watch · Discover · Connect** entry row is now present in active `VideoDiscoverySection.kt`:
+
+- **Watch** is the active Home feed and retains the existing For You / Trending / Music / Live category filters.
+- **Discover** opens the existing blank Mobster Search activity. Its local discovery, authenticated global-provider supplement, search history and All / Videos / Music / Shorts / Live filters are unchanged.
+- **Connect** opens the existing `MobsterSocialSection` through `MeScreen(startInCommunity = true)`. It reuses existing account identity, profile, post, audio and comment behavior; it does not create a second social graph or duplicate post store.
+- The Connect route returns to Home through its own Back control or Android Back, and keeps Home selected in the persistent bottom navigation.
+- Commits: `6620968ecbe3c5f85a4667f0b35bb377a4414b39` (`VideoDiscoverySection.kt`), `25f716d5bbb7a41f5c34a05acad136a80004ea1b` (`HomeDashboard.kt`), `dc334cc6f4a8800bbfd81bb0d018ed4cacd14bf1` (`MeScreen.kt`), `bea85dd3a9a323e3e0c032ed525ae1b8a09e3cf1` (`MainActivity.kt`).
+
+This slice changes four existing Kotlin files and creates no new path. The active tree remains 178 tracked blobs / 33 documentation files.
+
+### Current branch graph refresh
+
+The following values are current at active head `bea85dd3a9a323e3e0c032ed525ae1b8a09e3cf1`. “Branch-only” and “active-only” are unique commits beyond the shared merge base. “Changed paths” are compare-endpoint paths with differing content, not missing-file counts.
+
+| Branch | Exact head | Branch-only commits | Active-only commits | Compare changed paths |
+|---|---|---:|---:|---:|
+| `feature/mobster-discovery-feed` | `bea85dd3a9a323e3e0c032ed525ae1b8a09e3cf1` | — | — | — |
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | 64 | 103 | 43 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | 39 | 2,555 | 140 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 78 | 2,555 | 140 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | 46 | 24 | 18 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 1 | 3,475 | 160 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 8 | 3,475 | 160 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 29 | 2,555 | 140 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | 24 | 435 | 67 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 6 | 3,335 | 160 |
+
+No branch merge, deletion, reset, force-update or rewrite was performed. The earlier unique-path and same-path decisions remain unchanged: active auth/social/backend modules are retained; playlist mode is already integrated; historical local-follow and duplicate Shorts Activity implementations remain excluded; the Linux build script remains excluded; the old browser/search routing is superseded; VidMate research remains isolated; and the Firebase deployment workflow remains gated and undispatched.
+
+### Validation boundary for this UI slice
+
+- Static source-presence checks passed for the three Home labels, Search callback, Community callback, HomeDashboard wiring, MeScreen initial community state, dedicated exit callback, MainActivity route and Home-selected bottom navigation.
+- These checks are source inspection only, **not** Kotlin compilation or runtime validation.
+- Combined commit status for `bea85dd3a9a323e3e0c032ed525ae1b8a09e3cf1` is empty; the available pull-request workflow lookup returned no runs.
+- No automated tests, Gradle build, APK, emulator or physical-device test was run. No OpenCode GUI, local checkout or ADB/device session is available in this runtime.
+- No production deployment, Firebase configuration, billing enablement or workflow dispatch was performed.
+
+The Mobster Home navigation now covers the mockup's three top-level destinations without duplicating existing feature systems. The branch remains below review-build acceptance until automated and OpenCode/device validation succeeds.
