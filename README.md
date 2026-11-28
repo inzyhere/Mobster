@@ -16,7 +16,7 @@
 - **Home playback and downloads:** direct Play action plus an in-place download-options sheet, so choosing a format does not take the user away from the feed.
 - **URL extraction:** Analyze supported page or media URLs with the bundled yt-dlp engine.
 - **Format selection:** Inspect available formats before starting a download.
-- **Large playlists:** Inspect public playlist entries in pages of up to 30, keep selection across pages, and queue the selected items as separate durable download tasks.
+- **Large playlists:** Inspect public playlist entries in pages of up to 30 and keep selection across pages. Download selected videos as separate durable tasks, or choose **Download complete playlist as one MP4** to fetch items in order, resume interrupted work, normalize to a common quality (up to 1080p), and combine them into one file. Single-file playlists are capped at 1,000 videos and fail closed rather than publishing an incomplete output.
 - **Firefox Android extension:** The companion WebExtension observes active HTML video playback and eligible media-resource URLs in the current tab. The user explicitly taps the extension to send the page/stream candidate to Mobster for analysis.
 - **Background downloads:** Queue supported downloads through AndroidX WorkManager.
 - **Scheduled downloads:** Start immediately, use the quick 1-hour/6-hour presets, or select an exact local date and time. The same scheduler is exposed from the feed/player download sheet, the URL analyzer, playlist batches, and Shorts. Android may defer execution for battery or network constraints; the selected time is not an exact-alarm guarantee.
