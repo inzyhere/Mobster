@@ -1462,3 +1462,38 @@ The backend remains modular at the API/domain-service level, with Firebase Funct
 - No production deployment, Firebase secret provisioning, billing enablement or release build was performed.
 
 **Completion state: incomplete.** Branch reconciliation is documented and the source slice is committed, but review-build acceptance is not met. The next gates are a working validation runner, successful automated suites and Kotlin compilation, review of the missing player queue/comments contract, OpenCode fresh APK build, and real-device regression of authentication, Home/Search, Shorts, Live/Pulse, playback, downloads, profile/social and notifications. Do not send a completion notification until those gates are genuinely verified.
+
+## Current checkpoint — 2026-11-28 (nested navigation and live-ref refresh)
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Source commit:** `96166be3edd020056a655f20b9fe1b3dd97ff390`  
+**Reconciliation audit commit:** `7a681ca6e250e46597bd27c10edf4f6a5501e8fb`  
+**Source head immediately before this tracker update:** `7a681ca6e250e46597bd27c10edf4f6a5501e8fb`
+
+### Implemented in this slice
+
+- `96166be3edd020056a655f20b9fe1b3dd97ff390` updates `MainActivity.kt` so Watch History and Downloads retain the correct Home or Me selection in the persistent five-destination Mobster navigation. The return origin is used only for selected-state presentation; existing route and Back behavior remain unchanged.
+- No downloader, player, playback resolver, backend, authentication or social behavior was changed.
+- No fake player comments, Up Next queue, autoplay control or live chat was introduced.
+
+### Branch reconciliation refresh
+
+- The live branch inventory contains **10 branches**, not six: the original six-branch baseline plus account/cloud, single-file-playlist, integration and UI-recovery branches.
+- All 10 current refs, merge bases, commit divergence and compare path counts are recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md` at `7a681ca6e250e46597bd27c10edf4f6a5501e8fb`.
+- The account/cloud branch adds no missing runtime module; active API, rules, identity, social, notifications and global-discovery source remain authoritative.
+- The playlist branch's one-MP4 mode is already represented in active Search/browser entry points, task metadata, worker, Python bridge and offline tests. No older branch copy or Linux build script was imported.
+- The playback/Shorts branch's device-local follow store and duplicate Shorts Activity remain excluded; the active server-authoritative social graph and current player lifecycle are retained.
+- The integration branch's sampled Home/Shorts/player/About differences are superseded by active source. Its Me screen is byte-identical to active at the sampled ref.
+- Main's guarded deployment workflow remains a historical comparison only; no workflow was dispatched and no deployment was performed. Browser/search is superseded by discovery-first Home and dedicated Search. Research/analysis files remain isolated from runtime code.
+- No branch was merged, deleted, reset, force-updated or rewritten. Only the active branch received this source/documentation slice.
+
+### Validation evidence and blockers
+
+- Combined commit status for `96166be3edd020056a655f20b9fe1b3dd97ff390`: empty status list.
+- Pull-request workflow lookup for that commit: no workflow runs returned.
+- No Node, Python, Firestore emulator, Kotlin/Gradle, APK, emulator or physical-device test was run. The available GitHub tool surface has no workflow-dispatch action; this runtime has no local checkout, OpenCode Android GUI, ADB session or attached device.
+- Previous Android/Functions workflow failures had no runner allocation or executable steps. They are not test passes and do not identify a source error.
+- The final review APK remains **OpenCode-only**. The user must build the fresh APK through the OpenCode Android GUI after branch reconciliation; this automation must not claim or substitute a different build environment.
+- No production deployment, Firebase secret provisioning, billing enablement or release build was performed.
+
+**Completion state: incomplete.** Source navigation correction and live branch/documentation refresh are committed, but the automated validation and review-build acceptance gates remain open. The active branch is not declared buildable or device-verified.
