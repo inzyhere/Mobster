@@ -55,7 +55,7 @@ Shorts is immersive and hides the primary bottom navigation while active. Search
 
 ### Home feed
 
-- Use a compact Mobster header and clear Watch / Discover / Connect entry points.
+- Use a compact Mobster header and clear Watch / Discover / Connect entry points. Watch remains the feed; Discover opens Search; Connect opens the existing Community & posts surface.
 - Keep category selection compact: For You, Trending, Music and Live where the corresponding feed filters are available.
 - Load useful discovery content independently of the search box. A fresh Home feed must not require the user to type a query.
 - Present video results as inset, rounded content cards with useful thumbnails, titles, creator identity, source and duration where available.
@@ -136,16 +136,15 @@ When a valid copied link is detected, show a small, dismissible Mobster prompt w
 ### Settings
 
 Use compact native preference rows grouped by clear headings:
-- Account
+- Account & Privacy (opens the existing authenticated account, profile, credential, security and social controls)
 - Appearance
 - Playback & Data
 - Downloads & Storage
 - Notifications
-- Privacy & Security
-- Accessibility
-- Help & Support
+- Accessibility & Automatic Detection
+- Help & Support (About Mobster and project information)
 
-Explain permissions and background behavior plainly. Avoid turning every preference into a separate decorative card.
+Only expose controls that have a real backing action or permission flow. Explain permissions and background behavior plainly. Avoid turning every preference into a separate decorative card.
 
 ## Surface and component rules
 
