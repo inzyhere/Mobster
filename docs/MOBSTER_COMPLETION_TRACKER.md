@@ -1534,3 +1534,29 @@ These are source-presence checks only. They do not prove Kotlin compilation, ren
 - No production deployment, Firebase secret provisioning or billing change was performed.
 
 **Completion state: incomplete.** The Home mockup's top-level navigation is now implemented in source, but the complete Android review-build acceptance gate remains open until the automated suites, Kotlin compilation, OpenCode fresh APK build and real-device regression are actually completed.
+
+## Settings and Account & privacy integration — 2026-11-28
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Source/documentation head before audit and tracker updates:** `c4b2fd83b5e8faa1f251acabf05ba56908f049cb`  
+**Reconciliation audit commit:** `3a888251ae3dc4656e16a9a071dc8f8fcdade422`  
+**Source/documentation head immediately before this tracker update:** `3a888251ae3dc4656e16a9a071dc8f8fcdade422`
+
+### Implemented
+
+- `bbdd05696341785d4c73fcf31b10e7a08e743b21` — `MeScreen` supports direct entry into its existing authenticated Account & settings surface and an explicit return callback.
+- `ed962d18595bc9eceeae441e51dadfc2eb1aa85e` — Settings now has functional Account & privacy, Appearance, Notifications, Playback & Data, Downloads & Storage, Accessibility & Automatic Detection, and Help & Support groups.
+- `3015b43e23333dce630d3ac3d9dc1c5dcb9491f7` — MainActivity routes Account & privacy to the existing account/security panel, keeps nested destinations out of the primary bottom bar, and tracks the origin for About.
+- `f94aa4678a0f770e4b4cf0076c7a44f8bd64ff04` — About uses a neutral Back label so it works when opened from Me, Settings or Account & privacy.
+- `c4b2fd83b5e8faa1f251acabf05ba56908f049cb` — visual-system documentation aligned with the implemented Home and Settings navigation.
+
+The Settings shortcut reuses the existing authenticated account, profile, contact-email, username, two-factor, privacy/social, notification and YouTube controls. It adds no new account database, auth credential path or backend endpoint. About is a real information/project-links destination; no fake support form or inert setting was added.
+
+### Verification performed
+
+- Static source checks passed for the Account & privacy entry, Settings group names, MainActivity route, nested return behavior, About origin routing and the matching visual-system documentation.
+- Combined commit status and pull-request workflow lookups returned no statuses/runs for the relevant source/document commits.
+- No Kotlin/Gradle build, automated test suite, APK, emulator or physical-device test was executed. This runtime has no workflow-dispatch action, local checkout, OpenCode Android GUI or ADB/device session.
+- No production deployment, Firebase secret provisioning or billing enablement was performed.
+
+**Completion state: incomplete.** Settings and account navigation are implemented in source, but compilation, automated tests, OpenCode fresh APK creation and real-device validation remain mandatory before review-build acceptance.
