@@ -79,12 +79,14 @@ import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +115,7 @@ import androidx.media3.ui.TrackSelectionDialogBuilder
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -124,6 +127,9 @@ class VideoPlayerActivity : ComponentActivity() {
         val url = intent.getStringExtra(EXTRA_PLAYER_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" }
         val requestHeadersJson = intent.getStringExtra(EXTRA_PLAYER_HEADERS).orEmpty()
+        val channelId = intent.getStringExtra(EXTRA_PLAYER_CHANNEL_ID).orEmpty().take(128)
+        val channelUrl = intent.getStringExtra(EXTRA_PLAYER_CHANNEL_URL).orEmpty()
+            .takeIf(::isValidPlayerUrl).orEmpty()
         val mobsterLiveStreamId = intent.getStringExtra(EXTRA_MOBSTER_LIVE_STREAM_ID)
             ?.takeIf { Regex("[A-Za-z0-9_-]{1,160}").matches(it) }
         val mobsterLiveProvider = intent.getStringExtra(EXTRA_MOBSTER_LIVE_PROVIDER)
@@ -156,6 +162,8 @@ class VideoPlayerActivity : ComponentActivity() {
                     requestHeadersJson = requestHeadersJson,
                     uploader = historyEntry.uploader,
                     platform = historyEntry.platform,
+                    channelId = channelId,
+                    channelUrl = channelUrl,
                     recommendationSurface = recommendationSurface,
                     liveStreamId = mobsterLiveStreamId,
                     liveProvider = mobsterLiveProvider,
@@ -182,6 +190,8 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_THUMBNAIL = "com.inzyhere.mobster.PLAYER_THUMBNAIL"
         const val EXTRA_PLAYER_UPLOADER = "com.inzyhere.mobster.PLAYER_UPLOADER"
         const val EXTRA_PLAYER_PLATFORM = "com.inzyhere.mobster.PLAYER_PLATFORM"
+        const val EXTRA_PLAYER_CHANNEL_ID = "com.inzyhere.mobster.PLAYER_CHANNEL_ID"
+        const val EXTRA_PLAYER_CHANNEL_URL = "com.inzyhere.mobster.PLAYER_CHANNEL_URL"
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
         const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
@@ -258,6 +268,8 @@ private fun PlayerScreen(
     requestHeadersJson: String,
     uploader: String,
     platform: String,
+    channelId: String,
+    channelUrl: String,
     recommendationSurface: String,
     liveStreamId: String?,
     liveProvider: String?,
@@ -274,6 +286,88 @@ private fun PlayerScreen(
     var liked by remember(url) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
     var disliked by remember(url) { mutableStateOf(FeedEngagement.isDisliked(context, url)) }
     var saved by remember(url) { mutableStateOf(FeedEngagement.isSaved(context, url)) }
+    val accountToken by YouTubeAccountSession.accessToken.collectAsState()
+    val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
+    val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
+    val actionScope = rememberCoroutineScope()
+    val isYouTubeCreator = platform.contains("youtube", true)
+    val creatorKey = "$platform:" + channelId.ifBlank { channelUrl }.ifBlank { uploader }
+    var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
+    var creatorFollowed by remember(creatorKey) {
+        mutableStateOf(
+            if (isYouTubeCreator && channelId.isNotBlank()) {
+                YouTubeAccountClient.isSubscribed(context, channelId)
+            } else {
+                mobsterCreatorFollows.contains(creatorKey)
+            }
+        )
+    }
+
+    LaunchedEffect(mobsterCreatorFollows, creatorKey, isYouTubeCreator) {
+        if (!isYouTubeCreator) creatorFollowed = mobsterCreatorFollows.contains(creatorKey)
+    }
+    LaunchedEffect(accountToken, accountProfileRevision, channelId, isYouTubeCreator) {
+        if (isYouTubeCreator) {
+            creatorFollowed = accountToken != null && channelId.isNotBlank() &&
+                YouTubeAccountClient.isSubscribed(context, channelId)
+        }
+    }
+
+    fun toggleCreatorFollow() {
+        if (creatorActionBusy) return
+        if (isYouTubeCreator) {
+            val token = accountToken
+            if (token.isNullOrBlank()) {
+                Toast.makeText(context, "Connect YouTube in Me to subscribe to this channel.", Toast.LENGTH_LONG).show()
+                return
+            }
+            if (channelId.isBlank()) return
+            val next = !creatorFollowed
+            actionScope.launch {
+                creatorActionBusy = true
+                try {
+                    YouTubeAccountClient.setSubscription(token, channelId, next)
+                    YouTubeAccountClient.updateSubscriptionCache(context, channelId, next, uploader)
+                    creatorFollowed = next
+                    Toast.makeText(
+                        context,
+                        if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } catch (error: Exception) {
+                    Toast.makeText(
+                        context,
+                        error.localizedMessage ?: "YouTube subscription failed.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } finally {
+                    creatorActionBusy = false
+                }
+            }
+        } else {
+            val next = !creatorFollowed
+            if (!MobsterCloudInteractions.ensureSignedIn(
+                    context,
+                    pendingAction = if (next) "creator_follow" else "creator_unfollow",
+                    url = url,
+                    title = title,
+                    creator = uploader,
+                    platform = platform,
+                    surface = recommendationSurface,
+                    creatorKey = creatorKey,
+                    creatorName = uploader,
+                    creatorUrl = channelUrl
+                )
+            ) {
+                Toast.makeText(context, "Sign in to follow creators across your devices.", Toast.LENGTH_LONG).show()
+            } else if (MobsterCloudInteractions.setCreatorFollow(
+                    context, creatorKey, uploader, platform, channelUrl, next
+                )
+            ) {
+                creatorFollowed = next
+            }
+        }
+    }
     val activity = context as? Activity
     val originalRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -402,7 +496,7 @@ private fun PlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    if (uploader.isNotBlank()) {
+                    if (uploader.isNotBlank() || channelId.isNotBlank() || channelUrl.isNotBlank()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -415,14 +509,44 @@ private fun PlayerScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        uploader.first().uppercase(),
+                                        uploader.firstOrNull()?.uppercase() ?: "C",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            Text(uploader, style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                uploader.ifBlank { "Creator" },
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            if ((isYouTubeCreator && channelId.isNotBlank()) ||
+                                (!isYouTubeCreator && uploader.isNotBlank())
+                            ) {
+                                Surface(
+                                    onClick = ::toggleCreatorFollow,
+                                    enabled = !creatorActionBusy,
+                                    shape = RoundedCornerShape(50.dp),
+                                    color = if (creatorFollowed) MaterialTheme.colorScheme.surfaceVariant
+                                        else MaterialTheme.colorScheme.primary,
+                                    contentColor = if (creatorFollowed) MaterialTheme.colorScheme.onSurfaceVariant
+                                        else MaterialTheme.colorScheme.onPrimary
+                                ) {
+                                    Text(
+                                        when {
+                                            creatorActionBusy -> "…"
+                                            isYouTubeCreator && creatorFollowed -> "Subscribed"
+                                            isYouTubeCreator -> "Subscribe"
+                                            creatorFollowed -> "Following"
+                                            else -> "Follow"
+                                        },
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
                         }
                     }
                     Row(
