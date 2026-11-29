@@ -49,6 +49,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import org.json.JSONArray
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
@@ -139,6 +145,7 @@ class VideoPlayerActivity : ComponentActivity() {
             ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
             ?.takeIf { it == "shorts" } ?: "home"
+        val upNext = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_QUEUE_JSON).orEmpty())
         if (!isValidPlayerUrl(url)) {
             finish()
             return
@@ -167,6 +174,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     liveStreamId = mobsterLiveStreamId,
                     liveProvider = mobsterLiveProvider,
                     liveProviderStreamId = mobsterLiveProviderStreamId,
+                    upNext = upNext,
                     startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false),
                     onBack = { finish() },
                     onPlaybackStarted = {
@@ -193,6 +201,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_CHANNEL_URL = "com.inzyhere.mobster.PLAYER_CHANNEL_URL"
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
+        const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
         const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
         const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
@@ -259,6 +268,59 @@ private class SwipeAwareYouTubeWebView(context: Context) : WebView(context) {
 internal fun youtubeVideoId(raw: String): String? =
     (MobsterPlaybackRouter.route(raw) as? MobsterPlaybackRouter.Route.OfficialPlayer)?.mediaId
 
+internal data class PlayerQueueItem(
+    val url: String,
+    val title: String,
+    val thumbnail: String = "",
+    val uploader: String = "",
+    val platform: String = "",
+    val channelId: String = "",
+    val channelUrl: String = ""
+)
+
+internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
+    JSONArray().apply {
+        items.asSequence()
+            .filter { isValidPlayerUrl(it.url) }
+            .distinctBy { it.url }
+            .take(20)
+            .forEach { item ->
+                put(
+                    JSONObject()
+                        .put("url", item.url.take(2048))
+                        .put("title", item.title.take(300))
+                        .put("thumbnail", item.thumbnail.take(2048))
+                        .put("uploader", item.uploader.take(160))
+                        .put("platform", item.platform.take(80))
+                        .put("channelId", item.channelId.take(128))
+                        .put("channelUrl", item.channelUrl.take(2048))
+                )
+            }
+    }.toString()
+
+private fun parsePlayerQueue(raw: String): List<PlayerQueueItem> {
+    if (raw.isBlank() || raw.length > 100_000) return emptyList()
+    val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+    return buildList {
+        for (index in 0 until minOf(array.length(), 20)) {
+            val item = array.optJSONObject(index) ?: continue
+            val url = item.optString("url").take(2048)
+            if (!isValidPlayerUrl(url)) continue
+            add(
+                PlayerQueueItem(
+                    url = url,
+                    title = item.optString("title", "Video").take(300).ifBlank { "Video" },
+                    thumbnail = item.optString("thumbnail").take(2048),
+                    uploader = item.optString("uploader").take(160),
+                    platform = item.optString("platform").take(80),
+                    channelId = item.optString("channelId").take(128),
+                    channelUrl = item.optString("channelUrl").take(2048)
+                )
+            )
+        }
+    }.distinctBy { it.url }
+}
+
 @Composable
 private fun PlayerScreen(
     url: String,
@@ -273,6 +335,7 @@ private fun PlayerScreen(
     liveStreamId: String?,
     liveProvider: String?,
     liveProviderStreamId: String?,
+    upNext: List<PlayerQueueItem>,
     startFullscreen: Boolean,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
@@ -285,6 +348,13 @@ private fun PlayerScreen(
     var liked by remember(url) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
     var disliked by remember(url) { mutableStateOf(FeedEngagement.isDisliked(context, url)) }
     var saved by remember(url) { mutableStateOf(FeedEngagement.isSaved(context, url)) }
+    val playerPreferences = remember(context) {
+        context.getSharedPreferences("mobster_player", Context.MODE_PRIVATE)
+    }
+    var autoplayNext by remember(url) {
+        mutableStateOf(playerPreferences.getBoolean("autoplay_next", false))
+    }
+    var nextNavigationStarted by remember(url) { mutableStateOf(false) }
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
@@ -310,6 +380,33 @@ private fun PlayerScreen(
             creatorFollowed = accountToken != null && channelId.isNotBlank() &&
                 YouTubeAccountClient.isSubscribed(context, channelId)
         }
+    }
+
+    fun launchQueuedVideo(item: PlayerQueueItem, remaining: List<PlayerQueueItem>) {
+        if (nextNavigationStarted) return
+        nextNavigationStarted = true
+        val nextIntent = Intent(context, VideoPlayerActivity::class.java).apply {
+            putExtra(EXTRA_PLAYER_URL, item.url)
+            putExtra(EXTRA_PLAYER_TITLE, item.title)
+            putExtra(EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+            putExtra(EXTRA_PLAYER_UPLOADER, item.uploader)
+            putExtra(EXTRA_PLAYER_PLATFORM, item.platform)
+            putExtra(EXTRA_PLAYER_CHANNEL_ID, item.channelId)
+            putExtra(EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
+            putExtra(EXTRA_PLAYER_SURFACE, recommendationSurface)
+            putExtra(EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(remaining))
+        }
+        runCatching {
+            context.startActivity(nextIntent)
+            (context as? Activity)?.finish()
+        }.onFailure {
+            nextNavigationStarted = false
+            Toast.makeText(context, "Couldn't open the next video.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun advanceQueue() {
+        if (autoplayNext) upNext.firstOrNull()?.let { launchQueuedVideo(it, upNext.drop(1)) }
     }
 
     fun toggleCreatorFollow() {
@@ -437,7 +534,8 @@ private fun PlayerScreen(
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
                         onToggleFullscreen = { fullscreen = !fullscreen },
-                        onDownload = { showDownloadOptions = true }
+                        onDownload = { showDownloadOptions = true },
+                        onEnded = { advanceQueue() }
                     )
                 } else {
                     ResolvedMediaPlayer(
@@ -452,7 +550,8 @@ private fun PlayerScreen(
                         isFullscreen = fullscreen,
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
-                        onMetadata = { description = it }
+                        onMetadata = { description = it },
+                        onEnded = { advanceQueue() }
                     )
                 }
 
@@ -491,7 +590,8 @@ private fun PlayerScreen(
 
             if (!fullscreen) {
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().padding(MobsterSpacing.md),
+                    Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
+                        .verticalScroll(rememberScrollState()).padding(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -630,7 +730,72 @@ private fun PlayerScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(Modifier.weight(1f))
+                    if (upNext.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Up next",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text("Autoplay", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Switch(
+                                    checked = autoplayNext,
+                                    onCheckedChange = {
+                                        autoplayNext = it
+                                        playerPreferences.edit().putBoolean("autoplay_next", it).apply()
+                                    }
+                                )
+                            }
+                            upNext.take(5).forEachIndexed { index, item ->
+                                Surface(
+                                    onClick = { launchQueuedVideo(item, upNext.drop(index + 1)) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(MobsterCorners.card),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(MobsterSpacing.xs),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                                    ) {
+                                        if (item.thumbnail.startsWith("https://") || item.thumbnail.startsWith("http://")) {
+                                            AsyncImage(
+                                                model = item.thumbnail,
+                                                contentDescription = item.title,
+                                                modifier = Modifier.size(width = 112.dp, height = 63.dp)
+                                                    .clip(RoundedCornerShape(MobsterCorners.control)),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier.size(width = 112.dp, height = 63.dp)
+                                                    .background(MaterialTheme.colorScheme.surface,
+                                                        RoundedCornerShape(MobsterCorners.control)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Outlined.PlayArrow, contentDescription = null)
+                                            }
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(item.title, style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text(item.uploader.ifBlank { item.platform },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(MobsterSpacing.sm))
                     Button(
                         onClick = { showDownloadOptions = true },
                         modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -1189,6 +1354,7 @@ fun ResolvedMediaPlayer(
     onDownload: () -> Unit = {},
     onDoubleTapLike: (() -> Unit)? = null,
     onMetadata: (String) -> Unit = {},
+    onEnded: (() -> Unit)? = null,
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {}
 ) {
@@ -1503,6 +1669,7 @@ fun ResolvedMediaPlayer(
                             uploader, platform, value = (player.duration / 1000L).coerceAtLeast(0L),
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
                             surface = recommendationSurface, thumbnail = thumbnailUrl)
+                        onEnded?.invoke()
                     }
                 }
                 override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
