@@ -660,3 +660,36 @@ Branch-only and active-only values are commit counts relative to each merge base
 ### Verification boundary
 
 The updated Search source and visual contract were inspected after the commits. This is static source evidence only. No Kotlin/Gradle compile, automated suite, APK, emulator or physical-device test was run. The final review APK remains OpenCode-only; no local OpenCode GUI or ADB/device session is available in this runtime. No production deployment, secret provisioning or billing change occurred. Completion remains **incomplete**.
+
+
+## Me library access and Mobster branding follow-up — 2026-11-29 (active head `3562e73d6787334bd1c6539154aae6c5def918a6`)
+
+The active branch was re-compared against all nine historical branches after the latest Me-screen change. Historical refs and merge bases remain unchanged. The active tree remains 178 tracked blobs / 33 documentation files; only existing paths were modified.
+
+| Historical branch | Exact head | Merge base | Branch-only commits | Active-only commits | Combined compare paths |
+|---|---|---|---:|---:|---:|
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | `0399a0623a607b8b7a4847d7e0997b0403961575` | 64 | 158 | 48 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 39 | 2,610 | 140 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 78 | 2,610 | 140 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | `e20b4bfb1ee737a3e4c204036e374e26c0ef8d00` | 46 | 79 | 25 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 1 | 3,530 | 160 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 8 | 3,530 | 160 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 29 | 2,610 | 140 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | `4f53eb8b00e15399d53c3b7befc21ea46700323b` | 24 | 490 | 71 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | `da3fd02f2f3b671beb917ffe0a571247e8a64667` | 6 | 3,390 | 160 |
+
+The counts are merge-base ancestry counts and combined compare-path counts, not missing-feature counts. No historical branch was merged, deleted, reset, force-updated or rewritten.
+
+### Me / Library mockup alignment
+
+- `88229e29fec2268e6d912c1d9abf8892afc4db3a` renames the Library's “Liked” filter to **Liked videos**, matching the approved screen terminology.
+- `3562e73d6787334bd1c6539154aae6c5def918a6` adds a direct **Liked videos** quick action on Me. It opens the same existing account-scoped Library and selects the existing liked collection; it does not add a new data store, API or sync path.
+- Watch later, Watch History, Downloads, Find People, Account & privacy, Settings, Activity and Library remain reachable. No account, social, playback or download logic was changed.
+
+### User-visible branding inspection
+
+The Android manifest declares the installed app label as `Mobster` and uses `@drawable/ic_mobster` for both launcher icon variants. The inspected About screen is titled “About Mobster”; the authentication, Search, Shorts and Player entry points use the shared Mobster theme. Remaining “Vidzap” occurrences in the inspected source are internal compatibility identifiers (application/theme/Python helper names, the legacy preferences namespace) or the legacy MediaStore path lookup that keeps older downloads discoverable. They are not visible screen labels. This was a targeted primary-screen inspection, not a whole-repository string audit.
+
+### Verification boundary
+
+The Library tab label and direct Me action were statically inspected in source. They reuse the existing `savedFlow` / `likedFlow` and current signed-in account state. No automated suite, Kotlin/Gradle compile, APK, emulator or physical-device test ran. No production deployment, secret provisioning or billing change occurred. Completion remains **incomplete**.
