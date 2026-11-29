@@ -52,6 +52,8 @@ Status key: `USER-CONFIRMED` = the user previously reported the behavior working
    - [IMPLEMENTED / UNVERIFIED] Home loads useful discovery independently of the Search query, restores cached content first, supports refresh/pagination and keeps source diagnostics out of consumer-facing UI.
    - [IMPLEMENTED / UNVERIFIED] Home cards preserve validated source aspect ratios, with 16:9 fallback, and use the approved inset/rounded mockup layout.
    - [IMPLEMENTED / UNVERIFIED] Shared playback resolution, in-feed Home playback, dedicated player handoff, first-frame/overlay behavior and graceful unavailable-source handling exist in source.
+   - [IMPLEMENTED / UNVERIFIED] The long-form player shows a bounded Up Next list from already-loaded Home/Search results (maximum 20 validated items); Live and Shorts are excluded. Autoplay is a persistent, explicit choice and defaults off, with end callbacks on Media3 and the YouTube iframe path.
+   - [PENDING] Generic video comments remain unavailable until an approved provider-authorized data source and privacy contract exist. Do not fabricate or scrape comments.
    - [PENDING] Verify sound, pause/resume, seek, fullscreen, captions/tracks, orientation, previous-player shutdown, background/foreground and long-form playback on device.
    - [USER-REPORTED CORRECTED] Home player overlay title and reveal/hide behavior were previously corrected; full regression remains required.
 
@@ -1368,7 +1370,7 @@ Work continues on `integration/mobster-nov27`, based on the current `feature/mob
 
 - Me now exposes Activity and Library entry points. Settings is reachable from Me and returns to Me through both the screen's Back control and Android Back. Account/privacy controls remain in their existing nested surface.
 - The native player details area now exposes Like, Dislike, Save and Share using the existing FeedEngagement state/actions. Like and Dislike are hidden for verified Mobster live sessions so Pulse remains the only native live reaction surface.
-- Remaining mockup gaps are not being papered over with fake controls: the native player currently has title, creator/uploader, source description and download options, but no native video comments, channel Subscribe control or Up Next/autoplay detail surface. The player launch contract currently lacks channel identifiers and a video-comments data source.
+- The earlier mockup review identified missing player creator actions and Up Next/autoplay. Those gaps were subsequently closed by the creator identity and bounded queue commits listed in the 2026-11-29 correction below. Generic video comments remain unavailable because no provider-authorized comments data source has been approved or implemented.
 - Create Post and the following Community Feed are implemented in the account/social section and now also have a direct Me → Community & posts entry point. They are not a separate bottom-navigation destination. Live playback/Pulse exists; a separate native live-chat surface is not present. Account & privacy remains separate from app Settings because the controls belong to different permission/data domains.
 - These are explicit remaining UI/product integration items. Do not invent comments, viewers, chat messages, creator counts or live status to make the mockup look populated.
 
@@ -1385,7 +1387,7 @@ Additional presentation work:
 - Notifications already has an inbox and notification detail routing. Live interaction is implemented as the Pulse overlay on eligible live streams, not a separate Live tab screen.
 
 Known mockup gaps that are intentionally not fabricated:
-- The current full Player screen does not expose a general video-comments panel or an Up Next queue. Existing comments are tied to Mobster community posts; no generic video-comment/queue source was found in the current player contract.
+- The current full Player screen exposes Up Next only when an already-loaded Home/Search queue is supplied; it does not run a new provider search. Autoplay is explicit and off by default. Generic video comments remain unavailable; existing comments are tied to Mobster community posts and are not a substitute for a provider-authorized video-comments source.
 - Settings currently has functional General, Downloads and Automatic Detection groups. The mockup's broader Privacy, Playback, Notifications, Accessibility and Help groupings are not all backed by separate settings controls; do not add inert rows merely to imitate the screenshot.
 - Shorts has Like, Share, Download, Save/Dislike/Feedback in More actions, and creator follow/subscribe controls. It does not have a Shorts comments system in the current feature contract.
 
@@ -1406,7 +1408,7 @@ Validation status remains blocked: the latest Android Actions run (`46045268741`
 - Static source audit confirms the approved Home category set, inset Home cards, Search empty state/topics/result filters, Shorts Share rail, Player Like/Dislike/Save/Share with live reaction guard, Me Activity/Library/About and Community & posts entry points, Notifications/Playback/Downloads/Automatic Detection settings groups, About back route, and download storage fallback.
 - Latest Android Actions run `46047565088` for the current integration head failed in approximately three seconds. The Jobs API exposes no runner name, no steps and no log URL; the log endpoint returns BlobNotFound. This is a validation blocker with no source-level diagnostic. Repeated pushes and one job rerun have shown the same pattern.
 - Android pull-request validation now also targets `feature/mobster-discovery-feed`, so a future PR into the canonical branch will trigger the Android workflow.
-- Remaining product gaps that must not be faked: generic video comments, player Up Next/autoplay queue, channel-specific Subscribe from the player launch contract, and a separate native live-chat surface. Existing post comments and Pulse reactions are not substitutes for those systems.
+- Remaining product gap that must not be faked: generic video comments. Bounded Up Next/autoplay and creator Follow/Subscribe are implemented for supported player launch sources. A separate native live-chat surface remains intentionally excluded because Pulse is the sole native Mobster live-audience expression system. Existing post comments and Pulse reactions are not substitutes for generic video comments.
 - Still required before merge: successful Kotlin/backend/Python validation, screenshot and interaction review in both themes and responsive sizes, and physical-device regression of playback, Shorts, downloads, live/Pulse, account and navigation. No APK has been built; final APK creation remains OpenCode-only.
 
 ## Active-branch implementation checkpoint — 2026-11-28
@@ -1447,7 +1449,7 @@ Key corrections to earlier tracker statements:
 
 Source inspection confirms the active app routes the Mobster experience through Home discovery/feed, blank Search and result filters, Shorts, eligible Live/Pulse, player, downloads, Me/Activity/Library, Community & posts, Notifications, Settings and About. Authentication, profiles/social and the backend API modules remain integrated in the active source.
 
-The player Follow/Subscribe gap is now closed for Home, Search and Shorts launch sources. Remaining unimplemented player surfaces are **generic video comments** and **Up Next/autoplay**. The current player has no generic video-comment data source or queue/ended-event contract shared by the YouTube iframe and Media3 paths. Do not add fake comments, inert queue rows or a pretend autoplay toggle. A separate native live-chat/reaction system is intentionally excluded: the locked product decision makes Pulse the sole native Mobster live audience-expression system. Do not add chat, generic reaction rails, likes/dislikes or applause alongside Pulse.
+The player Follow/Subscribe gap is closed for supported Home, Search and Shorts launch sources. Bounded Up Next/autoplay is also implemented for Home/Search: queue items come only from already-loaded results, are capped at 20 and validated before launch, and Live/Shorts items are excluded. Autoplay is persistent, opt-in and off by default, with end callbacks wired for the YouTube iframe and Media3 player. This is not a global queue for every launch source. The remaining unimplemented player surface is **generic video comments**; no provider-authorized video-comments source/data contract exists. Do not add fake comments or infer/scrape provider comments. A separate native live-chat/reaction system is intentionally excluded: Pulse remains the sole native Mobster live-audience expression system. Do not add chat, generic reaction rails, likes/dislikes or applause alongside Pulse.
 
 The backend remains modular at the API/domain-service level, with Firebase Functions/Firestore as the current deployment adapter. Do not claim that a fully interchangeable non-Firebase storage adapter is already proven. Pulse is still an initial functional aggregate implementation with a documented shared-document write hotspot; its sharded/coalesced privacy-filtered materialization and large-audience load validation remain production blockers. Non-YouTube live providers fail closed until official verifier adapters exist.
 
@@ -1461,7 +1463,7 @@ The backend remains modular at the API/domain-service level, with Firebase Funct
 - No Functions tests, Python unit tests, Kotlin compilation, APK build, emulator/device test, install or playback/download regression has been executed or verified in this run. The final review APK remains OpenCode-only; this automation has no OpenCode Android GUI or connected device/ADB session.
 - No production deployment, Firebase secret provisioning, billing enablement or release build was performed.
 
-**Completion state: incomplete.** Branch reconciliation is documented and the source slice is committed, but review-build acceptance is not met. The next gates are a working validation runner, successful automated suites and Kotlin compilation, review of the missing player queue/comments contract, OpenCode fresh APK build, and real-device regression of authentication, Home/Search, Shorts, Live/Pulse, playback, downloads, profile/social and notifications. Do not send a completion notification until those gates are genuinely verified.
+**Completion state: incomplete.** Branch reconciliation is documented and the source slice is committed, but review-build acceptance is not met. The next gates are a working validation runner, successful automated suites and Kotlin compilation, resolution of the generic video-comments source/contract (or an explicit decision to omit it), OpenCode fresh APK build, and real-device regression of authentication, Home/Search, Shorts, Live/Pulse, playback, downloads, profile/social and notifications. Do not send a completion notification until those gates are genuinely verified.
 
 ## Current checkpoint — 2026-11-28 (nested navigation and live-ref refresh)
 
@@ -1474,7 +1476,7 @@ The backend remains modular at the API/domain-service level, with Firebase Funct
 
 - `96166be3edd020056a655f20b9fe1b3dd97ff390` updates `MainActivity.kt` so Watch History and Downloads retain the correct Home or Me selection in the persistent five-destination Mobster navigation. The return origin is used only for selected-state presentation; existing route and Back behavior remain unchanged.
 - No downloader, player, playback resolver, backend, authentication or social behavior was changed.
-- No fake player comments, Up Next queue, autoplay control or live chat was introduced.
+- No fake player comments or native live chat was introduced. Real Up Next/autoplay is implemented only for loaded Home/Search queues; no queue or autoplay control is shown when no queue is supplied.
 
 ### Branch reconciliation refresh
 
@@ -1707,3 +1709,19 @@ The workflow file itself defines backend npm lint/tests, Python syntax/unit test
 No manual workflow_dispatch was issued. In particular, the optional CI APK build was not invoked: the final Mobster APK remains an OpenCode-only build. No retry was issued in this slice because the earlier checkpoint already recorded a retry that also returned no steps; repeatedly rerunning a job with no runner logs would not provide useful evidence.
 
 **Completion state: incomplete.** Automated validation remains blocked by the Actions runner/job-start failure. Local test execution is also blocked because this runtime cannot resolve github.com for a checkout. Kotlin/Gradle compilation, OpenCode APK build and device testing remain outstanding.
+
+### Player feature correction — 2026-11-29
+
+The 2026-11-28 mockup-gap notes above are historical and are superseded by the following active-branch commits:
+
+- 95eb9dc88b7bbf670aecefc688d89ab8419624f3 — add creator Follow and official YouTube Subscribe actions to player details.
+- 612d9e22ee3b244a92b729ee92c6343ee9c53ac8 — pass creator identity from Home into the native player.
+- 88df482b316c53a044dd4d03b7fb8432d3ee4a66 — pass creator identity from Search into the native player.
+- 54cfa1fd4114fe1a7cf08d1fe56eafc61e43d046 — pass creator identity from Shorts into the native player.
+- d77eda5fa9dac907ac192e85b8a2ef2bdf0b7da7 — add a bounded Up Next queue and opt-in autoplay.
+- 259cda199f4aba369a3a0cf326e40fc6b9258a4f — pass the already-loaded Home feed context into Up Next.
+- 7b8f5d32552017b99e3755ddba155379f8ee0fc6 — pass the already-loaded Search results into Up Next.
+
+Current behavior: the queue is capped at 20 validated items and contains only later items from the current Home/Search list; Live and Shorts are excluded. The player never starts a new provider search to fill the queue. Autoplay is a persistent user preference, defaults off and advances only when an item is already queued. The YouTube iframe and Media3 completion callbacks both feed the same queue advance behavior. This is implemented in source, not yet compiled or device-verified.
+
+Generic video comments remain the only missing long-form player surface in this mockup area. Do not add a fake comment list or scrape provider comments. A separate native live-chat surface remains intentionally excluded by the Pulse-only live-audience-expression decision.
