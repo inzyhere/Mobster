@@ -629,3 +629,34 @@ No historical branch was merged, deleted, reset, force-updated or rewritten. No 
 The Me/Profile source and API response contract were inspected. No Kotlin compilation, Android test, Node/Python suite, Firestore emulator test, APK build, emulator or physical-device test was run. This runtime has GitHub repository access but no local checkout, OpenCode Android GUI or ADB/device session; the local network cannot resolve GitHub for a checkout. The final APK remains OpenCode-only. No workflow dispatch, Firebase deployment, secret provisioning, billing enablement or production resource change was performed.
 
 **Completion state: incomplete.** Profile counts are implemented in source, but compilation, automated suites, the OpenCode fresh APK build and device regression remain unverified.
+
+
+## Live ref refresh — 2026-11-29 (active head `3ea8fb9ed02f2b715c870bfa72cbb4e9cfc785c3`)
+
+The current repository exposes **10 branches**: the original six-branch baseline plus the later account/cloud, playlist, integration and UI-recovery branches. All ten refs were fetched by branch name and compared against the active Mobster branch. The active tree remains 178 tracked blobs / 33 documentation files; the changes since the previous live checkpoint modified existing paths only.
+
+| Branch | Exact head | Merge base with active | Branch-only commits | Active-only commits | Combined compare paths |
+|---|---|---|---:|---:|---:|
+| `feature/mobster-discovery-feed` | `3ea8fb9ed02f2b715c870bfa72cbb4e9cfc785c3` | — | — | — | — |
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | `0399a0623a607b8b7a4847d7e0997b0403961575` | 64 | 154 | 48 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 39 | 2,606 | 140 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 78 | 2,606 | 140 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | `e20b4bfb1ee737a3e4c204036e374e26c0ef8d00` | 46 | 75 | 25 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 1 | 3,526 | 160 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 8 | 3,526 | 160 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 29 | 2,606 | 140 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | `4f53eb8b00e15399d53c3b7befc21ea46700323b` | 24 | 486 | 71 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | `da3fd02f2f3b671beb917ffe0a571247e8a64667` | 6 | 3,386 | 160 |
+
+Branch-only and active-only values are commit counts relative to each merge base. Combined compare paths are the paths reported by the live branch-to-active comparison; they are not counts of missing files. Historical branch heads and their reviewed dispositions are unchanged from the preceding live refresh. No historical branch was merged, deleted, reset, force-updated or rewritten.
+
+### Search mockup alignment — 2026-11-29
+
+- `40888cc96030fc920669468332daeba569387de1` updates the Search empty state to use the four mockup topics: Trending, Music, Gaming and Comedy.
+- The same change replaces “Discover millions of videos across the web” with “Explore videos, music, creators and live streams”. The previous wording implied a catalog scale that the current provider architecture does not guarantee.
+- Search still opens blank, shows the existing search prompt and recent searches, and retains the existing manual search, suggestion, results-tab and provider behavior. This is a UI/copy change only; no query engine, API, playback or download behavior was changed.
+- `3ea8fb9ed02f2b715c870bfa72cbb4e9cfc785c3` updates the visual-system contract to lock the same four topics and prohibit unsupported discovery-scale claims.
+
+### Verification boundary
+
+The updated Search source and visual contract were inspected after the commits. This is static source evidence only. No Kotlin/Gradle compile, automated suite, APK, emulator or physical-device test was run. The final review APK remains OpenCode-only; no local OpenCode GUI or ADB/device session is available in this runtime. No production deployment, secret provisioning or billing change occurred. Completion remains **incomplete**.
