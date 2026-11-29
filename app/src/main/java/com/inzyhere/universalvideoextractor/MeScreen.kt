@@ -109,6 +109,7 @@ fun MeScreen(
     val scope = rememberCoroutineScope()
     var profilePhoto by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var profileUsername by remember { mutableStateOf("") }
+    var profileStats by remember(signedInUid, profileUsername) { mutableStateOf<MobsterPostPage?>(null) }
     var profilePhotoBusy by remember { mutableStateOf(false) }
     val profilePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
@@ -151,6 +152,22 @@ fun MeScreen(
         }.onFailure {
             if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
                 android.util.Log.w("MobsterProfile", "Could not load profile header metadata", it)
+            }
+        }
+    }
+
+    LaunchedEffect(signedInUid, profileUsername) {
+        val expectedUid = signedInUid ?: return@LaunchedEffect
+        val username = profileUsername.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        try {
+            val page = MobsterApi.posts(username, limit = 1, expectedUid = expectedUid)
+            if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid &&
+                profileUsername == username) {
+                profileStats = page
+            }
+        } catch (error: Exception) {
+            if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                android.util.Log.w("MobsterProfile", "Could not load profile counts", error)
             }
         }
     }
@@ -523,22 +540,30 @@ fun MeScreen(
                     )
                 }
 
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
-                ) {
-                    if (signedInUid != null) {
-                        MeStatTile("Saved", saved.size.toString(), Icons.Outlined.BookmarkBorder,
-                            Modifier.weight(1f)) {
-                            libraryTab = "Watch later"; showLibrary = true
-                        }
-                        MeStatTile("Liked", liked.size.toString(), Icons.Outlined.ThumbUp,
-                            Modifier.weight(1f)) {
-                            libraryTab = "Liked"; showLibrary = true
-                        }
+                if (signedInUid != null) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                    ) {
+                        MeStatTile(
+                            "Posts",
+                            profileStats?.postCount?.toString() ?: "—",
+                            Icons.Outlined.PlayArrow,
+                            Modifier.weight(1f)
+                        )
+                        MeStatTile(
+                            "Followers",
+                            profileStats?.followerCount?.toString() ?: "—",
+                            Icons.Outlined.Groups,
+                            Modifier.weight(1f)
+                        )
+                        MeStatTile(
+                            "Following",
+                            profileStats?.followingCount?.toString() ?: "—",
+                            Icons.Outlined.Person,
+                            Modifier.weight(1f)
+                        )
                     }
-                    MeStatTile("Downloads", "Open", Icons.Outlined.Download,
-                        Modifier.weight(1f), onOpenDownloads)
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
@@ -549,6 +574,8 @@ fun MeScreen(
                         }
                         MeQuickAction(Icons.Outlined.History, "Watch history",
                             "Pick up where you left off", onOpenHistory)
+                        MeQuickAction(Icons.Outlined.Download, "Downloads",
+                            "Offline videos and transfers", onOpenDownloads)
                         MeQuickAction(Icons.Outlined.PersonSearch, "Find people",
                             "Discover public and opt-in private profiles") { showDiscoverUsers = true }
                         MeQuickAction(Icons.Outlined.Person, "Account & privacy",
