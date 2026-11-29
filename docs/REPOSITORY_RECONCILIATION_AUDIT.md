@@ -693,3 +693,31 @@ The Android manifest declares the installed app label as `Mobster` and uses `@dr
 ### Verification boundary
 
 The Library tab label and direct Me action were statically inspected in source. They reuse the existing `savedFlow` / `likedFlow` and current signed-in account state. No automated suite, Kotlin/Gradle compile, APK, emulator or physical-device test ran. No production deployment, secret provisioning or billing change occurred. Completion remains **incomplete**.
+
+
+## Bottom-navigation accessibility follow-up — 2026-11-29 (active head `3acf68230b0d10d3d734be709859eaef5b6b4c28`)
+
+The active branch was re-compared against all nine historical branches. Historical branch heads and merge bases remain unchanged. The active tree remains 178 tracked blobs / 33 documentation files; this slice modified existing Kotlin and documentation paths only.
+
+| Historical branch | Exact head | Merge base | Branch-only commits | Active-only commits | Combined compare paths |
+|---|---|---|---:|---:|---:|
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | `0399a0623a607b8b7a4847d7e0997b0403961575` | 64 | 163 | 48 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 39 | 2,615 | 140 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 78 | 2,615 | 140 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | `e20b4bfb1ee737a3e4c204036e374e26c0ef8d00` | 46 | 84 | 25 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 1 | 3,535 | 160 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 8 | 3,535 | 160 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 29 | 2,615 | 140 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | `4f53eb8b00e15399d53c3b7befc21ea46700323b` | 24 | 495 | 71 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | `da3fd02f2f3b671beb917ffe0a571247e8a64667` | 6 | 3,395 | 160 |
+
+These are ancestry and compare-path metrics, not missing-feature counts. No historical branch was merged, deleted, reset, force-updated or rewritten.
+
+### Shared navigation accessibility
+
+- `42049127fc0160ff02ecea5b3fa1f03c3092fac5` changes each bottom destination from a generic click target to a selectable tab with its selected state and `Role.Tab` semantics.
+- The icon no longer repeats the same content description as the visible text label. The selectable parent exposes the destination as one labelled, selected tab.
+- `1100e8be287365c6de93791ec95161910836fee6` removes the unused import after that change.
+- `3acf68230b0d10d3d734be709859eaef5b6b4c28` records the accessibility contract. The shared component is used by the main navigation and the dedicated Search surface.
+
+This is source-level accessibility improvement only. TalkBack/Voice Access behavior, touch exploration, focus order, selected-state announcements and navigation on a device remain unverified. No Kotlin/Gradle compile or automated test was run.
