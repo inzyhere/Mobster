@@ -2,7 +2,7 @@
 
 Updated: 2026-11-29  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `115c43513dd3c66579a4ec03fad6fdba4433f8a3`
+Source/documentation head immediately before this tracker update: `7bc4e0b8b9b16f9208e628ff9808108c7c94079d`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1845,3 +1845,17 @@ The new test source, package lint registration and workflow command were inspect
 The final Android APK remains OpenCode-only. No Firebase production deployment, credentials, secrets, billing or production data were changed.
 
 **Completion state: incomplete.** The security test path is now real and wired into CI, but it must execute successfully before its rules assertions count as validated evidence.
+
+
+## Firestore emulator fixture schema correction — 2026-11-29
+
+**Canonical branch:** feature/mobster-discovery-feed  
+**Fixture correction commit:** e3c1a9caa884db252f410bb473b54aa8842f48f6  
+**Updated live audit:** 7bc4e0b8b9b16f9208e628ff9808108c7c94079d  
+**Source/documentation head immediately before this tracker update:** 7bc4e0b8b9b16f9208e628ff9808108c7c94079d
+
+The hidden and malformed public-profile fixtures now use usernames within the Firestore rule's 3–20 character limit. This is important: the hidden-profile test now isolates discoverability=false, and the malformed-profile test now isolates the forbidden extra contactEmail field. They no longer rely on an unrelated username-length rejection.
+
+The suite still has not been executed. This correction is static source review only; the Auth/Firestore emulator CI step must run before any rule behavior is considered verified. No build, APK or device test is claimed.
+
+**Completion state: incomplete.** The test harness and CI wiring are implemented, but automated execution, Android compilation, OpenCode review APK and device acceptance remain outstanding.
