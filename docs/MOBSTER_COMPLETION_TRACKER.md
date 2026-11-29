@@ -1,8 +1,8 @@
 # Mobster completion tracker
 
-Updated: 2026-11-27  
+Updated: 2026-11-29  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source head at this checkpoint, immediately before this tracker update: `46ca9184d4bfbc647a08f890185f787406298b69`
+Source/documentation head immediately before this tracker update: `1003c3d36c1219b88ceb7ba77da366adf48db221`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1635,3 +1635,43 @@ The automated validation gate remains open. Continue source review and implement
 - System mode follows the current Android appearance; Light and Dark remain explicit overrides.
 - Evidence: source diff reviewed in `MainActivity.kt` and `VidzapScreens.kt`; visual contract updated in `MOBSTER_VISUAL_SYSTEM.md`.
 - Status: **implemented in source; Kotlin compilation, theme-change recreation and device appearance checks pending.**
+
+## Current checkpoint — 2026-11-29 (Mobster profile counts and playback queue contract)
+
+**Canonical branch:** feature/mobster-discovery-feed  
+**Profile source commit:** 4ba237b9f5dcb427f902a722f3708dd07ea8f165  
+**Visual contract commit:** dcdfdf8c0a44106c53b43911c9c0b0a61ce99cd1c  
+**Live branch audit commit:** 1003c3d36c1219b88ceb7ba77da366adf48db221  
+**Source/documentation head immediately before this tracker update:** 1003c3d36c1219b88ceb7ba77da366adf48db221
+
+### Implemented
+
+- MeScreen now displays Posts, Followers and Following counts from the existing authenticated profile-post response. The request uses expectedUid and checks the active Firebase UID again before applying the result, so a late response from a previous account cannot populate the new account's profile.
+- The Me screen retains Activity and Library entry points. Watch Later, Watch History, Downloads, Find People, Account & privacy, Settings, Community & posts and About remain reachable. Downloads is now an explicit signed-in quick action rather than occupying one of the three profile-count tiles.
+- MOBSTER_VISUAL_SYSTEM.md now specifies that profile counts come from the authenticated server response and must not be inferred from local lists or expose relationship edges.
+- The 2026-11-29 audit refresh re-read all 10 live branch refs, merge bases, branch-only/active-only commit counts and branch-side compare paths. Exact heads and dispositions are in REPOSITORY_RECONCILIATION_AUDIT.md at 1003c3d36c1219b88ceb7ba77da366adf48db221. The six-branch baseline remains present; four later branches are also included. No historical branch was merged or rewritten.
+
+### Player queue contract review
+
+- VideoPlayerActivity parses a bounded queue (maximum 20 items), validates each player URL, and displays Up Next only when an already-loaded Home or Search queue is supplied.
+- Home and Search build that queue from their current result/feed list, excluding live and Shorts items. The player does not issue a new provider search for the current title.
+- Autoplay is stored in the device-level Mobster player preferences, defaults to false, and changes only through the viewer's explicit switch. Playback completion advances only when that preference is enabled and a queued item exists.
+- This was source inspection of the existing implementation, not a new playback feature commit or a device playback test. The player still needs regression testing for queue handoff, source failures, lifecycle cleanup and autoplay on/off behavior.
+
+### Source verification
+
+Static source review confirmed:
+- the profile-count endpoint returns postCount, followerCount and followingCount from server-side Firestore counts;
+- the Me screen requests those values with the signed-in UID and ignores a response if the current Firebase UID has changed;
+- Downloads remains reachable from Me after the profile-count row was updated;
+- Up Next uses only the current Home/Search queue and autoplay remains opt-in and off by default;
+- the visual contract and live branch audit record the corresponding behavior and exact source commits.
+
+### Validation and blockers
+
+- No Node/Functions test, Python test, Firestore emulator test, Kotlin/Gradle compile, APK build, emulator or physical-device test was run in this slice.
+- A read-only local Git checkout attempt failed because the runtime could not resolve github.com. GitHub repository access through the connector remains available, but there is no local source tree or test runner in this environment.
+- The available GitHub tool surface has no workflow-dispatch action. Earlier push-triggered Actions attempts failed before exposing any executable job steps; that is a runner-start failure, not a source pass or source failure.
+- The final APK remains OpenCode-only. This runtime has no OpenCode Android GUI or ADB/device session. No production deployment, Firebase secret provisioning or billing change was performed.
+
+**Completion state: incomplete.** Profile counts are implemented in source and the branch audit is refreshed. Automated suites, Kotlin compilation, OpenCode fresh APK build, installation and real-device regression remain mandatory. Do not mark the review-build acceptance gate complete until those results exist.
