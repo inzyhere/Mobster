@@ -30,8 +30,13 @@ jobs:
       - name: Unit tests
         working-directory: functions
         run: npm test
-      - name: Validate Firestore rules with the emulator
-        run: npx --yes firebase-tools@latest emulators:exec --only firestore --project demo-mobster-ci "echo Firestore rules compiled"
+      - name: Set up Java for Firebase emulators
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Validate Firestore rules with authenticated emulator requests
+        run: npx --yes firebase-tools@latest emulators:exec --only auth,firestore --project demo-mobster-ci "MOBSTER_FIRESTORE_RULES_EMULATOR=1 node --test functions/firestore-rules.integration.test.js"
       - name: Production dependency audit
         working-directory: functions
         run: npm audit --omit=dev
