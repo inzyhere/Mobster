@@ -62,9 +62,8 @@ class LocalVideoPlayerActivity : ComponentActivity() {
             finish()
             return
         }
-        val dark = getSharedPreferences("vidzap_settings", MODE_PRIVATE).getBoolean("dark_mode", false)
         setContent {
-            VidzapTheme(dark) {
+            MobsterAppTheme {
                 val context = LocalContext.current
                 val lifecycleOwner = LocalLifecycleOwner.current
                 val player = remember(mediaUri) {
