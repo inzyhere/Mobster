@@ -2,7 +2,7 @@
 
 Updated: 2026-11-29  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `1003c3d36c1219b88ceb7ba77da366adf48db221`
+Source/documentation head immediately before this tracker update: `70e633c933fb6cc1428aa377103f2b48420e8601`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1675,3 +1675,18 @@ Static source review confirmed:
 - The final APK remains OpenCode-only. This runtime has no OpenCode Android GUI or ADB/device session. No production deployment, Firebase secret provisioning or billing change was performed.
 
 **Completion state: incomplete.** Profile counts are implemented in source and the branch audit is refreshed. Automated suites, Kotlin compilation, OpenCode fresh APK build, installation and real-device regression remain mandatory. Do not mark the review-build acceptance gate complete until those results exist.
+
+## Profile-count refresh follow-up — 2026-11-29
+
+**Canonical branch:** feature/mobster-discovery-feed  
+**Source commit:** 022ebb99e95ce14aa8061ce8ae272648d154f2a5  
+**Updated live audit:** 70e633c933fb6cc1428aa377103f2b48420e8601  
+**Source/documentation head immediately before this tracker update:** 70e633c933fb6cc1428aa377103f2b48420e8601
+
+The profile-count request now refreshes when the nested Settings, Community or own-profile destination opens or closes. This matters because posts and follow relationships can change inside those destinations; the Me root must not keep showing stale counts after the user returns. The existing account-bound request and response UID check remains unchanged.
+
+The live audit re-compared all nine historical branch refs against active source. Branch-only commit counts and merge bases are unchanged; active-only counts increased by three commits from the previous audit snapshot because the audit, tracker and profile-refresh follow-up commits are now on the active branch. The exact current branch head at this point and updated divergence counts are recorded in REPOSITORY_RECONCILIATION_AUDIT.md at 70e633c933fb6cc1428aa377103f2b48420e8601.
+
+**Verification:** source inspection only. No Android compile, unit/instrumentation test, Node/Python suite, APK, emulator or physical-device validation was executed. The profile count refresh and its account-switch guard still require runtime verification.
+
+**Completion state: incomplete.** Do not treat the profile implementation as review-build accepted until the automated and OpenCode/device gates pass.
