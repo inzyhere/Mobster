@@ -90,9 +90,9 @@ test("Firestore emulator enforces Mobster account and public-profile boundaries"
     await adminDb.collection("publicProfiles").doc(other.uid)
       .set(publicProfile("other_test", "private", false));
     await adminDb.collection("publicProfiles").doc(`hidden_${suffix}`)
-      .set(publicProfile(`hidden_${suffix}`, "public", false));
+      .set(publicProfile(`hidden_${suffix.slice(0, 8)}`, "public", false));
     await adminDb.collection("publicProfiles").doc(`malformed_${suffix}`)
-      .set(publicProfile(`malformed_${suffix}`, "public", true, {
+      .set(publicProfile(`malformed_${suffix.slice(0, 8)}`, "public", true, {
         contactEmail: "must-not-be-public@example.test"
       }));
     await adminDb.collection("posts").doc(`private_post_${suffix}`)
