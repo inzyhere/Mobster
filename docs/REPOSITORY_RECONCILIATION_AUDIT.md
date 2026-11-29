@@ -594,29 +594,30 @@ Static source inspection confirms the theme fallback and persisted-choice preced
 
 No automated suite, Kotlin/Gradle compile, APK, emulator or physical-device test was executed in this slice. The final APK remains OpenCode-only; this runtime has no OpenCode Android GUI, local checkout, ADB session or attached device. No Firebase deployment, secret provisioning, billing enablement or production resource change was performed. Completion remains **incomplete** until automated validation, OpenCode fresh APK build and device regression have real evidence.
 
-## Live ref refresh — 2026-11-29 (active head dcdfdf8c0a44106c53b43911c9c0b0a61ce99cd1c)
+## Live ref refresh — 2026-11-29 (active head 022ebb99e95ce14aa8061ce8ae272648d154f2a5)
 
 This refresh uses the current GitHub refs, not the earlier 2026-11-28 checkpoint. The repository still exposes **10 branches**: the original six-branch baseline plus account/cloud, playlist, integration and UI-recovery branches. The active branch contains 178 tracked blobs and 33 docs/ files; this source slice modified existing files only.
 
 | Branch | Exact head | Tree blobs / docs | Merge base with active | Branch-only commits | Active-only commits | Branch-side compare paths |
 |---|---|---:|---|---:|---:|---:|
-| feature/mobster-discovery-feed | dcdfdf8c0a44106c53b43911c9c0b0a61ce99cd1c | 178 / 33 | — | — | — | — |
-| feature/mobster-account-auth-cloud-data | e55da2b65ea4f2f9ef60627c6c55a28c2aef7305 | 178 / 33 | 0399a0623a607b8b7a4847d7e0997b0403961575 | 64 | 142 | 21 |
-| feature/playlist-single-video-download | 939791d71ceea7fbae482df67de3df4e0b609ae0 | 83 / 8 | f8bc40a346daab090fcaafa7a3bceb46d3ffabf4 | 39 | 2,594 | 22 |
-| fix/playback-shorts-stability | bf049a5c32b3f52259ab696f90e3f4b6b8dde805 | 85 / 8 | f8bc40a346daab090fcaafa7a3bceb46d3ffabf4 | 78 | 2,594 | 26 |
-| integration/mobster-nov27 | 27b80ca7142ee19d0abb15c37529e0106678dba2 | 178 / 33 | e20b4bfb1ee737a3e4c204036e374e26c0ef8d00 | 46 | 63 | 12 |
-| main | b7241d1e0caded26442caf4c60f2dae78d034686 | 37 / 1 | 2542e376c61c8b2c80d794d64fc3e13e9cbcb472 | 1 | 3,514 | 1 |
-| mobster/browser-search-v1 | 22e39d7d3853c9a65ddc67383a23a43f2ff0868a | 37 / 1 | 2542e376c61c8b2c80d794d64fc3e13e9cbcb472 | 8 | 3,514 | 4 |
-| recovery/f8bc40a-playlist-playback | 16252b78d6ae833ade1b1a61cd94b477ad8a0255 | 83 / 8 | f8bc40a346daab090fcaafa7a3bceb46d3ffabf4 | 29 | 2,594 | 21 |
-| recovery/mobster-ui-mockup | 2f2e470ddb74fb38198ca60aafcb58266660a51d | 163 / 26 | 4f53eb8b00e15399d53c3b7befc21ea46700323b | 24 | 474 | 4 |
-| research/vidmate-apk-analysis | 59084da5a9b98f8f3ada0abc667d33c7affba146 | 48 / 2 | da3fd02f2f3b671beb917ffe0a571247e8a64667 | 6 | 3,374 | 2 |
+| feature/mobster-discovery-feed | 022ebb99e95ce14aa8061ce8ae272648d154f2a5 | 178 / 33 | — | — | — | — |
+| feature/mobster-account-auth-cloud-data | e55da2b65ea4f2f9ef60627c6c55a28c2aef7305 | 178 / 33 | 0399a0623a607b8b7a4847d7e0997b0403961575 | 64 | 145 | 21 |
+| feature/playlist-single-video-download | 939791d71ceea7fbae482df67de3df4e0b609ae0 | 83 / 8 | f8bc40a346daab090fcaafa7a3bceb46d3ffabf4 | 39 | 2,597 | 22 |
+| fix/playback-shorts-stability | bf049a5c32b3f52259ab696f90e3f4b6b8dde805 | 85 / 8 | f8bc40a346daab090fcaafa7a3bceb46d3ffabf4 | 78 | 2,597 | 26 |
+| integration/mobster-nov27 | 27b80ca7142ee19d0abb15c37529e0106678dba2 | 178 / 33 | e20b4bfb1ee737a3e4c204036e374e26c0ef8d00 | 46 | 66 | 12 |
+| main | b7241d1e0caded26442caf4c60f2dae78d034686 | 37 / 1 | 2542e376c61c8b2c80d794d64fc3e13e9cbcb472 | 1 | 3,517 | 1 |
+| mobster/browser-search-v1 | 22e39d7d3853c9a65ddc67383a23a43f2ff0868a | 37 / 1 | 2542e376c61c8b2c80d794d64fc3e13e9cbcb472 | 8 | 3,517 | 4 |
+| recovery/f8bc40a-playlist-playback | 16252b78d6ae833ade1b1a61cd94b477ad8a0255 | 83 / 8 | f8bc40a346daab090fcaafa7a3bceb46d3ffabf4 | 29 | 2,597 | 21 |
+| recovery/mobster-ui-mockup | 2f2e470ddb74fb38198ca60aafcb58266660a51d | 163 / 26 | 4f53eb8b00e15399d53c3b7befc21ea46700323b | 24 | 477 | 4 |
+| research/vidmate-apk-analysis | 59084da5a9b98f8f3ada0abc667d33c7affba146 | 48 / 2 | da3fd02f2f3b671beb917ffe0a571247e8a64667 | 6 | 3,377 | 2 |
 
-Branch-only and active-only counts are ancestry counts from each merge base. Branch-side compare paths are the changed paths on the historical branch side of that merge base; they are not counts of missing product features. All nine historical branch heads are unchanged from the preceding live refresh. The active branch has advanced by 23 commits since the 46f89895537d7a7daeb25a518df7a4e8033cc22c checkpoint.
+Branch-only and active-only counts are ancestry counts from each merge base. Branch-side compare paths are the changed paths on the historical branch side of that merge base; they are not counts of missing product features. All nine historical branch heads are unchanged from the preceding live refresh. The active branch has advanced by 26 commits since the 46f89895537d7a7daeb25a518df7a4e8033cc22c checkpoint.
 
 ### Reviewed source delta since the prior tracker checkpoint
 
 - 4ba237b9f5dcb427f902a722f3708dd07ea8f165 updates app/src/main/java/com/inzyhere/universalvideoextractor/MeScreen.kt to show server-provided Posts, Followers and Following counts. The counts are fetched through the existing authenticated profile-post API with expectedUid; the UI applies the result only if the Firebase session still belongs to the same UID. This does not infer counts from local saved/liked lists or expose relationship edges.
 - dcdfdf8c0a44106c53b43911c9c0b0a61ce99cd1c aligns docs/MOBSTER_VISUAL_SYSTEM.md with those profile counts and keeps Library, Watch History, Downloads, Find People and Settings reachable. Downloads remains an explicit signed-in Me quick action after replacing the old Saved/Liked/Downloads stat row with social profile counts.
+- 022ebb99e95ce14aa8061ce8ae272648d154f2a5 updates the profile-count refresh effect to run again when the nested Settings, Community or own-profile destination opens or closes. This lets counts reflect posts and relationship changes made in those destinations after the user returns to the Me root; account-UID guards remain in place.
 - Player Up Next remains limited to the already-loaded Home/Search queue. The persistent autoplay preference defaults to off and is changed only by the viewer. No new provider search is triggered by the player. The player queue and completion callback were inspected in source; this is not a playback device test.
 
 No historical branch was merged, deleted, reset, force-updated or rewritten. No backend schema, auth credential, downloader worker, media resolver, playback service or Pulse provider-verification behavior was changed in this slice.
