@@ -280,9 +280,32 @@ private fun ExtractorApp(
     val context = LocalContext.current
     val themePreferences = remember { context.getSharedPreferences("vidzap_settings", 0) }
     val systemDarkMode = isSystemInDarkTheme()
-    // Respect the device theme on first launch. A stored user choice always wins.
-    var darkMode by remember {
-        mutableStateOf(themePreferences.getBoolean("dark_mode", systemDarkMode))
+    // Keep System as a real selectable mode, not just a first-install default.
+    // Migrate older explicit dark_mode choices without changing the user's appearance.
+    var themeMode by remember {
+        mutableStateOf(
+            themePreferences.getString("theme_mode", null)
+                ?.takeIf { it in setOf("system", "light", "dark") }
+                ?: if (themePreferences.contains("dark_mode")) {
+                    if (themePreferences.getBoolean("dark_mode", systemDarkMode)) "dark" else "light"
+                } else {
+                    "system"
+                }
+        )
+    }
+    val darkMode = when (themeMode) {
+        "dark" -> true
+        "light" -> false
+        else -> systemDarkMode
+    }
+    fun updateThemeMode(mode: String) {
+        if (mode !in setOf("system", "light", "dark")) return
+        themeMode = mode
+        themePreferences.edit()
+            .putString("theme_mode", mode)
+            // Retain the legacy value for older app code and downgrade compatibility.
+            .putBoolean("dark_mode", mode == "dark" || (mode == "system" && systemDarkMode))
+            .apply()
     }
     val setupPrefs = remember { context.getSharedPreferences("vidzap_settings", 0) }
     var showPermissionSetup by remember {
@@ -300,8 +323,8 @@ private fun ExtractorApp(
         }
         Box(Modifier.fillMaxSize()) {
             ExtractorScreen(
-                darkMode = darkMode,
-                onThemeChange = { darkMode = it; context.getSharedPreferences("vidzap_settings", 0).edit().putBoolean("dark_mode", it).apply() },
+                themeMode = themeMode,
+                onThemeModeChange = ::updateThemeMode,
                 initialAnalyzeUrl = initialAnalyzeUrl,
                 clipboardUrl = clipboardUrl,
                 initialNotificationId = initialNotificationId,
@@ -323,8 +346,8 @@ private fun ExtractorApp(
 
 @Composable
 private fun ExtractorScreen(
-    darkMode: Boolean,
-    onThemeChange: (Boolean) -> Unit,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
     initialAnalyzeUrl: String? = null,
     clipboardUrl: String? = null,
     initialNotificationId: String? = null,
@@ -561,8 +584,8 @@ private fun ExtractorScreen(
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 SettingsScreen(
-                    darkMode = darkMode,
-                    onThemeChange = onThemeChange,
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
                     onBack = { activeTab = 5 },
                     onOpenAccountPrivacy = { activeTab = 10 },
                     onOpenAbout = { aboutReturnTab = 4; activeTab = 8 }
