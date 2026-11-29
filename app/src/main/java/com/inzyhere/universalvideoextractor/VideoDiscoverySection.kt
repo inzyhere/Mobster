@@ -1049,6 +1049,25 @@ fun VideoDiscoverySection(
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
+                            putExtra(
+                                VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
+                                encodePlayerQueue(
+                                    videos.dropWhile { it.url != video.url }.drop(1)
+                                        .filter { !it.isLive && !it.isShort }
+                                        .take(20)
+                                        .map {
+                                            PlayerQueueItem(
+                                                url = it.url,
+                                                title = it.title,
+                                                thumbnail = it.thumbnail,
+                                                uploader = it.uploader,
+                                                platform = it.platform,
+                                                channelId = it.channelId,
+                                                channelUrl = it.channelUrl
+                                            )
+                                        }
+                                )
+                            )
                             putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, false)
                         })
                     }
