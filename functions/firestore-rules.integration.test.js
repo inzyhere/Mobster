@@ -10,7 +10,7 @@ const firestoreHost = process.env.FIRESTORE_EMULATOR_HOST;
 const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || "demo-mobster-ci";
 
 function host(value) {
-  return String(value || "").replace(/^https?:\\/\\//i, "").replace(/\\/$/, "");
+  return String(value || "").replace(/^https?:\/\//i, "").replace(/\/$/, "");
 }
 
 test("Firestore emulator enforces Mobster account and public-profile boundaries", {
