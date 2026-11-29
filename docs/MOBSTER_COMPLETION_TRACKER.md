@@ -2,7 +2,7 @@
 
 Updated: 2026-11-29  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `7bc4e0b8b9b16f9208e628ff9808108c7c94079d`
+Source/documentation head immediately before this tracker update: `c409ceb67b0a7756e7dc223e2c7e3e221d80c8a2`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1859,3 +1859,17 @@ The hidden and malformed public-profile fixtures now use usernames within the Fi
 The suite still has not been executed. This correction is static source review only; the Auth/Firestore emulator CI step must run before any rule behavior is considered verified. No build, APK or device test is claimed.
 
 **Completion state: incomplete.** The test harness and CI wiring are implemented, but automated execution, Android compilation, OpenCode review APK and device acceptance remain outstanding.
+
+
+## Emulator environment fail-closed guard — 2026-11-29
+
+**Canonical branch:** feature/mobster-discovery-feed  
+**Guard commit:** e0854b86b4a7a9d502cd539dccfc0e9fd25ec8be  
+**Live audit:** c409ceb67b0a7756e7dc223e2c7e3e221d80c8a2  
+**Source/documentation head immediately before this tracker update:** c409ceb67b0a7756e7dc223e2c7e3e221d80c8a2
+
+The emulator integration test now skips only when the explicit emulator opt-in is absent. If CI opts in but either Auth or Firestore emulator host is missing, the test fails immediately. This closes a false-green path where a misconfigured emulator command could silently skip the security assertions.
+
+The change is source-inspected only. No emulator or Node test ran, no CI status is available for the latest branch head, and no Android build/device test was performed. The Functions workflow is wired to run the emulator suite, but its execution remains unverified.
+
+**Completion state: incomplete.** The integration test must execute in CI and pass before the Firestore rules can be considered behaviorally validated.
