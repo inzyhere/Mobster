@@ -63,7 +63,7 @@ class MobsterAuthenticationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            VidzapTheme(darkMode = isSystemInDarkTheme()) {
+            MobsterAppTheme {
                 MobsterAuthenticationScreen(
                     initialSetup = intent.getBooleanExtra("mobster.complete.setup", false),
                     onComplete = {
