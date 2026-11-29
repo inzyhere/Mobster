@@ -764,3 +764,14 @@ The emulator fixtures for the hidden and malformed public profiles now use usern
 The active branch was re-compared against all nine historical refs after this correction. Branch heads, merge bases, branch-only commit counts and combined compare-path counts are unchanged from the immediately preceding emulator-integration audit. Active-only commit counts increased by one: account/cloud 172; playlist 2,624; playback/Shorts 2,624; integration 93; main 3,544; browser/search 3,544; playlist recovery 2,624; UI recovery 504; VidMate research 3,404. The active tree remains 179 tracked blobs / 33 docs files.
 
 This is a test-fixture source correction only. No emulator test or other automated suite has run yet.
+
+
+### Emulator environment guard — 2026-11-29
+
+**Active source head:** e0854b86b4a7a9d502cd539dccfc0e9fd25ec8be
+
+The Firestore integration suite now skips only when its explicit opt-in flag is absent. When CI opts in, missing FIREBASE_AUTH_EMULATOR_HOST or FIRESTORE_EMULATOR_HOST is an assertion failure rather than a silent skip. This prevents an incorrectly configured emulator command from appearing green without exercising the rules.
+
+The active branch was re-compared against all nine historical refs. Merge bases, branch-only counts and combined compare-path counts are unchanged; active-only counts increased by one from the previous fixture-correction snapshot: account/cloud 175; playlist 2,627; playback/Shorts 2,627; integration 96; main 3,547; browser/search 3,547; playlist recovery 2,627; UI recovery 507; VidMate research 3,407. The active tree remains 179 tracked blobs / 33 documentation files.
+
+The new guard is source-inspected only. The emulator suite has not run.
