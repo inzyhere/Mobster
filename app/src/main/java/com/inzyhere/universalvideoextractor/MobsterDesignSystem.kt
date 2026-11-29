@@ -2,6 +2,8 @@ package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -182,14 +184,14 @@ internal fun MobsterBottomBar(
                             .weight(1f)
                             .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(MobsterCorners.control))
-                            .clickable { onSelect(destination.tab) }
+                            .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(destination.tab) })
                             .padding(vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Icon(
                             imageVector = destination.icon,
-                            contentDescription = destination.label,
+                            contentDescription = null,
                             modifier = Modifier.size(22.dp),
                             tint = if (selected) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant
