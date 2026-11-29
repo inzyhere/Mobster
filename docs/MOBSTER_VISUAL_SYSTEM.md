@@ -67,7 +67,7 @@ Shorts is immersive and hides the primary bottom navigation while active. Search
 ### Search — empty state
 
 - Opening Search with no query shows the empty search surface; it must not automatically run `popular videos`.
-- Show the search field, Popular Topics, recent searches when available, a centered search icon and the prompt “Search anything you love”.
+- Show the search field, the four Popular Topics chips (Trending, Music, Gaming and Comedy), recent searches when available, a centered search icon and the prompt “Search anything you love”. Keep discovery copy factual; do not promise an indexed content scale the service cannot guarantee.
 - Keep suggestions optional. A suggestion/network failure must never block manual search.
 - Ordinary website addresses and profile/page URLs continue to open the in-app browser; recognized media/playlist URLs continue to use the existing analyzer.
 
