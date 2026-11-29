@@ -118,7 +118,8 @@ When a valid copied link is detected, show a small, dismissible Mobster prompt w
 
 - Show the user's avatar, display name and Mobster username.
 - Keep profile identity, activity and library easy to understand.
-- Provide Watch History, Watch Later/saved videos, Liked Videos, Downloads, Find People and Account & Settings without burying common actions.
+- Show Posts, Followers and Following counts from the authenticated profile response; do not infer counts from a local cache or expose private relationship data.
+- Keep Activity and Library as clear entry points. Provide Watch History, Watch Later/saved videos, Liked Videos, Downloads, Find People and Account & Settings without burying common actions.
 - Own-profile editing, privacy/discoverability, profile picture, posts and follower/following data must use the existing authenticated account boundary.
 - Keep account-specific data isolated when users sign out or switch accounts.
 
