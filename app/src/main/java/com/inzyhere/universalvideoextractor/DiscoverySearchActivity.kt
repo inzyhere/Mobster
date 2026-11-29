@@ -623,8 +623,8 @@ private fun DiscoverySearchScreen(
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
             ) {
                 listOf(
-                    listOf("Gaming", "Music", "Movies"),
-                    listOf("Travel", "Tech", "Sports")
+                    listOf("Trending", "Music"),
+                    listOf("Gaming", "Comedy")
                 ).forEach { rowTerms ->
                     Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                         rowTerms.forEach { term ->
@@ -687,7 +687,7 @@ private fun DiscoverySearchScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Discover millions of videos across the web",
+                        "Explore videos, music, creators and live streams",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
