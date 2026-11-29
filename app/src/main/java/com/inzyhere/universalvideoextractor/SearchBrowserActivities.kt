@@ -95,8 +95,7 @@ class SearchActivity : ComponentActivity() {
         val incomingRequestHeaders = intent.getStringExtra(EXTRA_REQUEST_HEADERS).orEmpty()
         val openingPlaylist = isProbablePlaylistUrl(incoming)
         setContent {
-            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
-            VidzapTheme(dark) {
+            MobsterAppTheme {
                 var link by remember { mutableStateOf(incoming.ifBlank { incomingMedia }) }
                 var resolvedUrl by remember { mutableStateOf(incoming.ifBlank { incomingMedia }) }
                 var title by remember { mutableStateOf(incomingTitle) }
