@@ -2,7 +2,7 @@
 
 Updated: 2026-11-29  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `799ec26a0b8eb20e44a66ab6d955796fba9f4762`
+Source/documentation head immediately before this tracker update: `e6a1a16fcd79ca79c5f6247595baab4837721f55`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1791,3 +1791,30 @@ Static source inspection confirmed the Search labels/copy and the Me Library tab
 No Node/Functions tests, Python tests, Firestore emulator tests, Kotlin/Gradle compilation, APK build, emulator or physical-device test was run. The previous GitHub Actions attempts failed before exposing executable steps; the current commit has no status entries. This runtime has no local checkout, OpenCode Android GUI or ADB/device session. The final APK remains OpenCode-only.
 
 **Completion state: incomplete.** The UI source is closer to the uploaded mockup, but automated validation, the fresh OpenCode APK and device regression remain mandatory. Do not mark the review-build acceptance gate complete without that evidence.
+
+
+## Bottom navigation accessibility — 2026-11-29
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Navigation semantics commit:** `42049127fc0160ff02ecea5b3fa1f03c3092fac5`  
+**Unused import cleanup:** `1100e8be287365c6de93791ec95161910836fee6`  
+**Visual/accessibility contract:** `3acf68230b0d10d3d734be709859eaef5b6b4c28`  
+**Live branch audit:** `e6a1a16fcd79ca79c5f6247595baab4837721f55`  
+**Source/documentation head immediately before this tracker update:** `e6a1a16fcd79ca79c5f6247595baab4837721f55`
+
+### Implemented
+
+- The shared Mobster bottom bar now exposes each destination as a selectable tab with `Role.Tab` and selected-state semantics.
+- The icon's duplicate content description was removed; the visible destination label is the single accessible name within the selectable target.
+- The 52 dp minimum destination height remains above the 48 dp touch-target requirement.
+- This shared component covers the primary navigation and the dedicated Search surface.
+- The visual contract now records the tab-role and selected-state requirement.
+- The Me Library now has a direct Liked videos action, and the Library tab uses the exact “Liked videos” label. Those changes are recorded in the previous tracker section and live audit.
+
+### Verification
+
+Static source inspection confirms the selectable semantics, role, selected value, and non-duplicated label. This does not prove TalkBack announcements, focus order, touch exploration, Voice Access or device behavior.
+
+No automated suite, Kotlin/Gradle compile, APK, emulator or physical-device test ran. The latest commit has not produced any status entries. The Actions runner/job-start blocker remains unresolved; no test step is claimed. This runtime has no local checkout, OpenCode Android GUI or ADB/device session. The final APK remains OpenCode-only.
+
+**Completion state: incomplete.** Navigation accessibility source is improved, but compile, screen-reader/device verification and the unified OpenCode review APK are still outstanding.
