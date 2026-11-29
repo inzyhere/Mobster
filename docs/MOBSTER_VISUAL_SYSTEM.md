@@ -33,7 +33,7 @@ Palette:
 - Dark canvas: `#121212`; dark surface: `#1C1C1E`; raised surface: `#242428`.
 - Primary red remains restrained; reserve it for selected navigation, primary actions, important states and clear emphasis.
 
-Keep both light and dark modes and persist the user's selected appearance. On a fresh install, follow the Android system appearance until the user makes an explicit choice; a stored Mobster preference always takes precedence.
+Keep System, Light and Dark appearance choices and persist the user's selection. A fresh install follows Android system appearance. Users can return to System at any time; an explicit Light or Dark choice takes precedence over later device-theme changes. Older saved light/dark preferences must migrate without changing the user's current appearance.
 
 ## Primary navigation
 
