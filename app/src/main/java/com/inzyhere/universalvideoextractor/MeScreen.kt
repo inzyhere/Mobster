@@ -156,7 +156,7 @@ fun MeScreen(
         }
     }
 
-    LaunchedEffect(signedInUid, profileUsername) {
+    LaunchedEffect(signedInUid, profileUsername, showSettings, showCommunity, showOwnProfile) {
         val expectedUid = signedInUid ?: return@LaunchedEffect
         val username = profileUsername.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         try {
