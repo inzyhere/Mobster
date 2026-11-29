@@ -33,7 +33,7 @@ Palette:
 - Dark canvas: `#121212`; dark surface: `#1C1C1E`; raised surface: `#242428`.
 - Primary red remains restrained; reserve it for selected navigation, primary actions, important states and clear emphasis.
 
-Keep System, Light and Dark appearance choices and persist the user's selection. A fresh install follows Android system appearance. Users can return to System at any time; an explicit Light or Dark choice takes precedence over later device-theme changes. Older saved light/dark preferences must migrate without changing the user's current appearance.
+Keep System, Light and Dark appearance choices and persist the user's selection. A fresh install follows Android system appearance. Users can return to System at any time; an explicit Light or Dark choice takes precedence over later device-theme changes. Every Mobster activity—including Search, browser/analyzer, authentication, Shorts and both player surfaces—must resolve the same preference. Older saved light/dark preferences must migrate without changing the user's current appearance.
 
 ## Primary navigation
 
