@@ -2,7 +2,7 @@
 
 Updated: 2026-11-29  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `70e633c933fb6cc1428aa377103f2b48420e8601`
+Source/documentation head immediately before this tracker update: `ecb63ab17ffea911835216940051642f4f4249be`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1690,3 +1690,20 @@ The live audit re-compared all nine historical branch refs against active source
 **Verification:** source inspection only. No Android compile, unit/instrumentation test, Node/Python suite, APK, emulator or physical-device validation was executed. The profile count refresh and its account-switch guard still require runtime verification.
 
 **Completion state: incomplete.** Do not treat the profile implementation as review-build accepted until the automated and OpenCode/device gates pass.
+
+## Push validation result — 2026-11-29
+
+**Canonical branch:** feature/mobster-discovery-feed  
+**Latest source/documentation head before this tracker update:** ecb63ab17ffea911835216940051642f4f4249be
+
+The configured push workflow did trigger automatically, but GitHub failed the job before any executable step became available:
+
+- Run 46252497903 — commit ecb63ab17ffea911835216940051642f4f4249be, push event, conclusion failure. Job 141313699376 returned steps = [] and no log URL. The job-log request returned HTTP 404 BlobNotFound.
+- Run 46252479510 — commit 70e633c933fb6cc1428aa377103f2b48420e8601, push event, conclusion failure. Job 141313637796 likewise returned steps = null/no executable steps.
+- Combined commit status for ecb63ab17ffea911835216940051642f4f4249be is empty; the commit-to-workflow lookup also returned no workflow_runs because that helper does not expose these push runs. The repository Actions runs collection confirms both push runs and their failure conclusions.
+
+The workflow file itself defines backend npm lint/tests, Python syntax/unit tests and Kotlin compilation steps. None of those steps ran in these two attempts. This is an Actions job-start/log-availability failure, not a failing source test and not a successful validation result.
+
+No manual workflow_dispatch was issued. In particular, the optional CI APK build was not invoked: the final Mobster APK remains an OpenCode-only build. No retry was issued in this slice because the earlier checkpoint already recorded a retry that also returned no steps; repeatedly rerunning a job with no runner logs would not provide useful evidence.
+
+**Completion state: incomplete.** Automated validation remains blocked by the Actions runner/job-start failure. Local test execution is also blocked because this runtime cannot resolve github.com for a checkout. Kotlin/Gradle compilation, OpenCode APK build and device testing remain outstanding.
