@@ -2,7 +2,7 @@
 
 Updated: 2026-11-29  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `ecb63ab17ffea911835216940051642f4f4249be`
+Source/documentation head immediately before this tracker update: `93d00ea1f17838e663892f617c27e08a7aef8529`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1725,3 +1725,17 @@ The 2026-11-28 mockup-gap notes above are historical and are superseded by the f
 Current behavior: the queue is capped at 20 validated items and contains only later items from the current Home/Search list; Live and Shorts are excluded. The player never starts a new provider search to fill the queue. Autoplay is a persistent user preference, defaults off and advances only when an item is already queued. The YouTube iframe and Media3 completion callbacks both feed the same queue advance behavior. This is implemented in source, not yet compiled or device-verified.
 
 Generic video comments remain the only missing long-form player surface in this mockup area. Do not add a fake comment list or scrape provider comments. A separate native live-chat surface remains intentionally excluded by the Pulse-only live-audience-expression decision.
+
+## Player audit synchronization — 2026-11-29
+
+**Canonical branch:** feature/mobster-discovery-feed  
+**Latest reconciliation audit:** 93d00ea1f17838e663892f617c27e08a7aef8529  
+**Source/documentation head immediately before this tracker update:** 93d00ea1f17838e663892f617c27e08a7aef8529
+
+The older mockup-gap notes have been corrected. The current player source has creator Follow/YouTube Subscribe and a bounded Up Next queue with opt-in autoplay for already-loaded Home/Search results. The queue does not search for more content and does not appear when no queue is passed. Generic video comments remain unimplemented pending an approved provider-authorized source and privacy contract. Native live chat remains intentionally excluded because Pulse is the sole native live-audience expression system.
+
+The visual system and repository audit now agree on that boundary. Exact implementation and documentation commits are listed in the Player feature correction section and the 2026-11-29 live reconciliation audit.
+
+**Verification remains source-only.** No Kotlin compilation, player integration test, playback regression, Node/Python suite, APK, emulator or physical-device validation was executed. The push workflow still fails before exposing any executable steps; this does not prove or disprove source correctness.
+
+**Completion state: incomplete.** The queue and creator actions require real playback tests; generic video comments remain an explicit product/data-source gap; OpenCode fresh APK and device acceptance remain outstanding.
