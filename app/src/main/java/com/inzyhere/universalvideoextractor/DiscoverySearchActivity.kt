@@ -124,8 +124,7 @@ class DiscoverySearchActivity : ComponentActivity() {
         val initialQuery = intent.getStringExtra(EXTRA_QUERY).orEmpty()
         val initialTab = intent.getStringExtra(EXTRA_INITIAL_TAB).orEmpty()
         setContent {
-            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
-            VidzapTheme(dark) {
+            MobsterAppTheme {
                 DiscoverySearchScreen(
                     initialQuery = initialQuery,
                     initialTab = initialTab,
