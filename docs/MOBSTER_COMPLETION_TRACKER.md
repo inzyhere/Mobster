@@ -2,7 +2,7 @@
 
 Updated: 2026-11-29  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `e6a1a16fcd79ca79c5f6247595baab4837721f55`
+Source/documentation head immediately before this tracker update: `115c43513dd3c66579a4ec03fad6fdba4433f8a3`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1818,3 +1818,30 @@ Static source inspection confirms the selectable semantics, role, selected value
 No automated suite, Kotlin/Gradle compile, APK, emulator or physical-device test ran. The latest commit has not produced any status entries. The Actions runner/job-start blocker remains unresolved; no test step is claimed. This runtime has no local checkout, OpenCode Android GUI or ADB/device session. The final APK remains OpenCode-only.
 
 **Completion state: incomplete.** Navigation accessibility source is improved, but compile, screen-reader/device verification and the unified OpenCode review APK are still outstanding.
+
+
+## Authenticated Firestore rules integration coverage — 2026-11-29
+
+**Canonical branch:** feature/mobster-discovery-feed  
+**Integration suite:** 72fbef721d47cf0710b02d49575a23f19cff0e5b  
+**Host normalization fix:** 7083af0b0d7de84ac29c741a0de58c609dc6ed90  
+**Functions lint registration:** a5993976c069821b61bc2a32c1b3583fbf02c872  
+**Functions CI emulator step:** dcbdf4b362b6005e4d888ef5b8ad3ffdcc71a0f0  
+**Live branch audit:** 115c43513dd3c66579a4ec03fad6fdba4433f8a3  
+**Source/documentation head immediately before this tracker update:** 115c43513dd3c66579a4ec03fad6fdba4433f8a3
+
+### Implemented
+
+- Added a real Firebase Auth + Firestore emulator integration suite using the existing firebase-admin dependency; no npm package was added.
+- It creates emulator-only accounts and seeds documents through the Admin SDK, then exercises the rules through authenticated and unauthenticated Firestore REST requests.
+- Coverage includes private owner reads, cross-account/signed-out denial, client-write denial for account roots, backend-only contact credentials, owner preferences, public/discoverable profile rules, malformed public projections, server-owned posts, and account-deletion lock/retryable recovery.
+- The suite is opt-in and skips during ordinary Node tests unless the emulator opt-in and both emulator host variables are present.
+- Functions CI now installs Java 21, starts both Auth and Firestore emulators, and runs the integration suite instead of only echoing that rules compiled.
+
+### Verification
+
+The new test source, package lint registration and workflow command were inspected. **The emulator suite has not run.** The current Actions environment has repeatedly failed before exposing executable job steps, and no local checkout or emulator process is available in this runtime. No Node test, emulator test, Kotlin compile, APK, emulator-device or physical-device pass is claimed.
+
+The final Android APK remains OpenCode-only. No Firebase production deployment, credentials, secrets, billing or production data were changed.
+
+**Completion state: incomplete.** The security test path is now real and wired into CI, but it must execute successfully before its rules assertions count as validated evidence.
