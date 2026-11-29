@@ -153,8 +153,7 @@ class VideoPlayerActivity : ComponentActivity() {
             platform = intent.getStringExtra(EXTRA_PLAYER_PLATFORM).orEmpty().ifBlank { "Video" }
         )
         setContent {
-            val dark = getSharedPreferences("vidzap_settings", 0).getBoolean("dark_mode", false)
-            VidzapTheme(dark) {
+            MobsterAppTheme {
                 PlayerScreen(
                     url = url,
                     title = title,
