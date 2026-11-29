@@ -753,3 +753,14 @@ The previous functions/firestore-rules.test.js file checked rule text with regul
 The suite exercises owner-only private account reads, cross-account and signed-out denial, client-write denial on the account root, backend-only contact credentials, allowed owner preferences, public/discoverable profile reads, private/hidden/malformed public-profile denial, server-owned post denial, and account-deletion lock/retryable recovery behavior.
 
 This is an added validation path, not a passing test result. No emulator was started in this runtime and the suite has not run. The previous GitHub Actions jobs failed before exposing executable steps; the updated workflow must run successfully before this suite can be treated as evidence. No backend deployment, secrets, billing or production data were touched.
+
+
+### Firestore test-fixture correction — 2026-11-29
+
+**Active source head:** e3c1a9caa884db252f410bb473b54aa8842f48f6
+
+The emulator fixtures for the hidden and malformed public profiles now use usernames within the same 3–20 character bounds enforced by safePublicProfile. This ensures the hidden-profile test isolates discoverability=false and the malformed-profile test isolates the forbidden extra contactEmail field, rather than both tests passing for an unrelated overlong username.
+
+The active branch was re-compared against all nine historical refs after this correction. Branch heads, merge bases, branch-only commit counts and combined compare-path counts are unchanged from the immediately preceding emulator-integration audit. Active-only commit counts increased by one: account/cloud 172; playlist 2,624; playback/Shorts 2,624; integration 93; main 3,544; browser/search 3,544; playlist recovery 2,624; UI recovery 504; VidMate research 3,404. The active tree remains 179 tracked blobs / 33 docs files.
+
+This is a test-fixture source correction only. No emulator test or other automated suite has run yet.
