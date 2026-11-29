@@ -42,9 +42,7 @@ class ShortsSearchPlayerActivity : ComponentActivity() {
         }
         val initialIndex = intent.getIntExtra(EXTRA_INITIAL_INDEX, 0).coerceIn(0, videos.lastIndex)
         setContent {
-            val dark = getSharedPreferences("vidzap_settings", MODE_PRIVATE)
-                .getBoolean("dark_mode", false)
-            VidzapTheme(dark) {
+            MobsterAppTheme {
                 ShortsFeedScreen(
                     initialVideos = videos,
                     initialIndex = initialIndex,
