@@ -108,6 +108,15 @@ private data class DiscoverySearchResult(
     val height: Int = 0
 )
 
+
+private fun isShortSearchResult(item: DiscoverySearchResult): Boolean {
+    val url = item.url.lowercase()
+    if (url.contains("/shorts/") || url.contains("/reel/")) return true
+    if (item.duration !in 1..180 || item.width !in 1..16384 || item.height !in 1..16384) return false
+    val ratio = item.width.toFloat() / item.height.toFloat()
+    return ratio.isFinite() && ratio in 0.45f..0.85f
+}
+
 private data class DiscoveryPlaylistResult(
     val id: String,
     val title: String,
@@ -238,6 +247,24 @@ private fun DiscoverySearchScreen(
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
+            val currentIndex = results.indexOfFirst { it.url == item.url }
+            val queue = if (item.isLive || currentIndex < 0) emptyList() else {
+                results.drop(currentIndex + 1)
+                    .filterNot { it.isLive || isShortSearchResult(it) }
+                    .take(20)
+                    .map {
+                        PlayerQueueItem(
+                            url = it.url,
+                            title = it.title,
+                            thumbnail = it.thumbnail,
+                            uploader = it.uploader,
+                            platform = it.platform,
+                            channelId = it.channelId,
+                            channelUrl = it.channelUrl
+                        )
+                    }
+            }
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(queue))
             // A provider-qualified stable key lets Mobster viewers watching the
             // same live broadcast share one Pulse audience. VOD stays untouched.
             if (item.isLive && item.id.isNotBlank()) {
