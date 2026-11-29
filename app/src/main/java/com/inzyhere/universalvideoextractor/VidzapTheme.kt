@@ -2,6 +2,12 @@ package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -86,4 +92,41 @@ fun VidzapTheme(darkMode: Boolean, content: @Composable () -> Unit) {
         shapes = MobsterShapes,
         content = content
     )
+}
+
+
+/**
+ * Shared theme entry point for secondary Mobster activities. It reads the same
+ * persisted System / Light / Dark preference as MainActivity and keeps system
+ * bar icon contrast in sync with the resolved appearance.
+ */
+@Composable
+fun MobsterAppTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val systemDarkMode = isSystemInDarkTheme()
+    val preferences = remember(context) {
+        context.getSharedPreferences("vidzap_settings", android.content.Context.MODE_PRIVATE)
+    }
+    val storedMode = preferences.getString("theme_mode", null)
+    val darkMode = when (storedMode) {
+        "dark" -> true
+        "light" -> false
+        "system" -> systemDarkMode
+        else -> if (preferences.contains("dark_mode")) {
+            preferences.getBoolean("dark_mode", systemDarkMode)
+        } else {
+            systemDarkMode
+        }
+    }
+
+    SideEffect {
+        (context as? Activity)?.window?.let { window ->
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !darkMode
+                isAppearanceLightNavigationBars = !darkMode
+            }
+        }
+    }
+
+    VidzapTheme(darkMode, content)
 }
