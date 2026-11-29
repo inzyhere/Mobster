@@ -321,7 +321,7 @@ fun MeScreen(
                     Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                 ) {
-                    listOf("Watch later", "Liked").forEach { tab ->
+                    listOf("Watch later", "Liked videos").forEach { tab ->
                         FilterChip(
                             selected = libraryTab == tab,
                             onClick = { libraryTab = tab },
