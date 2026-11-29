@@ -721,3 +721,35 @@ These are ancestry and compare-path metrics, not missing-feature counts. No hist
 - `3acf68230b0d10d3d734be709859eaef5b6b4c28` records the accessibility contract. The shared component is used by the main navigation and the dedicated Search surface.
 
 This is source-level accessibility improvement only. TalkBack/Voice Access behavior, touch exploration, focus order, selected-state announcements and navigation on a device remain unverified. No Kotlin/Gradle compile or automated test was run.
+
+
+## Firestore emulator security-test integration — 2026-11-29 (active head  dcbdf4b362b6005e4d888ef5b8ad3ffdcc71a0f0)
+
+The active branch was compared against all nine historical branches after adding the emulator integration test. The active tree now contains **179 tracked blobs / 33 documentation files** (one new test file; no new documentation paths).
+
+| Historical branch | Exact head | Merge base | Branch-only commits | Active-only commits | Combined compare paths |
+|---|---|---|---:|---:|---:|
+| feature/mobster-account-auth-cloud-data | e55da2b65ea4f2f9ef60627c6c55a28c2aef7305 | 0399a0623a607b8b7a4847d7e0997b0403961575 | 64 | 169 | 49 |
+| feature/playlist-single-video-download | 939791d71ceea7fbae482df67de3df4e0b609ae0 | f8bc40a346daab090fcaafa7a3bceb46d3ffabf4 | 39 | 2,621 | 141 |
+| fix/playback-shorts-stability | bf049a5c32b3f52259ab696f90e3f4b6b8dde805 | f8bc40a346daab090fcaafa7a3bceb46d3ffabf4 | 78 | 2,621 | 141 |
+| integration/mobster-nov27 | 27b80ca7142ee19d0abb15c37529e0106678dba2 | e20b4bfb1ee737a3e4c204036e374e26c0ef8d00 | 46 | 90 | 27 |
+| main | b7241d1e0caded26442caf4c60f2dae78d034686 | 2542e376c61c8b2c80d794d64fc3e13e9cbcb472 | 1 | 3,541 | 161 |
+| mobster/browser-search-v1 | 22e39d7d3853c9a65ddc67383a23a43f2ff0868a | 2542e376c61c8b2c80d794d64fc3e13e9cbcb472 | 8 | 3,541 | 161 |
+| recovery/f8bc40a-playlist-playback | 16252b78d6ae833ade1b1a61cd94b477ad8a0255 | f8bc40a346daab090fcaafa7a3bceb46d3ffabf4 | 29 | 2,621 | 141 |
+| recovery/mobster-ui-mockup | 2f2e470ddb74fb38198ca60aafcb58266660a51d | 4f53eb8b00e15399d53c3b7befc21ea46700323b | 24 | 501 | 72 |
+| research/vidmate-apk-analysis | 59084da5a9b98f8f3ada0abc667d33c7affba146 | da3fd02f2f3b671beb917ffe0a571247e8a64667 | 6 | 3,401 | 161 |
+
+Historical branch heads and merge bases are unchanged. The branch-only and active-only values are ancestry counts; compare paths are combined path differences, not missing-feature counts. No historical branch was merged, deleted, reset, force-updated or rewritten.
+
+### Authenticated Firestore emulator tests
+
+The previous functions/firestore-rules.test.js file checked rule text with regular expressions. That was useful as a static guard but did not exercise Firestore's rule evaluator. The active branch now adds a separate integration suite:
+
+- 72fbef721d47cf0710b02d49575a23f19cff0e5b adds functions/firestore-rules.integration.test.js, using the existing Firebase Admin dependency and the Firebase Auth + Firestore emulators. No new npm dependency is required.
+- 7083af0b0d7de84ac29c741a0de58c609dc6ed90 corrects emulator-host normalization.
+- a5993976c069821b61bc2a32c1b3583fbf02c872 adds the integration test to the Functions syntax-check command. The test is skipped during ordinary npm test unless the emulator opt-in and both emulator host variables are present.
+- dcbdf4b362b6005e4d888ef5b8ad3ffdcc71a0f0 updates Functions CI to install Java 21, start Auth and Firestore emulators, and run the integration test instead of merely echoing that rules compiled.
+
+The suite exercises owner-only private account reads, cross-account and signed-out denial, client-write denial on the account root, backend-only contact credentials, allowed owner preferences, public/discoverable profile reads, private/hidden/malformed public-profile denial, server-owned post denial, and account-deletion lock/retryable recovery behavior.
+
+This is an added validation path, not a passing test result. No emulator was started in this runtime and the suite has not run. The previous GitHub Actions jobs failed before exposing executable steps; the updated workflow must run successfully before this suite can be treated as evidence. No backend deployment, secrets, billing or production data were touched.
