@@ -572,6 +572,10 @@ fun MeScreen(
                             "Your saved videos") {
                             libraryTab = "Watch later"; showLibrary = true
                         }
+                        MeQuickAction(Icons.Outlined.ThumbUp, "Liked videos",
+                            "Videos you have liked") {
+                            libraryTab = "Liked videos"; showLibrary = true
+                        }
                         MeQuickAction(Icons.Outlined.History, "Watch history",
                             "Pick up where you left off", onOpenHistory)
                         MeQuickAction(Icons.Outlined.Download, "Downloads",
