@@ -1739,3 +1739,28 @@ The visual system and repository audit now agree on that boundary. Exact impleme
 **Verification remains source-only.** No Kotlin compilation, player integration test, playback regression, Node/Python suite, APK, emulator or physical-device validation was executed. The push workflow still fails before exposing any executable steps; this does not prove or disprove source correctness.
 
 **Completion state: incomplete.** The queue and creator actions require real playback tests; generic video comments remain an explicit product/data-source gap; OpenCode fresh APK and device acceptance remain outstanding.
+
+
+## Search empty-state mockup alignment — 2026-11-29
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Search UI commit:** `40888cc96030fc920669468332daeba569387de1`  
+**Visual contract commit:** `3ea8fb9ed02f2b715c870bfa72cbb4e9cfc785c3`  
+**Live branch audit commit:** `084a2108a7181d0c5f4fb1ca4570f0526f1f8cec`  
+**Source/documentation head immediately before this tracker update:** `084a2108a7181d0c5f4fb1ca4570f0526f1f8cec`
+
+### Implemented
+
+- Search's Popular Topics now match the uploaded mockup: Trending, Music, Gaming and Comedy.
+- The empty-state subtitle no longer claims “millions” of videos. It now describes the supported discovery surfaces without implying a catalog size the current provider architecture cannot guarantee.
+- The blank Search state, centered search prompt, recent-search controls, manual search, suggestions, All / Videos / Music / Shorts / Live tabs and existing provider/API paths are retained.
+- The visual-system contract now records the exact topic set and the requirement to keep discovery copy factual.
+- The live repository audit was refreshed against all 10 current branch refs. The original six-branch baseline and four later branches remain separately identified; exact heads, merge bases, branch-only/active-only commit counts and combined compare-path counts are recorded in the audit at `084a2108a7181d0c5f4fb1ca4570f0526f1f8cec`. No historical branch was merged or rewritten.
+
+### Verification
+
+Static source inspection confirmed the four topic labels and revised subtitle, and that the change did not alter the Search query execution or result/provider code. This is not a Kotlin compile or runtime test.
+
+No Node/Functions tests, Python tests, Firestore emulator tests, Kotlin/Gradle compile, APK build, emulator or physical-device test was run. The GitHub Actions job-start/log-availability blocker recorded above remains unresolved; no executable validation step is available from those failed runs. This runtime has no local checkout, OpenCode Android GUI or ADB/device session. The final APK remains OpenCode-only.
+
+**Completion state: incomplete.** Search now matches the approved mockup more closely, but automated validation, a fresh OpenCode APK, installation and device regression are still mandatory. Do not mark the review-build acceptance gate complete without those results.
