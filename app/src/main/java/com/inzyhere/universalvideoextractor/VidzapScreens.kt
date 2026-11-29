@@ -638,8 +638,8 @@ private fun isMediaSessionAccessEnabled(context: android.content.Context): Boole
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    darkMode: Boolean,
-    onThemeChange: (Boolean) -> Unit,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
     onBack: () -> Unit,
     onOpenAccountPrivacy: () -> Unit = {},
     onOpenAbout: () -> Unit = {}
@@ -778,8 +778,31 @@ fun SettingsScreen(
         }
 
         SettingsGroup("APPEARANCE") {
-            SettingsPreferenceRow("Appearance", if (darkMode) "Dark mode" else "Light mode") {
-                onThemeChange(!darkMode)
+            Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                Text(
+                    "Choose how Mobster looks on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                ) {
+                    listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
+                        FilterChip(
+                            modifier = Modifier.weight(1f).heightIn(min = MobsterTouchTarget.minimum),
+                            selected = themeMode == value,
+                            onClick = { onThemeModeChange(value) },
+                            label = {
+                                Text(
+                                    label,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
             }
         }
 
