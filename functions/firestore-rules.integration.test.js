@@ -14,8 +14,10 @@ function host(value) {
 }
 
 test("Firestore emulator enforces Mobster account and public-profile boundaries", {
-  skip: !emulatorEnabled || !authHost || !firestoreHost
+  skip: !emulatorEnabled
 }, async (t) => {
+  assert.ok(authHost, "FIREBASE_AUTH_EMULATOR_HOST must be set by Firebase emulators:exec");
+  assert.ok(firestoreHost, "FIRESTORE_EMULATOR_HOST must be set by Firebase emulators:exec");
   const app = initializeApp({ projectId }, `mobster-firestore-rules-${process.pid}`);
   const adminDb = getFirestore(app);
   const authBase = `http://${host(authHost)}`;
