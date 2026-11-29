@@ -1626,3 +1626,12 @@ The automated validation gate remains open. Continue source review and implement
 - The tracker commit `e3c87c2ef38452cc9d1541634ba3d6447f4f6284` triggered Android workflow run `46139302706`.
 - Run conclusion: failure. Job `140961474940` returned no steps and no log URL; a direct Steps API read returned an empty list. Combined commit status for `e3c87c2ef38452cc9d1541634ba3d6447f4f6284` was empty.
 - This repeats the runner-start failure seen on run `46139099243`, including its retry. No Kotlin, Node or Python command executed. Treat this as unavailable CI infrastructure, not as source validation or a source-code failure.
+
+
+## Appearance mode selection — 2026-11-29
+
+- `36af9a426b1204c0951095c545f8cec15286a3af` + `aeb26665a94ce77907235efc1e50ae0ed3339c14` —: implement a persistent System / Light / Dark selector in Settings.
+- Legacy `dark_mode` preferences are read when `theme_mode` is absent, so existing users keep their chosen appearance during migration. The old preference key is still written for compatibility.
+- System mode follows the current Android appearance; Light and Dark remain explicit overrides.
+- Evidence: source diff reviewed in `MainActivity.kt` and `VidzapScreens.kt`; visual contract updated in `MOBSTER_VISUAL_SYSTEM.md`.
+- Status: **implemented in source; Kotlin compilation, theme-change recreation and device appearance checks pending.**
