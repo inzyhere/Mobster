@@ -81,6 +81,7 @@ The Live tab represents streams verified as **currently live**. Upcoming and end
 
 - Keep the video as the primary surface, with transparent, legible controls over the media rather than an opaque decorative control panel.
 - Preserve title, creator/channel, source identity, description, engagement actions, comments, related/Up Next content and autoplay where supported.
+- Show Up Next only from an already-loaded feed/search queue; do not silently issue a new provider search for the current title. Autoplay is an explicit, persistent user choice and is off by default.
 - Keep controls reachable and accessible without covering captions or essential content.
 - Preserve the existing Media3/native player, official YouTube embedded-player route, playback service/session, seeking, speed, tracks/captions, fullscreen, picture-in-picture, resume and download options.
 - Do not replace or fork the playback engine for a visual-only change.
