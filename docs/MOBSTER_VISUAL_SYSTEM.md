@@ -161,6 +161,7 @@ Only expose controls that have a real backing action or permission flow. Explain
 ## Accessibility and motion
 
 - Interactive controls meet or exceed 48 dp touch targets.
+- Primary navigation items expose a tab role and selected state to accessibility services; the visible destination label is announced once rather than duplicated by the icon.
 - Icon-only actions have meaningful content descriptions.
 - Maintain contrast in both appearance modes.
 - Respect system font scaling; avoid fixed-height text containers that clip.
