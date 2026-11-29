@@ -2,7 +2,7 @@
 
 Updated: 2026-11-29  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `93d00ea1f17838e663892f617c27e08a7aef8529`
+Source/documentation head immediately before this tracker update: `799ec26a0b8eb20e44a66ab6d955796fba9f4762`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1764,3 +1764,30 @@ Static source inspection confirmed the four topic labels and revised subtitle, a
 No Node/Functions tests, Python tests, Firestore emulator tests, Kotlin/Gradle compile, APK build, emulator or physical-device test was run. The GitHub Actions job-start/log-availability blocker recorded above remains unresolved; no executable validation step is available from those failed runs. This runtime has no local checkout, OpenCode Android GUI or ADB/device session. The final APK remains OpenCode-only.
 
 **Completion state: incomplete.** Search now matches the approved mockup more closely, but automated validation, a fresh OpenCode APK, installation and device regression are still mandatory. Do not mark the review-build acceptance gate complete without those results.
+
+
+## Me Library direct access and branding review — 2026-11-29
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Search UI commit:** `40888cc96030fc920669468332daeba569387de1`  
+**Search visual-contract commit:** `3ea8fb9ed02f2b715c870bfa72cbb4e9cfc785c3`  
+**Library label commit:** `88229e29fec2268e6d912c1d9abf8892afc4db3a`  
+**Me quick-action commit:** `3562e73d6787334bd1c6539154aae6c5def918a6`  
+**Live audit commit:** `799ec26a0b8eb20e44a66ab6d955796fba9f4762`  
+**Source/documentation head immediately before this tracker update:** `799ec26a0b8eb20e44a66ab6d955796fba9f4762`
+
+### Implemented
+
+- Search now shows the approved four Popular Topics: Trending, Music, Gaming and Comedy. Its empty-state subtitle describes the supported discovery surfaces without promising an unverified catalog size.
+- Me's Library tab now reads **Liked videos**, and Me has a direct **Liked videos** quick action. It opens the existing account-scoped liked collection; no second store or API was introduced.
+- Watch later, Watch History, Downloads, Find People, Account & privacy, Settings, Activity and Library remain reachable.
+- The live audit was refreshed against all 10 branches. The original six-branch baseline and four later branches remain documented with exact refs, merge bases, commit divergence and compare-path counts. Historical branches remain untouched.
+- The manifest's installed label is **Mobster** and both launcher icon variants use the Mobster icon. The inspected About, authentication, Search, Shorts and Player entry points use Mobster branding. Remaining Vidzap strings in the inspected files are internal compatibility names or legacy download-path lookup, not visible labels.
+
+### Verification
+
+Static source inspection confirmed the Search labels/copy and the Me Library tab/action. The Me action reuses the existing account-scoped `savedFlow` / `likedFlow`; no backend or downloader/player code was modified in this UI slice.
+
+No Node/Functions tests, Python tests, Firestore emulator tests, Kotlin/Gradle compilation, APK build, emulator or physical-device test was run. The previous GitHub Actions attempts failed before exposing executable steps; the current commit has no status entries. This runtime has no local checkout, OpenCode Android GUI or ADB/device session. The final APK remains OpenCode-only.
+
+**Completion state: incomplete.** The UI source is closer to the uploaded mockup, but automated validation, the fresh OpenCode APK and device regression remain mandatory. Do not mark the review-build acceptance gate complete without that evidence.
