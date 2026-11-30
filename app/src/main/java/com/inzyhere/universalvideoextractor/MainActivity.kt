@@ -363,6 +363,8 @@ private fun ExtractorScreen(
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
+    var selectedNotification by remember { mutableStateOf<MobsterNotification?>(null) }
+    var selectedNotificationSequence by remember { mutableIntStateOf(0) }
     var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
     var downloadsReturnTab by remember { mutableIntStateOf(0) }
     var aboutReturnTab by remember { mutableIntStateOf(5) }
@@ -592,7 +594,14 @@ private fun ExtractorScreen(
                 )
             }
             7 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                MobsterNotificationsSection(startExpanded = true)
+                MobsterNotificationsSection(
+                    startExpanded = true,
+                    onOpenNotification = { notification ->
+                        selectedNotification = notification
+                        selectedNotificationSequence++
+                        activeTab = 5
+                    }
+                )
             }
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
@@ -603,8 +612,10 @@ private fun ExtractorScreen(
                     onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
                     onOpenSettings = { activeTab = 4 },
                     onOpenAbout = { aboutReturnTab = 5; activeTab = 8 },
-                    notificationId = initialNotificationId,
-                    notificationLaunchSequence = notificationLaunchSequence
+                    notificationId = selectedNotification?.id ?: initialNotificationId,
+                    notificationLaunchSequence = notificationLaunchSequence + selectedNotificationSequence,
+                    notification = selectedNotification,
+                    onNotificationHandled = { selectedNotification = null }
                 )
             }
             8 -> Box(Modifier.fillMaxSize().padding(padding)) {
