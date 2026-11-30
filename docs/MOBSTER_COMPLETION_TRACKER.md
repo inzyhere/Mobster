@@ -2,14 +2,14 @@
 
 Updated: 2026-11-30  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `1577837f5482ccad25f40d14cd43fb84f933115c`
+Source/documentation head immediately before this tracker update: `784d1ccd542b942a6d3c93f34ca330d2fd6384ff`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
-## Current checkpoint — 2026-11-27
+## Current checkpoint — 2026-11-30
 
 - The active Mobster implementation remains on `feature/mobster-discovery-feed`. The original branch and all historical branches were read-only during this reconciliation; no branch was reset, deleted, force-updated or merged wholesale.
-- Nine live repository branches were audited: the six-branch baseline plus `feature/mobster-account-auth-cloud-data`, `recovery/mobster-ui-mockup` and `feature/playlist-single-video-download`. Exact heads, merge-base comparisons, tree counts and changed paths are recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md`.
+- Ten live repository branches were audited: the original six-branch baseline plus `feature/mobster-account-auth-cloud-data`, `feature/playlist-single-video-download`, `integration/mobster-nov27` and `recovery/mobster-ui-mockup`. The audit was refreshed against active head `d12806ef63c022c1c0a4f7fe14362b3acc264fce`; exact heads, merge bases, branch-only/active-only commit counts and changed paths are recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md`.
 - The account/cloud branch was reviewed at head `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305`. Runtime, tests, Firestore rules, global-discovery and playback changes were selectively ported; the two branch-specific CI workflows were not copied. Its Android search-screen implementation was not copied wholesale because it referenced Activity state from a top-level composable; the global provider behavior was merged into the active Search screen while preserving its approved navigation and empty state.
 - The 29-commit playlist/recovery branch is a prefix of the 78-commit playback/Shorts branch, not a separate implementation line. The older device-local creator-follow store and duplicate single-item Shorts activity remain unported because active Mobster uses the server-authoritative social graph and the session-based Shorts player. The new playlist branch is 10 commits beyond that recovery prefix and contains the user's approved complete-playlist-to-one-MP4 flow; it is not yet integrated into the active worker.
 - The browser/search branch is superseded by the more developed active BrowserActivity and discovery-first Home/Search routing. The VidMate research branch remains isolated to research documentation/workflow; no proprietary assets or source were copied. The main branch's guarded Firebase deployment workflow has a safer active-branch counterpart; no workflow was dispatched.
