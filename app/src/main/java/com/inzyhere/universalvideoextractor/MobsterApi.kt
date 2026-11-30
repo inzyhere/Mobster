@@ -25,7 +25,9 @@ import java.util.UUID
  * punctuation or truncating long provider IDs in a shared Firestore key.
  *
  * Keep this algorithm and input normalization identical in every Mobster client.
- * This is an identity key only; it does not prove that the broadcast is live.
+ * PeerTube callers must first qualify the UUID/shortUUID with the canonical
+ * instance hostname using mobsterPulseProviderStreamId. This is an identity
+ * key only; it does not prove that the broadcast is live.
  */
 internal fun mobsterPulseStreamId(provider: String, externalStreamId: String): String? {
     val canonicalProvider = provider.trim().lowercase(Locale.ROOT)
