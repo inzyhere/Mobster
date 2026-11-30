@@ -2,7 +2,7 @@
 
 Updated: 2026-11-30  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `784d1ccd542b942a6d3c93f34ca330d2fd6384ff`
+Source/documentation head immediately before this tracker update: `3665ef348d41015b2dee69b6a38123d4fed7cd63`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1931,6 +1931,7 @@ GitHub commit diffs were inspected for all five source commits. Static inspectio
 - Eight Node regression cases passed (`8/8`) in a temporary local directory. The adapter and tests were manually staged from the fetched GitHub source, then checked with `node --check` and executed with `node --test`.
 - Coverage: DNS-host validation, canonical lowercase host enforcement, URL/path injection rejection, no allowlist, exact-host allowlist, UUID and shortUUID, public GET request shape, no Authorization header, redirect rejection, live/upcoming/ended/VOD mapping, private/mismatched/unknown records, 403/404 and network failures.
 - This is a targeted test of a temporary copy, not the repository's complete `npm test` run. The Functions project lint/test suite has not been run in the repository environment.
+- The copied Android Pulse identity helper also compiled and passed eight targeted Kotlin checks using `kotlinc` with a temporary `android.net.Uri` stub. The checks cover non-PeerTube pass-through, canonical PeerTube host qualification, HTTPS/port/IP/user-info rejection, URL-ID mismatch rejection and stable provider hashing. This is helper-level validation only, not an Android Gradle build or validation of the complete Android source tree.
 
 ### Operational and build gates
 
