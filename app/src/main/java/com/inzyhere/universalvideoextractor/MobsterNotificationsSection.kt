@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 internal fun MobsterNotificationsSection(
     initialNotificationId: String? = null,
     launchSequence: Int = 0,
-    expectedUid: String? = FirebaseAuth.getInstance().currentUser?.uid,
+    expectedUid: String? = FirebaseAuth.getInstance().currentUser?.takeUnless { it.isAnonymous }?.uid,
     startExpanded: Boolean = false,
     onOpenNotification: (MobsterNotification) -> Unit = {}
 ) {
@@ -58,62 +58,92 @@ internal fun MobsterNotificationsSection(
     var loaded by remember { mutableStateOf(false) }
     var preferenceSaving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Every inbox request belongs to one authenticated account generation.
+    // Late responses from a previous account must never repopulate this screen.
+    var requestGeneration by remember { mutableStateOf(0) }
 
     fun loadFirstPage() {
         if (loading) return
+        val requestUid = expectedUid
+        if (requestUid.isNullOrBlank()) {
+            items.clear()
+            nextCursor = null
+            preferences = MobsterNotificationPreferences()
+            loaded = true
+            error = null
+            return
+        }
+        val generation = requestGeneration
         scope.launch {
             loading = true
             error = null
             try {
-                val page = MobsterApi.notifications(limit = 20, expectedUid = expectedUid)
-                if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
+                val page = MobsterApi.notifications(limit = 20, expectedUid = requestUid)
+                if (generation != requestGeneration || FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                 items.clear()
                 items.addAll(page.items)
                 nextCursor = page.nextCursor
                 if (!initialNotificationId.isNullOrBlank()) {
                     val target = page.items.firstOrNull { it.id == initialNotificationId }
                     if (target != null && target.readAt == null) {
-                        runCatching { MobsterApi.setNotificationRead(target.id, true, expectedUid = expectedUid) }
+                        runCatching { MobsterApi.setNotificationRead(target.id, true, expectedUid = requestUid) }
                             .onSuccess {
-                                val index = items.indexOfFirst { it.id == target.id }
-                                if (index >= 0) items[index] = target.copy(readAt = "read")
+                                if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                    val index = items.indexOfFirst { it.id == target.id }
+                                    if (index >= 0) items[index] = target.copy(readAt = "read")
+                                }
                             }
                     }
                 }
-                val serverPreferences = MobsterApi.notificationPreferences(expectedUid = expectedUid)
-                if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
+                val serverPreferences = MobsterApi.notificationPreferences(expectedUid = requestUid)
+                if (generation != requestGeneration || FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                 val permissionGranted = Build.VERSION.SDK_INT < 33 ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 preferences = serverPreferences.copy(pushEnabled = serverPreferences.pushEnabled && permissionGranted)
                 loaded = true
             } catch (failure: Exception) {
-                error = failure.localizedMessage ?: "Notifications could not be loaded."
+                if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                    error = failure.localizedMessage ?: "Notifications could not be loaded."
+                }
             } finally {
-                loading = false
+                if (generation == requestGeneration) loading = false
             }
         }
     }
 
-    LaunchedEffect(initialNotificationId, launchSequence, startExpanded) {
-        if (startExpanded || !initialNotificationId.isNullOrBlank()) loadFirstPage()
+    LaunchedEffect(expectedUid, initialNotificationId, launchSequence, startExpanded) {
+        requestGeneration += 1
+        items.clear()
+        nextCursor = null
+        preferences = MobsterNotificationPreferences()
+        loaded = false
+        loading = false
+        error = null
+        if (expectedUid.isNullOrBlank()) {
+            loaded = true
+            return@LaunchedEffect
+        }
+        if (startExpanded || !initialNotificationId.isNullOrBlank() || expanded) loadFirstPage()
     }
 
     fun updatePreference(next: MobsterNotificationPreferences) {
+        val requestUid = expectedUid ?: return
         if (preferenceSaving) return
+        val generation = requestGeneration
         scope.launch {
             val previous = preferences
             preferenceSaving = true
             preferences = next
             try {
-                val saved = MobsterApi.updateNotificationPreferences(next, expectedUid = expectedUid)
-                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) preferences = saved
+                val saved = MobsterApi.updateNotificationPreferences(next, expectedUid = requestUid)
+                if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) preferences = saved
             } catch (failure: Exception) {
-                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                     preferences = previous
                     error = failure.localizedMessage ?: "Notification preferences could not be saved."
                 }
             } finally {
-                preferenceSaving = false
+                if (generation == requestGeneration) preferenceSaving = false
             }
         }
     }
@@ -150,6 +180,14 @@ internal fun MobsterNotificationsSection(
                 )
             }
             if (expanded) {
+                if (expectedUid.isNullOrBlank()) {
+                    Text("Sign in to see your Mobster activity and notification preferences.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = {
+                        context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
+                    }) { Text("Sign in") }
+                } else {
                 if (loading && !loaded) {
                     CircularProgressIndicator()
                 }
@@ -277,23 +315,28 @@ internal fun MobsterNotificationsSection(
                     if (nextCursor != null) {
                         Button(
                             onClick = {
+                                val requestUid = expectedUid ?: return@Button
+                                val generation = requestGeneration
                                 if (!loading) scope.launch {
                                     loading = true
                                     try {
-                                        val page = MobsterApi.notifications(cursor = nextCursor, limit = 20, expectedUid = expectedUid)
-                                        if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@launch
+                                        val page = MobsterApi.notifications(cursor = nextCursor, limit = 20, expectedUid = requestUid)
+                                        if (generation != requestGeneration || FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@launch
                                         items.addAll(page.items)
                                         nextCursor = page.nextCursor
                                     } catch (failure: Exception) {
-                                        error = failure.localizedMessage ?: "More notifications could not be loaded."
+                                        if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                            error = failure.localizedMessage ?: "More notifications could not be loaded."
+                                        }
                                     } finally {
-                                        loading = false
+                                        if (generation == requestGeneration) loading = false
                                     }
                                 }
                             },
                             enabled = !loading
                         ) { Text(if (loading) "Loading…" else "Load more") }
                     }
+                }
                 }
             }
         }
