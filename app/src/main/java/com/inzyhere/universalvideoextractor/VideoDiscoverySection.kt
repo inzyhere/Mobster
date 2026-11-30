@@ -1435,7 +1435,10 @@ private fun FeedVideoCard(
                     "youtube", "youtube.com", "youtu.be" -> "youtube"
                     else -> video.platform.trim().lowercase()
                 }
-                val pulseStreamId = if (video.isLive) mobsterPulseStreamId(pulseProvider, video.id) else null
+                val pulseProviderStreamId = mobsterPulseProviderStreamId(pulseProvider, video.id, video.url)
+                val pulseStreamId = if (video.isLive) {
+                    pulseProviderStreamId?.let { mobsterPulseStreamId(pulseProvider, it) }
+                } else null
 
                 // Reserve the exact source aspect ratio before playback starts. The
                 // thumbnail and player now occupy identical bounds, avoiding the
@@ -1484,7 +1487,7 @@ private fun FeedVideoCard(
                         MobsterPulseOverlay(
                             streamId = pulseStreamId,
                             provider = pulseProvider,
-                            providerStreamId = video.id,
+                            providerStreamId = pulseProviderStreamId.orEmpty(),
                             modifier = Modifier.fillMaxSize()
                         )
                     }
