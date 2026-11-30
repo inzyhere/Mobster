@@ -178,39 +178,46 @@ fun MeScreen(
 
     LaunchedEffect(notificationId, notificationLaunchSequence, notification) {
         if (!notificationId.isNullOrBlank()) {
-            activeNotificationId = notificationId
+            val payloadUidMatches = notification == null ||
+                (signedInUid != null && FirebaseAuth.getInstance().currentUser?.uid == signedInUid)
+            activeNotificationId = notificationId.takeIf { payloadUidMatches }
             showDiscoverUsers = false
             showLibrary = false
             showSettings = true
         }
         notification?.let { opened ->
-            when (opened.type) {
-                "new_follower", "follow_request", "follow_accepted" -> {
-                    pendingNotificationPostId = null
-                    profileLookupTarget = opened.actorUsername?.takeIf(String::isNotBlank)
-                    profileLookupSequence++
-                }
-                "post_comment", "post_like" -> {
-                    profileLookupTarget = null
-                    pendingNotificationPostId = opened.entityId?.takeIf(String::isNotBlank)
-                    notificationPostSequence++
-                }
-                else -> {
-                    profileLookupTarget = null
-                    pendingNotificationPostId = null
-                }
-            }
             val expectedUid = signedInUid
-            if (expectedUid != null && opened.readAt == null) {
-                scope.launch {
-                    runCatching {
-                        MobsterApi.setNotificationRead(opened.id, true, expectedUid = expectedUid)
-                    }.onFailure { failure ->
-                        if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
-                            android.util.Log.w("MobsterNotifications", "Could not mark opened notification as read", failure)
+            if (expectedUid != null && FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                when (opened.type) {
+                    "new_follower", "follow_request", "follow_accepted" -> {
+                        pendingNotificationPostId = null
+                        profileLookupTarget = opened.actorUsername?.takeIf(String::isNotBlank)
+                        profileLookupSequence++
+                    }
+                    "post_comment", "post_like" -> {
+                        profileLookupTarget = null
+                        pendingNotificationPostId = opened.entityId?.takeIf(String::isNotBlank)
+                        notificationPostSequence++
+                    }
+                    else -> {
+                        profileLookupTarget = null
+                        pendingNotificationPostId = null
+                    }
+                }
+                if (opened.readAt == null) {
+                    scope.launch {
+                        runCatching {
+                            MobsterApi.setNotificationRead(opened.id, true, expectedUid = expectedUid)
+                        }.onFailure { failure ->
+                            if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                android.util.Log.w("MobsterNotifications", "Could not mark opened notification as read", failure)
+                            }
                         }
                     }
                 }
+            } else {
+                profileLookupTarget = null
+                pendingNotificationPostId = null
             }
             onNotificationHandled()
         }
