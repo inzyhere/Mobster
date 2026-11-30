@@ -61,6 +61,7 @@ internal fun MobsterNotificationsSection(
     // Every inbox request belongs to one authenticated account generation.
     // Late responses from a previous account must never repopulate this screen.
     var requestGeneration by remember { mutableStateOf(0) }
+    var pendingPermissionUid by remember { mutableStateOf<String?>(null) }
 
     fun loadFirstPage() {
         if (loading) return
@@ -118,6 +119,8 @@ internal fun MobsterNotificationsSection(
         preferences = MobsterNotificationPreferences()
         loaded = false
         loading = false
+        preferenceSaving = false
+        pendingPermissionUid = null
         error = null
         if (expectedUid.isNullOrBlank()) {
             loaded = true
@@ -151,6 +154,9 @@ internal fun MobsterNotificationsSection(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val requestUid = pendingPermissionUid
+        pendingPermissionUid = null
+        if (requestUid == null || FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@rememberLauncherForActivityResult
         if (granted) updatePreference(preferences.copy(pushEnabled = true))
         else error = "Allow notifications in Android settings to enable push alerts. Your inbox remains available here."
     }
@@ -202,6 +208,7 @@ internal fun MobsterNotificationsSection(
                         } else if (Build.VERSION.SDK_INT >= 33 &&
                             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                         ) {
+                            pendingPermissionUid = expectedUid
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
                             updatePreference(preferences.copy(pushEnabled = true))
@@ -237,21 +244,23 @@ internal fun MobsterNotificationsSection(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp)
                                 .clickable {
                                     onOpenNotification(notification)
-                                    if (notification.readAt == null && expectedUid != null) {
+                                    val requestUid = expectedUid
+                                    val generation = requestGeneration
+                                    if (notification.readAt == null && requestUid != null) {
                                         scope.launch {
                                             runCatching {
                                                 MobsterApi.setNotificationRead(
                                                     notification.id,
                                                     true,
-                                                    expectedUid = expectedUid
+                                                    expectedUid = requestUid
                                                 )
                                             }.onSuccess {
-                                                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                                if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                                                     val index = items.indexOfFirst { row -> row.id == notification.id }
                                                     if (index >= 0) items[index] = notification.copy(readAt = "read")
                                                 }
                                             }.onFailure {
-                                                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                                if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                                                     error = it.localizedMessage ?: "Could not update notification."
                                                 }
                                             }
@@ -284,27 +293,39 @@ internal fun MobsterNotificationsSection(
                                         color = MaterialTheme.colorScheme.primary,
                                         style = MaterialTheme.typography.labelMedium,
                                         modifier = Modifier.clickable {
+                                            val requestUid = expectedUid ?: return@clickable
+                                            val generation = requestGeneration
                                             scope.launch {
-                                                runCatching { MobsterApi.setNotificationRead(notification.id, true, expectedUid = expectedUid) }
+                                                runCatching { MobsterApi.setNotificationRead(notification.id, true, expectedUid = requestUid) }
                                                     .onSuccess {
-                                                        if (FirebaseAuth.getInstance().currentUser?.uid != expectedUid) return@onSuccess
+                                                        if (generation != requestGeneration || FirebaseAuth.getInstance().currentUser?.uid != requestUid) return@onSuccess
                                                         val index = items.indexOfFirst { row -> row.id == notification.id }
                                                         if (index >= 0) items[index] = notification.copy(readAt = "read")
                                                     }
-                                                    .onFailure { error = it.localizedMessage ?: "Could not update notification." }
+                                                    .onFailure {
+                                                        if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                                            error = it.localizedMessage ?: "Could not update notification."
+                                                        }
+                                                    }
                                             }
                                         }.padding(6.dp)
                                     )
                                 }
                                 IconButton(onClick = {
+                                    val requestUid = expectedUid ?: return@IconButton
+                                    val generation = requestGeneration
                                     scope.launch {
-                                        runCatching { MobsterApi.deleteNotification(notification.id, expectedUid = expectedUid) }
+                                        runCatching { MobsterApi.deleteNotification(notification.id, expectedUid = requestUid) }
                                             .onSuccess {
-                                                if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                                                if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
                                                     items.removeAll { row -> row.id == notification.id }
                                                 }
                                             }
-                                            .onFailure { error = it.localizedMessage ?: "Could not delete notification." }
+                                            .onFailure {
+                                                if (generation == requestGeneration && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                                    error = it.localizedMessage ?: "Could not delete notification."
+                                                }
+                                            }
                                     }
                                 }) {
                                     Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete notification")
