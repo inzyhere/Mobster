@@ -16,11 +16,11 @@ No branches were merged, deleted, reset, or rewritten during this audit. No work
 | Branch | Head | Tracked files | `docs/` files | Interpretation |
 |---|---|---:|---:|---|
 | `feature/mobster-discovery-feed` | `039afc9599b0cfe0beb77354e003cebf38dd0930` | 161 | 25 | Primary Mobster integration branch |
-| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | 8 | Earlier playback/Shorts line; inspect for unique fixes |
-| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | 1 | Legacy Vidzap baseline |
-| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | 1 | Earlier browser/search experiment |
-| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 83 | 8 | Playback/download recovery line |
-| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 48 | 2 | Research and analysis line |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 78 | 2,649 | 26 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 1 | 3,569 | 1 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 8 | 3,569 | 4 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 29 | 2,649 | 21 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | `da3fd02f2f3b671beb917ffe0a571247e8a64667` | 6 | 3,429 | 2 |
 
 Counts are recursive Git tree blob counts at the audit checkpoint. The active branch count corrects the older tracker inventory of 158 files / head `79f09e83`.
 
@@ -320,14 +320,14 @@ The repository currently exposes **10 live branches**, not six: the original six
 | Branch | Exact head | Blobs | Docs | Commits ahead of merge base | Active commits beyond merge base | Compare paths |
 |---|---|---:|---:|---:|---:|---:|
 | `feature/mobster-discovery-feed` | `4723c9fc564f9f8bcf8cdf18a851053d614abd0b` | 178 | 33 | — | — | — |
-| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | 178 | 33 | 64 | 92 | 21 |
-| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | 83 | 8 | 39 | 2,544 | 22 |
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | `0399a0623a607b8b7a4847d7e0997b0403961575` | 64 | 196 | 21 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 39 | 2,649 | 22 |
 | `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | 85 | 8 | 78 | 2,544 | 26 |
-| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | 178 | 33 | 46 | 13 | 12 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | `e20b4bfb1ee737a3e4c204036e374e26c0ef8d00` | 46 | 118 | 12 |
 | `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | 37 | 1 | 1 | 3,464 | 1 |
 | `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | 37 | 1 | 8 | 3,464 | 4 |
 | `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | 83 | 8 | 29 | 2,544 | 21 |
-| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | 163 | 26 | 24 | 424 | 4 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | `4f53eb8b00e15399d53c3b7befc21ea46700323b` | 24 | 529 | 4 |
 | `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | 48 | 2 | 6 | 3,324 | 2 |
 
 Ahead/behind values are commit-graph counts from each branch's merge base. They are not counts of missing features and are not merge recommendations.
@@ -776,13 +776,13 @@ The active branch was re-compared against all nine historical refs. Merge bases,
 
 The new guard is source-inspected only. The emulator suite has not run.
 
-## Live reconciliation refresh — 2026-11-30 (active head `7b0040009b2039a5122dc2296e8faa8265a30792`)
+## Live reconciliation refresh — 2026-11-30 (active head `d12806ef63c022c1c0a4f7fe14362b3acc264fce`)
 
-The live branch search was paged to completion and returned **10 branches total**. The original six-branch baseline remains present; four later account/cloud, playlist, integration and UI-recovery branches are also included. This refresh compares every historical ref to the exact active head above. The active tree remains **178 tracked blobs / 33 `docs/` files**; the latest source slice modified existing paths only.
+The live branch search was paged to completion and returned **10 branches total**. The original six-branch baseline remains present; four later account/cloud, playlist, integration and UI-recovery branches are also included. This refresh compares every historical ref to the exact active head above. The active tree now contains **180 tracked blobs / 33 `docs/` files** after adding the PeerTube verifier and its regression suite.
 
 | Branch | Exact head | Merge base with active | Branch-only commits | Active-only commits | Changed paths |
 |---|---|---|---:|---:|---:|
-| `feature/mobster-discovery-feed` | `7b0040009b2039a5122dc2296e8faa8265a30792` | — | — | — | — |
+| `feature/mobster-discovery-feed` | `d12806ef63c022c1c0a4f7fe14362b3acc264fce` | — | — | — | — |
 | `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | `0399a0623a607b8b7a4847d7e0997b0403961575` | 64 | 182 | 21 |
 | `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 39 | 2,634 | 22 |
 | `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 78 | 2,634 | 26 |
@@ -826,3 +826,24 @@ GitHub commit diffs were inspected for all five source commits. Static inspectio
 No historical branch was merged, deleted, reset, force-updated or rewritten. No production resource, Firebase secret, billing setting or deployment was changed. The final Android review APK remains OpenCode-only.
 
 **Completion state: incomplete.** Notification navigation/account isolation is implemented in source but not compiler/runtime verified. The full review-build acceptance gate remains open.
+
+### Additional implementation slice — official PeerTube live verification for Pulse
+
+Source changes after the notification slice:
+
+- `952646a...` created `functions/peertube-live-status.js`, an injected provider adapter using PeerTube's public `GET /api/v1/videos/{id}` endpoint.
+- `73196518198f27cc1de21cf80ab87c9bc960e76b` tightened the parser to require the exact canonical lowercase host in the composite native ID.
+- `d12806ef63c022c1c0a4f7fe14362b3acc264fce` added the shortUUID/exact-allowlist regression case. The complete new test file is `functions/peertube-live-status.test.js`.
+- `3131bf...` registered the adapter under provider key `peertube` with `PEERTUBE_LIVE_INSTANCE_ALLOWLIST`; `a8062d...` added both new files to Functions syntax lint.
+- `f89ec4...`, `cdd2d0...` and `349993...` added instance-qualified PeerTube Pulse identity to the shared Android helper and Home/Search entry points. `c4a196...` documented the canonical input contract.
+- `fe4b152c700fd0e841425645720888469c727800` documents the adapter, state mapping and configuration gate in `docs/MOBSTER_PULSE_SPEC.md`.
+
+The native ID format is `<lowercase-host>/<uuid-or-shortUUID>`. Android derives it from an HTTPS `/videos/watch/{id}` page URL and requires the page ID to equal the discovery result ID. The backend validates the exact host against a comma-separated allowlist, constructs the HTTPS API URL itself, sends no user credentials, disables redirects and fails closed for non-public videos, unknown state, malformed data, unlisted hosts and provider/network errors. State `4` is upcoming, state `5` is ended, and state `1` plus `isLive=true` and public privacy `1` is live. Other providers are unchanged.
+
+`PEERTUBE_LIVE_INSTANCE_ALLOWLIST` is not configured by this source-only change. With no exact allowlist, PeerTube Pulse remains `unverifiable`; PeerTube discovery/playback is not disabled. No deployment or production configuration was performed.
+
+### Targeted test evidence
+
+Eight Node tests passed (`8/8`) in a temporary local test directory using a manually staged copy of the fetched adapter and regression cases. The cases cover hostname parsing, canonical host enforcement, URL/path injection rejection, missing/exact allowlists, public GET request shape, no Authorization header, redirect rejection, UUID and shortUUID matching, live/upcoming/ended/VOD mapping, private/mismatched records, HTTP errors and network failure. This was not `npm test` in the repository and does not establish that the checked-in files or the full Functions suite compile/run in the project environment.
+
+GitHub combined status for the active source head remains empty and the available commit-to-workflow lookup returned no workflow runs. No Kotlin/Gradle build, Android unit/UI test, APK build or device test was performed. The OpenCode-only APK acceptance gate remains open.
