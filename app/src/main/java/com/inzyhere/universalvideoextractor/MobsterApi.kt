@@ -38,6 +38,38 @@ internal fun mobsterPulseStreamId(provider: String, externalStreamId: String): S
     return "live_$digest"
 }
 
+/**
+ * Preserve the provider-native ID for existing adapters. PeerTube IDs are
+ * only globally unique within an instance, so qualify them with the verified
+ * HTTPS instance hostname before deriving the cross-client Pulse key.
+ */
+internal fun mobsterPulseProviderStreamId(
+    provider: String,
+    externalStreamId: String,
+    pageUrl: String
+): String? {
+    val canonicalProvider = provider.trim().lowercase(Locale.ROOT)
+    val nativeId = externalStreamId.trim()
+    if (!canonicalProvider.matches(Regex("[a-z0-9._-]{1,80}")) ||
+        nativeId.isBlank() || nativeId.length > 2048) return null
+    if (canonicalProvider != "peertube") return nativeId
+
+    val uri = runCatching { Uri.parse(pageUrl.trim()) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+    val authority = uri.authority?.lowercase(Locale.ROOT) ?: return null
+    if (uri.scheme?.lowercase(Locale.ROOT) != "https" || uri.port !in listOf(-1, 443) ||
+        (authority != host && authority != "$host:443")) return null
+    if (!host.matches(Regex("(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) ||
+        host.matches(Regex("\\d{1,3}(?:\\.\\d{1,3}){3}")) ||
+        host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return null
+
+    val match = Regex("^/videos/watch/([A-Za-z0-9_-]{6,64})/?$").matchEntire(uri.path.orEmpty())
+        ?: return null
+    val pageVideoId = match.groupValues[1]
+    if (pageVideoId != nativeId) return null
+    return "$host/$pageVideoId"
+}
+
 data class MobsterPublicProfile(
     val username: String,
     val displayName: String,
