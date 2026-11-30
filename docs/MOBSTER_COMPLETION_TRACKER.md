@@ -2,7 +2,7 @@
 
 Updated: 2026-11-30  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `e08f4b7f907411dcee0eaf14d95a7bd9817b43e9`
+Source/documentation head immediately before this tracker update: `1577837f5482ccad25f40d14cd43fb84f933115c`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1908,3 +1908,35 @@ GitHub commit diffs were inspected for all five source commits. Static inspectio
 - No Firebase deployment, secret provisioning, billing change or production resource modification occurred.
 
 **Completion state: incomplete.** The notification flow and account isolation are source-implemented but not compiler/runtime verified. Automated validation, OpenCode fresh APK build and device regression remain mandatory.
+
+## PeerTube live verification for Pulse — 2026-11-30
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Exact source range:** `519657ed0064e01db28b8dce3aa98ae2c2ded72e..d12806ef63c022c1c0a4f7fe14362b3acc264fce` (13 commits; 8 changed paths)  
+**Exact reconciliation/spec update:** `1577837f5482ccad25f40d14cd43fb84f933115c`  
+**Known inspected implementation commits:** `73196518198f27cc1de21cf80ab87c9bc960e76b`, `6e78cf384ba2e54eeb9cccc69a91dbdf47df2925`, `c4a196fed0763f997b01e90733e55388dd088d11`, `fe4b152c700fd0e841425645720888469c727800`, `d12806ef63c022c1c0a4f7fe14362b3acc264fce`  
+**Source/documentation head immediately before this tracker update:** `1577837f5482ccad25f40d14cd43fb84f933115c`
+
+### Implemented
+
+- Added and registered a PeerTube live-status adapter using the official public video-details endpoint. The adapter accepts only an instance-qualified native ID (`lowercase-host/uuid-or-shortUUID`) and exact hostnames in `PEERTUBE_LIVE_INSTANCE_ALLOWLIST`.
+- Android derives the PeerTube native ID from an HTTPS `/videos/watch/{id}` URL and verifies that the URL ID equals the discovery result ID. Home and Search use the same canonical Pulse hash path; YouTube and other provider IDs are unchanged.
+- The backend constructs the HTTPS API URL itself, sends no user token, disables redirects and fails closed for unlisted hosts, non-public video privacy, mismatched IDs, malformed/unknown states, HTTP errors and network failures.
+- Official state mapping: `4` → upcoming; `5` → ended; `1` plus `isLive=true` and public privacy `1` → live; published non-live VOD → unavailable.
+- Added `functions/peertube-live-status.test.js` and included both new files in the Functions syntax lint script. `docs/MOBSTER_PULSE_SPEC.md` records the native-ID format, exact allowlist configuration and production gate.
+- No new backend route, credential, Firestore schema, deployment, billing change, downloader change or player extraction change.
+
+### Targeted test evidence
+
+- Eight Node regression cases passed (`8/8`) in a temporary local directory. The adapter and tests were manually staged from the fetched GitHub source, then checked with `node --check` and executed with `node --test`.
+- Coverage: DNS-host validation, canonical lowercase host enforcement, URL/path injection rejection, no allowlist, exact-host allowlist, UUID and shortUUID, public GET request shape, no Authorization header, redirect rejection, live/upcoming/ended/VOD mapping, private/mismatched/unknown records, 403/404 and network failures.
+- This is a targeted test of a temporary copy, not the repository's complete `npm test` run. The Functions project lint/test suite has not been run in the repository environment.
+
+### Operational and build gates
+
+- `PEERTUBE_LIVE_INSTANCE_ALLOWLIST` is not configured. Without it, PeerTube Pulse intentionally returns `unverifiable`; discovery and playback remain available. No PeerTube instance was queried or enabled in production.
+- `YOUTUBE_DATA_API_KEY` remains a separate existing production prerequisite for YouTube Pulse.
+- GitHub combined status is empty and the available commit-to-workflow lookup returns no workflow runs. No repository-wide Node tests, Python tests, Kotlin/Gradle build, Compose/UI tests, fresh APK, emulator or physical-device test has been completed.
+- The final APK remains OpenCode-only. No production deployment, Firebase secret provisioning, billing enablement or production resource change occurred.
+
+**Completion state: incomplete.** PeerTube Pulse source support and targeted adapter regression cases are in place, but the exact-host allowlist, full repository validation, OpenCode APK build and device regression remain open.
