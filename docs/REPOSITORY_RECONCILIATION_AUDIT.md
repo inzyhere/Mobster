@@ -829,14 +829,18 @@ No historical branch was merged, deleted, reset, force-updated or rewritten. No 
 
 ### Additional implementation slice — official PeerTube live verification for Pulse
 
-Source changes after the notification slice:
+Source changes after the notification slice are the exact commit range `519657ed0064e01db28b8dce3aa98ae2c2ded72e..d12806ef63c022c1c0a4f7fe14362b3acc264fce` (**13 commits, 8 changed paths**). The range diff is limited to:
 
-- `952646a...` created `functions/peertube-live-status.js`, an injected provider adapter using PeerTube's public `GET /api/v1/videos/{id}` endpoint.
-- `73196518198f27cc1de21cf80ab87c9bc960e76b` tightened the parser to require the exact canonical lowercase host in the composite native ID.
-- `d12806ef63c022c1c0a4f7fe14362b3acc264fce` added the shortUUID/exact-allowlist regression case. The complete new test file is `functions/peertube-live-status.test.js`.
-- `3131bf...` registered the adapter under provider key `peertube` with `PEERTUBE_LIVE_INSTANCE_ALLOWLIST`; `a8062d...` added both new files to Functions syntax lint.
-- `f89ec4...`, `cdd2d0...` and `349993...` added instance-qualified PeerTube Pulse identity to the shared Android helper and Home/Search entry points. `c4a196...` documented the canonical input contract.
-- `fe4b152c700fd0e841425645720888469c727800` documents the adapter, state mapping and configuration gate in `docs/MOBSTER_PULSE_SPEC.md`.
+- `app/src/main/java/com/inzyhere/universalvideoextractor/DiscoverySearchActivity.kt`
+- `app/src/main/java/com/inzyhere/universalvideoextractor/MobsterApi.kt`
+- `app/src/main/java/com/inzyhere/universalvideoextractor/VideoDiscoverySection.kt`
+- `docs/MOBSTER_PULSE_SPEC.md`
+- `functions/index.js`
+- `functions/package.json`
+- `functions/peertube-live-status.js` (new)
+- `functions/peertube-live-status.test.js` (new)
+
+The exact inspected end-of-range commits include `73196518198f27cc1de21cf80ab87c9bc960e76b` (canonical lowercase-host enforcement), `6e78cf384ba2e54eeb9cccc69a91dbdf47df2925` (canonical-host regression case), `c4a196fed0763f997b01e90733e55388dd088d11` (Android identity contract comment), `fe4b152c700fd0e841425645720888469c727800` (Pulse spec), and `d12806ef63c022c1c0a4f7fe14362b3acc264fce` (shortUUID/exact-allowlist test). The commit range is the exact SHA evidence for the complete slice; intermediate commit SHAs are not enumerated here.
 
 The native ID format is `<lowercase-host>/<uuid-or-shortUUID>`. Android derives it from an HTTPS `/videos/watch/{id}` page URL and requires the page ID to equal the discovery result ID. The backend validates the exact host against a comma-separated allowlist, constructs the HTTPS API URL itself, sends no user credentials, disables redirects and fails closed for non-public videos, unknown state, malformed data, unlisted hosts and provider/network errors. State `4` is upcoming, state `5` is ended, and state `1` plus `isLive=true` and public privacy `1` is live. Other providers are unchanged.
 
