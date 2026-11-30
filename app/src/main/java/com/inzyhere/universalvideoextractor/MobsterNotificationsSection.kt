@@ -243,10 +243,14 @@ internal fun MobsterNotificationsSection(
                         Column(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp)
                                 .clickable {
-                                    onOpenNotification(notification)
                                     val requestUid = expectedUid
                                     val generation = requestGeneration
-                                    if (notification.readAt == null && requestUid != null) {
+                                    if (requestUid != null && FirebaseAuth.getInstance().currentUser?.uid == requestUid) {
+                                        onOpenNotification(notification)
+                                    }
+                                    if (notification.readAt == null && requestUid != null &&
+                                        FirebaseAuth.getInstance().currentUser?.uid == requestUid
+                                    ) {
                                         scope.launch {
                                             runCatching {
                                                 MobsterApi.setNotificationRead(
