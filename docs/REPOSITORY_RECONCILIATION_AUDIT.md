@@ -775,3 +775,54 @@ The Firestore integration suite now skips only when its explicit opt-in flag is 
 The active branch was re-compared against all nine historical refs. Merge bases, branch-only counts and combined compare-path counts are unchanged; active-only counts increased by one from the previous fixture-correction snapshot: account/cloud 175; playlist 2,627; playback/Shorts 2,627; integration 96; main 3,547; browser/search 3,547; playlist recovery 2,627; UI recovery 507; VidMate research 3,407. The active tree remains 179 tracked blobs / 33 documentation files.
 
 The new guard is source-inspected only. The emulator suite has not run.
+
+## Live reconciliation refresh — 2026-11-30 (active head `7b0040009b2039a5122dc2296e8faa8265a30792`)
+
+The live branch search was paged to completion and returned **10 branches total**. The original six-branch baseline remains present; four later account/cloud, playlist, integration and UI-recovery branches are also included. This refresh compares every historical ref to the exact active head above. The active tree remains **178 tracked blobs / 33 `docs/` files**; the latest source slice modified existing paths only.
+
+| Branch | Exact head | Merge base with active | Branch-only commits | Active-only commits | Changed paths |
+|---|---|---|---:|---:|---:|
+| `feature/mobster-discovery-feed` | `7b0040009b2039a5122dc2296e8faa8265a30792` | — | — | — | — |
+| `feature/mobster-account-auth-cloud-data` | `e55da2b65ea4f2f9ef60627c6c55a28c2aef7305` | `0399a0623a607b8b7a4847d7e0997b0403961575` | 64 | 182 | 21 |
+| `feature/playlist-single-video-download` | `939791d71ceea7fbae482df67de3df4e0b609ae0` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 39 | 2,634 | 22 |
+| `fix/playback-shorts-stability` | `bf049a5c32b3f52259ab696f90e3f4b6b8dde805` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 78 | 2,634 | 26 |
+| `integration/mobster-nov27` | `27b80ca7142ee19d0abb15c37529e0106678dba2` | `e20b4bfb1ee737a3e4c204036e374e26c0ef8d00` | 46 | 103 | 12 |
+| `main` | `b7241d1e0caded26442caf4c60f2dae78d034686` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 1 | 3,554 | 1 |
+| `mobster/browser-search-v1` | `22e39d7d3853c9a65ddc67383a23a43f2ff0868a` | `2542e376c61c8b2c80d794d64fc3e13e9cbcb472` | 8 | 3,554 | 4 |
+| `recovery/f8bc40a-playlist-playback` | `16252b78d6ae833ade1b1a61cd94b477ad8a0255` | `f8bc40a346daab090fcaafa7a3bceb46d3ffabf4` | 29 | 2,634 | 21 |
+| `recovery/mobster-ui-mockup` | `2f2e470ddb74fb38198ca60aafcb58266660a51d` | `4f53eb8b00e15399d53c3b7befc21ea46700323b` | 24 | 514 | 4 |
+| `research/vidmate-apk-analysis` | `59084da5a9b98f8f3ada0abc667d33c7affba146` | `da3fd02f2f3b671beb917ffe0a571247e8a64667` | 6 | 3,414 | 2 |
+
+Branch-only and active-only counts are commit-graph counts from each merge base, not a list of independently portable commits. Changed paths below are the exact files on the historical branch side of each merge-base comparison; they are not missing-file counts. Previously reviewed unique-path decisions remain unchanged: no local-only creator-follow store, duplicate Shorts Activity, old Linux APK script, VidMate analysis workflow, or old browser-first Home implementation was imported.
+
+### Current changed-path inventory
+
+- **Account/cloud (21):** `.github/workflows/android.yml`; `.github/workflows/functions.yml`; `app/src/main/java/com/inzyhere/universalvideoextractor/DiscoverySearchActivity.kt`; `MediaPlaybackCache.kt`; `MobsterApi.kt`; `MobsterExtractionEngine.kt`; `MobsterInstantPlaybackEngine.kt`; `MobsterPlaybackService.kt`; `PlaybackStreamResolver.kt`; `ShortsFeedScreen.kt`; `ShortsPlaybackCoordinator.kt`; `VideoPlayerActivity.kt`; `docs/MOBSTER_GLOBAL_DISCOVERY_IMPLEMENTATION.md`; `docs/MOBSTER_PLAYBACK_DIAGNOSTICS.md`; `firestore.rules`; `functions/api.js`; `functions/api.test.js`; `functions/global-discovery.js`; `functions/global-discovery.test.js`; `functions/index.js`; `functions/package.json`.
+- **Single-file playlist (22):** `.github/workflows/android.yml`; `app/src/main/AndroidManifest.xml`; `BrowserActivity.kt`; `DiscoverySearchActivity.kt`; `DownloadOptionsSheet.kt`; `DownloadTaskManager.kt`; `DownloadWorker.kt`; `HomeDashboard.kt`; `MainActivity.kt`; `MobsterDesignSystem.kt`; `MobsterPlaybackService.kt`; `SearchBrowserActivities.kt`; `ShortsFeedScreen.kt`; `VideoDiscoverySection.kt`; `VideoPlayerActivity.kt`; `VidzapScreens.kt`; `VidzapTheme.kt`; `app/src/main/python/feed_bridge.py`; `app/src/main/python/ytdlp_bridge.py`; `docs/MOBSTER_VISUAL_SYSTEM.md`; `scripts/build-apk.sh`; `tests/test_feed_engine.py`.
+- **Playback/Shorts stability (26):** `.github/workflows/android.yml`; `app/src/main/AndroidManifest.xml`; `CreatorSubscriptions.kt`; `DiscoverySearchActivity.kt`; `DownloadOptionsSheet.kt`; `DownloadRecommendationWorker.kt`; `DownloadTaskManager.kt`; `DownloadWorker.kt`; `FeedEngagement.kt`; `HomeDashboard.kt`; `MainActivity.kt`; `MobsterDesignSystem.kt`; `MobsterPlaybackService.kt`; `SearchBrowserActivities.kt`; `ShortsFeedScreen.kt`; `ShortsPlayerActivity.kt`; `VideoDiscoverySection.kt`; `VideoPlayerActivity.kt`; `VidzapScreens.kt`; `VidzapTheme.kt`; `YouTubeAccountClient.kt`; `app/src/main/python/feed_bridge.py`; `app/src/main/python/ytdlp_bridge.py`; `docs/MOBSTER_VISUAL_SYSTEM.md`; `scripts/build-apk.sh`; `tests/test_feed_engine.py`.
+- **Integration (12):** `.github/workflows/android.yml`; `.github/workflows/functions.yml`; `DiscoverySearchActivity.kt`; `HomeDashboard.kt`; `MainActivity.kt`; `MeScreen.kt`; `SearchBrowserActivities.kt`; `ShortsFeedScreen.kt`; `VideoDiscoverySection.kt`; `VideoPlayerActivity.kt`; `VidzapScreens.kt`; `docs/MOBSTER_COMPLETION_TRACKER.md`.
+- **Main (1):** `.github/workflows/firebase-deploy.yml`.
+- **Browser/search (4):** `app/src/main/AndroidManifest.xml`; `BrowserActivity.kt`; `HomeDashboard.kt`; `MainActivity.kt`.
+- **Playlist recovery (21):** `.github/workflows/android.yml`; `app/src/main/AndroidManifest.xml`; `DiscoverySearchActivity.kt`; `DownloadOptionsSheet.kt`; `DownloadTaskManager.kt`; `DownloadWorker.kt`; `HomeDashboard.kt`; `MainActivity.kt`; `MobsterDesignSystem.kt`; `MobsterPlaybackService.kt`; `SearchBrowserActivities.kt`; `ShortsFeedScreen.kt`; `VideoDiscoverySection.kt`; `VideoPlayerActivity.kt`; `VidzapScreens.kt`; `VidzapTheme.kt`; `app/src/main/python/feed_bridge.py`; `app/src/main/python/ytdlp_bridge.py`; `docs/MOBSTER_VISUAL_SYSTEM.md`; `scripts/build-apk.sh`; `tests/test_feed_engine.py`.
+- **UI recovery (4):** `ShortsFeedScreen.kt`; `VideoDiscoverySection.kt`; `VideoPlayerActivity.kt`; `app/src/main/python/feed_bridge.py`.
+- **VidMate research (2):** `.github/workflows/vidmate-analysis.yml`; `docs/vidmate-reverse-engineering.md`.
+
+### Current implementation slice — notification account isolation and target routing
+
+Source commits on `feature/mobster-discovery-feed`:
+
+- `dbfd5a764ddd65b91eb1787deabd4b42919154bc` — notification inbox state now resets when the authenticated UID changes. Each fetch carries an account-generation token so late responses from a previous account cannot repopulate the new account's inbox. Anonymous Firebase users are treated as signed out for notification access.
+- `88b679b7f115d280b342159f95388f0f32ca881f` — notification read/delete/pagination and preference writes are guarded by the captured UID and generation. The Android notification-permission result is tied to the UID that initiated it, and account changes clear pending permission/preference state.
+- `d2e7100ed92b147f711e0d0b6f918c0d4c8a3f20` — Me routes follow-related notifications to the actor's profile and post-comment/post-like notifications to the recipient's own post. The selected notification ID remains available for the nested inbox highlight after the one-shot parent payload is cleared.
+- `cd4e1ba19b0dea9a5515da6001b574b1cddaf86e` — the dedicated bottom-navigation Notifications route now hands the selected notification into Me rather than leaving the root inbox's open callback inert.
+- `7b0040009b2039a5122dc2296e8faa8265a30792` — the Me handoff marks the selected notification read with the captured account UID; failure is logged only while that same account remains active.
+
+The change uses the existing notification API, notification entity fields, Me profile lookup and own-post fetch. It does not add a backend route, schema, client-trusted authorization rule, second notification store, or new account credential. It does not modify downloader, extraction, player, Shorts, Pulse verification or media-cache code.
+
+### Static source review and validation boundary
+
+GitHub commit diffs were inspected for all five source commits. Static inspection confirms the UID/generation guards, anonymous-user gate, notification target mapping, parent-to-Me handoff and post-handoff read update. This is source review only: no Kotlin compiler, Compose test, Node/Python suite, APK, emulator or physical-device run occurred. The active commit has no combined status entries, and the available commit-to-workflow lookup returned no workflow runs. Do not treat the empty status response as a pass.
+
+No historical branch was merged, deleted, reset, force-updated or rewritten. No production resource, Firebase secret, billing setting or deployment was changed. The final Android review APK remains OpenCode-only.
+
+**Completion state: incomplete.** Notification navigation/account isolation is implemented in source but not compiler/runtime verified. The full review-build acceptance gate remains open.
