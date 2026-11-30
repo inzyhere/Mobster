@@ -268,11 +268,12 @@ private fun DiscoverySearchScreen(
             // A provider-qualified stable key lets Mobster viewers watching the
             // same live broadcast share one Pulse audience. VOD stays untouched.
             if (item.isLive && item.id.isNotBlank()) {
-                val pulseStreamId = mobsterPulseStreamId(item.platform, item.id)
+                val pulseProviderStreamId = mobsterPulseProviderStreamId(item.platform, item.id, item.url)
+                val pulseStreamId = pulseProviderStreamId?.let { mobsterPulseStreamId(item.platform, it) }
                 if (!pulseStreamId.isNullOrBlank()) {
                     putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_STREAM_ID, pulseStreamId)
                     putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER, item.platform.lowercase())
-                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, item.id)
+                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, pulseProviderStreamId.orEmpty())
                 }
             }
         })
