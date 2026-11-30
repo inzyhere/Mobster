@@ -200,6 +200,18 @@ fun MeScreen(
                     pendingNotificationPostId = null
                 }
             }
+            val expectedUid = signedInUid
+            if (expectedUid != null && opened.readAt == null) {
+                scope.launch {
+                    runCatching {
+                        MobsterApi.setNotificationRead(opened.id, true, expectedUid = expectedUid)
+                    }.onFailure { failure ->
+                        if (FirebaseAuth.getInstance().currentUser?.uid == expectedUid) {
+                            android.util.Log.w("MobsterNotifications", "Could not mark opened notification as read", failure)
+                        }
+                    }
+                }
+            }
             onNotificationHandled()
         }
     }
