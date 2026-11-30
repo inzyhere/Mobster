@@ -39,6 +39,7 @@ test("normalizes only public DNS hostnames for the exact allowlist", () => {
 
 test("parses a host-qualified PeerTube UUID without accepting URL or path injection", () => {
   assert.deepEqual(parsePeerTubeStreamId(STREAM), { host: HOST, videoId: UUID });
+  assert.equal(parsePeerTubeStreamId("Videos.Example.org/" + UUID), null);
   assert.equal(parsePeerTubeStreamId("https://" + HOST + "/videos/watch/" + UUID), null);
   assert.equal(parsePeerTubeStreamId(HOST + "/../" + UUID), null);
   assert.equal(parsePeerTubeStreamId(HOST + "/short"), null);
