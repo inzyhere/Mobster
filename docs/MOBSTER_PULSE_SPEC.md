@@ -105,7 +105,7 @@ The first implementation slice is present on `feature/mobster-discovery-feed`:
 
 **Not yet verified:** automated Functions tests, Firestore rules/index deployment, Android compilation, device behavior, and production fan-out under load. The expression vocabulary remains provisional. No production deployment has been performed.
 
-**Known production blocker:** the current implementation updates one aggregate parent document and one private aggregate-state document for every participation change. The privacy split prevents small-group sentiment disclosure, but does not solve the single-moment write hotspot; a complete sharded or otherwise bounded high-fan-out design is required before large audiences. Server-side live verification is now enforced for YouTube through the official Data API adapter. Other providers fail closed as `unverifiable` until an official adapter is added. The YouTube secret must be provisioned in the target Firebase project before YouTube Pulse create/join can work in production.
+**Known production blocker:** the current implementation updates one aggregate parent document and one private aggregate-state document for every participation change. The privacy split prevents small-group sentiment disclosure, but does not solve the single-moment write hotspot; a complete sharded or otherwise bounded high-fan-out design is required before large audiences. Server-side live verification is registered for YouTube and PeerTube. YouTube still requires the `YOUTUBE_DATA_API_KEY` secret; PeerTube remains fail-closed until the exact instance host allowlist `PEERTUBE_LIVE_INSTANCE_ALLOWLIST` is configured in the Functions runtime. No production configuration or deployment was changed.
 
 ## 10. Scale and live-source implementation gates
 
@@ -137,7 +137,7 @@ The current Android client now derives the key as follows:
 4. Compute SHA-256 over the UTF-8 bytes of `{canonicalProvider}\n{canonicalStreamId}`.
 5. Encode the digest as 64 lowercase hexadecimal characters and prefix it with `live_`.
 
-The resulting key is 69 characters and fits the current API identifier limit. Every client must implement this exact normalization and encoding; do not hash a playback URL, signed media URL, title, or uploader name. This key is a collision-resistant namespace, not proof of provider ownership or current-live status. Older sanitized keys may remain as separate moments only until their existing short expiry elapses.
+The resulting key is 69 characters and fits the current API identifier limit. Every client must implement this exact normalization and encoding; do not hash a playback URL, signed media URL, title, or uploader name. This key is a collision-resistant namespace, not proof of provider ownership or current-live status. Older sanitized keys may remain as separate moments only until their existing short expiry elapses. For PeerTube, the native ID is instance-qualified as `<lowercase-host>/<uuid-or-shortUUID>` before hashing: the Android client derives it only from an HTTPS `/videos/watch/{id}` page URL whose ID matches the discovery result. This prevents identical UUID strings on different federated instances from colliding. The page URL itself is never sent as the native ID.
 
 ### Provider live-state verification
 
@@ -165,7 +165,7 @@ The verifier should be an injected server-side dependency with a provider adapte
 
 Use stable API errors: `stream_not_live` for confirmed upcoming/ended states, `stream_unavailable` for confirmed unavailable broadcasts, and `stream_unverifiable` when the provider cannot be checked. Only `live` permits create/join. Listing and withdrawal should remain available for cleanup/recovery when a stream transitions out of live; new participation and expression changes should be rejected. Existing moments should be marked inactive or allowed to expire through a server-owned lifecycle path, not extended by client activity.
 
-The YouTube adapter is registered and the fail-closed create/join gate is enabled. The target Firebase project still needs the `YOUTUBE_DATA_API_KEY` secret configured, with YouTube Data API v3 enabled and quota monitoring in place. Unsupported providers remain blocked from Pulse participation until their own official adapters are implemented.
+The YouTube and PeerTube adapters are registered and the fail-closed create/join gate is enabled. The target Firebase project still needs `YOUTUBE_DATA_API_KEY` configured with YouTube Data API v3 enabled and quota monitoring in place. PeerTube requires `PEERTUBE_LIVE_INSTANCE_ALLOWLIST`, a comma-separated list of exact HTTPS instance hostnames with no wildcard entries. If the variable is absent or a host is not listed, PeerTube status is `unverifiable` and Pulse create/join is rejected. Unsupported providers remain blocked until their own official adapters are implemented.
 
 
 
@@ -174,9 +174,20 @@ The YouTube adapter is registered and the fail-closed create/join gate is enable
 
 The Functions runtime registers the official YouTube Data API adapter for provider key `youtube`. Configure the Firebase Functions secret `YOUTUBE_DATA_API_KEY` with a project key enabled for YouTube Data API v3 and quota monitoring (for example, `firebase functions:secrets:set YOUTUBE_DATA_API_KEY`). The adapter calls `videos.list` with `snippet,liveStreamingDetails`, maps `liveBroadcastContent=live` to `live`, `upcoming` to `upcoming`, and `actualEndTime` to `ended`. Missing IDs map to `unavailable`; missing credentials, non-success responses, malformed responses, and network errors map to `unverifiable`.
 
-Pulse create and join now require `provider` and `providerStreamId` in the request body. The server normalizes both, recomputes `live_ + SHA-256(provider + newline + providerStreamId)`, and rejects a mismatch with the route stream ID before checking provider status. Only a server-verified `live` result permits creation or joining. Leave and active-list recovery remain independent so viewers can withdraw and clean up after a stream ends. The Android Home player supplies its existing provider and native video ID; non-YouTube providers remain unverifiable until an official adapter is implemented and registered.
+Pulse create and join now require `provider` and `providerStreamId` in the request body. The server normalizes both, recomputes `live_ + SHA-256(provider + newline + providerStreamId)`, and rejects a mismatch with the route stream ID before checking provider status. Only a server-verified `live` result permits creation or joining. Leave and active-list recovery remain independent so viewers can withdraw and clean up after a stream ends. Android Home and Search preserve native provider IDs; PeerTube IDs are qualified with the exact instance hostname before hashing. Other unsupported providers remain unverifiable.
 
 Do not put the API key in Android, web, or iOS clients. Monitor YouTube API quota and configure billing/quota alerts operationally. A key missing at runtime intentionally disables new Pulse participation rather than trusting client live metadata.
+
+
+#### PeerTube adapter and instance allowlist
+
+The Functions runtime registers `functions/peertube-live-status.js` for provider key `peertube`. It uses PeerTube's documented public `GET /api/v1/videos/{id}` endpoint and its `uuid`/`shortUUID`, `isLive`, `state`, and `privacy` fields. The adapter maps state `4` (waiting for live stream) to `upcoming`, state `5` (live ended) to `ended`, and state `1` plus `isLive=true` and public privacy `1` to `live`. A published non-live video is `unavailable`; non-public videos are not eligible.
+
+SepiaSearch results can contain arbitrary federated hosts. The verifier therefore fetches only exact hostnames listed in `PEERTUBE_LIVE_INSTANCE_ALLOWLIST` (comma-separated, lowercase DNS names; no wildcards, IP literals, ports or localhost). The adapter constructs the HTTPS API URL itself, sends no user token, disables redirects, and fails closed for unlisted hosts, private/password-protected responses, malformed data, HTTP errors, timeouts and network failures. An absent allowlist intentionally disables PeerTube Pulse without affecting PeerTube playback or discovery.
+
+Android's `mobsterPulseProviderStreamId` derives `<host>/<uuid-or-shortUUID>` from the HTTPS PeerTube watch URL and requires the page ID to match the discovery result ID. Home and Search hash that exact composite identity and pass it to the same overlay/full player. The backend independently validates the hostname against the allowlist and verifies the video record; the client never supplies a trusted live flag.
+
+Official API reference: [PeerTube Video REST API](https://docs.joinpeertube.org/api-rest-reference/api/video.html) — `GET /api/v1/videos/{id}`, `isLive`, `privacy`, and video-state fields. The adapter and regression cases are in `functions/peertube-live-status.js` and `functions/peertube-live-status.test.js`.
 
 #### Provider-verification abuse controls
 
@@ -186,7 +197,7 @@ Before calling an external provider, create/join validates the authenticated UID
 
 The backend contains `functions/live-stream-verification.js`, an injected-adapter verifier boundary with strict provider/native-ID normalization, a closed status vocabulary, bounded positive-status caching (including a 1,000-entry default cache cap), coalescing of concurrent checks for the same broadcast, timeout handling, and fail-closed behavior for missing adapters, malformed results, exceptions, and timeouts. Cache cardinality is bounded so authenticated callers cannot grow warm function-instance memory indefinitely by submitting unique native IDs. Concurrent viewers checking one broadcast share a single in-flight provider request, reducing duplicate quota use during audience bursts. Coverage is in `functions/live-stream-verification.test.js`, and both files are included in the static lint script.
 
-The YouTube adapter is registered in the Functions runtime and the API supplies the provider/native-ID pair to the verifier for create/join. Only an official provider status response of `live` permits participation. Other providers remain fail-closed until supported by an official adapter. The target Firebase project's secret provisioning and deployment configuration are operational prerequisites; no provider may be enabled based on undocumented endpoints or client-supplied live flags.
+The YouTube and PeerTube adapters are registered in the Functions runtime and the API supplies the provider/native-ID pair to the verifier for create/join. Only an official provider status response of `live` permits participation. Other providers remain fail-closed until supported by an official adapter. The target Firebase project's YouTube secret and PeerTube exact-host allowlist are operational prerequisites; no provider may be enabled based on undocumented endpoints or client-supplied live flags.
 
 ## 11. Validation before broad rollout
 
