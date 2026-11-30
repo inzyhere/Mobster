@@ -77,6 +77,8 @@ fun MeScreen(
     onOpenAbout: () -> Unit = {},
     notificationId: String? = null,
     notificationLaunchSequence: Int = 0,
+    notification: MobsterNotification? = null,
+    onNotificationHandled: () -> Unit = {},
     startInCommunity: Boolean = false,
     onExitCommunity: () -> Unit = {},
     startInAccountSettings: Boolean = false,
@@ -103,6 +105,8 @@ fun MeScreen(
     var profileLookupSequence by remember { mutableIntStateOf(0) }
     var pendingNotificationPostId by remember { mutableStateOf<String?>(null) }
     var notificationPostSequence by remember { mutableIntStateOf(0) }
+    // Keep the opened inbox item highlighted after the parent clears its one-shot payload.
+    var activeNotificationId by remember { mutableStateOf(notificationId) }
     var showLibrary by remember { mutableStateOf(false) }
     var showOwnProfile by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableStateOf("Watch later") }
@@ -172,11 +176,31 @@ fun MeScreen(
         }
     }
 
-    LaunchedEffect(notificationId, notificationLaunchSequence) {
+    LaunchedEffect(notificationId, notificationLaunchSequence, notification) {
         if (!notificationId.isNullOrBlank()) {
+            activeNotificationId = notificationId
             showDiscoverUsers = false
             showLibrary = false
             showSettings = true
+        }
+        notification?.let { opened ->
+            when (opened.type) {
+                "new_follower", "follow_request", "follow_accepted" -> {
+                    pendingNotificationPostId = null
+                    profileLookupTarget = opened.actorUsername?.takeIf(String::isNotBlank)
+                    profileLookupSequence++
+                }
+                "post_comment", "post_like" -> {
+                    profileLookupTarget = null
+                    pendingNotificationPostId = opened.entityId?.takeIf(String::isNotBlank)
+                    notificationPostSequence++
+                }
+                else -> {
+                    profileLookupTarget = null
+                    pendingNotificationPostId = null
+                }
+            }
+            onNotificationHandled()
         }
     }
 
@@ -257,7 +281,7 @@ fun MeScreen(
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                 ) {
                     item { MobsterNotificationsSection(
-                        initialNotificationId = notificationId,
+                        initialNotificationId = activeNotificationId,
                         launchSequence = notificationLaunchSequence,
                         expectedUid = signedInUid,
                         onOpenNotification = { notification ->
