@@ -72,6 +72,27 @@ test("checks the documented public video endpoint without credentials or redirec
   assert.equal("Authorization" in request.options.headers, false);
 });
 
+test("accepts short UUIDs but keeps instance allowlists exact", async () => {
+  const shortId = "2y84q2MQUMWPbiEcxNXMgC";
+  let calls = 0;
+  const notAllowlisted = createPeerTubeLiveStatusAdapter({
+    allowedHosts: ["example.org"],
+    fetchImpl: async () => { calls += 1; return response(video()); }
+  });
+  assert.deepEqual(await notAllowlisted.verify({ providerStreamId: HOST + "/" + shortId }), { status: "unverifiable" });
+  assert.equal(calls, 0);
+
+  const allowlisted = createPeerTubeLiveStatusAdapter({
+    allowedHosts: [HOST],
+    fetchImpl: async () => {
+      calls += 1;
+      return response({ ...video(), shortUUID: shortId });
+    }
+  });
+  assert.deepEqual(await allowlisted.verify({ providerStreamId: HOST + "/" + shortId }), { status: "live" });
+  assert.equal(calls, 1);
+});
+
 test("maps PeerTube waiting, ended and non-live states without promoting VOD", async () => {
   const make = payload => createPeerTubeLiveStatusAdapter({
     allowedHosts: [HOST],
