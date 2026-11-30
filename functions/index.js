@@ -19,6 +19,7 @@ const { createYouTubeDiscoveryAdapter, createGlobalDiscoveryService } = require(
 const { createPulseService } = require("./pulse");
 const { createLiveStreamVerifier } = require("./live-stream-verification");
 const { createYouTubeLiveStatusAdapter } = require("./youtube-live-status");
+const { createPeerTubeLiveStatusAdapter } = require("./peertube-live-status");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -39,7 +40,10 @@ const globalDiscovery = createGlobalDiscoveryService({
   adapters: [createYouTubeDiscoveryAdapter({ apiKey: () => youtubeDataApiKey.value() })]
 });
 const liveStreamVerifier = createLiveStreamVerifier({
-  adapters: { youtube: createYouTubeLiveStatusAdapter({ apiKey: () => youtubeDataApiKey.value() }) }
+  adapters: {
+    youtube: createYouTubeLiveStatusAdapter({ apiKey: () => youtubeDataApiKey.value() }),
+    peertube: createPeerTubeLiveStatusAdapter({ allowedHosts: () => process.env.PEERTUBE_LIVE_INSTANCE_ALLOWLIST || "" })
+  }
 });
 const pulseService = createPulseService({
   db,
