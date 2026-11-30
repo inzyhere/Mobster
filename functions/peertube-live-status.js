@@ -1,10 +1,10 @@
-const HOST_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const HOST_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 
 function normalizePeerTubeHost(value) {
   if (typeof value !== "string") return null;
-  const host = value.trim().toLowerCase().replace(/\\.$/, "");
-  if (!HOST_PATTERN.test(host) || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) ||
+  const host = value.trim().toLowerCase().replace(/\.$/, "");
+  if (!HOST_PATTERN.test(host) || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ||
       host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
     return null;
   }
