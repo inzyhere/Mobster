@@ -24,9 +24,10 @@ function parsePeerTubeStreamId(value) {
   if (!nativeId || nativeId.length > 320) return null;
   const separator = nativeId.indexOf("/");
   if (separator <= 0 || nativeId.indexOf("/", separator + 1) !== -1) return null;
-  const host = normalizePeerTubeHost(nativeId.slice(0, separator));
+  const rawHost = nativeId.slice(0, separator);
+  const host = normalizePeerTubeHost(rawHost);
   const videoId = nativeId.slice(separator + 1);
-  if (!host || !VIDEO_ID_PATTERN.test(videoId)) return null;
+  if (!host || rawHost !== host || !VIDEO_ID_PATTERN.test(videoId)) return null;
   return { host, videoId };
 }
 
