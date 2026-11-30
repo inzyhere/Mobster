@@ -1,8 +1,8 @@
 # Mobster completion tracker
 
-Updated: 2026-11-29  
+Updated: 2026-11-30  
 Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `c409ceb67b0a7756e7dc223e2c7e3e221d80c8a2`
+Source/documentation head immediately before this tracker update: `e08f4b7f907411dcee0eaf14d95a7bd9817b43e9`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
@@ -1873,3 +1873,38 @@ The emulator integration test now skips only when the explicit emulator opt-in i
 The change is source-inspected only. No emulator or Node test ran, no CI status is available for the latest branch head, and no Android build/device test was performed. The Functions workflow is wired to run the emulator suite, but its execution remains unverified.
 
 **Completion state: incomplete.** The integration test must execute in CI and pass before the Firestore rules can be considered behaviorally validated.
+
+
+## Notification inbox account isolation and target routing — 2026-11-30
+
+**Canonical branch:** `feature/mobster-discovery-feed`  
+**Account-scoped inbox state:** `dbfd5a764ddd65b91eb1787deabd4b42919154bc`  
+**Action/permission account guards:** `88b679b7f115d280b342159f95388f0f32ca881f`  
+**Me target routing:** `d2e7100ed92b147f711e0d0b6f918c0d4c8a3f20`  
+**Root Notifications handoff:** `cd4e1ba19b0dea9a5515da6001b574b1cddaf86e`  
+**Post-handoff read state:** `7b0040009b2039a5122dc2296e8faa8265a30792`  
+**Live branch audit:** `e08f4b7f907411dcee0eaf14d95a7bd9817b43e9`  
+**Source/documentation head immediately before this tracker update:** `e08f4b7f907411dcee0eaf14d95a7bd9817b43e9`
+
+### Implemented
+
+- The Notifications inbox now treats Firebase anonymous sessions as signed out and resets its rows, cursor, preferences and pending UI state whenever the authenticated UID changes.
+- Every first-page, pagination and preference operation is bound to the UID and account-generation token captured when it began. Late responses from a previous account cannot write into the current account's visible inbox.
+- Mark-read, delete, pagination, notification-preference writes and the Android notification-permission result are guarded against account switches.
+- Opening a notification from the dedicated bottom-navigation Notifications destination now routes through Me. Follow-related notifications open the actor profile; post-comment/post-like notifications open the recipient's own post through the existing account-authorized endpoint. The selected notification remains highlighted and is marked read under the captured UID.
+- Signed-out users receive a direct sign-in action instead of an empty inbox that tries to load private notification data.
+- No API route, Firestore schema, credentials, downloader, playback, Shorts, Pulse or media extraction behavior changed.
+
+### Source verification
+
+GitHub commit diffs were inspected for all five source commits. Static inspection confirms the account-generation guards, anonymous-session handling, notification target mapping and root-to-Me handoff. The live audit was refreshed against all 10 branch refs, including exact heads, merge bases, commit divergence and changed-path inventories.
+
+### Validation and blockers
+
+- No Kotlin/Gradle compile or Compose/UI test ran.
+- No Node/Functions or Python suite ran.
+- No GitHub combined status entries or PR-triggered workflow runs are reported for the current head. An empty status response is not a pass.
+- No fresh APK, emulator or physical-device test was run. The final APK remains OpenCode-only; this runtime has no OpenCode Android GUI, local checkout or ADB/device session.
+- No Firebase deployment, secret provisioning, billing change or production resource modification occurred.
+
+**Completion state: incomplete.** The notification flow and account isolation are source-implemented but not compiler/runtime verified. Automated validation, OpenCode fresh APK build and device regression remain mandatory.
