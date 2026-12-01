@@ -16,6 +16,32 @@ internal fun mobsterAccountPreferences(
 )
 object FeedEngagement {
     private const val PREFS = "mobster_engagement"
+    private const val FOLLOWED_CREATORS_CACHE = "followed_creators_cache"
+    private const val FOLLOWED_CREATORS_REFRESH_AT = "followed_creators_refresh_at"
+    private const val FOLLOWED_CREATORS_REFRESH_UID = "followed_creators_refresh_uid"
+    private const val FOLLOWED_CREATORS_CACHE_UID = "followed_creators_cache_uid"
+    private const val FOLLOWED_CREATORS_REFRESH_INTERVAL_MS = 21600000L
+    fun shouldRefreshFollowedCreators(context: Context): Boolean {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
+        val prefs = engagementPrefs(context)
+        if (prefs.getString(FOLLOWED_CREATORS_REFRESH_UID, null) != uid) return true
+        return System.currentTimeMillis() - prefs.getLong(FOLLOWED_CREATORS_REFRESH_AT, 0L) >= FOLLOWED_CREATORS_REFRESH_INTERVAL_MS
+    }
+    fun markFollowedCreatorsRefreshAttempt(context: Context) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        engagementPrefs(context).edit().putString(FOLLOWED_CREATORS_REFRESH_UID, uid).putLong(FOLLOWED_CREATORS_REFRESH_AT, System.currentTimeMillis()).apply()
+    }
+    fun saveFollowedCreators(context: Context, names: List<String>) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val clean = names.map { it.trim().removePrefix("@") }.filter(String::isNotBlank).distinct().take(400)
+        engagementPrefs(context).edit().putString(FOLLOWED_CREATORS_CACHE_UID, uid).putString(FOLLOWED_CREATORS_CACHE, JSONArray(clean).toString()).apply()
+    }
+    private fun cachedFollowedCreators(context: Context): List<String> {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return emptyList()
+        val prefs = engagementPrefs(context)
+        if (prefs.getString(FOLLOWED_CREATORS_CACHE_UID, null) != uid) return emptyList()
+        return runCatching { val a = JSONArray(prefs.getString(FOLLOWED_CREATORS_CACHE, "[]")); (0 until a.length()).map { a.optString(it) }.filter(String::isNotBlank) }.getOrDefault(emptyList())
+    }
     private val anonymousEvents = mutableListOf<JSONObject>()
 
     fun clearAnonymousSessionEvents() {
@@ -222,7 +248,7 @@ object FeedEngagement {
         val personalizationStrength = engagementPrefs(context)
             .getInt("personalization_strength", 65).coerceIn(0, 100) / 100.0
         val followedCreators = JSONArray().apply {
-            MobsterCloudInteractions.creatorFollowNames().forEach(::put)
+            (MobsterCloudInteractions.creatorFollowNames() + cachedFollowedCreators(context)).distinct().forEach(::put)
         }
         val followedCreatorKeys = MobsterCloudInteractions.creatorFollowKeys()
         val profile = JSONObject()
