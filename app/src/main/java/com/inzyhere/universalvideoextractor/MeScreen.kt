@@ -704,14 +704,12 @@ private fun MeStatTile(
     label: String,
     value: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier.height(78.dp),
         shape = RoundedCornerShape(MobsterCorners.control),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        onClick = onClick
     ) {
         Column(
             Modifier.fillMaxSize().padding(MobsterSpacing.sm),
