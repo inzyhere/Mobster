@@ -648,6 +648,37 @@ fun VideoDiscoverySection(
         }
     }
 
+    // A Home-tab reselect refreshes discovery only when the feed is already at
+    // the top. Away from the top it simply returns the user to the beginning.
+    fun refreshHomeFeed() {
+        scope.launch {
+            refreshing = true
+            refreshMode = true
+            loading = true
+            consecutiveEmptyPages = 0
+            retryScheduled = false
+            requestGeneration += 1
+            hasMore = true
+            feedQuery = feedQuery.ifBlank { query }
+            val prefs = mobsterAccountPreferences(context, "mobster_discovery")
+            val refreshPage = maxOf(
+                prefs.getInt("home_refresh_seed", 0),
+                prefs.getInt("last_page", 0) + 1
+            ) + 1
+            prefs.edit().putInt("home_refresh_seed", refreshPage).apply()
+            page = refreshPage
+            listState.animateScrollToItem(0)
+            try {
+                load(feedQuery, refreshPage, true, force = true)
+            } finally {
+                if (!retryScheduled && refreshMode) {
+                    refreshing = false
+                    refreshMode = false
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         val prefs = mobsterAccountPreferences(context, "mobster_discovery")
         val restored = withContext(Dispatchers.IO) {
@@ -752,7 +783,12 @@ fun VideoDiscoverySection(
     }
 
     LaunchedEffect(homeReselectKey) {
-        if (homeReselectKey > 0) listState.animateScrollToItem(0)
+        if (homeReselectKey > 0) {
+            val alreadyAtTop = listState.firstVisibleItemIndex == 0 &&
+                listState.firstVisibleItemScrollOffset == 0
+            if (alreadyAtTop) refreshHomeFeed()
+            else listState.animateScrollToItem(0)
+        }
     }
 
     fun openWebSearch(term: String) {
@@ -872,37 +908,7 @@ fun VideoDiscoverySection(
 
     val pullRefreshState = rememberPullRefreshState(
         refreshing = refreshing,
-        onRefresh = {
-            // A pull gesture must supersede an in-flight page request, not silently do nothing.
-            scope.launch {
-                refreshing = true
-                refreshMode = true
-                loading = true
-                consecutiveEmptyPages = 0
-                retryScheduled = false
-                requestGeneration += 1
-                hasMore = true
-                feedQuery = feedQuery.ifBlank { query }
-                // Rotate the generic discovery lane on every manual refresh.
-                // Re-requesting page 0 replayed the same lane and its page cache.
-                val prefs = mobsterAccountPreferences(context, "mobster_discovery")
-                val refreshPage = maxOf(
-                    prefs.getInt("home_refresh_seed", 0),
-                    prefs.getInt("last_page", 0) + 1
-                ) + 1
-                prefs.edit().putInt("home_refresh_seed", refreshPage).apply()
-                page = refreshPage
-                scope.launch { listState.animateScrollToItem(0) }
-                try {
-                    load(feedQuery, refreshPage, true, force = true)
-                } finally {
-                    if (!retryScheduled && refreshMode) {
-                        refreshing = false
-                        refreshMode = false
-                    }
-                }
-            }
-        }
+        onRefresh = { refreshHomeFeed() }
     )
     Box(modifier.fillMaxSize().pullRefresh(pullRefreshState)) {
     Column(Modifier.fillMaxSize()) {

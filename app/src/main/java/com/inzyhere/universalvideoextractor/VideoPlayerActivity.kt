@@ -227,6 +227,13 @@ private class SwipeThroughMediaPlayerView(context: Context) : PlayerView(context
         isFocusableInTouchMode = false
     }
 
+    // This PlayerView is display-only in the feed. Compose owns gestures and
+    // controls; never let the native playback surface become the touch target
+    // that blocks the parent LazyColumn while autoplay is active.
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = false
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean = false
+
     override fun onTouchEvent(event: MotionEvent): Boolean = false
 }
 
