@@ -60,6 +60,7 @@ PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
 MUSIC_PLATFORM_SEARCHES = [
     ("ytsearch", "YouTube", None),
     ("scsearch", "SoundCloud", "soundcloud.com"),
+    ("websearch", "Bandcamp", "bandcamp.com"),
 ]
 
 # Bounded, per-provider circuit-breaker state. A half-open probe lease prevents
@@ -68,7 +69,7 @@ MUSIC_PLATFORM_SEARCHES = [
 _PROVIDER_LOCK = threading.RLock()
 _PROVIDER_HEALTH = {}
 _PROVIDER_PROBES = {}
-_PROVIDER_FAILURE_THRESHOLD = 3
+_PROVIDER_FAILURE_THRESHOLD = 2
 _PROVIDER_BASE_COOLDOWN_SECONDS = 15
 _PROVIDER_MAX_COOLDOWN_SECONDS = 240
 _PROVIDER_PROBE_LEASE_SECONDS = 20
@@ -447,7 +448,6 @@ def _is_short_candidate(item):
     explicit_short_route = (
         "/shorts/" in url
         or "/reel/" in url
-        or (host.endswith("tiktok.com") and "/video/" in url)
         or (host.endswith("twitch.tv") and ("/clip/" in url or host.startswith("clips.")))
         or (host.endswith("kick.com") and ("/clip/" in url or "/clips/" in url))
     )
@@ -584,7 +584,7 @@ def _is_video_page_url(label, domain, candidate):
     if domain == "twitch.tv":
         reserved = {"directory", "downloads", "jobs", "p", "turbo", "settings", "inventory",
                     "wallet", "subscriptions", "videos", "clips", "search", "login", "signup"}
-        return (len(segments) == 1 and segments[0] not in reserved) or (
+        return (
             len(segments) >= 2 and segments[0] == "videos" and segments[1].isdigit()
         ) or (len(segments) >= 2 and segments[0] == "clip") or (
             host == "clips.twitch.tv" and len(segments) == 1
@@ -1863,12 +1863,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         videos.sort(key=_live_search_priority)
     if surface == "shorts":
         videos = [item for item in videos if _is_short_candidate(item)]
-        # A generic search phrase can return long-form videos. Retry with
-        # explicit Shorts-oriented terms before reporting an empty feed.
-        # A fallback fan-out is expensive. Run it only when the primary search
-        # produced no usable Shorts at all; keep its deadline short so an empty
-        # primary response does not add several more seconds to cold start.
-        if not videos:
+        # Refill sparse Shorts pages as well as completely empty ones. A single
+        # fast provider must not monopolize the surface while other platforms
+        # have not yet contributed. Eight items is the minimum useful first batch.
+        if len(videos) < min(8, limit):
             fallback_queries = ("viral short videos", "trending reels",
                                 "popular creator clips")
             # Refill Shorts from every eligible video platform, not just YouTube.
@@ -2754,12 +2752,14 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             if piped_result:
                 return json.dumps(piped_result)
 
-        if auth_required and "vimeo.com" in host:
+        if "vimeo.com" in host and any(term in lowered for term in (
+            "http error 401", "http error 403", "unauthorized", "forbidden"
+        )):
             detail = (
-                "Vimeo requires an authorized signed-in session for this video. "
+                "Vimeo denied access to this video (HTTP authorization failure). "
                 "It may be private, password-protected, or restricted by its owner. "
-                "Mobster only plays media publicly exposed to third-party clients; "
-                "open the original Vimeo page if you already have permission."
+                "If you have permission, open the original Vimeo page; some private "
+                "links require a privacy hash that must remain in the original URL."
             )
             error_code = "authentication_required"
         elif auth_required and ("reddit.com" in host or "redd.it" in host):
