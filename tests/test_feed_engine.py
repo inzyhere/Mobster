@@ -1294,7 +1294,7 @@ class SegmentedDownloadTests(unittest.TestCase):
             serialized = json.dumps(manifest)
             self.assertNotIn("secret-signed-token", serialized)
             self.assertNotIn("video.mp4?token=", serialized)
-            self.assertEqual(manifest["version"], 2)
+            self.assertEqual(manifest["version"], 3)
             self.assertEqual(len(manifest["url_fingerprint"]), 64)
     def test_interrupted_segment_retries_from_saved_offset(self):
         payload = b"mobster-retry-test"
@@ -1489,6 +1489,10 @@ class ShortsFilteringTests(unittest.TestCase):
 
 
 class DiscoveryFanoutTests(unittest.TestCase):
+    def setUp(self):
+        with feed_bridge._SEARCH_CACHE_LOCK:
+            feed_bridge._SEARCH_RESULT_CACHE.clear()
+
     def test_home_search_preserves_source_video_dimensions(self):
         def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
             if label != "YouTube":
@@ -1842,6 +1846,10 @@ class DiscoveryFanoutTests(unittest.TestCase):
         self.assertTrue(result["has_more"])
 
 class DiscoveryPaginationTruthTests(unittest.TestCase):
+    def setUp(self):
+        with feed_bridge._SEARCH_CACHE_LOCK:
+            feed_bridge._SEARCH_RESULT_CACHE.clear()
+
     def test_empty_deduplicated_home_page_keeps_discovery_open(self):
         hosts = {
             "YouTube": "www.youtube.com", "Facebook": "www.facebook.com",
@@ -1882,6 +1890,10 @@ class DiscoveryPaginationTruthTests(unittest.TestCase):
 
 
 class ProviderHealthTests(unittest.TestCase):
+    def setUp(self):
+        with feed_bridge._SEARCH_CACHE_LOCK:
+            feed_bridge._SEARCH_RESULT_CACHE.clear()
+
     def setUp(self):
         with feed_bridge._PROVIDER_LOCK:
             feed_bridge._PROVIDER_HEALTH.pop(("testplatform", "test.example"), None)
@@ -1981,7 +1993,7 @@ class SearchSourceTests(unittest.TestCase):
     def test_video_platform_sources_do_not_use_removed_google_video_search(self):
         prefixes = {prefix for prefix, _, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES}
         self.assertNotIn("gvsearch", prefixes)
-        self.assertEqual(sum(prefix == "websearch" for prefix, _, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES), 9)
+        self.assertEqual(sum(prefix == "websearch" for prefix, _, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES), 14)
 
     def test_public_search_parser_keeps_only_requested_platform_links(self):
         html = """
