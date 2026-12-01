@@ -611,14 +611,8 @@ fun MeScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                     if (signedInUid != null) {
-                        MeQuickAction(Icons.Outlined.BookmarkBorder, "Watch later",
-                            "Your saved videos") {
-                            libraryTab = "Watch later"; showLibrary = true
-                        }
-                        MeQuickAction(Icons.Outlined.ThumbUp, "Liked videos",
-                            "Videos you have liked") {
-                            libraryTab = "Liked videos"; showLibrary = true
-                        }
+                        MeQuickAction(Icons.Outlined.BookmarkBorder, "Watch later", "Your saved videos", onClick = { libraryTab = "Watch later"; showLibrary = true })
+                        MeQuickAction(Icons.Outlined.ThumbUp, "Liked videos", "Videos you have liked", onClick = { libraryTab = "Liked videos"; showLibrary = true })
                         MeQuickAction(Icons.Outlined.History, "Watch history",
                             "Pick up where you left off", onOpenHistory)
                         MeQuickAction(Icons.Outlined.Download, "Downloads",
@@ -868,7 +862,7 @@ private fun MobsterAccountSection(displayName: String) {
                 }
                 completeAccountDeletionAfterReauth(expectedUid)
             } catch (mfa: FirebaseAuthMultiFactorException) {
-                sendDeleteMfaChallenge(auth.getMultiFactorResolver(mfa), expectedUid)
+                sendDeleteMfaChallenge(mfa.resolver, expectedUid)
             } catch (error: Exception) {
                 message = error.localizedMessage ?: "Phone verification failed. Account deletion was not completed."
             } finally { busy = false }
@@ -1138,7 +1132,7 @@ private fun MobsterAccountSection(displayName: String) {
                                         }
                                         completeAccountDeletionAfterReauth(expectedUid)
                                     } catch (mfa: FirebaseAuthMultiFactorException) {
-                                        sendDeleteMfaChallenge(auth.getMultiFactorResolver(mfa), expectedUid)
+                                        sendDeleteMfaChallenge(mfa.resolver, expectedUid)
                                     } catch (error: Exception) {
                                         message = error.localizedMessage ?: "Account deletion could not be completed. You can retry."
                                     } finally { busy = false }
