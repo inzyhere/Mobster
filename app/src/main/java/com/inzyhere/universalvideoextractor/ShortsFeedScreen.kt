@@ -2,6 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Environment
 import android.os.SystemClock
 import android.view.MotionEvent
