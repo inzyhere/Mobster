@@ -55,6 +55,7 @@ LIVE_PLATFORM_SEARCHES = [
 
 PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
     ("scsearch", "SoundCloud", "soundcloud.com"),
+    ("websearch", "Bandcamp", "bandcamp.com"),
 ]
 
 MUSIC_PLATFORM_SEARCHES = [
