@@ -858,7 +858,7 @@ private fun selectPlaylistFormatId(result: JSONObject, preferredQuality: String)
     return preferred?.optString("format_id")?.takeIf { it.isNotBlank() } ?: fallback
 }
 
-private fun isProbablePlaylistUrl(value: String): Boolean {
+internal fun isProbablePlaylistUrl(value: String): Boolean {
     val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
     val path = uri.path.orEmpty().lowercase()
     val query = uri.rawQuery.orEmpty().lowercase()
