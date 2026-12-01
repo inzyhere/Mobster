@@ -247,7 +247,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
     }
 
     fun beginMfaChallenge(exception: FirebaseAuthMultiFactorException) {
-        val resolver = auth.getMultiFactorResolver(exception)
+        val resolver = exception.resolver
         val hint = resolver.hints.filterIsInstance<PhoneMultiFactorInfo>().firstOrNull()
         val host = activity
         if (hint == null || host == null) {
@@ -464,7 +464,7 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
             when (page) {
                 AuthPage.HOME -> "Your saved videos, watch history and feed activity sync securely with your Mobster account across devices."
                 AuthPage.PHONE -> "We'll send a one-time verification code by SMS."
-                AuthPage.OTP, AuthPage.RESET_OTP, AuthPage.LINK_PHONE_OTP -> "Enter the code sent to $phone."
+                AuthPage.OTP, AuthPage.RESET_OTP -> "Enter the code sent to $phone."
                 AuthPage.USERNAME -> "Use your Mobster username and password."
                 AuthPage.SETUP -> "Add a private contact email and verify it. Your phone remains available for account recovery; your email is never shown on your public profile."
                 AuthPage.EMAIL_PENDING -> "Open the verification email we sent. After confirming it, return here and tap I’ve verified my email."
@@ -659,7 +659,6 @@ private fun MobsterAuthenticationScreen(initialSetup: Boolean, onComplete: () ->
                     page = AuthPage.SETUP
                     error = null
                 }, enabled = !busy) { Text("Change email address") }
-            }
             }
             AuthPage.RESET_PASSWORD -> {
                 OutlinedTextField(resetPassword, { resetPassword = it }, modifier = Modifier.fillMaxWidth(),
