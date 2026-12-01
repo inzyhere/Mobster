@@ -393,15 +393,15 @@ private fun PlayerScreen(
         if (nextNavigationStarted) return
         nextNavigationStarted = true
         val nextIntent = Intent(context, VideoPlayerActivity::class.java).apply {
-            putExtra(EXTRA_PLAYER_URL, item.url)
-            putExtra(EXTRA_PLAYER_TITLE, item.title)
-            putExtra(EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-            putExtra(EXTRA_PLAYER_UPLOADER, item.uploader)
-            putExtra(EXTRA_PLAYER_PLATFORM, item.platform)
-            putExtra(EXTRA_PLAYER_CHANNEL_ID, item.channelId)
-            putExtra(EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
-            putExtra(EXTRA_PLAYER_SURFACE, recommendationSurface)
-            putExtra(EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(remaining))
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, recommendationSurface)
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(remaining))
         }
         runCatching {
             context.startActivity(nextIntent)
