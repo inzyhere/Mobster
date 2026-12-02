@@ -1687,12 +1687,33 @@ class DiscoveryFanoutTests(unittest.TestCase):
 
         def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
             calls.append(query)
+            hosts = {
+                "YouTube": ("www.youtube.com", "/shorts/"),
+                "Internet Archive": ("archive.org", "/details/"),
+                "PeerTube": ("peertube.example", "/videos/watch/"),
+                "Wikimedia Commons": ("commons.wikimedia.org", "/wiki/"),
+                "Instagram": ("www.instagram.com", "/reel/"),
+                "TikTok": ("www.tiktok.com", "/@creator/video/"),
+                "Facebook": ("www.facebook.com", "/reel/"),
+                "Vimeo": ("vimeo.com", "/"),
+                "Dailymotion": ("www.dailymotion.com", "/video/"),
+                "Reddit": ("www.reddit.com", "/r/example/comments/"),
+                "X": ("x.com", "/creator/status/"),
+                "Rumble": ("rumble.com", "/v"),
+                "Twitch": ("clips.twitch.tv", "/"),
+                "Kick": ("kick.com", "/clips/"),
+                "Odysee": ("odysee.com", "/@creator/"),
+                "Bilibili": ("www.bilibili.com", "/video/"),
+                "VK": ("vk.com", "/video"),
+                "BitChute": ("www.bitchute.com", "/video/"),
+            }
+            host, route = hosts[label]
             return [{
                 "id": "short-%d-%d" % (len(calls), index),
-                "webpage_url": "https://www.youtube.com/watch?v=short-%d-%d" % (len(calls), index),
+                "webpage_url": "https://%s%s%s" % (host, route, index + 100000),
                 "title": "Short clip",
                 "duration": 30,
-                "extractor_key": "Youtube",
+                "extractor_key": label,
             } for index in range(per_source)]
 
         with patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
