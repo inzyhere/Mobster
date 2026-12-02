@@ -84,12 +84,21 @@ class PlaybackFormatSelectorTests(unittest.TestCase):
             "Kick", "kick.com", "https://kick.com/categories"
         ))
 
-    def test_twitch_public_channel_routes_are_discoverable(self):
-        self.assertTrue(feed_bridge._is_video_page_url(
+    def test_twitch_channel_pages_are_not_mistaken_for_video_results(self):
+        self.assertFalse(feed_bridge._is_video_page_url(
             "Twitch", "twitch.tv", "https://www.twitch.tv/somecreator"
         ))
         self.assertFalse(feed_bridge._is_video_page_url(
             "Twitch", "twitch.tv", "https://www.twitch.tv/directory"
+        ))
+        self.assertTrue(feed_bridge._is_video_page_url(
+            "Twitch", "twitch.tv", "https://www.twitch.tv/videos/123456789"
+        ))
+        self.assertTrue(feed_bridge._is_video_page_url(
+            "Twitch", "twitch.tv", "https://www.twitch.tv/clip/example-clip"
+        ))
+        self.assertTrue(feed_bridge._is_video_page_url(
+            "Twitch", "twitch.tv", "https://clips.twitch.tv/example-clip"
         ))
 
     def test_youtube_live_watch_routes_are_discoverable(self):
