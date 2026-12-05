@@ -159,6 +159,80 @@ async function listMyCreatorMedia({ db, uid, limit = 50 }) {
   };
 }
 
+async function listDiscoverableCreatorMedia({ db, uid, cursor = null, limit = 20 }) {
+  if (typeof uid !== "string" || !uid) throw new CreatorMediaError("unauthenticated", "Sign in first.");
+  const pageSize = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 20)) : 20;
+  let query = db.collection("creatorMedia")
+    .where("publicationState", "==", "published")
+    .orderBy("createdAt", "desc")
+    .limit(pageSize + 1);
+  if (cursor !== null) {
+    if (typeof cursor !== "string" || !MEDIA_ID.test(cursor)) {
+      throw new CreatorMediaError("invalid_cursor", "The creator media cursor is invalid.");
+    }
+    const cursorDoc = await db.collection("creatorMedia").doc(cursor).get();
+    if (!cursorDoc.exists || cursorDoc.data().publicationState !== "published") {
+      throw new CreatorMediaError("invalid_cursor", "The creator media cursor is invalid.");
+    }
+    query = query.startAfter(cursorDoc);
+  }
+  const snapshot = await query.get();
+  const hasMore = snapshot.docs.length > pageSize;
+  const docs = snapshot.docs.slice(0, pageSize);
+  const ownerIds = [...new Set(docs.map(doc => doc.data().ownerUid).filter(value =>
+    typeof value === "string" && value && value !== uid
+  ))];
+  const [profiles, blocks, follows, deletions] = ownerIds.length ? await Promise.all([
+    db.getAll(...ownerIds.map(owner => db.collection("publicProfiles").doc(owner))),
+    db.getAll(...ownerIds.flatMap(owner => [
+      db.collection("blockEdges").doc(uid + "__" + owner),
+      db.collection("blockEdges").doc(owner + "__" + uid)
+    ])),
+    db.getAll(...ownerIds.map(owner => db.collection("followEdges").doc(uid + "__" + owner))),
+    db.getAll(...ownerIds.map(owner => db.collection("accountDeletionJobs").doc(owner)))
+  ]) : [[], [], [], []];
+  const profileByOwner = new Map(ownerIds.map((owner, index) => [owner, profiles[index]]));
+  const followByOwner = new Map(ownerIds.map((owner, index) => [owner, follows[index]]));
+  const deletionByOwner = new Map(ownerIds.map((owner, index) => [owner, deletions[index]]));
+  const items = [];
+  for (const doc of docs) {
+    const media = doc.data();
+    const owner = media.ownerUid;
+    if (owner === uid) {
+      items.push({
+        mediaId: doc.id, title: media.title, description: media.description,
+        contentType: media.contentType, sizeBytes: media.sizeBytes,
+        creatorUsername: "", creatorDisplayName: "You",
+        publishedAt: media.publishedAt && media.publishedAt.toDate().toISOString()
+      });
+      continue;
+    }
+    const ownerIndex = ownerIds.indexOf(owner);
+    if (ownerIndex < 0 || blocks[ownerIndex * 2]?.exists || blocks[ownerIndex * 2 + 1]?.exists) continue;
+    const profileSnapshot = profileByOwner.get(owner);
+    const deletion = deletionByOwner.get(owner);
+    if (!profileSnapshot?.exists || !profileSnapshot.data().discoverable ||
+        (deletion?.exists && (
+          deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true
+        ))) continue;
+    const profile = profileSnapshot.data();
+    const followsOwner = followByOwner.get(owner)?.exists === true;
+    if (profile.visibility !== "public" && !followsOwner) continue;
+    items.push({
+      mediaId: doc.id, title: media.title, description: media.description,
+      contentType: media.contentType, sizeBytes: media.sizeBytes,
+      creatorUsername: profile.username || "",
+      creatorDisplayName: profile.displayName || "",
+      creatorPhotoPath: profile.photoPath || "",
+      publishedAt: media.publishedAt && media.publishedAt.toDate().toISOString()
+    });
+  }
+  return {
+    items,
+    nextCursor: hasMore && docs.length ? docs[docs.length - 1].id : null
+  };
+}
+
 async function markCreatorMediaUploaded({ db, bucket, uid, mediaId }) {
   if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("invalid_media_id", "Invalid media ID.");
   const ref = db.collection("creatorMedia").doc(mediaId);
@@ -220,6 +294,7 @@ module.exports = {
   tryPublishCreatorMedia,
   createCreatorMedia,
   listMyCreatorMedia,
+  listDiscoverableCreatorMedia,
   markCreatorMediaUploaded,
   MAX_VIDEO_BYTES
 };
