@@ -49,7 +49,7 @@ class _FakeCursor:
         elif "JOIN content_item ci ON ci.content_id = sp.post_id" in query:
             self._one = ("text", "pending")
         elif "COALESCE(MAX(declaration_version)" in query:
-            self._one = (1,)
+            self._one = (2,)
         elif "INSERT INTO social_post_rights_declaration" in query:
             self._one = (datetime(2026, 12, 3, tzinfo=timezone.utc),)
         elif "SELECT media_type, mime_type, duration_ms" in query:
