@@ -291,6 +291,47 @@ async function listCreatorMediaModerationQueue({ db, auth, uid, claims = {}, lim
   };
 }
 
+async function reviewCreatorMediaSafety({ db, auth, uid, claims = {}, mediaId, decision, evidenceRef, note = "" }) {
+  await requirePermission({ db, auth, uid, claims, permission: "media:safety_review" });
+  if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
+  if (!["clean", "rejected", "review"].includes(decision)) {
+    throw new CreatorMediaError("invalid_safety_decision", "Choose clean, rejected or review.");
+  }
+  if (typeof evidenceRef !== "string" || !/^[A-Za-z0-9._:-]{6,256}$/.test(evidenceRef)) {
+    throw new CreatorMediaError("safety_evidence_required", "Provide a valid safety scan evidence reference.");
+  }
+  if (typeof note !== "string" || note.trim().length > 1000) {
+    throw new CreatorMediaError("invalid_safety_note", "Safety review note must be 1,000 characters or fewer.");
+  }
+  const ref = db.collection("creatorMedia").doc(mediaId);
+  const auditRef = db.collection("creatorMediaSafetyAudit").doc();
+  return db.runTransaction(async tx => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
+    const media = snapshot.data();
+    if (media.uploadState !== "uploaded" || media.processingState !== "ready") {
+      throw new CreatorMediaError("media_not_processed", "The video must pass upload and container verification before safety review.");
+    }
+    if (media.safetyState !== "pending" && media.safetyState !== "review") {
+      throw new CreatorMediaError("safety_already_resolved", "This safety review has already been resolved.");
+    }
+    tx.update(ref, {
+      safetyState: decision,
+      safetyEvidenceRef: evidenceRef,
+      safetyReviewNote: note.trim(),
+      safetyReviewedBy: uid,
+      safetyReviewedAt: FieldValue.serverTimestamp(),
+      ...(decision === "rejected" ? { publicationState: "rejected" } : {}),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    tx.create(auditRef, {
+      mediaId, actorUid: uid, previousState: media.safetyState,
+      decision, evidenceRef, note: note.trim(), createdAt: FieldValue.serverTimestamp()
+    });
+    return { mediaId, safetyState: decision };
+  });
+}
+
 async function reviewCreatorMediaRights({ db, auth, uid, claims = {}, mediaId, decision, note = "" }) {
   await requirePermission({ db, auth, uid, claims, permission: "media:rights_review" });
   if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
@@ -463,6 +504,7 @@ module.exports = {
   listMyCreatorMedia,
   listDiscoverableCreatorMedia,
   listCreatorMediaModerationQueue,
+  reviewCreatorMediaSafety,
   reviewCreatorMediaRights,
   moderateCreatorMedia,
   getCreatorMediaPlaybackUrl,
