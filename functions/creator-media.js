@@ -197,6 +197,7 @@ async function listDiscoverableCreatorMedia({ db, uid, cursor = null, limit = 20
   const items = [];
   for (const doc of docs) {
     const media = doc.data();
+    if (!isCreatorMediaPublishable(media)) continue;
     const owner = media.ownerUid;
     if (owner === uid) {
       items.push({
