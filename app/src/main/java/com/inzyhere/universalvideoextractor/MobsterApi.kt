@@ -122,6 +122,21 @@ data class MobsterFollowRequest(
 
 data class MobsterFollowInbox(val requests: List<MobsterFollowRequest>)
 
+data class MobsterCreatorMedia(
+    val mediaId: String,
+    val title: String,
+    val description: String,
+    val fileName: String,
+    val contentType: String,
+    val sizeBytes: Long,
+    val uploadState: String,
+    val processingState: String,
+    val rightsState: String,
+    val safetyState: String,
+    val moderationState: String,
+    val publicationState: String
+)
+
 data class MobsterPost(
     val postId: String, val type: String, val text: String, val mediaPath: String?,
     val mediaContentType: String?, val mediaSize: Long?, val createdAt: String?,
@@ -782,6 +797,80 @@ object MobsterApi {
         }
         return MobsterCommentPage(items, data.optString("nextCursor").takeIf(String::isNotBlank))
     }
+
+    /**
+     * Upload a creator video through Mobster's authenticated API and owner-scoped
+     * Firebase Storage path. Rights are attested by the creator; publication
+     * remains blocked until independent processing, safety and moderation gates pass.
+     */
+    suspend fun uploadCreatorVideo(
+        context: Context,
+        uri: Uri,
+        title: String,
+        description: String,
+        fileName: String,
+        contentType: String,
+        sizeBytes: Long,
+        rightsBasis: String,
+        expectedUid: String
+    ): MobsterCreatorMedia {
+        require(expectedUid.isNotBlank())
+        require(sizeBytes in 1..(2L * 1024L * 1024L * 1024L))
+        val created = request(
+            "POST", "/v1/me/creator-media",
+            JSONObject()
+                .put("title", title)
+                .put("description", description)
+                .put("fileName", fileName)
+                .put("contentType", contentType)
+                .put("sizeBytes", sizeBytes)
+                .put("rightsBasis", rightsBasis)
+                .put("rightsAccepted", true),
+            expectedUid = expectedUid
+        )
+        val mediaId = created.getString("mediaId")
+        val objectPath = created.getString("objectPath")
+        val metadata = StorageMetadata.Builder()
+            .setContentType(contentType)
+            .setCustomMetadata("ownerUid", expectedUid)
+            .setCustomMetadata("mediaId", mediaId)
+            .build()
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Mobster could not open the selected video.")
+        input.use {
+            FirebaseStorage.getInstance().reference.child(objectPath)
+                .putStream(it, metadata).await()
+        }
+        val completed = request(
+            "POST", "/v1/me/creator-media/$mediaId/complete",
+            expectedUid = expectedUid
+        )
+        return parseCreatorMedia(completed)
+    }
+
+    suspend fun myCreatorMedia(expectedUid: String): List<MobsterCreatorMedia> {
+        val data = request("GET", "/v1/me/creator-media?limit=50", expectedUid = expectedUid)
+        val items = data.optJSONArray("items") ?: JSONArray()
+        return (0 until items.length()).mapNotNull { index ->
+            items.optJSONObject(index)?.let(::parseCreatorMedia)
+        }
+    }
+
+    private fun parseCreatorMedia(item: JSONObject): MobsterCreatorMedia =
+        MobsterCreatorMedia(
+            mediaId = item.optString("mediaId"),
+            title = item.optString("title"),
+            description = item.optString("description"),
+            fileName = item.optString("fileName"),
+            contentType = item.optString("contentType"),
+            sizeBytes = item.optLong("sizeBytes"),
+            uploadState = item.optString("uploadState"),
+            processingState = item.optString("processingState"),
+            rightsState = item.optString("rightsState"),
+            safetyState = item.optString("safetyState"),
+            moderationState = item.optString("moderationState"),
+            publicationState = item.optString("publicationState")
+        )
 
     suspend fun createPostComment(
         postId: String,
