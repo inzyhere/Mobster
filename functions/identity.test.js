@@ -8,7 +8,16 @@ function fakeDb(initial = {}) {
   const db = {
     documents,
     collection(name) {
-      return { doc(id) { return ref(name, id); } };
+      return { doc(id) {
+        const documentRef = ref(name, id);
+        return {
+          ...documentRef,
+          async get() {
+            const value = documents.get(documentRef.path);
+            return { exists: value !== undefined, data: () => value };
+          }
+        };
+      } };
     },
     async runTransaction(callback) {
       const writes = [];
