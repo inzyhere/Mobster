@@ -301,6 +301,38 @@ async function listCreatorMediaModerationQueue({ db, auth, uid, claims = {}, lim
   };
 }
 
+async function listCreatorMediaGateReviewQueue({ db, auth, uid, claims = {}, gate, limit = 30 }) {
+  const permission = gate === "rights" ? "media:rights_review"
+    : gate === "safety" ? "media:safety_review" : null;
+  if (!permission) throw new CreatorMediaError("invalid_review_gate", "Choose a valid creator media review gate.");
+  await requirePermission({ db, auth, uid, claims, permission });
+  const pageSize = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 30;
+  let query = db.collection("creatorMedia");
+  if (gate === "rights") {
+    query = query.where("rightsState", "in", ["attested", "review"]);
+  } else {
+    query = query.where("safetyState", "in", ["pending", "review"])
+      .where("processingState", "==", "ready");
+  }
+  const snapshot = await query.orderBy("createdAt", "asc").limit(pageSize).get();
+  return {
+    items: snapshot.docs.map(doc => {
+      const media = doc.data();
+      return {
+        mediaId: doc.id, title: media.title, description: media.description,
+        fileName: media.fileName, contentType: media.contentType,
+        sizeBytes: media.sizeBytes, ownerUid: media.ownerUid,
+        uploadState: media.uploadState, processingState: media.processingState,
+        detectedContainer: media.detectedContainer || null,
+        rightsBasis: media.rightsBasis, rightsState: media.rightsState,
+        safetyState: media.safetyState, moderationState: media.moderationState,
+        publicationState: media.publicationState,
+        createdAt: media.createdAt && media.createdAt.toDate().toISOString()
+      };
+    })
+  };
+}
+
 async function reviewCreatorMediaSafety({ db, auth, uid, claims = {}, mediaId, decision, evidenceRef, note = "" }) {
   await requirePermission({ db, auth, uid, claims, permission: "media:safety_review" });
   if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
@@ -514,6 +546,7 @@ module.exports = {
   listMyCreatorMedia,
   listDiscoverableCreatorMedia,
   listCreatorMediaModerationQueue,
+  listCreatorMediaGateReviewQueue,
   reviewCreatorMediaSafety,
   reviewCreatorMediaRights,
   moderateCreatorMedia,
