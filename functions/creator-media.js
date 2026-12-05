@@ -48,6 +48,29 @@ function validateCreatorMediaInput(input) {
   return { title, description, fileName, contentType, sizeBytes: input.sizeBytes, rightsBasis: input.rightsBasis };
 }
 
+function detectCreatorVideoContainer(header) {
+  if (!Buffer.isBuffer(header) || header.length < 12) return null;
+  if (header.subarray(4, 8).toString("ascii") === "ftyp") return "mp4";
+  if (header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) return "webm";
+  if (header.subarray(0, 4).toString("ascii") === "RIFF" &&
+      header.subarray(8, 12).toString("ascii") === "AVI ") return "avi";
+  if (header.subarray(0, 4).equals(Buffer.from([0x00, 0x00, 0x01, 0xba])) ||
+      header.subarray(0, 4).equals(Buffer.from([0x00, 0x00, 0x01, 0xb3]))) return "mpeg";
+  return null;
+}
+
+async function inspectCreatorVideoHeader({ bucket, objectPath }) {
+  if (!bucket || typeof objectPath !== "string" || !objectPath) {
+    throw new CreatorMediaError("invalid_video_object", "The uploaded video object is invalid.");
+  }
+  const file = bucket.file(objectPath);
+  const chunks = [];
+  for await (const chunk of file.createReadStream({ start: 0, end: 63 })) chunks.push(chunk);
+  const container = detectCreatorVideoContainer(Buffer.concat(chunks));
+  if (!container) throw new CreatorMediaError("invalid_video_container", "The uploaded file is not a supported video container.");
+  return { container };
+}
+
 function isCreatorMediaPublishable(media) {
   return Boolean(media &&
     media.visibility === "public" &&
@@ -431,6 +454,8 @@ async function markCreatorMediaUploaded({ db, bucket, uid, mediaId }) {
 module.exports = {
   CreatorMediaError,
   validateCreatorMediaInput,
+  detectCreatorVideoContainer,
+  inspectCreatorVideoHeader,
   isCreatorMediaPublishable,
   publicationStateFor,
   tryPublishCreatorMedia,
