@@ -79,6 +79,19 @@ async function inspectCreatorVideoHeader({ bucket, objectPath, contentType }) {
   return { container };
 }
 
+function isCreatorMediaScanEvidenceValid(media, evidence) {
+  return Boolean(media && evidence &&
+    evidence.mediaId === media.mediaId &&
+    evidence.objectPath === media.objectPath &&
+    String(evidence.objectGeneration || "") === String(media.objectGeneration || "") &&
+    evidence.status === "completed" &&
+    evidence.verdict === "clean" &&
+    typeof evidence.scanEngine === "string" && evidence.scanEngine.trim().length > 0 &&
+    typeof evidence.scanVersion === "string" && evidence.scanVersion.trim().length > 0 &&
+    typeof evidence.sha256 === "string" && /^[a-f0-9]{64}$/i.test(evidence.sha256) &&
+    evidence.completedAt != null);
+}
+
 function isCreatorMediaPublishable(media) {
   return Boolean(media &&
     media.visibility === "public" &&
@@ -87,6 +100,7 @@ function isCreatorMediaPublishable(media) {
     media.processingState === "ready" &&
     media.rightsState === "cleared" &&
     media.safetyState === "clean" &&
+    typeof media.safetyEvidenceRef === "string" && media.safetyEvidenceRef.length >= 6 &&
     media.moderationState === "approved");
 }
 
@@ -142,7 +156,8 @@ async function tryPublishCreatorMedia({ db, mediaId }) {
           media.uploadState === "uploaded" ? null : "upload",
           media.processingState === "ready" ? null : "processing",
           media.rightsState === "cleared" ? null : "rights",
-          media.safetyState === "clean" ? null : "safety",
+          media.safetyState === "clean" && typeof media.safetyEvidenceRef === "string" &&
+            media.safetyEvidenceRef.length >= 6 ? null : "safety",
           media.moderationState === "approved" ? null : "moderation",
           media.visibility === "public" && media.deletedAt == null ? null : "visibility"
         ].filter(Boolean)
@@ -150,6 +165,13 @@ async function tryPublishCreatorMedia({ db, mediaId }) {
     }
     if (media.publicationState === "published") {
       return { mediaId, publicationState: "published", published: true, alreadyPublished: true };
+    }
+    const evidenceSnapshot = await tx.get(
+      db.collection("creatorMediaScanEvidence").doc(media.safetyEvidenceRef)
+    );
+    if (!evidenceSnapshot.exists ||
+        !isCreatorMediaScanEvidenceValid(media, evidenceSnapshot.data())) {
+      return { mediaId, publicationState: media.publicationState || "pending", published: false, blockedGates: ["safety"] };
     }
     tx.update(ref, {
       publicationState: "published",
@@ -439,16 +461,7 @@ async function reviewCreatorMediaSafety({ db, auth, uid, claims = {}, mediaId, d
         throw new CreatorMediaError("verified_scan_evidence_required", "A verified server-side scan result is required before marking this video clean.");
       }
       const evidence = evidenceSnapshot.data();
-      const validEvidence = evidence.mediaId === mediaId &&
-        evidence.objectPath === media.objectPath &&
-        String(evidence.objectGeneration || "") === String(media.objectGeneration || "") &&
-        evidence.status === "completed" &&
-        evidence.verdict === "clean" &&
-        typeof evidence.scanEngine === "string" && evidence.scanEngine.trim().length > 0 &&
-        typeof evidence.scanVersion === "string" && evidence.scanVersion.trim().length > 0 &&
-        typeof evidence.sha256 === "string" && /^[a-f0-9]{64}$/i.test(evidence.sha256) &&
-        evidence.completedAt != null;
-      if (!validEvidence) {
+      if (!isCreatorMediaScanEvidenceValid(media, evidence)) {
         throw new CreatorMediaError("invalid_scan_evidence", "The scan evidence does not match this uploaded video or is incomplete.");
       }
     }
