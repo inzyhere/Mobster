@@ -6,7 +6,7 @@ function notificationDb(seed = {}) {
   const rows = new Map(Object.entries(seed));
   const ref = id => ({
     id,
-    async get() { const value = rows.get(id); return { exists: !!value, data: () => value }; }
+    async get() { const value = rows.get(id); return { id, exists: !!value, data: () => value }; }
   });
   return {
     rows,
