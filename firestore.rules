@@ -218,6 +218,9 @@ service cloud.firestore {
     match /userReports/{reportId} { allow read, write: if false; }
     // Posts are written only by the authenticated API after validating type,
     // ownership, account state and any uploaded audio object metadata.
+    // Creator video metadata is server-authoritative; clients upload bytes only
+    // through the owner-scoped Storage path and use /v1/me/creator-media.
+    match /creatorMedia/{mediaId} { allow read, write: if false; }
     match /posts/{postId} { allow read, write: if false; }
     match /postLikes/{likeId} { allow read, write: if false; }
     match /postComments/{commentId} { allow read, write: if false; }
