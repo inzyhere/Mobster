@@ -229,6 +229,7 @@ test("creator safety accepts only complete scan evidence bound to the uploaded o
       mediaId: "123e4567-e89b-12d3-a456-426614174000",
       objectPath: "creatorMedia/creator-uid/123e4567-e89b-12d3-a456-426614174000/source",
       objectGeneration: "1700000000000000",
+      status: "completed",
       verdict: "clean",
       scanEngine: "clamav",
       scanVersion: "1.4.2",
