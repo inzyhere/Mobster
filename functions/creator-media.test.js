@@ -41,7 +41,7 @@ test("creator media cannot publish until upload, processing, rights, safety and 
   const base = {
     visibility: "public", deletedAt: null, uploadState: "uploaded",
     processingState: "ready", rightsState: "cleared",
-    safetyState: "clean", moderationState: "approved"
+    safetyState: "clean", safetyEvidenceRef: "trusted-scan-123", moderationState: "approved"
   };
   assert.equal(isCreatorMediaPublishable(base), true);
   assert.equal(publicationStateFor(base), "published");
@@ -77,17 +77,32 @@ test("server-side creator video inspection rejects a content-type and container 
 });
 test("automatic creator publication updates only after every independent gate passes", async () => {
   const media = {
+    mediaId: "123e4567-e89b-12d3-a456-426614174000",
+    objectPath: "creatorMedia/creator-uid/123e4567-e89b-12d3-a456-426614174000/source",
+    objectGeneration: "1700000000000000",
     visibility: "public", deletedAt: null, uploadState: "uploaded",
     processingState: "ready", rightsState: "attested",
-    safetyState: "pending", moderationState: "approved",
-    publicationState: "pending"
+    safetyState: "pending", safetyEvidenceRef: "trusted-scan-123",
+    moderationState: "approved", publicationState: "pending"
+  };
+  const evidence = {
+    mediaId: media.mediaId,
+    objectPath: media.objectPath,
+    objectGeneration: media.objectGeneration,
+    status: "completed", verdict: "clean",
+    scanEngine: "clamav", scanVersion: "1.4.2",
+    sha256: "c".repeat(64), completedAt: new Date()
   };
   let update;
   const db = {
-    collection: () => ({ doc: () => ({ id: "media-1" }) }),
+    collection(name) { return { doc: id => ({ collection: name, id }) }; },
     async runTransaction(callback) {
       return callback({
-        async get() { return { exists: true, data: () => ({ ...media }) }; },
+        async get(ref) {
+          if (ref.collection === "creatorMedia") return { exists: true, data: () => ({ ...media }) };
+          if (ref.collection === "creatorMediaScanEvidence") return { exists: true, data: () => ({ ...evidence }) };
+          return { exists: false, data: () => null };
+        },
         update(_ref, value) { update = value; }
       });
     }
