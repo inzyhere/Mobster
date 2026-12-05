@@ -17,7 +17,7 @@ test("moderation queue returns bounded, minimal report projections and a next cu
   };
   const db = {
     collection(name) {
-      if (name === "accountDeletionJobs") return { doc: () => ({ id: "staff-1", get: async () => ({ exists: false }) }) };
+      if (name === "accountDeletionJobs") return { doc: () => ({ collection: name, id: "staff-1", get: async () => ({ exists: false }) }) };
       assert.equal(name, "postReports");
       return { orderBy: () => query };
     }
@@ -44,14 +44,14 @@ test("moderation actions atomically update open reports and append an audit reco
   const reportRef = { id: "report-1", get: async () => reportSnapshot };
   const db = {
     collection(name) {
-      if (name === "accountDeletionJobs") return { doc: () => ({ get: async () => ({ exists: false }) }) };
-      if (name === "postReports") return { doc: id => ({ ...reportRef, id }) };
-      if (name === "moderationAudit") return { doc: () => ({ id: "audit-1" }) };
+      if (name === "accountDeletionJobs") return { doc: id => ({ collection: name, id, get: async () => ({ exists: false }) }) };
+      if (name === "postReports") return { doc: id => ({ ...reportRef, collection: name, id }) };
+      if (name === "moderationAudit") return { doc: () => ({ collection: name, id: "audit-1" }) };
       throw new Error("Unexpected collection " + name);
     },
     async runTransaction(callback) {
       return callback({
-        get: async ref => ref.collection === "accountDeletionJobs" || ref.id === "staff-1"
+        get: async ref => ref.collection === "accountDeletionJobs" || ref.collection === "staffMemberships"
           ? { exists: false } : reportSnapshot,
         update: (ref, data) => writes.push({ kind: "update", collection: "postReports", id: ref.id, data }),
         create: (ref, data) => writes.push({ kind: "create", collection: "moderationAudit", id: ref.id, data })
