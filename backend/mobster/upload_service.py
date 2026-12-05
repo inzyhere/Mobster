@@ -173,7 +173,7 @@ class PostgresUploadCoordinator:
 
             upload_id = str(uuid.uuid4())
             expires_at = datetime.now(timezone.utc) + self.session_ttl
-            object_key = "private/fluxhub/" + creator_id + "/" + upload_id
+            object_key = "private/mobster/" + creator_id + "/" + upload_id
             try:
                 target = self.storage.create_resumable_upload(
                     upload_id=upload_id,

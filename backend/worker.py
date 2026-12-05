@@ -37,7 +37,7 @@ logging.basicConfig(
     level=os.environ.get("MOBSTER_WORKER_LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(message)s",
 )
-logger = logging.getLogger("fluxhub.upload_worker")
+logger = logging.getLogger("mobster.upload_worker")
 shutdown = Event()
 
 

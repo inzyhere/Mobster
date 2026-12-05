@@ -93,7 +93,7 @@ class UploadCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual(result["state"], "uploading")
         self.assertEqual(result["transfer"]["protocol"], "resumable")
-        self.assertIn("private/fluxhub/" + ACCOUNT + "/", self.storage.created[0]["object_key"])
+        self.assertIn("private/mobster/" + ACCOUNT + "/", self.storage.created[0]["object_key"])
 
     def test_upload_url_lifetime_must_be_bounded(self):
         self.storage.create_resumable_upload = lambda **kwargs: {
