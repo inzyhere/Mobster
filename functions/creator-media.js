@@ -153,7 +153,14 @@ async function markCreatorMediaUploaded({ db, bucket, uid, mediaId }) {
       throw new CreatorMediaError("media_not_found", "Upload record changed. Start the upload again.");
     }
     if (current.data().uploadState === "uploaded") {
-      return { mediaId, uploadState: "uploaded", processingState: current.data().processingState, publicationState: current.data().publicationState };
+      return {
+        mediaId, title: current.data().title, description: current.data().description,
+        fileName: current.data().fileName, contentType: current.data().contentType,
+        sizeBytes: current.data().sizeBytes, uploadState: "uploaded",
+        processingState: current.data().processingState, rightsState: current.data().rightsState,
+        safetyState: current.data().safetyState, moderationState: current.data().moderationState,
+        publicationState: current.data().publicationState
+      };
     }
     tx.update(ref, {
       uploadState: "uploaded",
@@ -161,7 +168,13 @@ async function markCreatorMediaUploaded({ db, bucket, uid, mediaId }) {
       objectGeneration: String(metadata.generation || ""),
       updatedAt: FieldValue.serverTimestamp()
     });
-    return { mediaId, uploadState: "uploaded", processingState: "queued", publicationState: "pending" };
+    return {
+      mediaId, title: media.title, description: media.description,
+      fileName: media.fileName, contentType: media.contentType, sizeBytes: media.sizeBytes,
+      uploadState: "uploaded", processingState: "queued", rightsState: media.rightsState,
+      safetyState: media.safetyState, moderationState: media.moderationState,
+      publicationState: "pending"
+    };
   });
 }
 
