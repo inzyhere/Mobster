@@ -1176,6 +1176,10 @@ private fun MobsterSocialSection(
     var lookup by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<MobsterPublicProfile?>(null) }
     var foundPosts by remember { mutableStateOf<List<MobsterPost>>(emptyList()) }
+    var foundCreatorVideos by remember { mutableStateOf<List<MobsterCreatorMediaFeedItem>>(emptyList()) }
+    var foundCreatorVideosCursor by remember { mutableStateOf<String?>(null) }
+    var foundCreatorVideosBusy by remember { mutableStateOf(false) }
+
     var foundPostsCursor by remember { mutableStateOf<String?>(null) }
     var foundPostsBusy by remember { mutableStateOf(false) }
     var foundPostsRequestToken by remember { mutableStateOf(0) }
@@ -1294,6 +1298,30 @@ private fun MobsterSocialSection(
         }
     }
 
+
+    val loadFoundCreatorVideos: (String, Boolean) -> Unit = { profileUsername, refresh ->
+        val requestUid = user?.uid
+        if (requestUid != null && !foundCreatorVideosBusy) scope.launch {
+            foundCreatorVideosBusy = true
+            try {
+                val (items, nextCursor) = MobsterApi.profileCreatorMedia(
+                    profileUsername, if (refresh) null else foundCreatorVideosCursor, expectedUid = requestUid
+                )
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid && found?.username == profileUsername) {
+                    foundCreatorVideos = if (refresh) items else foundCreatorVideos + items
+                    foundCreatorVideosCursor = nextCursor
+                }
+            } catch (error: Exception) {
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid && found?.username == profileUsername) {
+                    if (refresh) { foundCreatorVideos = emptyList(); foundCreatorVideosCursor = null }
+                    status = error.localizedMessage ?: "Could not load creator videos."
+                }
+            } finally {
+                if (FirebaseAuth.getInstance().currentUser?.uid == requestUid) foundCreatorVideosBusy = false
+            }
+        }
+    }
+
     val loadFoundPosts: (String, Boolean) -> Unit = { profileUsername, refresh ->
         val requestUid = user?.uid
         if (requestUid != null) {
@@ -1397,6 +1425,9 @@ private fun MobsterSocialSection(
         found = null
         foundPosts = emptyList()
         foundPostsCursor = null
+        foundCreatorVideos = emptyList()
+        foundCreatorVideosCursor = null
+        foundCreatorVideosBusy = false
         foundPostsRequestToken += 1
         foundPostsBusy = false
         inbox = emptyList()
@@ -1456,6 +1487,7 @@ private fun MobsterSocialSection(
             followState = profile.relationship
             if (profile.visibility == "public" || profile.relationship == "following") {
                 loadFoundPosts(profile.username, true)
+                loadFoundCreatorVideos(profile.username, true)
             }
         } catch (failure: Exception) {
             if (requestToken == profileLookupToken &&
@@ -1868,6 +1900,37 @@ private fun MobsterSocialSection(
                                     }
                                 }
                                 if (profile.bio.isNotBlank()) Text(profile.bio, style = MaterialTheme.typography.bodyMedium)
+
+                                if (foundCreatorVideos.isNotEmpty() || foundCreatorVideosBusy || foundCreatorVideosCursor != null) {
+                                    HorizontalDivider()
+                                    Text("Videos", style = MaterialTheme.typography.titleSmall)
+                                    foundCreatorVideos.forEach { video ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(MobsterCorners.card),
+                                            modifier = Modifier.fillMaxWidth().clickable {
+                                                context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.playbackUrl)
+                                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
+                                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.creatorDisplayName.ifBlank { video.creatorUsername })
+                                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Mobster")
+                                                })
+                                            }
+                                        ) {
+                                            Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(video.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                                if (video.description.isNotBlank()) Text(video.description, style = MaterialTheme.typography.bodySmall)
+                                                Text("Play video", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                        }
+                                    }
+                                    if (foundCreatorVideosBusy || foundCreatorVideosCursor != null) {
+                                        TextButton(
+                                            onClick = { loadFoundCreatorVideos(profile.username, foundCreatorVideos.isEmpty()) },
+                                            enabled = !foundCreatorVideosBusy
+                                        ) { Text(if (foundCreatorVideosBusy) "Loading videos…" else "Load more videos") }
+                                    }
+                                }
                                 if (foundPosts.isNotEmpty()) {
                                     HorizontalDivider()
                                     Text("Posts", style = MaterialTheme.typography.titleSmall)

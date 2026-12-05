@@ -895,6 +895,31 @@ object MobsterApi {
         return items to data.optString("nextCursor").takeIf(String::isNotBlank)
     }
 
+
+    suspend fun profileCreatorMedia(username: String, cursor: String? = null, limit: Int = 20, expectedUid: String): Pair<List<MobsterCreatorMediaFeedItem>, String?> {
+        require(limit in 1..20)
+        val path = buildString {
+            append("/v1/profiles/").append(usernamePath(username)).append("/creator-media?limit=").append(limit)
+            if (!cursor.isNullOrBlank()) append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
+        }
+        val data = request("GET", path, expectedUid = expectedUid)
+        val array = data.optJSONArray("items") ?: JSONArray()
+        val items = (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val id = item.optString("mediaId").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            MobsterCreatorMediaFeedItem(
+                mediaId = id, title = item.optString("title"), description = item.optString("description"),
+                contentType = item.optString("contentType"), sizeBytes = item.optLong("sizeBytes"),
+                creatorUsername = item.optString("creatorUsername"), creatorDisplayName = item.optString("creatorDisplayName"),
+                creatorPhotoPath = item.optString("creatorPhotoPath"),
+                publishedAt = item.optString("publishedAt").takeIf(String::isNotBlank),
+                playbackUrl = item.optString("playbackUrl").takeIf { it.startsWith("https://") }
+                    ?: return@mapNotNull null
+            )
+        }
+        return items to data.optString("nextCursor").takeIf(String::isNotBlank)
+    }
+
     suspend fun creatorMediaPlaybackUrl(mediaId: String, expectedUid: String): String {
         require(mediaId.matches(Regex("[0-9a-fA-F-]{36}")))
         val data = request(
