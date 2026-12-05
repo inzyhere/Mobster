@@ -194,9 +194,13 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
     // Remove every reservation owned by this UID, including stale legacy claims.
     await deleteMatchingDocuments(db, "usernameReservations", "uid", uid);
 
+    // Creator video source objects and their private Firestore records belong
+    // to the account and must be removed as part of the same deletion workflow.
+    await deleteMatchingDocuments(db, "creatorMedia", "ownerUid", uid);
     await Promise.all([
       bucket.deleteFiles({ prefix: `profilePictures/${uid}/`, force: true }),
-      bucket.deleteFiles({ prefix: `userPosts/${uid}/`, force: true })
+      bucket.deleteFiles({ prefix: `userPosts/${uid}/`, force: true }),
+      bucket.deleteFiles({ prefix: `creatorMedia/${uid}/`, force: true })
     ]);
 
     await db.collection("publicProfiles").doc(uid).delete();
