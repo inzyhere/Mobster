@@ -1,0 +1,177 @@
+"use strict";
+
+const { randomUUID } = require("node:crypto");
+const { FieldValue } = require("firebase-admin/firestore");
+
+const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
+const MEDIA_ID = /^[0-9a-f-]{36}$/i;
+const RIGHTS_BASES = new Set(["owns", "authorized", "licensed", "public_domain", "permission"]);
+
+class CreatorMediaError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "CreatorMediaError";
+    this.code = code;
+  }
+}
+
+function validateCreatorMediaInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new CreatorMediaError("invalid_media", "Provide video details.");
+  }
+  const allowed = new Set([
+    "title", "description", "fileName", "contentType", "sizeBytes",
+    "rightsBasis", "rightsAccepted"
+  ]);
+  if (Object.keys(input).some(key => !allowed.has(key))) {
+    throw new CreatorMediaError("invalid_media", "The upload contains unsupported fields.");
+  }
+  const title = typeof input.title === "string" ? input.title.trim() : "";
+  const description = typeof input.description === "string" ? input.description.trim() : "";
+  const fileName = typeof input.fileName === "string" ? input.fileName.trim() : "";
+  const contentType = typeof input.contentType === "string" ? input.contentType.trim().toLowerCase() : "";
+  if (!title || title.length > 160) throw new CreatorMediaError("invalid_title", "Title must be 1–160 characters.");
+  if (description.length > 5000) throw new CreatorMediaError("invalid_description", "Description must be 5,000 characters or fewer.");
+  if (!fileName || fileName.length > 255 || /[\\/\u0000-\u001f]/.test(fileName)) {
+    throw new CreatorMediaError("invalid_filename", "Choose a valid file name.");
+  }
+  if (!/^video\/[a-z0-9.+-]{1,100}$/.test(contentType)) {
+    throw new CreatorMediaError("unsupported_media_type", "Only video uploads are supported in creator media.");
+  }
+  if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 1 || input.sizeBytes > MAX_VIDEO_BYTES) {
+    throw new CreatorMediaError("invalid_size", "Video size must be between 1 byte and 2 GB.");
+  }
+  if (!RIGHTS_BASES.has(input.rightsBasis) || input.rightsAccepted !== true) {
+    throw new CreatorMediaError("rights_attestation_required", "Confirm a valid rights basis before uploading.");
+  }
+  return { title, description, fileName, contentType, sizeBytes: input.sizeBytes, rightsBasis: input.rightsBasis };
+}
+
+function isCreatorMediaPublishable(media) {
+  return Boolean(media &&
+    media.visibility === "public" &&
+    media.deletedAt == null &&
+    media.uploadState === "uploaded" &&
+    media.processingState === "ready" &&
+    media.rightsState === "cleared" &&
+    media.safetyState === "clean" &&
+    media.moderationState === "approved");
+}
+
+function publicationStateFor(media) {
+  return isCreatorMediaPublishable(media) ? "published" : "pending";
+}
+
+async function createCreatorMedia({ db, uid, input }) {
+  if (typeof uid !== "string" || !uid) throw new CreatorMediaError("unauthenticated", "Sign in first.");
+  const normalized = validateCreatorMediaInput(input);
+  const mediaId = randomUUID();
+  const objectPath = `creatorMedia/${uid}/${mediaId}/source`;
+  const ref = db.collection("creatorMedia").doc(mediaId);
+  await db.runTransaction(async tx => {
+    const deletion = await tx.get(db.collection("accountDeletionJobs").doc(uid));
+    if (deletion.exists && (
+      deletion.data().status !== "retryable" || deletion.data().recoveryFailed === true
+    )) {
+      throw new CreatorMediaError("account_deletion_in_progress", "This account is being deleted.");
+    }
+    tx.create(ref, {
+      mediaId, ownerUid: uid, ...normalized, objectPath,
+      visibility: "public",
+      uploadState: "awaiting_upload",
+      processingState: "queued",
+      rightsState: "attested",
+      rightsAttestedAt: FieldValue.serverTimestamp(),
+      safetyState: "pending",
+      moderationState: "pending",
+      publicationState: "pending",
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      publishedAt: null,
+      deletedAt: null
+    });
+  });
+  return { mediaId, objectPath, uploadState: "awaiting_upload", publicationState: "pending" };
+}
+
+async function listMyCreatorMedia({ db, uid, limit = 50 }) {
+  if (typeof uid !== "string" || !uid) throw new CreatorMediaError("unauthenticated", "Sign in first.");
+  const bounded = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 50;
+  const snapshot = await db.collection("creatorMedia")
+    .where("ownerUid", "==", uid)
+    .orderBy("createdAt", "desc")
+    .limit(bounded)
+    .get();
+  return {
+    items: snapshot.docs.map(doc => {
+      const value = doc.data();
+      return {
+        mediaId: value.mediaId,
+        title: value.title,
+        description: value.description,
+        fileName: value.fileName,
+        contentType: value.contentType,
+        sizeBytes: value.sizeBytes,
+        uploadState: value.uploadState,
+        processingState: value.processingState,
+        rightsState: value.rightsState,
+        safetyState: value.safetyState,
+        moderationState: value.moderationState,
+        publicationState: value.publicationState,
+        createdAt: value.createdAt && typeof value.createdAt.toDate === "function"
+          ? value.createdAt.toDate().toISOString() : null
+      };
+    })
+  };
+}
+
+async function markCreatorMediaUploaded({ db, bucket, uid, mediaId }) {
+  if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("invalid_media_id", "Invalid media ID.");
+  const ref = db.collection("creatorMedia").doc(mediaId);
+  const initial = await ref.get();
+  if (!initial.exists || initial.data().ownerUid !== uid) {
+    throw new CreatorMediaError("media_not_found", "Upload not found.");
+  }
+  const media = initial.data();
+  const file = bucket.file(media.objectPath);
+  const [exists] = await file.exists();
+  if (!exists) throw new CreatorMediaError("upload_not_found", "The uploaded video file was not found.");
+  const [metadata] = await file.getMetadata();
+  const size = Number(metadata.size);
+  const contentType = String(metadata.contentType || "").toLowerCase();
+  const custom = metadata.metadata || {};
+  if (custom.ownerUid !== uid || custom.mediaId !== mediaId ||
+      size !== media.sizeBytes || size < 1 || size > MAX_VIDEO_BYTES ||
+      contentType !== media.contentType) {
+    throw new CreatorMediaError("upload_verification_failed", "Uploaded file metadata does not match the declared upload.");
+  }
+  return db.runTransaction(async tx => {
+    const current = await tx.get(ref);
+    if (!current.exists || current.data().ownerUid !== uid ||
+        current.data().objectPath !== media.objectPath ||
+        current.data().sizeBytes !== size || current.data().contentType !== contentType) {
+      throw new CreatorMediaError("media_not_found", "Upload record changed. Start the upload again.");
+    }
+    if (current.data().uploadState === "uploaded") {
+      return { mediaId, uploadState: "uploaded", processingState: current.data().processingState, publicationState: current.data().publicationState };
+    }
+    tx.update(ref, {
+      uploadState: "uploaded",
+      processingState: "queued",
+      objectGeneration: String(metadata.generation || ""),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    return { mediaId, uploadState: "uploaded", processingState: "queued", publicationState: "pending" };
+  });
+}
+
+module.exports = {
+  CreatorMediaError,
+  validateCreatorMediaInput,
+  isCreatorMediaPublishable,
+  publicationStateFor,
+  createCreatorMedia,
+  listMyCreatorMedia,
+  markCreatorMediaUploaded,
+  MAX_VIDEO_BYTES
+};
