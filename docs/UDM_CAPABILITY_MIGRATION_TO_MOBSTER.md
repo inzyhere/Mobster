@@ -40,6 +40,7 @@
 - Profile video list state is cleared when the viewer switches accounts or profile targets.
 
 - `functions/creator-media.js`: validated video metadata, explicit rights declaration, owner-scoped upload record, upload metadata verification, creator upload listing and fail-closed publication gate predicate.
+- Storage finalization now creates an idempotent, server-only `creatorMediaProcessingJobs` record tied to the immutable object generation, with queued status, retry budget and lease fields. This is a durable queue record, not a running processor; jobs remain queued until a trusted worker is deployed.
 - `functions/api.js`: authenticated `POST/GET /v1/me/creator-media` and upload-completion endpoint.
 - `functions/index.js`: API wiring.
 - `storage.rules`: owner-only video upload path, server-record binding, 2 GB limit, video MIME restriction and no direct reads.
