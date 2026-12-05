@@ -2,6 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -35,10 +36,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Icon
@@ -47,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -107,6 +112,22 @@ private fun MobsterBrowser(
     onPlay: (String, String) -> Unit
 ) {
     val context = LocalContext.current
+    val browserPrefs = remember(context) { context.getSharedPreferences("mobster_browser", Context.MODE_PRIVATE) }
+    fun readBrowserUrls(key: String): List<String> = runCatching {
+        val saved = org.json.JSONArray(browserPrefs.getString(key, "[]"))
+        (0 until saved.length()).mapNotNull { index ->
+            saved.optString(index).takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        }
+    }.getOrDefault(emptyList())
+    fun writeBrowserUrls(key: String, urls: List<String>) {
+        val json = org.json.JSONArray()
+        urls.forEach { json.put(it) }
+        browserPrefs.edit().putString(key, json.toString()).apply()
+    }
+    var history by remember { mutableStateOf(readBrowserUrls("history")) }
+    var bookmarks by remember { mutableStateOf(readBrowserUrls("bookmarks")) }
+    var showHistory by remember { mutableStateOf(false) }
+    var showBookmarks by remember { mutableStateOf(false) }
     val currentUrl = remember { mutableStateOf(startUrl) }
     val address = remember { mutableStateOf(startUrl) }
     val detectedMedia = remember { mutableStateOf("") }
@@ -187,6 +208,20 @@ private fun MobsterBrowser(
             )
             IconButton(onClick = { navigate(address.value) }) {
                 Icon(Icons.Outlined.Search, contentDescription = "Go")
+            }
+            IconButton(onClick = {
+                val page = currentUrl.value
+                if (page.startsWith("https://") || page.startsWith("http://")) {
+                    bookmarks = if (page in bookmarks) bookmarks.filterNot { it == page }
+                    else (listOf(page) + bookmarks).take(200)
+                    writeBrowserUrls("bookmarks", bookmarks)
+                }
+            }) {
+                Icon(Icons.Outlined.BookmarkBorder, contentDescription = "Save or remove bookmark",
+                    tint = if (currentUrl.value in bookmarks) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            }
+            IconButton(onClick = { showHistory = true }) {
+                Icon(Icons.Outlined.History, contentDescription = "Browsing history")
             }
         }
         if (progress.value in 1..99) {
@@ -296,7 +331,14 @@ private fun MobsterBrowser(
                             url?.let { currentUrl.value = it; address.value = it }
                         }
                         override fun onPageFinished(view: WebView?, url: String?) {
-                            url?.let { currentUrl.value = it; address.value = it }
+                            url?.let {
+                                currentUrl.value = it
+                                address.value = it
+                                if (it.startsWith("https://") || it.startsWith("http://")) {
+                                    history = (listOf(it) + history.filterNot { saved -> saved == it }).take(100)
+                                    writeBrowserUrls("history", history)
+                                }
+                            }
                             view?.evaluateJavascript(
                                 "(function(){var v=document.querySelectorAll('video');for(var i=0;i<v.length;i++){var s=v[i].currentSrc||v[i].src||(v[i].querySelector('source')||{}).src;if(s&&/^https?:/.test(s))return s;}return '';})()"
                             ) { value ->
@@ -412,12 +454,52 @@ private fun MobsterBrowser(
             }
         }
         }
+        if (showHistory) {
+            AlertDialog(
+                onDismissRequest = { showHistory = false },
+                title = { Text("History") },
+                text = {
+                    Column {
+                        if (history.isEmpty()) Text("No browsing history yet.")
+                        history.take(12).forEach { item ->
+                            TextButton(onClick = { showHistory = false; navigate(item) }) {
+                                Text(item, maxLines = 1)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Row {
+                        TextButton(onClick = { history = emptyList(); writeBrowserUrls("history", history) }) { Text("Clear") }
+                        TextButton(onClick = { showHistory = false }) { Text("Close") }
+                    }
+                }
+            )
+        }
+        if (showBookmarks) {
+            AlertDialog(
+                onDismissRequest = { showBookmarks = false },
+                title = { Text("Bookmarks") },
+                text = {
+                    Column {
+                        if (bookmarks.isEmpty()) Text("No bookmarks saved yet.")
+                        bookmarks.take(12).forEach { item ->
+                            TextButton(onClick = { showBookmarks = false; navigate(item) }) {
+                                Text(item, maxLines = 1)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showBookmarks = false }) { Text("Close") } }
+            )
+        }
         Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (detectedMedia.value.isBlank()) "Browse the web" else "Media candidate detected",
                     modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { showBookmarks = true }) { Text("Saved") }
                 IconButton(onClick = { webViewState.value?.reload() }) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Refresh")
                 }
