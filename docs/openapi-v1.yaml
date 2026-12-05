@@ -1433,6 +1433,82 @@ paths:
         "404": { description: Pulse moment not found }
         "429": { description: Pulse rate limit exceeded }
         "423": { description: Account deletion is in progress }
+  /v1/me/creator-media:
+    get:
+      operationId: listMyCreatorMedia
+      summary: List the authenticated creator's uploaded videos and processing states
+      security:
+        - firebaseBearer: []
+      responses:
+        "200":
+          description: Owner-scoped creator media records
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/CreatorMedia"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      operationId: createCreatorMediaUpload
+      summary: Create a video upload record with an explicit rights attestation
+      security:
+        - firebaseBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, fileName, contentType, sizeBytes, rightsBasis, rightsAccepted]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 160 }
+                description: { type: string, maxLength: 5000 }
+                fileName: { type: string, minLength: 1, maxLength: 255 }
+                contentType: { type: string, pattern: "^video/" }
+                sizeBytes: { type: integer, minimum: 1, maximum: 2147483648 }
+                rightsBasis:
+                  type: string
+                  enum: [owns, authorized, licensed, public_domain, permission]
+                rightsAccepted: { type: boolean, const: true }
+      responses:
+        "201":
+          description: Upload record created; upload bytes to the returned owner-scoped Storage path
+        "400":
+          description: Invalid upload metadata or missing rights attestation
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /v1/me/creator-media/{mediaId}/complete:
+    post:
+      operationId: completeCreatorMediaUpload
+      summary: Verify a completed Storage object using trusted server metadata
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: mediaId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Upload verified and queued for processing
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: Upload record or object not found
+        "422":
+          description: Uploaded object metadata did not match the declared upload
+
 components:
   schemas:
     CommunityPost:
@@ -1518,6 +1594,22 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
+    CreatorMedia:
+      type: object
+      required: [mediaId, title, fileName, contentType, sizeBytes, uploadState, processingState, rightsState, safetyState, moderationState, publicationState]
+      properties:
+        mediaId: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        fileName: { type: string }
+        contentType: { type: string }
+        sizeBytes: { type: integer }
+        uploadState: { type: string, enum: [awaiting_upload, uploaded, failed] }
+        processingState: { type: string, enum: [queued, processing, ready, failed] }
+        rightsState: { type: string, enum: [attested, cleared, rejected, pending] }
+        safetyState: { type: string, enum: [pending, clean, suspicious, malicious, error] }
+        moderationState: { type: string, enum: [pending, approved, rejected, review] }
+        publicationState: { type: string, enum: [pending, published, rejected] }
     ErrorEnvelope:
       type: object
       required: [error]
