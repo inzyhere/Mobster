@@ -1423,3 +1423,51 @@ test("username credential enrollment uses the authenticated UID and verified ema
     password: "a-very-long-password", verifiedEmail: "verified@example.com"
   });
 });
+
+
+test("creator video upload endpoints require verified Mobster identity and use server-derived UID", async () => {
+  let created, listed;
+  const handler = createApiHandler({
+    verifyIdToken: async token => token === "valid" ? ({ uid: "verified-creator" }) : Promise.reject(new Error("bad token")),
+    createCreatorMedia: async args => { created = args; return { mediaId: "media-1", objectPath: "creatorMedia/verified-creator/media-1/source" }; },
+    listMyCreatorMedia: async args => { listed = args; return { items: [] }; }
+  });
+  const denied = await invoke(handler, { method: "POST", path: "/v1/me/creator-media", body: {} });
+  assert.equal(denied.statusCode, 401);
+  const accepted = await invoke(handler, {
+    method: "POST", path: "/v1/me/creator-media",
+    headers: { authorization: "Bearer valid" },
+    body: { title: "Video", rightsBasis: "owns", rightsAccepted: true }
+  });
+  assert.equal(accepted.statusCode, 201);
+  assert.equal(created.uid, "verified-creator");
+  assert.equal(created.input.title, "Video");
+  const page = await invoke(handler, {
+    method: "GET", path: "/v1/me/creator-media",
+    headers: { authorization: "Bearer valid" }, query: { limit: "12" }
+  });
+  assert.equal(page.statusCode, 200);
+  assert.equal(listed.uid, "verified-creator");
+  assert.equal(listed.limit, 12);
+});
+
+test("creator video upload completion does not accept client-supplied metadata", async () => {
+  let completed;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-creator" }),
+    markCreatorMediaUploaded: async args => { completed = args; return { uploadState: "uploaded" }; }
+  });
+  const rejected = await invoke(handler, {
+    method: "POST", path: "/v1/me/creator-media/123e4567-e89b-12d3-a456-426614174000/complete",
+    headers: { authorization: "Bearer valid" }, body: { sizeBytes: 1, contentType: "video/mp4" }
+  });
+  assert.equal(rejected.statusCode, 400);
+  assert.equal(completed, undefined);
+  const accepted = await invoke(handler, {
+    method: "POST", path: "/v1/me/creator-media/123e4567-e89b-12d3-a456-426614174000/complete",
+    headers: { authorization: "Bearer valid" }
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.equal(completed.uid, "verified-creator");
+  assert.equal(completed.mediaId, "123e4567-e89b-12d3-a456-426614174000");
+});
