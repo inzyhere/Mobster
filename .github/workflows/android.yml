@@ -44,6 +44,8 @@ jobs:
         run: npm test
 
   android-build:
+    permissions:
+      contents: write
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/mobster-discovery-feed') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -143,7 +145,20 @@ jobs:
           test -x "$APKSIGNER"
           "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
 
+      - name: Publish private Mobster APK release
+        if: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, '[apk]') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="mobster-debug-${GITHUB_SHA::12}"
+          gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Mobster Android debug ${GITHUB_SHA::12}" \
+            --notes "Private debug APK built from Mobster commit $GITHUB_SHA."
+
       - name: Upload APK
+        if: ${{ !startsWith(github.event.head_commit.message, '[apk]') }}
         uses: actions/upload-artifact@v4
         with:
           name: Mobster-arm64-debug
@@ -152,6 +167,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Firefox Android extension
+        if: ${{ !startsWith(github.event.head_commit.message, '[apk]') }}
         uses: actions/upload-artifact@v4
         with:
           name: Mobster-Firefox-Bridge
