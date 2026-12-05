@@ -1,8 +1,9 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
+const { onObjectFinalized } = require("firebase-functions/v2/storage");
 const { createApiHandler } = require("./api");
-const { createCreatorMedia, listMyCreatorMedia, markCreatorMediaUploaded } = require("./creator-media");
+const { createCreatorMedia, listMyCreatorMedia, markCreatorMediaUploaded, tryPublishCreatorMedia } = require("./creator-media");
 const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
@@ -83,6 +84,48 @@ exports.deliverMobsterNotificationPush = onDocumentCreated(
       messaging: getMessaging(),
       notificationId: event.params.notificationId,
       notification: event.data.data()
+    });
+  }
+);
+
+// Storage finalization is the trusted signal that upload bytes have arrived.
+exports.verifyMobsterCreatorMediaUpload = onObjectFinalized(
+  { retry: true, memory: "512MiB", timeoutSeconds: 60 },
+  async event => {
+    const object = event.data || {};
+    const match = String(object.name || "").match(/^creatorMedia\/([^/]+)\/([0-9a-f-]{36})\/source$/i);
+    if (!match || !object.bucket) return;
+    const [, uid, mediaId] = match;
+    const ref = db.collection("creatorMedia").doc(mediaId);
+    const snapshot = await ref.get();
+    if (!snapshot.exists) return;
+    const media = snapshot.data();
+    if (media.ownerUid !== uid || media.objectPath !== object.name) return;
+    const size = Number(object.size);
+    const contentType = String(object.contentType || "").toLowerCase();
+    const custom = object.metadata || {};
+    const valid = custom.ownerUid === uid && custom.mediaId === mediaId &&
+      size === media.sizeBytes && size > 0 && size <= 2 * 1024 * 1024 * 1024 &&
+      contentType === media.contentType && contentType.startsWith("video/");
+    if (!valid) {
+      await ref.update({
+        uploadState: "failed",
+        processingState: "failed",
+        failureCode: "uploaded_object_mismatch",
+        updatedAt: FieldValue.serverTimestamp()
+      });
+      return;
+    }
+    await db.runTransaction(async tx => {
+      const current = await tx.get(ref);
+      if (!current.exists || current.data().ownerUid !== uid ||
+          current.data().objectPath !== object.name) return;
+      tx.update(ref, {
+        uploadState: "uploaded",
+        processingState: "queued",
+        objectGeneration: String(object.generation || ""),
+        updatedAt: FieldValue.serverTimestamp()
+      });
     });
   }
 );
