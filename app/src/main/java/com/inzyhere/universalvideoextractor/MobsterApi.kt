@@ -131,7 +131,8 @@ data class MobsterCreatorMediaFeedItem(
     val creatorUsername: String,
     val creatorDisplayName: String,
     val creatorPhotoPath: String,
-    val publishedAt: String?
+    val publishedAt: String?,
+    val playbackUrl: String
 )
 
 data class MobsterCreatorMedia(
@@ -884,7 +885,9 @@ object MobsterApi {
                 creatorUsername = item.optString("creatorUsername"),
                 creatorDisplayName = item.optString("creatorDisplayName"),
                 creatorPhotoPath = item.optString("creatorPhotoPath"),
-                publishedAt = item.optString("publishedAt").takeIf(String::isNotBlank)
+                publishedAt = item.optString("publishedAt").takeIf(String::isNotBlank),
+                playbackUrl = item.optString("playbackUrl").takeIf { it.startsWith("https://") }
+                    ?: return@mapNotNull null
             )
         }
         return items to data.optString("nextCursor").takeIf(String::isNotBlank)
