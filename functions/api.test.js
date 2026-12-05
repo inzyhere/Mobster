@@ -1471,3 +1471,26 @@ test("creator video upload completion does not accept client-supplied metadata",
   assert.equal(completed.uid, "verified-creator");
   assert.equal(completed.mediaId, "123e4567-e89b-12d3-a456-426614174000");
 });
+
+
+test("creator media discovery requires a Mobster identity and uses bounded cursors", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-viewer" }),
+    listDiscoverableCreatorMedia: async args => {
+      received = args;
+      return { items: [], nextCursor: null };
+    }
+  });
+  const denied = await invoke(handler, { path: "/v1/discover/creator-media" });
+  assert.equal(denied.statusCode, 401);
+  const result = await invoke(handler, {
+    path: "/v1/discover/creator-media",
+    headers: { authorization: "Bearer valid" },
+    query: { limit: "12", cursor: "123e4567-e89b-12d3-a456-426614174000" }
+  });
+  assert.equal(result.statusCode, 200);
+  assert.equal(received.uid, "verified-viewer");
+  assert.equal(received.limit, 12);
+  assert.equal(received.cursor, "123e4567-e89b-12d3-a456-426614174000");
+});
