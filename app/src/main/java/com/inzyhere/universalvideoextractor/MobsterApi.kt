@@ -254,9 +254,28 @@ object MobsterApi {
         try {
             if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
+            val contentType = connection.contentType.orEmpty()
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val envelope = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            val trimmed = raw.trimStart()
+            val looksLikeJson = contentType.contains("json", ignoreCase = true) ||
+                trimmed.startsWith("{") || trimmed.startsWith("[")
+            val envelope = if (trimmed.isBlank()) JSONObject() else if (looksLikeJson) {
+                runCatching { JSONObject(trimmed) }.getOrElse {
+                    throw IllegalStateException("Mobster server returned invalid JSON (HTTP $status).")
+                }
+            } else {
+                val pageHint = when {
+                    trimmed.startsWith("<") -> "an HTML page"
+                    contentType.isNotBlank() -> "content type $contentType"
+                    else -> "a non-JSON response"
+                }
+                throw IllegalStateException(
+                    "Mobster server returned $pageHint (HTTP $status). " +
+                        "The Firebase backend endpoint may be missing, undeployed, or misconfigured. " +
+                        "Firebase sign-in may have succeeded, but Mobster could not load your account."
+                )
+            }
             if (status !in 200..299) {
                 val error = envelope.optJSONObject("error")
                 throw IllegalStateException(error?.optString("message")?.takeIf { it.isNotBlank() }
