@@ -1,7 +1,10 @@
 """Authenticated creator profile reads and updates."""
 from __future__ import annotations
 
+import re
 import uuid
+
+from .auth_service import UsernameUnavailable
 
 
 def get_account_profile(connection, account_id):
@@ -54,8 +57,8 @@ def get_account_profile(connection, account_id):
         posts = cur.fetchall()
     return {
         "accountId": str(row[0]),
-        "username": row[1],
-        "displayName": row[2] or row[1],
+        "username": "" if row[1].startswith("m_") else row[1],
+        "displayName": row[2] or ("" if row[1].startswith("m_") else row[1]) or "Mobster member",
         "bio": row[3] or "",
         "avatarUrl": row[4],
         "createdAt": row[5].isoformat() if row[5] else None,
@@ -99,6 +102,61 @@ def update_account_profile(connection, account_id, *, display_name, bio):
         row = cur.fetchone()
     if not row:
         raise ValueError("account not found")
+    return {
+        "accountId": str(row[0]),
+        "username": row[1],
+        "displayName": row[2] or row[1],
+        "bio": row[3] or "",
+        "avatarUrl": row[4],
+        "createdAt": row[5].isoformat() if row[5] else None,
+    }
+
+ 
+def claim_account_username(connection, account_id, username):
+    try:
+        account_id = str(uuid.UUID(str(account_id)))
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("valid account ID is required")
+    if not isinstance(username, str):
+        raise ValueError("username is required")
+    username = username.strip().removeprefix("@").lower()
+    if not re.fullmatch(r"[a-z0-9_]{3,32}", username):
+        raise ValueError("username must be 3-32 letters, digits or underscores")
+    if username.startswith("m_"):
+        raise ValueError("this username prefix is reserved")
+
+    try:
+        with connection.cursor() as cur:
+            cur.execute(
+                """SELECT username, display_name, bio, avatar_url, created_at
+                   FROM fluxhub_account
+                   WHERE account_id = %s AND account_status = 'active'
+                   FOR UPDATE""",
+                (account_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise ValueError("account not found")
+            current_username = row[0]
+            if current_username != username and not current_username.startswith("m_"):
+                raise ValueError("username has already been claimed")
+            if current_username != username:
+                cur.execute(
+                    """UPDATE fluxhub_account
+                       SET username = %s, updated_at = now()
+                       WHERE account_id = %s AND account_status = 'active'
+                       RETURNING account_id, username, display_name, bio, avatar_url, created_at""",
+                    (username, account_id),
+                )
+                row = cur.fetchone()
+                if not row:
+                    raise ValueError("account not found")
+            else:
+                row = (account_id, current_username, row[1], row[2], row[3], row[4])
+    except Exception as exc:
+        if getattr(exc, "sqlstate", None) == "23505" or getattr(exc, "pgcode", None) == "23505":
+            raise UsernameUnavailable("username unavailable") from None
+        raise
     return {
         "accountId": str(row[0]),
         "username": row[1],

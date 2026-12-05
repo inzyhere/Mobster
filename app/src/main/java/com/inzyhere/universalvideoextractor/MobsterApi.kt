@@ -221,6 +221,7 @@ data class MobsterPulseMoment(
 object MobsterApi {
     // Firebase Functions default region. The function must be deployed before requests can succeed.
     private const val BASE_URL = "https://us-central1-mobster-cac5b.cloudfunctions.net/mobsterApiV1"
+    private const val BACKEND_BASE_URL = "https://mobster-platform-api.onrender.com"
 
     private suspend fun request(
         method: String,
@@ -228,7 +229,8 @@ object MobsterApi {
         body: JSONObject? = null,
         forceRefreshToken: Boolean = false,
         readTimeoutMs: Int = 15_000,
-        expectedUid: String? = null
+        expectedUid: String? = null,
+        baseUrl: String = BASE_URL
     ): JSONObject = withContext(Dispatchers.IO) {
         val user = FirebaseAuth.getInstance().currentUser
             ?: throw IllegalStateException("Sign in to your Mobster account first.")
@@ -240,7 +242,7 @@ object MobsterApi {
         if (expectedUid != null && FirebaseAuth.getInstance().currentUser?.uid != expectedUid) {
             throw IllegalStateException("The signed-in account changed. Retry this action from the active account.")
         }
-        val connection = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
+        val connection = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10_000
             readTimeout = readTimeoutMs
@@ -281,7 +283,7 @@ object MobsterApi {
                 throw IllegalStateException(error?.optString("message")?.takeIf { it.isNotBlank() }
                     ?: "Mobster request failed (HTTP $status).")
             }
-            envelope.optJSONObject("data") ?: JSONObject()
+            envelope.optJSONObject("data") ?: envelope
         } finally {
             connection.disconnect()
         }
@@ -343,7 +345,7 @@ object MobsterApi {
             "/v1/live/${pulseStreamPath(streamId)}/pulse/${URLEncoder.encode(momentId, "UTF-8")}/participation")
 
     suspend fun syncPrivateAccountProfile(expectedUid: String? = null): JSONObject =
-        request("POST", "/v1/me/account-profile", expectedUid = expectedUid)
+        request("POST", "/v1/me/account-profile", expectedUid = expectedUid, baseUrl = BACKEND_BASE_URL)
 
     /** Permanently deletes the signed-in Mobster account after server-verified recent reauthentication. */
     suspend fun deleteAccount(expectedUid: String? = null): JSONObject = request(
@@ -355,10 +357,11 @@ object MobsterApi {
     )
 
     suspend fun claimUsername(username: String, expectedUid: String? = null): JSONObject =
-        request("POST", "/v1/me/username", JSONObject().put("username", username), expectedUid = expectedUid)
+        request("POST", "/v1/me/username", JSONObject().put("username", username), expectedUid = expectedUid, baseUrl = BACKEND_BASE_URL)
 
     suspend fun myProfile(expectedUid: String? = null): JSONObject =
-        request("GET", "/v1/me/profile", expectedUid = expectedUid)
+        runCatching { request("GET", "/v1/me/profile", expectedUid = expectedUid) }
+            .getOrElse { request("GET", "/v1/me/profile", expectedUid = expectedUid, baseUrl = BACKEND_BASE_URL) }
 
     /** Confirms a post that may have been committed even if its publish response was lost. */
     suspend fun myPost(postId: String, expectedUid: String? = null): MobsterPost {
