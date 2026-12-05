@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -9,9 +10,12 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.ValueCallback
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.layout.Arrangement
@@ -109,6 +113,25 @@ private fun MobsterBrowser(
     val detectedHeaders = remember { mutableStateOf("") }
     val progress = remember { mutableStateOf(0) }
     val webViewState = remember { mutableStateOf<WebView?>(null) }
+    val pendingFileChooser = remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingFileChooser.value
+        if (callback != null) {
+            val data = result.data
+            val selected = if (result.resultCode == Activity.RESULT_OK) {
+                val clip = data?.clipData
+                when {
+                    clip != null -> Array(clip.itemCount) { index -> clip.getItemAt(index).uri }
+                    data?.data != null -> arrayOf(data.data!!)
+                    else -> null
+                }
+            } else null
+            callback.onReceiveValue(selected)
+            pendingFileChooser.value = null
+        }
+    }
     var webViewGeneration by remember { mutableStateOf(0) }
 
     fun pageRequestHeaders(): String {
@@ -187,6 +210,43 @@ private fun MobsterBrowser(
                     settings.mediaPlaybackRequiresUserGesture = true
                     settings.loadsImagesAutomatically = true
                     webChromeClient = object : WebChromeClient() {
+                        override fun onShowFileChooser(
+                            webView: WebView?,
+                            filePathCallback: ValueCallback<Array<Uri>>?,
+                            fileChooserParams: FileChooserParams?
+                        ): Boolean {
+                            pendingFileChooser.value?.onReceiveValue(null)
+                            pendingFileChooser.value = filePathCallback
+                            if (filePathCallback == null || fileChooserParams == null) {
+                                pendingFileChooser.value = null
+                                return false
+                            }
+                            return try {
+                                val pickerIntent = fileChooserParams.createIntent().apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    putExtra(
+                                        Intent.EXTRA_ALLOW_MULTIPLE,
+                                        fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                                    )
+                                    val accepted = fileChooserParams.acceptTypes
+                                        .map { it.trim() }
+                                        .filter { it.isNotBlank() && it != "*/*" }
+                                        .distinct()
+                                    if (accepted.size == 1) type = accepted.first()
+                                    else if (accepted.isNotEmpty()) {
+                                        type = "*/*"
+                                        putExtra(Intent.EXTRA_MIME_TYPES, accepted.toTypedArray())
+                                    } else type = "*/*"
+                                }
+                                fileChooserLauncher.launch(Intent.createChooser(pickerIntent, "Choose file"))
+                                true
+                            } catch (_: Exception) {
+                                pendingFileChooser.value?.onReceiveValue(null)
+                                pendingFileChooser.value = null
+                                true
+                            }
+                        }
+
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             progress.value = newProgress
                             view?.url?.let { currentUrl.value = it; address.value = it }
@@ -366,6 +426,8 @@ private fun MobsterBrowser(
     }
     DisposableEffect(Unit) {
         onDispose {
+            pendingFileChooser.value?.onReceiveValue(null)
+            pendingFileChooser.value = null
             webViewState.value?.apply { stopLoading(); loadUrl("about:blank"); destroy() }
             webViewState.value = null
         }
