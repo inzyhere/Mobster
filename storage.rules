@@ -61,6 +61,25 @@ service firebase.storage {
         && !firestore.exists(/databases/(default)/documents/posts/$(postId));
     }
 
+    match /creatorMedia/{uid}/{mediaId}/source {
+      // Video bytes are private until a server-authorized delivery URL is issued.
+      allow read: if false;
+      allow create: if !accountDeletionInProgress(uid) && signedInAs(uid)
+        && request.resource.size > 0
+        && request.resource.size <= 2 * 1024 * 1024 * 1024
+        && request.resource.contentType.matches('video/.*')
+        && request.resource.metadata.ownerUid == uid
+        && request.resource.metadata.mediaId == mediaId
+        && firestore.exists(/databases/(default)/documents/creatorMedia/$(mediaId))
+        && firestore.get(/databases/(default)/documents/creatorMedia/$(mediaId)).data.ownerUid == uid
+        && firestore.get(/databases/(default)/documents/creatorMedia/$(mediaId)).data.objectPath
+          == 'creatorMedia/' + uid + '/' + mediaId + '/source';
+      allow update: if false;
+      allow delete: if !accountDeletionInProgress(uid) && signedInAs(uid)
+        && firestore.exists(/databases/(default)/documents/creatorMedia/$(mediaId))
+        && firestore.get(/databases/(default)/documents/creatorMedia/$(mediaId)).data.ownerUid == uid;
+    }
+
     match /profilePictures/{uid}/{fileName} {
       // Owners can always read their own picture. Other readers require the
       // owner to explicitly enable profile discoverability.
