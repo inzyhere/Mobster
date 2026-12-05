@@ -1433,6 +1433,24 @@ paths:
         "404": { description: Pulse moment not found }
         "429": { description: Pulse rate limit exceeded }
         "423": { description: Account deletion is in progress }
+  /v1/discover/creator-media:
+    get:
+      operationId: discoverCreatorMedia
+      summary: List published creator videos visible to the authenticated viewer
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 20, default: 20 }
+        - in: query
+          name: cursor
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Published creator videos filtered by profile visibility, follows and blocks
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
   /v1/me/creator-media:
     get:
       operationId: listMyCreatorMedia
