@@ -1046,7 +1046,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
         return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
       }
       const authorization = String(getHeader(req, "Authorization"));
-      const tokenMatch = authorization.match(/^Bearer\\s+([^\\s]+)$/i);
+      const tokenMatch = authorization.match(/^Bearer\s+([^\s]+)$/i);
       if (!tokenMatch) return json(res, 401, { error: { code: "unauthenticated", message: "Sign in to Mobster first." } });
       let claims;
       try { claims = await verifyIdToken(tokenMatch[1], true); }
