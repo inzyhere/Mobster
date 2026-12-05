@@ -34,7 +34,7 @@ test("staff post moderation hides and restores posts transactionally with an aud
   assert.equal(writes.filter(write => write.type === "update").length, 2);
   assert.equal(writes.filter(write => write.type === "create").length, 2);
   assert.equal(writes[0].data.moderatedBy, "admin");
-  assert.equal(writes[1].data.action, "post_restored");
+  assert.equal(writes[3].data.action, "post_restored");
 });
 
 test("staff post moderation rejects invalid transitions and ordinary users", async () => {
@@ -785,7 +785,7 @@ test("post comments are chronologically paginated and author identity respects d
   const rows = {
     "posts/post_identifier_001": { authorUid: "post-owner", status: "published" },
     "publicProfiles/post-owner": { discoverable: true, visibility: "public" },
-    "publicProfiles/commenter": { discoverable: true, username: "commenter_1", displayName: "Commenter" },
+    "publicProfiles/commenter": { discoverable: true, visibility: "public", username: "commenter_1", displayName: "Commenter" },
     ["postComments/" + commentId]: {
       postId: "post_identifier_001", authorUid: "commenter",
       postAuthorUid: "post-owner", text: "Hello", status: "published", createdAt
