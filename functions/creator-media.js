@@ -160,7 +160,7 @@ async function listMyCreatorMedia({ db, uid, limit = 50 }) {
   };
 }
 
-async function listDiscoverableCreatorMedia({ db, uid, cursor = null, limit = 20 }) {
+async function listDiscoverableCreatorMedia({ db, bucket, uid, cursor = null, limit = 20, now = Date.now() }) {
   if (typeof uid !== "string" || !uid) throw new CreatorMediaError("unauthenticated", "Sign in first.");
   const pageSize = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 20)) : 20;
   let query = db.collection("creatorMedia")
@@ -198,14 +198,22 @@ async function listDiscoverableCreatorMedia({ db, uid, cursor = null, limit = 20
   const items = [];
   for (const doc of docs) {
     const media = doc.data();
-    if (!isCreatorMediaPublishable(media)) continue;
+    if (!isCreatorMediaPublishable(media) || !bucket || !media.objectPath) continue;
+    const file = bucket.file(media.objectPath);
+    const [fileExists] = await file.exists();
+    if (!fileExists) continue;
+    const [playbackUrl] = await file.getSignedUrl({
+      action: "read",
+      expires: now + 10 * 60 * 1000
+    });
     const owner = media.ownerUid;
     if (owner === uid) {
       items.push({
         mediaId: doc.id, title: media.title, description: media.description,
         contentType: media.contentType, sizeBytes: media.sizeBytes,
         creatorUsername: "", creatorDisplayName: "You",
-        publishedAt: media.publishedAt && media.publishedAt.toDate().toISOString()
+        publishedAt: media.publishedAt && media.publishedAt.toDate().toISOString(),
+        playbackUrl
       });
       continue;
     }
@@ -226,7 +234,8 @@ async function listDiscoverableCreatorMedia({ db, uid, cursor = null, limit = 20
       creatorUsername: profile.username || "",
       creatorDisplayName: profile.displayName || "",
       creatorPhotoPath: profile.photoPath || "",
-      publishedAt: media.publishedAt && media.publishedAt.toDate().toISOString()
+      publishedAt: media.publishedAt && media.publishedAt.toDate().toISOString(),
+      playbackUrl
     });
   }
   return {
