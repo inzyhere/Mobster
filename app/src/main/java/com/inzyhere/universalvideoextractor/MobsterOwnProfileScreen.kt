@@ -292,8 +292,12 @@ fun MobsterOwnProfileScreen(
                     Icon(Icons.Outlined.Edit, contentDescription = null)
                     Text("  Edit profile")
                 }
-                Text("Creator videos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs))
+                Text(
+                    "Creator videos · ${creatorMedia.size}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs)
+                )
                 Button(
                     onClick = { showCreatorUpload = true },
                     enabled = !creatorUploadBusy,
@@ -306,12 +310,45 @@ fun MobsterOwnProfileScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = MobsterSpacing.xs))
                 }
-                creatorMedia.take(3).forEach { media ->
+                if (creatorMedia.isEmpty()) {
                     Text(
-                        "${media.title} · ${media.publicationState} · ${media.processingState}",
+                        "Your uploaded videos and their review status will appear here.",
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = MobsterSpacing.xs)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                } else {
+                    creatorMedia.forEach { media ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs),
+                            shape = RoundedCornerShape(MobsterCorners.control),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(media.title, style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "Upload: ${media.uploadState} · Processing: ${media.processingState}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "Rights: ${media.rightsState} · Safety: ${media.safetyState} · Review: ${media.moderationState}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "Publication: ${media.publicationState}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (media.publicationState == "published") MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
                 Text("Posts · $postCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs))
