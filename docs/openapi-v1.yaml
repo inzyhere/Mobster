@@ -1451,6 +1451,31 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           description: Video is not visible or no longer published
+  /v1/profiles/{username}/creator-media:
+    get:
+      operationId: listProfileCreatorMedia
+      summary: List published creator videos on a discoverable profile
+      description: Applies public/private visibility, accepted-follow, mutual-block, account-deletion and publication-gate checks. Playback URLs are short-lived.
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema: { type: string, minLength: 3, maxLength: 20 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 20, default: 20 }
+        - in: query
+          name: cursor
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Authorized published creator videos and the next cursor
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: Profile is not discoverable or is not visible to the viewer
   /v1/discover/creator-media:
     get:
       operationId: discoverCreatorMedia

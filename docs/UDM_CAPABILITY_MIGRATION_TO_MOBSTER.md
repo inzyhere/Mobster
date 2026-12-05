@@ -34,6 +34,11 @@
 
 ## Implemented in this migration branch
 
+- Public creator-video discovery is connected to the existing Home mixed feed; signed URLs are not written to persistent feed caches.
+- Public profile creator-video listing is connected end-to-end: authenticated API, private/public visibility checks, accepted-follow checks, mutual-block checks, pagination, short-lived playback URLs and the existing Android Mobster player.
+- Firestore composite index added for owner + publication state + creation time.
+- Profile video list state is cleared when the viewer switches accounts or profile targets.
+
 - `functions/creator-media.js`: validated video metadata, explicit rights declaration, owner-scoped upload record, upload metadata verification, creator upload listing and fail-closed publication gate predicate.
 - `functions/api.js`: authenticated `POST/GET /v1/me/creator-media` and upload-completion endpoint.
 - `functions/index.js`: API wiring.
@@ -45,13 +50,13 @@
 
 ## Remaining work — required before production
 
-1. Add the creator-video picker and upload/status UI to the existing Mobster profile/creator surfaces.
+1. Finish validating the creator-video picker and upload/status UI on-device, including large-file and interrupted-upload behavior.
 2. Add a durable processing-job state machine and idempotent job claiming/retries.
 3. Integrate a real malware scanner and trusted hash-bound evidence. Scanner failure, timeout, mismatch or missing evidence must never become clean.
 4. Integrate a real media metadata extractor/transcoder and verify output objects before setting processing ready.
 5. Implement staff moderation actions with explicit `media:moderate` permission and an audit trail.
 6. Implement automatic publication only when all independent gates pass; emit an idempotent publication event.
-7. Add published creator media to profile and mixed feed while applying visibility, discoverability, block, report, safety and availability rules.
+7. Run emulator and on-device tests for the profile and mixed-feed integrations, including privacy, block, report, safety and unavailable-object cases.
 8. Extend global discovery with permitted providers and bounded ingestion; preserve provenance, canonical IDs, source-specific playback policy and cursor pagination.
 9. Port browser and download-manager client capabilities into Mobster without duplicating backend identity or leaking local browser secrets.
 10. Run unit, Firestore/Storage emulator, API contract and on-device tests; deploy only after explicit billing approval and real scanner/processor configuration.
