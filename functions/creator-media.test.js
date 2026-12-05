@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   validateCreatorMediaInput,
+  detectCreatorVideoContainer,
   isCreatorMediaPublishable,
   publicationStateFor,
   MAX_VIDEO_BYTES
@@ -47,4 +48,11 @@ test("creator media cannot publish until upload, processing, rights, safety and 
   }
   assert.equal(isCreatorMediaPublishable({ ...base, visibility: "private" }), false);
   assert.equal(isCreatorMediaPublishable({ ...base, deletedAt: "deleted" }), false);
+});
+test("creator video container verification recognizes supported signatures and rejects spoofed MIME headers", () => {
+  assert.equal(detectCreatorVideoContainer(Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])), "mp4");
+  assert.equal(detectCreatorVideoContainer(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81])), "webm");
+  assert.equal(detectCreatorVideoContainer(Buffer.from("RIFF0000AVI ")), "avi");
+  assert.equal(detectCreatorVideoContainer(Buffer.from("not a video container")), null);
+  assert.equal(detectCreatorVideoContainer(Buffer.from([0, 1, 2])), null);
 });
