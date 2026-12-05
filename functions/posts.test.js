@@ -867,7 +867,7 @@ test("audio post metadata is bounded and text posts cannot masquerade as audio",
   }), error => error.code === "invalid_post_metadata");
   await assert.rejects(createPost({
     db: null, uid: "user", type: "audio", postId: "post_identifier_001",
-    artist: "x".repeat(81)
+    rightsConfirmed: true, artist: "x".repeat(81)
   }), error => error.code === "invalid_post_metadata");
   await assert.rejects(createPost({
     db: null, uid: "user", type: "text", postId: "post_identifier_001",
