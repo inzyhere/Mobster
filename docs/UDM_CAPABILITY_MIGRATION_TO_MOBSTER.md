@@ -35,7 +35,7 @@
 ## Implemented in this migration branch
 
 - Public creator-video discovery is connected to the existing Home mixed feed; signed URLs are not written to persistent feed caches.
-- Public profile creator-video listing is connected end-to-end: authenticated API, private/public visibility checks, accepted-follow checks, mutual-block checks, pagination, short-lived playback URLs and the existing Android Mobster player.
+- Public profile creator-video listing is connected end-to-end: authenticated API, strict single-segment username routing, private/public visibility checks, accepted-follow checks, mutual-block checks, pagination, short-lived playback URLs and the existing Android Mobster player. API tests cover authentication, malformed multi-segment paths and the verified viewer identity.
 - Firestore composite index added for owner + publication state + creation time.
 - Profile video list state is cleared when the viewer switches accounts or profile targets.
 
