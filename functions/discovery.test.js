@@ -10,7 +10,10 @@ function fakeDb(profiles, blocked = new Set(), deleting = new Set(), following =
       return {
         doc(id) {
           const found = profiles.find(([key]) => key === id);
-          return { exists: !!found, id, data: () => found && found[1] };
+          return {
+            collection: name, id,
+            async get() { return { exists: !!found, id, data: () => found && found[1] }; }
+          };
         },
         where(field, op, value) {
           assert.equal(name, "publicProfiles"); assert.equal(field, "discoverable");
