@@ -49,6 +49,12 @@
 - `functions/creator-media.js`: staff moderation queue/actions, rights and safety review gates, audit records and automatic publication trigger wiring.
 - API tests and OpenAPI documentation.
 
+## Verified client gaps
+
+- The current Mobster browser is a single-WebView surface. It has back/forward/reload, JavaScript, cookie handling and media interception, but the inspected implementation does not provide a tab manager, persistent history/bookmarks, private browsing or a WebView file-upload chooser. Do not describe it as a complete everyday browser yet.
+- Creator-media staff review APIs exist, but a complete in-app staff moderation console and a real processing/scanning worker are not present.
+- Android CI compiles the current Kotlin source, but real upload interruption, playback, browser compatibility and UI behavior still need physical-device validation.
+
 ## Remaining work — required before production
 
 1. Finish validating the creator-video picker and upload/status UI on-device, including large-file and interrupted-upload behavior.
