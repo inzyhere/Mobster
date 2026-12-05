@@ -2,6 +2,7 @@ const { RecommendationSyncError } = require("./recommendation-sync");
 const { IdentityError } = require("./identity");
 const { ModerationError } = require("./moderation");
 const { AuthorizationError } = require("./authorization");
+const { CreatorMediaError } = require("./creator-media");
 
 const API_PREFIX = "/v1";
 
@@ -19,7 +20,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, searchDiscoverableVideos, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, createCreatorMedia, listMyCreatorMedia, markCreatorMediaUploaded, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, searchDiscoverableVideos, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -897,6 +898,57 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           return json(res, status, { error: { code: error.code, message: error.message || "The social action could not be completed." } });
         }
         return json(res, 500, { error: { code: "internal", message: "The request could not be completed." } });
+      }
+    }
+
+    const creatorMediaRoute = path === "/v1/me/creator-media" ||
+      /^\/v1\/me\/creator-media\/[^/]+\/complete$/.test(path);
+    if (creatorMediaRoute) {
+      const authorization = String(getHeader(req, "Authorization"));
+      const tokenMatch = authorization.match(/^Bearer\s+([^\s]+)$/i);
+      if (!tokenMatch) return json(res, 401, { error: { code: "unauthenticated", message: "Sign in to Mobster first." } });
+      let claims;
+      try { claims = await verifyIdToken(tokenMatch[1], true); }
+      catch (_) { return json(res, 401, { error: { code: "unauthenticated", message: "Your Mobster session is invalid or expired." } }); }
+      if (!claims || typeof claims.uid !== "string" || !claims.uid) {
+        return json(res, 401, { error: { code: "unauthenticated", message: "Sign in to Mobster first." } });
+      }
+      const blocked = await accountAccessGate(claims.uid, res);
+      if (blocked) return blocked;
+      try {
+        if (path === "/v1/me/creator-media" && req.method === "POST") {
+          if (!createCreatorMedia) return json(res, 503, { error: { code: "unavailable", message: "Creator uploads are not available." } });
+          const data = await createCreatorMedia({ uid: claims.uid, input: req.body });
+          return json(res, 201, { data });
+        }
+        if (path === "/v1/me/creator-media" && req.method === "GET") {
+          if (!listMyCreatorMedia) return json(res, 503, { error: { code: "unavailable", message: "Creator uploads are not available." } });
+          const data = await listMyCreatorMedia({
+            uid: claims.uid,
+            limit: Number.parseInt(String((req.query || {}).limit || "50"), 10)
+          });
+          return json(res, 200, { data });
+        }
+        const completeMatch = path.match(/^\/v1\/me\/creator-media\/([^/]+)\/complete$/);
+        if (completeMatch && req.method === "POST") {
+          if (!markCreatorMediaUploaded) return json(res, 503, { error: { code: "unavailable", message: "Upload verification is not available." } });
+          if (req.body && typeof req.body === "object" && Object.keys(req.body).length) {
+            return json(res, 400, { error: { code: "invalid_request", message: "Upload completion does not accept client-supplied metadata." } });
+          }
+          const data = await markCreatorMediaUploaded({ uid: claims.uid, mediaId: decodeURIComponent(completeMatch[1]) });
+          return json(res, 200, { data });
+        }
+        res.set("Allow", path === "/v1/me/creator-media" ? "GET, POST, OPTIONS" : "POST, OPTIONS");
+        return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
+      } catch (error) {
+        if (error instanceof CreatorMediaError) {
+          const status = error.code === "media_not_found" || error.code === "upload_not_found" ? 404
+            : error.code === "unauthenticated" ? 401
+            : error.code === "account_deletion_in_progress" ? 423
+            : error.code === "upload_verification_failed" ? 422 : 400;
+          return json(res, status, { error: { code: error.code, message: error.message } });
+        }
+        return json(res, 500, { error: { code: "internal", message: "The creator media request could not be completed." } });
       }
     }
 
