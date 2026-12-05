@@ -94,6 +94,40 @@ async function createCreatorMedia({ db, uid, input }) {
   return { mediaId, objectPath, uploadState: "awaiting_upload", publicationState: "pending" };
 }
 
+async function tryPublishCreatorMedia({ db, mediaId }) {
+  if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("invalid_media_id", "Invalid media ID.");
+  const ref = db.collection("creatorMedia").doc(mediaId);
+  return db.runTransaction(async tx => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
+    const media = snapshot.data();
+    if (!isCreatorMediaPublishable(media)) {
+      return {
+        mediaId,
+        publicationState: media.publicationState || "pending",
+        published: false,
+        blockedGates: [
+          media.uploadState === "uploaded" ? null : "upload",
+          media.processingState === "ready" ? null : "processing",
+          media.rightsState === "cleared" ? null : "rights",
+          media.safetyState === "clean" ? null : "safety",
+          media.moderationState === "approved" ? null : "moderation",
+          media.visibility === "public" && media.deletedAt == null ? null : "visibility"
+        ].filter(Boolean)
+      };
+    }
+    if (media.publicationState === "published") {
+      return { mediaId, publicationState: "published", published: true, alreadyPublished: true };
+    }
+    tx.update(ref, {
+      publicationState: "published",
+      publishedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    return { mediaId, publicationState: "published", published: true, alreadyPublished: false };
+  });
+}
+
 async function listMyCreatorMedia({ db, uid, limit = 50 }) {
   if (typeof uid !== "string" || !uid) throw new CreatorMediaError("unauthenticated", "Sign in first.");
   const bounded = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 50;
@@ -183,6 +217,7 @@ module.exports = {
   validateCreatorMediaInput,
   isCreatorMediaPublishable,
   publicationStateFor,
+  tryPublishCreatorMedia,
   createCreatorMedia,
   listMyCreatorMedia,
   markCreatorMediaUploaded,
