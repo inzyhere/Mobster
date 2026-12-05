@@ -109,6 +109,7 @@ test("account deletion removes private data, identity, social edges and profile 
     "contactEmailReservations/email-digest": { uid },
     "usernameLoginRateLimits/account-digest": { uid, count: 2, expiresAt: new Date(Date.now() + 60000) },
     ["recommendationModels/" + uid]: { enabled: true },
+    "creatorMedia/creator-video-1": { ownerUid: uid, objectPath: "creatorMedia/" + uid + "/creator-video-1/source" },
     ["staffMemberships/" + uid]: { uid, role: "manager", status: "active", permissions: ["reports:read"] },
     "staffMembershipAudit/acted": { actorUid: uid, targetUid: "other", action: "staff_membership_assigned" },
     "staffMembershipAudit/targeted": { actorUid: "other", targetUid: uid, action: "staff_membership_removed" },
@@ -144,13 +145,15 @@ test("account deletion removes private data, identity, social edges and profile 
 
   assert.deepEqual(result, { deleted: true });
   assert.equal(deletedAuthUid, uid);
-  assert.deepEqual(deletedStoragePrefixes.sort(), ["profilePictures/deleted-user/", "userPosts/deleted-user/"].sort());
+  assert.deepEqual(deletedStoragePrefixes.sort(), [
+    "creatorMedia/deleted-user/", "profilePictures/deleted-user/", "userPosts/deleted-user/"
+  ].sort());
   assert.equal(db.docs.has("accountDeletionJobs/" + uid), false);
   assert.deepEqual(authStates, []);
   for (const path of [
     "users/" + uid, "users/" + uid + "/history/event-1",
     "users/" + uid + "/savedVideos/video-1", "publicProfiles/" + uid,
-    "usernameReservations/gone_user", "usernameLoginCredentials/" + uid, "usernameLoginIndex/gone_user", "contactEmailReservations/email-digest", "usernameLoginRateLimits/account-digest", "recommendationModels/" + uid, "staffMemberships/" + uid,
+    "creatorMedia/creator-video-1", "usernameReservations/gone_user", "usernameLoginCredentials/" + uid, "usernameLoginIndex/gone_user", "contactEmailReservations/email-digest", "usernameLoginRateLimits/account-digest", "recommendationModels/" + uid, "staffMemberships/" + uid,
     "followEdges/a", "followEdges/b", "followRequests/a", "followRequests/b",
     "blockEdges/a", "blockEdges/b", "postLikes/by-author", "postLikes/by-actor", "notifications/owned", "pushDevices/device-1", "notificationPreferences/" + uid,
     "postComments/by-author", "postComments/by-post-author", "posts/owned-post"
