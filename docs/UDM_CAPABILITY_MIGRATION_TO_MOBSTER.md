@@ -45,7 +45,8 @@
 - `storage.rules`: owner-only video upload path, server-record binding, 2 GB limit, video MIME restriction and no direct reads.
 - `firestore.rules`: creator-media documents are server-only.
 - `firestore.indexes.json`: owner/time listing index.
-- Android `MobsterApi`: initial creator-video upload and status client.
+- Android `MobsterApi`: creator-video upload, owner status, public discovery and profile playback clients.
+- `functions/creator-media.js`: staff moderation queue/actions, rights and safety review gates, audit records and automatic publication trigger wiring.
 - API tests and OpenAPI documentation.
 
 ## Remaining work — required before production
@@ -54,12 +55,10 @@
 2. Add a durable processing-job state machine and idempotent job claiming/retries.
 3. Integrate a real malware scanner and trusted hash-bound evidence. Scanner failure, timeout, mismatch or missing evidence must never become clean.
 4. Integrate a real media metadata extractor/transcoder and verify output objects before setting processing ready.
-5. Implement staff moderation actions with explicit `media:moderate` permission and an audit trail.
-6. Implement automatic publication only when all independent gates pass; emit an idempotent publication event.
-7. Run emulator and on-device tests for the profile and mixed-feed integrations, including privacy, block, report, safety and unavailable-object cases.
-8. Extend global discovery with permitted providers and bounded ingestion; preserve provenance, canonical IDs, source-specific playback policy and cursor pagination.
-9. Port browser and download-manager client capabilities into Mobster without duplicating backend identity or leaking local browser secrets.
-10. Run unit, Firestore/Storage emulator, API contract and on-device tests; deploy only after explicit billing approval and real scanner/processor configuration.
+5. Verify the existing Mobster browser and download engine against the migrated capability list; implement only concrete gaps, keeping cookies and queue state device-local.
+6. Extend global discovery with permitted providers and bounded ingestion; preserve provenance, canonical IDs, source-specific playback policy and cursor pagination.
+7. Run Firestore/Storage emulator, API contract and on-device tests for upload, privacy, block, report, safety and unavailable-object cases.
+8. Deploy Functions, rules and indexes only after explicit billing approval and after real scanner/processor configuration is available.
 
 ## Honest runtime status
 
