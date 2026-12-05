@@ -52,7 +52,7 @@
 
 ## Verified client gaps
 
-- The current Mobster browser is a single-WebView surface. It has back/forward/reload, JavaScript, cookie handling and media interception, but the inspected implementation does not provide a tab manager, persistent history/bookmarks, private browsing or a WebView file-upload chooser. Do not describe it as a complete everyday browser yet.
+- The current Mobster browser now has persistent history/bookmarks and a WebView file-upload chooser in addition to back/forward/reload, JavaScript, cookies and media interception. It remains a single-WebView surface without a tab manager or isolated private browsing. Do not describe it as a complete everyday browser yet.
 - Creator-media staff review APIs exist, but a complete in-app staff moderation console and a real processing/scanning worker are not present.
 - Android CI compiles the current Kotlin source, but real upload interruption, playback, browser compatibility and UI behavior still need physical-device validation.
 
