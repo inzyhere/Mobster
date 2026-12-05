@@ -239,7 +239,7 @@ async function listCreatorMediaModerationQueue({ db, auth, uid, claims = {}, lim
   await requirePermission({ db, auth, uid, claims, permission: "media:moderate" });
   const pageSize = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 30;
   const snapshot = await db.collection("creatorMedia")
-    .where("moderationState", "==", "pending")
+    .where("moderationState", "in", ["pending", "review"])
     .orderBy("createdAt", "asc")
     .limit(pageSize)
     .get();
