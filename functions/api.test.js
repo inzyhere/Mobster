@@ -1494,3 +1494,26 @@ test("creator media discovery requires a Mobster identity and uses bounded curso
   assert.equal(received.limit, 12);
   assert.equal(received.cursor, "123e4567-e89b-12d3-a456-426614174000");
 });
+
+
+test("creator video playback URL is issued only for the verified viewer", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-viewer" }),
+    getCreatorMediaPlaybackUrl: async args => {
+      received = args;
+      return { mediaId: args.mediaId, url: "https://storage.example/signed", expiresAt: "2030-01-01T00:10:00.000Z" };
+    }
+  });
+  const denied = await invoke(handler, {
+    path: "/v1/creator-media/123e4567-e89b-12d3-a456-426614174000/playback"
+  });
+  assert.equal(denied.statusCode, 401);
+  const allowed = await invoke(handler, {
+    path: "/v1/creator-media/123e4567-e89b-12d3-a456-426614174000/playback",
+    headers: { authorization: "Bearer valid" }
+  });
+  assert.equal(allowed.statusCode, 200);
+  assert.equal(received.uid, "verified-viewer");
+  assert.equal(received.mediaId, "123e4567-e89b-12d3-a456-426614174000");
+});
