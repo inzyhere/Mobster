@@ -1624,3 +1624,38 @@ test("creator media rights and safety review queues use the authenticated staff 
     ["verified-reviewer", "safety", 12]
   ]);
 });
+
+
+test("profile creator media requires auth and rejects multi-segment usernames", async () => {
+  let received;
+  const handler = createApiHandler({
+    verifyIdToken: async token => {
+      assert.equal(token, "valid-token");
+      return { uid: "verified-viewer" };
+    },
+    listProfileCreatorMedia: async args => {
+      received = args;
+      return { items: [], nextCursor: null };
+    }
+  });
+
+  const denied = await invoke(handler, { path: "/v1/profiles/creator/creator-media" });
+  assert.equal(denied.statusCode, 401);
+
+  const malformed = await invoke(handler, {
+    path: "/v1/profiles/creator/extra/creator-media",
+    headers: { authorization: "Bearer valid-token" }
+  });
+  assert.equal(malformed.statusCode, 404);
+
+  const allowed = await invoke(handler, {
+    path: "/v1/profiles/creator/creator-media",
+    headers: { authorization: "Bearer valid-token" },
+    query: { limit: "10" }
+  });
+  assert.equal(allowed.statusCode, 200);
+  assert.equal(received.uid, "verified-viewer");
+  assert.equal(received.username, "creator");
+  assert.equal(received.limit, 10);
+  assert.deepEqual(allowed.json.data.items, []);
+});
