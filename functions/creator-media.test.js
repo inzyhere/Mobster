@@ -10,6 +10,7 @@ const {
   publicationStateFor,
   tryPublishCreatorMedia,
   listProfileCreatorMedia,
+  reviewCreatorMediaSafety,
   MAX_VIDEO_BYTES
 } = require("./creator-media");
 
@@ -154,4 +155,93 @@ test("profile creator videos are hidden when either account has blocked the view
     listProfileCreatorMedia({ db, bucket: {}, uid: "viewer-1", username: "@creator" }),
     { code: "profile_not_found" }
   );
+});
+
+
+function safetyReviewFixture({ evidence = null } = {}) {
+  const mediaId = "123e4567-e89b-12d3-a456-426614174000";
+  const media = {
+    mediaId,
+    ownerUid: "creator-uid",
+    objectPath: "creatorMedia/creator-uid/123e4567-e89b-12d3-a456-426614174000/source",
+    objectGeneration: "1700000000000000",
+    uploadState: "uploaded",
+    processingState: "ready",
+    safetyState: "pending"
+  };
+  const updates = [];
+  const creates = [];
+  let generatedId = 0;
+  const db = {
+    collection(name) {
+      return {
+        doc(id) {
+          return {
+            collection: name,
+            id: id || `generated-${++generatedId}`,
+            async get() {
+              if (name === "accountDeletionJobs") return { exists: false, data: () => null };
+              if (name === "staffMemberships") {
+                return { exists: true, data: () => ({ status: "active", role: "manager", permissions: ["media:safety_review"] }) };
+              }
+              return { exists: false, data: () => null };
+            }
+          };
+        }
+      };
+    },
+    async runTransaction(callback) {
+      return callback({
+        async get(ref) {
+          if (ref.collection === "creatorMedia" && ref.id === mediaId) {
+            return { exists: true, data: () => ({ ...media }) };
+          }
+          if (ref.collection === "creatorMediaScanEvidence" && evidence) {
+            return { exists: true, data: () => ({ ...evidence }) };
+          }
+          return { exists: false, data: () => null };
+        },
+        update(_ref, value) { updates.push(value); },
+        create(_ref, value) { creates.push(value); }
+      });
+    }
+  };
+  const auth = { async getUser() { return { disabled: false, customClaims: {} }; } };
+  return { db, auth, mediaId, updates, creates };
+}
+
+test("creator safety cannot be cleared with a caller-supplied evidence reference alone", async () => {
+  const fixture = safetyReviewFixture();
+  await assert.rejects(
+    reviewCreatorMediaSafety({
+      ...fixture, uid: "staff-uid", mediaId: fixture.mediaId,
+      decision: "clean", evidenceRef: "scanner-result-123"
+    }),
+    { code: "verified_scan_evidence_required" }
+  );
+  assert.equal(fixture.updates.length, 0);
+  assert.equal(fixture.creates.length, 0);
+});
+
+test("creator safety accepts only complete scan evidence bound to the uploaded object generation", async () => {
+  const fixture = safetyReviewFixture({
+    evidence: {
+      mediaId: "123e4567-e89b-12d3-a456-426614174000",
+      objectPath: "creatorMedia/creator-uid/123e4567-e89b-12d3-a456-426614174000/source",
+      objectGeneration: "1700000000000000",
+      verdict: "clean",
+      scanEngine: "clamav",
+      scanVersion: "1.4.2",
+      sha256: "a".repeat(64),
+      completedAt: new Date()
+    }
+  });
+  const result = await reviewCreatorMediaSafety({
+    ...fixture, uid: "staff-uid", mediaId: fixture.mediaId,
+    decision: "clean", evidenceRef: "scanner-result-123"
+  });
+  assert.equal(result.safetyState, "clean");
+  assert.equal(fixture.updates[0].safetyState, "clean");
+  assert.equal(fixture.updates[0].safetyEvidenceRef, "scanner-result-123");
+  assert.equal(fixture.creates.length, 1);
 });
