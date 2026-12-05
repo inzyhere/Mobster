@@ -346,6 +346,16 @@ fun MobsterOwnProfileScreen(
                                     color = if (media.publicationState == "published") MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                media.detectedContainer?.let {
+                                    Text("Verified format: ${it.uppercase()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                media.failureCode?.let {
+                                    Text("Upload issue: $it",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
