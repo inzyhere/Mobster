@@ -1566,3 +1566,31 @@ test("creator media rights review uses its own staff permission route", async ()
   assert.equal(reviewed.decision, "cleared");
   assert.equal(reviewed.note, "Ownership evidence reviewed.");
 });
+
+test("creator media safety review requires evidence and forwards the verified staff identity", async () => {
+  let reviewed;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-safety-reviewer" }),
+    reviewCreatorMediaSafety: async args => {
+      reviewed = args;
+      return { mediaId: args.mediaId, safetyState: args.decision };
+    }
+  });
+  const invalid = await invoke(handler, {
+    method: "PATCH",
+    path: "/v1/staff/creator-media/123e4567-e89b-12d3-a456-426614174000/safety",
+    headers: { authorization: "Bearer staff" },
+    body: { decision: "clean" }
+  });
+  assert.equal(invalid.statusCode, 400);
+  const response = await invoke(handler, {
+    method: "PATCH",
+    path: "/v1/staff/creator-media/123e4567-e89b-12d3-a456-426614174000/safety",
+    headers: { authorization: "Bearer staff" },
+    body: { decision: "clean", evidenceRef: "scanner-report-2026-0001", note: "External scan reviewed." }
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(reviewed.uid, "verified-safety-reviewer");
+  assert.equal(reviewed.decision, "clean");
+  assert.equal(reviewed.evidenceRef, "scanner-report-2026-0001");
+});
