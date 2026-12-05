@@ -51,7 +51,8 @@ test("moderation actions atomically update open reports and append an audit reco
     },
     async runTransaction(callback) {
       return callback({
-        get: async ref => ref.id === "staff-1" ? { exists: false } : reportSnapshot,
+        get: async ref => ref.collection === "accountDeletionJobs" || ref.id === "staff-1"
+          ? { exists: false } : reportSnapshot,
         update: (ref, data) => writes.push({ kind: "update", collection: "postReports", id: ref.id, data }),
         create: (ref, data) => writes.push({ kind: "create", collection: "moderationAudit", id: ref.id, data })
       });
