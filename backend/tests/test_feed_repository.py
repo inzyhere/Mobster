@@ -42,7 +42,7 @@ class _FakeCursor:
             self._all = self.connection.rights_queue_rows
         elif "FROM social_post_rights_declaration" in query and "WHERE d.declaration_id" in query:
             self._one = self.connection.review_declaration
-        elif "FROM social_post_rights_declaration" in query:
+        elif "FROM social_post_rights_declaration" in query and "COALESCE(MAX(declaration_version)" not in query:
             self._one = self.connection.rights_idempotency_prior
         elif "FROM fluxhub_moderator" in query:
             self._one = (1,) if self.connection.moderator_active else None
