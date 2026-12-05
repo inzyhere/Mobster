@@ -67,3 +67,23 @@ test("post audio objects cannot be fetched directly from Storage", () => {
   assert.match(audioRule, /allow read: if false/);
   assert.doesNotMatch(audioRule, /postIsReadable/);
 });
+
+
+test("creator video storage is bound to a server-created owner record", () => {
+  const mediaRule = rules.match(/match \/creatorMedia[\s\S]*?match \/profilePictures/);
+  assert.ok(mediaRule);
+  assert.match(mediaRule[0], /request\.auth\.uid == uid/);
+  assert.match(mediaRule[0], /request\.resource\.metadata\.ownerUid == uid/);
+  assert.match(mediaRule[0], /request\.resource\.metadata\.mediaId == mediaId/);
+  assert.match(mediaRule[0], /creatorMedia\/\$\(mediaId\)/);
+  assert.match(mediaRule[0], /request\.resource\.size <= 2 \* 1024 \* 1024 \* 1024/);
+  assert.match(mediaRule[0], /contentType\.matches\('video\/\.\*'\)/);
+  assert.match(mediaRule[0], /allow read: if false/);
+  assert.match(mediaRule[0], /allow update: if false/);
+});
+
+test("creator video Storage access is blocked during account deletion", () => {
+  const mediaRule = rules.match(/match \/creatorMedia[\s\S]*?match \/profilePictures/)[0];
+  assert.match(mediaRule, /allow create: if !accountDeletionInProgress\(uid\)/);
+  assert.match(mediaRule, /allow delete: if !accountDeletionInProgress\(uid\)/);
+});
