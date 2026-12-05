@@ -1039,8 +1039,8 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
     }
 
 
-    const profileCreatorMediaMatch = path.match(/^\/v1\/profiles\/([^/]+)\/creator-media$/);
-    if (profileCreatorMediaMatch) {
+    const profileCreatorMediaPrefix = "/v1/profiles/";
+    if (path.startsWith(profileCreatorMediaPrefix) && path.endsWith("/creator-media")) {
       if (req.method !== "GET") {
         res.set("Allow", "GET, OPTIONS");
         return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
@@ -1059,7 +1059,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       if (!listProfileCreatorMedia) return json(res, 503, { error: { code: "unavailable", message: "Profile videos are unavailable." } });
       try {
         const data = await listProfileCreatorMedia({
-          uid: claims.uid, username: decodeName(profileCreatorMediaMatch[1]),
+          uid: claims.uid, username: decodeName(path.slice(profileCreatorMediaPrefix.length, -"/creator-media".length).split("/")[0]),
           cursor: (req.query || {}).cursor || null,
           limit: Number.parseInt(String((req.query || {}).limit || "20"), 10)
         });
