@@ -268,6 +268,40 @@ async function listCreatorMediaModerationQueue({ db, auth, uid, claims = {}, lim
   };
 }
 
+async function reviewCreatorMediaRights({ db, auth, uid, claims = {}, mediaId, decision, note = "" }) {
+  await requirePermission({ db, auth, uid, claims, permission: "media:rights_review" });
+  if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
+  if (!["cleared", "rejected", "review"].includes(decision)) {
+    throw new CreatorMediaError("invalid_rights_decision", "Choose cleared, rejected or review.");
+  }
+  if (typeof note !== "string" || note.trim().length > 1000) {
+    throw new CreatorMediaError("invalid_rights_note", "Rights review note must be 1,000 characters or fewer.");
+  }
+  const ref = db.collection("creatorMedia").doc(mediaId);
+  const auditRef = db.collection("creatorMediaRightsAudit").doc();
+  return db.runTransaction(async tx => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
+    const media = snapshot.data();
+    if (media.rightsState !== "attested" && media.rightsState !== "review") {
+      throw new CreatorMediaError("rights_already_resolved", "This rights declaration has already been resolved.");
+    }
+    tx.update(ref, {
+      rightsState: decision,
+      rightsReviewNote: note.trim(),
+      rightsReviewedBy: uid,
+      rightsReviewedAt: FieldValue.serverTimestamp(),
+      ...(decision === "rejected" ? { publicationState: "rejected" } : {}),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    tx.create(auditRef, {
+      mediaId, actorUid: uid, previousState: media.rightsState,
+      decision, note: note.trim(), createdAt: FieldValue.serverTimestamp()
+    });
+    return { mediaId, rightsState: decision };
+  });
+}
+
 async function moderateCreatorMedia({ db, auth, uid, claims = {}, mediaId, decision, note = "" }) {
   await requirePermission({ db, auth, uid, claims, permission: "media:moderate" });
   if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
@@ -404,6 +438,7 @@ module.exports = {
   listMyCreatorMedia,
   listDiscoverableCreatorMedia,
   listCreatorMediaModerationQueue,
+  reviewCreatorMediaRights,
   moderateCreatorMedia,
   getCreatorMediaPlaybackUrl,
   markCreatorMediaUploaded,
