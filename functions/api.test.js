@@ -35,6 +35,12 @@ test("global video discovery requires authentication and forwards bounded search
   });
   assert.equal(denied.statusCode, 401);
 
+  const invalid = await invoke(handler, {
+    path: "/v1/discover/videos",
+    headers: { authorization: "Bearer valid-token" },
+    query: { q: "Indian railways", limit: "21" }
+  });
+  assert.equal(invalid.statusCode, 400);
   const result = await invoke(handler, {
     path: "/v1/discover/videos",
     headers: { authorization: "Bearer valid-token" },
