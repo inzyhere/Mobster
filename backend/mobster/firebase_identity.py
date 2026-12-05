@@ -111,11 +111,10 @@ def resolve_mobster_account_id(connection, firebase_uid: str, display_name: str 
         status_row = cur.fetchone()
         if not status_row or status_row[0] != "active":
             raise FirebaseTokenError("Mobster account is not active")
-        if safe_name != "Mobster member":
-            cur.execute(
-                """UPDATE fluxhub_account
-                   SET display_name = %s, updated_at = now()
-                   WHERE account_id = %s AND account_status = 'active'""",
-                (safe_name, resolved_id),
-            )
+        # The Firebase display name is only a creation-time default. Do not
+        # overwrite a Mobster profile name on every authenticated request.
+        cur.execute(
+            "UPDATE mobster_firebase_identity SET last_seen_at = now() WHERE firebase_uid = %s",
+            (firebase_uid,),
+        )
     return str(resolved_id)
