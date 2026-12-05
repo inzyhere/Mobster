@@ -74,7 +74,7 @@ test("audio posts require the exact owner and post-scoped Storage object path", 
   await assert.rejects(
     createPost({
       db: null, bucket: null, uid: "user", type: "audio",
-      postId: "post_identifier_001", mediaPath: "userPosts/other/post_identifier_001/media"
+      postId: "post_identifier_001", mediaPath: "userPosts/other/post_identifier_001/media", rightsConfirmed: true
     }),
     error => error.code === "invalid_post_media"
   );
@@ -252,9 +252,10 @@ test("following feed rejects anonymous callers and returns an empty first page w
         doc() {
           return { get: async () => ({ exists: false, data: () => undefined }) };
         },
-        where(field, value) {
+        where(field, operator, value) {
           assert.equal(name, "followEdges");
           assert.equal(field, "followerUid");
+          assert.equal(operator, "==");
           assert.equal(value, "viewer");
           return { limit: () => ({ get: async () => ({ docs: [] }) }) };
         }
@@ -276,9 +277,10 @@ test("following feed excludes a creator blocked in either direction before readi
             get: async () => ({ exists: false, data: () => undefined })
           };
         },
-        where(field, value) {
+        where(field, operator, value) {
           assert.equal(name, "followEdges");
           assert.equal(field, "followerUid");
+          assert.equal(operator, "==");
           assert.equal(value, "viewer");
           return {
             limit: () => ({
@@ -820,9 +822,9 @@ test("post comments are chronologically paginated and author identity respects d
             orderBy() { return query; },
             limit() { return query; },
             async get() {
-              return ["comment_identifier_001", "comment_identifier_002"].map(id => ({
+              return { docs: ["comment_identifier_001", "comment_identifier_002"].map(id => ({
                 id, data: () => rows["postComments/" + id]
-              }));
+              })) };
             }
           };
           return query;
