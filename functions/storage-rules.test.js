@@ -72,7 +72,7 @@ test("post audio objects cannot be fetched directly from Storage", () => {
 test("creator video storage is bound to a server-created owner record", () => {
   const mediaRule = rules.match(/match \/creatorMedia[\s\S]*?match \/profilePictures/);
   assert.ok(mediaRule);
-  assert.match(mediaRule[0], /request\.auth\.uid == uid/);
+  assert.match(mediaRule[0], /signedInAs\(uid\)/);
   assert.match(mediaRule[0], /request\.resource\.metadata\.ownerUid == uid/);
   assert.match(mediaRule[0], /request\.resource\.metadata\.mediaId == mediaId/);
   assert.match(mediaRule[0], /creatorMedia\/\$\(mediaId\)/);
