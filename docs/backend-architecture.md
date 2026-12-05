@@ -25,6 +25,16 @@ The Android app uses Firebase Authentication for Mobster identity and Cloud Fire
 - Staff access is separate from public/private user profiles. `staffMemberships/{uid}` stores an explicit manager/employee role, bounded namespaced permissions, active status and update attribution. `staffMembershipAudit` records assignment/removal events. Both collections are server-only; clients cannot read or write them.
 - The bootstrap UID allowlist is the only path to administrator custom claims. Administrators can assign or remove manager/employee memberships through protected callables. Staff roles do not imply broad permissions: every non-admin action must be checked against an explicit permission grant through the shared authorization module.
 
+### Creator media and upload pipeline
+
+- Creator video uploads use the existing Firebase Auth identity and the authenticated `/v1/me/creator-media` API; no second account system is introduced.
+- Upload metadata is stored server-side in `creatorMedia/{mediaId}`. Clients cannot read or write these documents directly.
+- Video bytes use owner-scoped `creatorMedia/{uid}/{mediaId}/source` Storage objects. Storage rules require a matching server-created record, owner UID, media ID, video MIME type and bounded size.
+- The API verifies the completed Storage object's trusted metadata against the original declaration. Client-provided MIME and size values are never accepted as proof of upload integrity.
+- Rights declaration, safety verdict, moderation decision and processing completion are independent gates. The publication policy is fail-closed: a creator video remains pending until upload is verified, processing is ready, rights are cleared, safety is clean and moderation is approved.
+- The current implementation creates and verifies uploads and reports processing state. A production malware scanner, video transcoder/metadata worker, automated moderation provider, and publication event consumer are not yet deployed. A rights attestation is a creator declaration, not independent proof of ownership or a licence.
+- Creator videos are a distinct media domain. The existing social post contract remains text, voice and uploaded audio; this migration does not silently enable video attachments on social posts.
+
 ## Privacy and encryption baseline
 
 The binding privacy, data-classification, encryption, and verification requirements are documented in [privacy-security-baseline.md](privacy-security-baseline.md). Treat that document as the source of truth when adding collections or sync paths. In particular, public profiles must be separate from users/{uid}, contact details must never be public, username reservation must be trusted and atomic, and E2EE must not be claimed before implementation and testing.
