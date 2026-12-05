@@ -1039,7 +1039,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
     }
 
 
-    const profileCreatorMediaMatch = path.match(/^\\/v1\\/profiles\\/([^/]+)\\/creator-media$/);
+    const profileCreatorMediaMatch = path.match(/^\/v1\/profiles\/([^/]+)\/creator-media$/);
     if (profileCreatorMediaMatch) {
       if (req.method !== "GET") {
         res.set("Allow", "GET, OPTIONS");
