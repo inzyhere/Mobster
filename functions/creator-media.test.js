@@ -8,6 +8,7 @@ const {
   inspectCreatorVideoHeader,
   isCreatorMediaPublishable,
   publicationStateFor,
+  tryPublishCreatorMedia,
   MAX_VIDEO_BYTES
 } = require("./creator-media");
 
@@ -71,4 +72,32 @@ test("server-side creator video inspection rejects a content-type and container 
     }),
     { code: "invalid_video_container" }
   );
+});
+test("automatic creator publication updates only after every independent gate passes", async () => {
+  const media = {
+    visibility: "public", deletedAt: null, uploadState: "uploaded",
+    processingState: "ready", rightsState: "attested",
+    safetyState: "pending", moderationState: "approved",
+    publicationState: "pending"
+  };
+  let update;
+  const db = {
+    collection: () => ({ doc: () => ({ id: "media-1" }) }),
+    async runTransaction(callback) {
+      return callback({
+        async get() { return { exists: true, data: () => ({ ...media }) }; },
+        update(_ref, value) { update = value; }
+      });
+    }
+  };
+  const blocked = await tryPublishCreatorMedia({ db, mediaId: "123e4567-e89b-12d3-a456-426614174000" });
+  assert.equal(blocked.published, false);
+  assert.deepEqual(blocked.blockedGates, ["rights", "safety"]);
+  assert.equal(update, undefined);
+  media.rightsState = "cleared";
+  media.safetyState = "clean";
+  const published = await tryPublishCreatorMedia({ db, mediaId: "123e4567-e89b-12d3-a456-426614174000" });
+  assert.equal(published.published, true);
+  assert.equal(update.publicationState, "published");
+  assert.ok(update.publishedAt);
 });
