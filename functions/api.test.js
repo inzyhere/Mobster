@@ -1517,3 +1517,31 @@ test("creator video playback URL is issued only for the verified viewer", async 
   assert.equal(received.uid, "verified-viewer");
   assert.equal(received.mediaId, "123e4567-e89b-12d3-a456-426614174000");
 });
+
+
+test("creator video moderation routes pass only the verified staff identity", async () => {
+  let listed, moderated;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-moderator", admin: true }),
+    listCreatorMediaModerationQueue: async args => { listed = args; return { items: [] }; },
+    moderateCreatorMedia: async args => { moderated = args; return { mediaId: args.mediaId, moderationState: args.decision }; }
+  });
+  const queue = await invoke(handler, {
+    path: "/v1/staff/creator-media",
+    headers: { authorization: "Bearer staff" },
+    query: { limit: "10" }
+  });
+  assert.equal(queue.statusCode, 200);
+  assert.equal(listed.uid, "verified-moderator");
+  assert.equal(listed.limit, 10);
+  const update = await invoke(handler, {
+    method: "PATCH",
+    path: "/v1/staff/creator-media/123e4567-e89b-12d3-a456-426614174000",
+    headers: { authorization: "Bearer staff" },
+    body: { decision: "approved", note: "Policy review passed." }
+  });
+  assert.equal(update.statusCode, 200);
+  assert.equal(moderated.uid, "verified-moderator");
+  assert.equal(moderated.decision, "approved");
+  assert.equal(moderated.note, "Policy review passed.");
+});
