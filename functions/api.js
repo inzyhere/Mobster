@@ -20,7 +20,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, createCreatorMedia, listMyCreatorMedia, listDiscoverableCreatorMedia, listCreatorMediaModerationQueue, moderateCreatorMedia, getCreatorMediaPlaybackUrl, markCreatorMediaUploaded, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, searchDiscoverableVideos, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, createCreatorMedia, listMyCreatorMedia, listDiscoverableCreatorMedia, listCreatorMediaModerationQueue, moderateCreatorMedia, reviewCreatorMediaRights, getCreatorMediaPlaybackUrl, markCreatorMediaUploaded, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, searchDiscoverableVideos, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -514,7 +514,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
     }
 
     const creatorModerationRoute = path === "/v1/staff/creator-media" ||
-      /^\/v1\/staff\/creator-media\/[^/]+$/.test(path);
+      /^\/v1\/staff\/creator-media\/[^/]+(?:\/rights)?$/.test(path);
     if (creatorModerationRoute) {
       const authorization = String(getHeader(req, "Authorization"));
       const tokenMatch = authorization.match(/^Bearer\s+([^\s]+)$/i);
@@ -533,6 +533,21 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           const data = await listCreatorMediaModerationQueue({
             uid: claims.uid, claims,
             limit: Number.parseInt(String((req.query || {}).limit || "30"), 10)
+          });
+          return json(res, 200, { data });
+        }
+        const rightsMatch = path.match(/^\/v1\/staff\/creator-media\/([^/]+)\/rights$/);
+        if (rightsMatch && req.method === "PATCH") {
+          const body = req.body;
+          if (!reviewCreatorMediaRights || !body || typeof body !== "object" || Array.isArray(body) ||
+              Object.keys(body).some(key => !["decision", "note"].includes(key)) ||
+              typeof body.decision !== "string" ||
+              (body.note !== undefined && typeof body.note !== "string")) {
+            return json(res, 400, { error: { code: "invalid_request", message: "Provide only a rights decision and optional note." } });
+          }
+          const data = await reviewCreatorMediaRights({
+            uid: claims.uid, claims, mediaId: decodeURIComponent(rightsMatch[1]),
+            decision: body.decision, note: body.note || ""
           });
           return json(res, 200, { data });
         }
