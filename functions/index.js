@@ -3,7 +3,7 @@ const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onObjectFinalized } = require("firebase-functions/v2/storage");
 const { createApiHandler } = require("./api");
-const { createCreatorMedia, listMyCreatorMedia, listDiscoverableCreatorMedia, listCreatorMediaModerationQueue, moderateCreatorMedia, reviewCreatorMediaRights, getCreatorMediaPlaybackUrl, markCreatorMediaUploaded, tryPublishCreatorMedia } = require("./creator-media");
+const { createCreatorMedia, listMyCreatorMedia, listDiscoverableCreatorMedia, listCreatorMediaModerationQueue, moderateCreatorMedia, reviewCreatorMediaRights, getCreatorMediaPlaybackUrl, markCreatorMediaUploaded, tryPublishCreatorMedia, inspectCreatorVideoHeader } = require("./creator-media");
 const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
@@ -134,13 +134,30 @@ exports.verifyMobsterCreatorMediaUpload = onObjectFinalized(
       });
       return;
     }
+    let inspection;
+    try {
+      inspection = await inspectCreatorVideoHeader({ bucket, objectPath: object.name });
+    } catch (error) {
+      if (error && error.code === "invalid_video_container") {
+        await ref.update({
+          uploadState: "failed",
+          processingState: "failed",
+          failureCode: "invalid_video_container",
+          updatedAt: FieldValue.serverTimestamp()
+        });
+        return;
+      }
+      throw error;
+    }
     await db.runTransaction(async tx => {
       const current = await tx.get(ref);
       if (!current.exists || current.data().ownerUid !== uid ||
           current.data().objectPath !== object.name) return;
       tx.update(ref, {
         uploadState: "uploaded",
-        processingState: "queued",
+        processingState: "ready",
+        detectedContainer: inspection.container,
+        containerVerifiedAt: FieldValue.serverTimestamp(),
         objectGeneration: String(object.generation || ""),
         updatedAt: FieldValue.serverTimestamp()
       });
