@@ -147,7 +147,9 @@ data class MobsterCreatorMedia(
     val rightsState: String,
     val safetyState: String,
     val moderationState: String,
-    val publicationState: String
+    val publicationState: String,
+    val detectedContainer: String?,
+    val failureCode: String?
 )
 
 data class MobsterPost(
@@ -924,7 +926,9 @@ object MobsterApi {
             rightsState = item.optString("rightsState"),
             safetyState = item.optString("safetyState"),
             moderationState = item.optString("moderationState"),
-            publicationState = item.optString("publicationState")
+            publicationState = item.optString("publicationState"),
+            detectedContainer = item.optString("detectedContainer").takeIf(String::isNotBlank),
+            failureCode = item.optString("failureCode").takeIf(String::isNotBlank)
         )
 
     suspend fun createPostComment(
