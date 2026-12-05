@@ -277,6 +277,81 @@ async function listDiscoverableCreatorMedia({ db, bucket, uid, cursor = null, li
   };
 }
 
+
+async function listProfileCreatorMedia({ db, bucket, uid, username, cursor = null, limit = 20, now = Date.now() }) {
+  if (typeof uid !== "string" || !uid || typeof username !== "string" || !username.trim()) {
+    throw new CreatorMediaError("unauthenticated", "Sign in first.");
+  }
+  const normalized = username.trim().replace(/^@/, "").toLowerCase();
+  if (!/^[a-z0-9_]{3,20}$/.test(normalized)) {
+    throw new CreatorMediaError("profile_not_found", "Profile not found.");
+  }
+  const reservation = await db.collection("usernameReservations").doc(normalized).get();
+  if (!reservation.exists || typeof reservation.data().uid !== "string") {
+    throw new CreatorMediaError("profile_not_found", "Profile not found.");
+  }
+  const ownerUid = reservation.data().uid;
+  const [profileSnap, deletionSnap] = await Promise.all([
+    db.collection("publicProfiles").doc(ownerUid).get(),
+    db.collection("accountDeletionJobs").doc(ownerUid).get()
+  ]);
+  if (!profileSnap.exists || !profileSnap.data().discoverable ||
+      (deletionSnap.exists && (deletionSnap.data().status !== "retryable" || deletionSnap.data().recoveryFailed === true))) {
+    throw new CreatorMediaError("profile_not_found", "Profile not found.");
+  }
+  const profile = profileSnap.data();
+  if (ownerUid !== uid) {
+    const [viewerBlock, ownerBlock, follows] = await Promise.all([
+      db.collection("blockEdges").doc(uid + "__" + ownerUid).get(),
+      db.collection("blockEdges").doc(ownerUid + "__" + uid).get(),
+      db.collection("followEdges").doc(uid + "__" + ownerUid).get()
+    ]);
+    if (viewerBlock.exists || ownerBlock.exists ||
+        (profile.visibility !== "public" && !follows.exists)) {
+      throw new CreatorMediaError("profile_not_found", "Profile not found.");
+    }
+  }
+  const pageSize = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 20)) : 20;
+  let query = db.collection("creatorMedia")
+    .where("ownerUid", "==", ownerUid)
+    .where("publicationState", "==", "published")
+    .orderBy("createdAt", "desc")
+    .limit(pageSize + 1);
+  if (cursor !== null) {
+    if (typeof cursor !== "string" || !MEDIA_ID.test(cursor)) {
+      throw new CreatorMediaError("invalid_cursor", "The creator media cursor is invalid.");
+    }
+    const cursorDoc = await db.collection("creatorMedia").doc(cursor).get();
+    if (!cursorDoc.exists || cursorDoc.data().ownerUid !== ownerUid ||
+        cursorDoc.data().publicationState !== "published") {
+      throw new CreatorMediaError("invalid_cursor", "The creator media cursor is invalid.");
+    }
+    query = query.startAfter(cursorDoc);
+  }
+  const snapshot = await query.get();
+  const hasMore = snapshot.docs.length > pageSize;
+  const docs = snapshot.docs.slice(0, pageSize);
+  const items = [];
+  for (const doc of docs) {
+    const value = doc.data();
+    if (!isCreatorMediaPublishable(value) || !bucket || !value.objectPath) continue;
+    const file = bucket.file(value.objectPath);
+    const [exists] = await file.exists();
+    if (!exists) continue;
+    const [playbackUrl] = await file.getSignedUrl({ action: "read", expires: now + 10 * 60 * 1000 });
+    items.push({
+      mediaId: doc.id, title: value.title, description: value.description,
+      contentType: value.contentType, sizeBytes: value.sizeBytes,
+      creatorUsername: profile.username || normalized,
+      creatorDisplayName: profile.displayName || "",
+      creatorPhotoPath: profile.photoPath || "",
+      publishedAt: value.publishedAt && value.publishedAt.toDate().toISOString(),
+      playbackUrl
+    });
+  }
+  return { items, nextCursor: hasMore && docs.length ? docs[docs.length - 1].id : null };
+}
+
 async function listCreatorMediaModerationQueue({ db, auth, uid, claims = {}, limit = 30 }) {
   await requirePermission({ db, auth, uid, claims, permission: "media:moderate" });
   const pageSize = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 30;
@@ -545,6 +620,7 @@ module.exports = {
   createCreatorMedia,
   listMyCreatorMedia,
   listDiscoverableCreatorMedia,
+  listProfileCreatorMedia,
   listCreatorMediaModerationQueue,
   listCreatorMediaGateReviewQueue,
   reviewCreatorMediaSafety,
