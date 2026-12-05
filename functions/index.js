@@ -136,7 +136,7 @@ exports.verifyMobsterCreatorMediaUpload = onObjectFinalized(
     }
     let inspection;
     try {
-      inspection = await inspectCreatorVideoHeader({ bucket, objectPath: object.name });
+      inspection = await inspectCreatorVideoHeader({ bucket, objectPath: object.name, contentType });
     } catch (error) {
       if (error && error.code === "invalid_video_container") {
         await ref.update({
