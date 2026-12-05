@@ -2,6 +2,7 @@ const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https")
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { createApiHandler } = require("./api");
+const { createCreatorMedia, listMyCreatorMedia, markCreatorMediaUploaded } = require("./creator-media");
 const { claimUsername, syncPrivateAccountProfile, setProfilePicture, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername } = require("./identity");
 const { followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, listBlockedUsers, reportUser } = require("./social");
 const { getRecommendationModel, setRecommendationModel } = require("./recommendation-sync");
@@ -120,6 +121,9 @@ exports.mobsterApiV1 = onRequest(
       }
       return claims;
     },
+    createCreatorMedia: (args) => createCreatorMedia({ db, ...args }),
+    listMyCreatorMedia: (args) => listMyCreatorMedia({ db, ...args }),
+    markCreatorMediaUploaded: (args) => markCreatorMediaUploaded({ db, bucket, ...args }),
     syncPrivateAccountProfile: (args) => syncPrivateAccountProfile({ db, ...args }),
     setProfilePicture: (args) => setProfilePicture({ db, bucket, ...args }),
     claimUsername: ({ uid, requestedUsername }) => claimUsername({
