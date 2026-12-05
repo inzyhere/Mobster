@@ -176,6 +176,8 @@ async function listMyCreatorMedia({ db, uid, limit = 50 }) {
         safetyState: value.safetyState,
         moderationState: value.moderationState,
         publicationState: value.publicationState,
+        detectedContainer: value.detectedContainer || null,
+        failureCode: value.failureCode || null,
         createdAt: value.createdAt && typeof value.createdAt.toDate === "function"
           ? value.createdAt.toDate().toISOString() : null
       };
