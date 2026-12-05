@@ -1524,6 +1524,80 @@ paths:
           description: Invalid upload metadata or missing rights attestation
         "401":
           $ref: "#/components/responses/Unauthenticated"
+  /v1/staff/creator-media/rights:
+    get:
+      operationId: listCreatorMediaRightsReviewQueue
+      summary: List creator videos awaiting rights review
+      security:
+        - firebaseBearer: []
+      responses:
+        "200": { description: Rights review queue; requires media:rights_review }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Staff permission denied }
+  /v1/staff/creator-media/safety:
+    get:
+      operationId: listCreatorMediaSafetyReviewQueue
+      summary: List container-verified creator videos awaiting safety review
+      security:
+        - firebaseBearer: []
+      responses:
+        "200": { description: Safety review queue; requires media:safety_review and scan evidence }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Staff permission denied }
+  /v1/staff/creator-media/{mediaId}/rights:
+    patch:
+      operationId: reviewCreatorMediaRights
+      summary: Record a staff rights decision independently of moderation
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: mediaId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [cleared, rejected, review] }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: Rights decision recorded; publication is re-evaluated automatically }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Staff permission denied }
+  /v1/staff/creator-media/{mediaId}/safety:
+    patch:
+      operationId: reviewCreatorMediaSafety
+      summary: Record a safety decision with a verifiable external scan evidence reference
+      security:
+        - firebaseBearer: []
+      parameters:
+        - in: path
+          name: mediaId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision, evidenceRef]
+              properties:
+                decision: { type: string, enum: [clean, rejected, review] }
+                evidenceRef: { type: string, minLength: 6, maxLength: 256 }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: Safety decision recorded; publication is re-evaluated automatically }
+        "400": { description: Missing or invalid scan evidence }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { description: Staff permission denied }
   /v1/me/creator-media/{mediaId}/complete:
     post:
       operationId: completeCreatorMediaUpload
@@ -1642,9 +1716,11 @@ components:
         sizeBytes: { type: integer }
         uploadState: { type: string, enum: [awaiting_upload, uploaded, failed] }
         processingState: { type: string, enum: [queued, processing, ready, failed] }
-        rightsState: { type: string, enum: [attested, cleared, rejected, pending] }
-        safetyState: { type: string, enum: [pending, clean, suspicious, malicious, error] }
+        rightsState: { type: string, enum: [attested, cleared, rejected, review] }
+        safetyState: { type: string, enum: [pending, clean, rejected, review] }
         moderationState: { type: string, enum: [pending, approved, rejected, review] }
+        detectedContainer: { type: string, nullable: true }
+        failureCode: { type: string, nullable: true }
         publicationState: { type: string, enum: [pending, published, rejected] }
     ErrorEnvelope:
       type: object
