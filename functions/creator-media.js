@@ -2,6 +2,7 @@
 
 const { randomUUID } = require("node:crypto");
 const { FieldValue } = require("firebase-admin/firestore");
+const { requirePermission } = require("./authorization");
 
 const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
 const MEDIA_ID = /^[0-9a-f-]{36}$/i;
@@ -234,6 +235,64 @@ async function listDiscoverableCreatorMedia({ db, uid, cursor = null, limit = 20
   };
 }
 
+async function listCreatorMediaModerationQueue({ db, auth, uid, claims = {}, limit = 30 }) {
+  await requirePermission({ db, auth, uid, claims, permission: "media:moderate" });
+  const pageSize = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 50)) : 30;
+  const snapshot = await db.collection("creatorMedia")
+    .where("moderationState", "==", "pending")
+    .orderBy("createdAt", "asc")
+    .limit(pageSize)
+    .get();
+  return {
+    items: snapshot.docs.map(doc => {
+      const media = doc.data();
+      return {
+        mediaId: doc.id, title: media.title, description: media.description,
+        fileName: media.fileName, contentType: media.contentType,
+        sizeBytes: media.sizeBytes, ownerUid: media.ownerUid,
+        uploadState: media.uploadState, processingState: media.processingState,
+        rightsState: media.rightsState, safetyState: media.safetyState,
+        moderationState: media.moderationState, publicationState: media.publicationState,
+        createdAt: media.createdAt && media.createdAt.toDate().toISOString()
+      };
+    })
+  };
+}
+
+async function moderateCreatorMedia({ db, auth, uid, claims = {}, mediaId, decision, note = "" }) {
+  await requirePermission({ db, auth, uid, claims, permission: "media:moderate" });
+  if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
+  if (!["approved", "rejected", "review"].includes(decision)) {
+    throw new CreatorMediaError("invalid_moderation_decision", "Choose approved, rejected or review.");
+  }
+  if (typeof note !== "string" || note.trim().length > 1000) {
+    throw new CreatorMediaError("invalid_moderation_note", "Moderation note must be 1,000 characters or fewer.");
+  }
+  const ref = db.collection("creatorMedia").doc(mediaId);
+  const auditRef = db.collection("creatorMediaModerationAudit").doc();
+  return db.runTransaction(async tx => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists) throw new CreatorMediaError("media_not_found", "Creator media was not found.");
+    const media = snapshot.data();
+    if (media.moderationState !== "pending" && media.moderationState !== "review") {
+      throw new CreatorMediaError("moderation_already_resolved", "This video has already been moderated.");
+    }
+    tx.update(ref, {
+      moderationState: decision,
+      moderationNote: note.trim(),
+      moderatedBy: uid,
+      moderatedAt: FieldValue.serverTimestamp(),
+      ...(decision === "rejected" ? { publicationState: "rejected" } : {}),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    tx.create(auditRef, {
+      mediaId, actorUid: uid, previousState: media.moderationState,
+      decision, note: note.trim(), createdAt: FieldValue.serverTimestamp()
+    });
+    return { mediaId, moderationState: decision };
+  });
+}
+
 async function getCreatorMediaPlaybackUrl({ db, bucket, uid, mediaId, now = Date.now() }) {
   if (typeof uid !== "string" || !uid) throw new CreatorMediaError("unauthenticated", "Sign in first.");
   if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("media_not_found", "Video not found.");
@@ -335,6 +394,8 @@ module.exports = {
   createCreatorMedia,
   listMyCreatorMedia,
   listDiscoverableCreatorMedia,
+  listCreatorMediaModerationQueue,
+  moderateCreatorMedia,
   getCreatorMediaPlaybackUrl,
   markCreatorMediaUploaded,
   MAX_VIDEO_BYTES
