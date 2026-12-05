@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const {
   validateCreatorMediaInput,
   detectCreatorVideoContainer,
+  inspectCreatorVideoHeader,
   isCreatorMediaPublishable,
   publicationStateFor,
   MAX_VIDEO_BYTES
@@ -55,4 +56,19 @@ test("creator video container verification recognizes supported signatures and r
   assert.equal(detectCreatorVideoContainer(Buffer.from("RIFF0000AVI ")), "avi");
   assert.equal(detectCreatorVideoContainer(Buffer.from("not a video container")), null);
   assert.equal(detectCreatorVideoContainer(Buffer.from([0, 1, 2])), null);
+});
+test("server-side creator video inspection rejects a content-type and container mismatch", async () => {
+  const { Readable } = require("node:stream");
+  const header = Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+  const bucket = { file: () => ({ createReadStream: () => Readable.from([header]) }) };
+  const valid = await inspectCreatorVideoHeader({
+    bucket, objectPath: "creatorMedia/u/m/source", contentType: "video/mp4"
+  });
+  assert.equal(valid.container, "mp4");
+  await assert.rejects(
+    inspectCreatorVideoHeader({
+      bucket, objectPath: "creatorMedia/u/m/source", contentType: "video/webm"
+    }),
+    { code: "invalid_video_container" }
+  );
 });
