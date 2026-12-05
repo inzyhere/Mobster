@@ -184,7 +184,7 @@ exports.mobsterApiV1 = onRequest(
     },
     createCreatorMedia: (args) => createCreatorMedia({ db, ...args }),
     listMyCreatorMedia: (args) => listMyCreatorMedia({ db, ...args }),
-    listDiscoverableCreatorMedia: (args) => listDiscoverableCreatorMedia({ db, ...args }),
+    listDiscoverableCreatorMedia: (args) => listDiscoverableCreatorMedia({ db, bucket, ...args }),
     getCreatorMediaPlaybackUrl: (args) => getCreatorMediaPlaybackUrl({ db, bucket, ...args }),
     listCreatorMediaModerationQueue: (args) => listCreatorMediaModerationQueue({ db, auth: getAuth(), ...args }),
     moderateCreatorMedia: (args) => moderateCreatorMedia({ db, auth: getAuth(), ...args }),
