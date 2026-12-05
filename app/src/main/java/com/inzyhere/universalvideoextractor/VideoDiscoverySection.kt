@@ -92,6 +92,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.google.firebase.auth.FirebaseAuth
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -446,6 +447,28 @@ fun VideoDiscoverySection(
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
+            val creatorVideos = if (!append && search.isBlank()) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val uid = FirebaseAuth.getInstance().currentUser?.uid
+                            ?: return@runCatching emptyList()
+                        MobsterApi.discoverCreatorMedia(limit = 20, expectedUid = uid).first.map { item ->
+                            FeedVideo(
+                                id = "mobster_creator_${item.mediaId}",
+                                title = item.title,
+                                url = item.playbackUrl,
+                                thumbnail = "",
+                                uploader = item.creatorDisplayName.ifBlank { item.creatorUsername },
+                                duration = 0,
+                                platform = "Mobster",
+                                channelId = item.creatorUsername
+                            )
+                        }
+                    }.onFailure {
+                        android.util.Log.w("MobsterFeed", "Creator video discovery unavailable", it)
+                    }.getOrDefault(emptyList())
+                }
+            } else emptyList()
             json.optJSONObject("adaptive_ranker")?.let { model ->
                 FeedEngagement.saveAdaptiveRankerModel(context, model)
                 if (FeedEngagement.cloudLearningSyncEnabled(context)) {
@@ -470,6 +493,10 @@ fun VideoDiscoverySection(
                         message = if (videos.isEmpty()) "Finding recommendations…" else "Finding more recommendations…"
                     }
                 } else {
+                    if (creatorVideos.isNotEmpty()) {
+                        videos = creatorVideos
+                        message = "Creator videos"
+                    }
                     hasMore = false
                     if (refreshMode) {
                         refreshing = false
@@ -521,7 +548,10 @@ fun VideoDiscoverySection(
                 val merged = if (append) {
                     (if (refreshMode) enrichedFound + videos else videos + enrichedFound).distinctBy { it.url }
                 } else enrichedFound.distinctBy { it.url }
-                val addedCount = if (append) merged.size - videos.size else merged.size
+                // Creator uploads are added only to the live in-memory feed. Signed URLs
+                // are deliberately excluded from persistent discovery caches.
+                val renderedFeed = (merged + creatorVideos).distinctBy { it.id }
+                val addedCount = if (append) merged.size - videos.size else renderedFeed.size
                 val canRotateDiscovery = isGenericHomeDiscoveryQuery(search)
                 if (addedCount <= 0 && canRotateDiscovery) {
                     // Generic Home discovery keeps rotating regional/topic lanes when
@@ -539,7 +569,7 @@ fun VideoDiscoverySection(
                 } else {
                     if (addedCount > 0) consecutiveEmptyPages = 0
                     hasMore = json.optBoolean("has_more", false) || canRotateDiscovery
-                    videos = merged
+                    videos = renderedFeed
                     val enrichmentToken = accountToken
                     val youtubeItems = found.filter { it.platform.contains("youtube", true) }
                     if (enrichmentToken != null && youtubeItems.isNotEmpty()) {
