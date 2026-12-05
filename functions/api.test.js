@@ -1594,3 +1594,27 @@ test("creator media safety review requires evidence and forwards the verified st
   assert.equal(reviewed.decision, "clean");
   assert.equal(reviewed.evidenceRef, "scanner-report-2026-0001");
 });
+
+test("creator media rights and safety review queues use the authenticated staff identity", async () => {
+  const requested = [];
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-reviewer" }),
+    listCreatorMediaGateReviewQueue: async args => {
+      requested.push(args);
+      return { items: [] };
+    }
+  });
+  for (const gate of ["rights", "safety"]) {
+    const response = await invoke(handler, {
+      method: "GET",
+      path: "/v1/staff/creator-media/" + gate,
+      headers: { authorization: "Bearer staff" },
+      query: { limit: "12" }
+    });
+    assert.equal(response.statusCode, 200);
+  }
+  assert.deepEqual(requested.map(item => [item.uid, item.gate, item.limit]), [
+    ["verified-reviewer", "rights", 12],
+    ["verified-reviewer", "safety", 12]
+  ]);
+});
