@@ -221,6 +221,8 @@ service cloud.firestore {
     // Creator video metadata is server-authoritative; clients upload bytes only
     // through the owner-scoped Storage path and use /v1/me/creator-media.
     match /creatorMedia/{mediaId} { allow read, write: if false; }
+    // Trusted scanner evidence is written only by the backend worker; clients cannot forge clearance.
+    match /creatorMediaScanEvidence/{evidenceId} { allow read, write: if false; }
     match /posts/{postId} { allow read, write: if false; }
     match /postLikes/{likeId} { allow read, write: if false; }
     match /postComments/{commentId} { allow read, write: if false; }
