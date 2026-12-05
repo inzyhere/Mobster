@@ -1575,13 +1575,15 @@ class DiscoveryFanoutTests(unittest.TestCase):
         def fake_fetch(prefix, label, domain, query, surface, offset, per_source):
             if label == "Instagram":
                 raise RuntimeError("Instagram public index is rate-limited")
+            if label not in {"YouTube", "Facebook"}:
+                return []
             return [{
                 "id": label + "-" + str(index),
                 "webpage_url": "https://" + hosts[label] + "/clip/" + str(index),
                 "title": label + " clip " + str(index),
                 "duration": 45,
                 "extractor_key": label,
-            } for index in range(per_source)]
+            } for index in range(1)]
 
         with patch.object(feed_bridge, "_provider_is_cooling_down", return_value=False), patch.object(feed_bridge, "_record_provider_result"), patch.object(feed_bridge, "_candidate_was_seen", return_value=False), patch.object(feed_bridge, "_fetch_platform_page", side_effect=fake_fetch):
             result = json.loads(feed_bridge.search_videos("popular videos", 24, 0, "{}", "home"))
