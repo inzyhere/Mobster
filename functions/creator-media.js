@@ -234,6 +234,45 @@ async function listDiscoverableCreatorMedia({ db, uid, cursor = null, limit = 20
   };
 }
 
+async function getCreatorMediaPlaybackUrl({ db, bucket, uid, mediaId, now = Date.now() }) {
+  if (typeof uid !== "string" || !uid) throw new CreatorMediaError("unauthenticated", "Sign in first.");
+  if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("media_not_found", "Video not found.");
+  const snapshot = await db.collection("creatorMedia").doc(mediaId).get();
+  if (!snapshot.exists) throw new CreatorMediaError("media_not_found", "Video not found.");
+  const media = snapshot.data();
+  if (!isCreatorMediaPublishable(media) || media.publicationState !== "published") {
+    throw new CreatorMediaError("media_not_found", "Video not found.");
+  }
+  const ownerUid = media.ownerUid;
+  const [viewerDeletion, ownerDeletion] = await Promise.all([
+    db.collection("accountDeletionJobs").doc(uid).get(),
+    db.collection("accountDeletionJobs").doc(ownerUid).get()
+  ]);
+  const activeDeletion = value => value.exists && (
+    value.data().status !== "retryable" || value.data().recoveryFailed === true
+  );
+  if (activeDeletion(viewerDeletion)) throw new CreatorMediaError("account_deletion_in_progress", "This account is being deleted.");
+  if (activeDeletion(ownerDeletion)) throw new CreatorMediaError("media_not_found", "Video not found.");
+  if (ownerUid !== uid) {
+    const [profile, viewerBlock, ownerBlock, follow] = await Promise.all([
+      db.collection("publicProfiles").doc(ownerUid).get(),
+      db.collection("blockEdges").doc(uid + "__" + ownerUid).get(),
+      db.collection("blockEdges").doc(ownerUid + "__" + uid).get(),
+      db.collection("followEdges").doc(uid + "__" + ownerUid).get()
+    ]);
+    if (!profile.exists || profile.data().discoverable !== true ||
+        (profile.data().visibility !== "public" && !follow.exists) ||
+        viewerBlock.exists || ownerBlock.exists) {
+      throw new CreatorMediaError("media_not_found", "Video not found.");
+    }
+  }
+  const file = bucket.file(media.objectPath);
+  const [exists] = await file.exists();
+  if (!exists) throw new CreatorMediaError("media_unavailable", "This video is temporarily unavailable.");
+  const [url] = await file.getSignedUrl({ action: "read", expires: now + 10 * 60 * 1000 });
+  return { mediaId, url, expiresAt: new Date(now + 10 * 60 * 1000).toISOString() };
+}
+
 async function markCreatorMediaUploaded({ db, bucket, uid, mediaId }) {
   if (!MEDIA_ID.test(String(mediaId || ""))) throw new CreatorMediaError("invalid_media_id", "Invalid media ID.");
   const ref = db.collection("creatorMedia").doc(mediaId);
@@ -296,6 +335,7 @@ module.exports = {
   createCreatorMedia,
   listMyCreatorMedia,
   listDiscoverableCreatorMedia,
+  getCreatorMediaPlaybackUrl,
   markCreatorMediaUploaded,
   MAX_VIDEO_BYTES
 };
