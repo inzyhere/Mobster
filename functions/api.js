@@ -20,7 +20,7 @@ function getHeader(req, name) {
   return (req.headers && (req.headers[name.toLowerCase()] || req.headers[name])) || "";
 }
 
-function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, createCreatorMedia, listMyCreatorMedia, listDiscoverableCreatorMedia, listCreatorMediaModerationQueue, moderateCreatorMedia, reviewCreatorMediaRights, reviewCreatorMediaSafety, getCreatorMediaPlaybackUrl, markCreatorMediaUploaded, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, searchDiscoverableVideos, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, allowedOrigins = [] }) {
+function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletionInProgress, createCreatorMedia, listMyCreatorMedia, listDiscoverableCreatorMedia, listCreatorMediaModerationQueue, listCreatorMediaGateReviewQueue, moderateCreatorMedia, reviewCreatorMediaRights, reviewCreatorMediaSafety, getCreatorMediaPlaybackUrl, markCreatorMediaUploaded, syncPrivateAccountProfile, setProfilePicture, claimUsername, getCurrentPublicProfile, updatePublicProfile, getPublicProfileByUsername, followUser, unfollowUser, respondToFollowRequest, listFollowRequests, listFollowingUsers, blockUser, unblockUser, reportUser, listBlockedUsers, createPost, listPosts, listFollowingPosts, getMyPost, createPostComment, listPostComments, deletePostComment, setPostLike, deletePost, reportPost, getPostAudioUrl, getRecommendationModel, setRecommendationModel, deleteAccount, listModerationReports, updateModerationReport, listStaffMembers, listStaffAudit, assignStaffMembership, removeStaffMembership, moderatePost, listNotifications, markNotificationRead, deleteNotification, registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences, searchDiscoverableUsers, searchDiscoverableVideos, createPulseMoment, joinPulseMoment, leavePulseMoment, listActivePulseMoments, getContactEmail, bindVerifiedContactEmail, enrollUsernamePassword, getUsernamePasswordStatus, exchangeUsernamePassword, updateUsernamePassword, allowedOrigins = [] }) {
   const originSet = new Set(allowedOrigins);
 
   async function accountAccessGate(uid, res) {
@@ -514,6 +514,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
     }
 
     const creatorModerationRoute = path === "/v1/staff/creator-media" ||
+      ["/v1/staff/creator-media/rights", "/v1/staff/creator-media/safety"].includes(path) ||
       /^\/v1\/staff\/creator-media\/[^/]+(?:\/(?:rights|safety))?$/.test(path);
     if (creatorModerationRoute) {
       const authorization = String(getHeader(req, "Authorization"));
@@ -532,6 +533,15 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           if (!listCreatorMediaModerationQueue) return json(res, 503, { error: { code: "unavailable", message: "Creator moderation is unavailable." } });
           const data = await listCreatorMediaModerationQueue({
             uid: claims.uid, claims,
+            limit: Number.parseInt(String((req.query || {}).limit || "30"), 10)
+          });
+          return json(res, 200, { data });
+        }
+        if ((path === "/v1/staff/creator-media/rights" || path === "/v1/staff/creator-media/safety") && req.method === "GET") {
+          if (!listCreatorMediaGateReviewQueue) return json(res, 503, { error: { code: "unavailable", message: "Creator media review queues are unavailable." } });
+          const gate = path.endsWith("/rights") ? "rights" : "safety";
+          const data = await listCreatorMediaGateReviewQueue({
+            uid: claims.uid, claims, gate,
             limit: Number.parseInt(String((req.query || {}).limit || "30"), 10)
           });
           return json(res, 200, { data });
