@@ -442,6 +442,7 @@ async function reviewCreatorMediaSafety({ db, auth, uid, claims = {}, mediaId, d
       const validEvidence = evidence.mediaId === mediaId &&
         evidence.objectPath === media.objectPath &&
         String(evidence.objectGeneration || "") === String(media.objectGeneration || "") &&
+        evidence.status === "completed" &&
         evidence.verdict === "clean" &&
         typeof evidence.scanEngine === "string" && evidence.scanEngine.trim().length > 0 &&
         typeof evidence.scanVersion === "string" && evidence.scanVersion.trim().length > 0 &&
