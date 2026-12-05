@@ -223,6 +223,30 @@ test("creator safety cannot be cleared with a caller-supplied evidence reference
   assert.equal(fixture.creates.length, 0);
 });
 
+test("creator safety rejects scan evidence for a different Storage object generation", async () => {
+  const fixture = safetyReviewFixture({
+    evidence: {
+      mediaId: "123e4567-e89b-12d3-a456-426614174000",
+      objectPath: "creatorMedia/creator-uid/123e4567-e89b-12d3-a456-426614174000/source",
+      objectGeneration: "a-different-generation",
+      status: "completed",
+      verdict: "clean",
+      scanEngine: "clamav",
+      scanVersion: "1.4.2",
+      sha256: "b".repeat(64),
+      completedAt: new Date()
+    }
+  });
+  await assert.rejects(
+    reviewCreatorMediaSafety({
+      ...fixture, uid: "staff-uid", mediaId: fixture.mediaId,
+      decision: "clean", evidenceRef: "scanner-result-456"
+    }),
+    { code: "invalid_scan_evidence" }
+  );
+  assert.equal(fixture.updates.length, 0);
+});
+
 test("creator safety accepts only complete scan evidence bound to the uploaded object generation", async () => {
   const fixture = safetyReviewFixture({
     evidence: {
