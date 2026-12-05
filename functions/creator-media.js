@@ -432,6 +432,25 @@ async function reviewCreatorMediaSafety({ db, auth, uid, claims = {}, mediaId, d
     if (media.safetyState !== "pending" && media.safetyState !== "review") {
       throw new CreatorMediaError("safety_already_resolved", "This safety review has already been resolved.");
     }
+    if (decision === "clean") {
+      const evidenceRefDoc = db.collection("creatorMediaScanEvidence").doc(evidenceRef);
+      const evidenceSnapshot = await tx.get(evidenceRefDoc);
+      if (!evidenceSnapshot.exists) {
+        throw new CreatorMediaError("verified_scan_evidence_required", "A verified server-side scan result is required before marking this video clean.");
+      }
+      const evidence = evidenceSnapshot.data();
+      const validEvidence = evidence.mediaId === mediaId &&
+        evidence.objectPath === media.objectPath &&
+        String(evidence.objectGeneration || "") === String(media.objectGeneration || "") &&
+        evidence.verdict === "clean" &&
+        typeof evidence.scanEngine === "string" && evidence.scanEngine.trim().length > 0 &&
+        typeof evidence.scanVersion === "string" && evidence.scanVersion.trim().length > 0 &&
+        typeof evidence.sha256 === "string" && /^[a-f0-9]{64}$/i.test(evidence.sha256) &&
+        evidence.completedAt != null;
+      if (!validEvidence) {
+        throw new CreatorMediaError("invalid_scan_evidence", "The scan evidence does not match this uploaded video or is incomplete.");
+      }
+    }
     tx.update(ref, {
       safetyState: decision,
       safetyEvidenceRef: evidenceRef,
