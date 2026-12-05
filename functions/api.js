@@ -667,7 +667,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
       }
     }
 
-    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/feed" || path === "/v1/me/blocks" || path === "/v1/me/posts" || path === "/v1/me/notifications" || /^\/v1\/me\/notifications\/[^/]+$/.test(path) || path === "/v1/me/devices" || /^\/v1\/me\/devices\/[^/]+$/.test(path) || path === "/v1/me/notification-preferences" || path === "/v1/discover/users" ||
+    const socialRoute = path === "/v1/me/follow-requests" || path === "/v1/me/following" || path === "/v1/me/feed" || path === "/v1/me/blocks" || path === "/v1/me/posts" || path === "/v1/me/notifications" || /^\/v1\/me\/notifications\/[^/]+$/.test(path) || path === "/v1/me/devices" || /^\/v1\/me\/devices\/[^/]+$/.test(path) || path === "/v1/me/notification-preferences" || path === "/v1/discover/users" || path === "/v1/discover/videos" ||
       /^\/v1\/profiles\/[^/]+\/(follow|report)$/.test(path) ||
       /^\/v1\/me\/blocks\/[^/]+$/.test(path) ||
       /^\/v1\/me\/follow-requests\/[^/]+\/(accept|decline)$/.test(path) ||
@@ -840,9 +840,14 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
             return json(res, 405, { error: { code: "method_not_allowed", message: "Method not allowed." } });
           }
           if (!searchDiscoverableUsers) return json(res, 503, { error: { code: "unavailable", message: "User discovery is unavailable." } });
-          const query = req.query && typeof req.query.q === "string" ? req.query.q : "";
+          const query = req.query && typeof req.query.q === "string" ? req.query.q.trim() : "";
           const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
           const limit = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
+          if (query.length < 2 || query.length > 80 ||
+              !Number.isInteger(limit) || limit < 1 || limit > 30 ||
+              (cursor !== null && (!cursor || cursor.length > 256))) {
+            return json(res, 400, { error: { code: "invalid_query", message: "Provide a 2–80 character query, a valid cursor and a limit from 1 to 30." } });
+          }
           return json(res, 200, { data: await searchDiscoverableUsers({ uid: claims.uid, query, cursor, limit }) });
         }
         if (path === "/v1/discover/videos") {
@@ -853,9 +858,13 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           if (!searchDiscoverableVideos) {
             return json(res, 503, { error: { code: "unavailable", message: "Video discovery is unavailable." } });
           }
-          const query = req.query && typeof req.query.q === "string" ? req.query.q : "";
+          const query = req.query && typeof req.query.q === "string" ? req.query.q.trim() : "";
           const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
           const limit = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
+          if (query.length > 200 || !Number.isInteger(limit) || limit < 1 || limit > 20 ||
+              (cursor !== null && (!cursor || cursor.length > 256))) {
+            return json(res, 400, { error: { code: "invalid_query", message: "Provide a query of at most 200 characters, a valid cursor and a limit from 1 to 20." } });
+          }
           const regionCode = req.query && typeof req.query.region === "string" ? req.query.region : undefined;
           const language = req.query && typeof req.query.lang === "string" ? req.query.lang : undefined;
           try {
