@@ -155,7 +155,7 @@ exports.verifyMobsterCreatorMediaUpload = onObjectFinalized(
           current.data().objectPath !== object.name) return;
       tx.update(ref, {
         uploadState: "uploaded",
-        processingState: "ready",
+        processingState: "queued",
         detectedContainer: inspection.container,
         containerVerifiedAt: FieldValue.serverTimestamp(),
         objectGeneration: String(object.generation || ""),
