@@ -52,7 +52,7 @@ test("user post storage permits only bounded audio at a UID and post-specific pa
 });
 
 test("post audio storage rejects image and video MIME types", () => {
-  const audioRule = rules.match(/match \/userPosts[\s\S]*?match \/profilePictures/)[0];
+  const audioRule = rules.match(/match \/userPosts\/\{uid\}\/\{postId\}\/media \{[\s\S]*?\n    \}/)[0];
   assert.doesNotMatch(audioRule, /image\//);
   assert.doesNotMatch(audioRule, /video\//);
   assert.match(audioRule, /'audio\/mpeg'/);
@@ -63,7 +63,7 @@ test("post audio storage rejects image and video MIME types", () => {
 });
 
 test("post audio objects cannot be fetched directly from Storage", () => {
-  const audioRule = rules.match(/match \/userPosts[\s\S]*?match \/profilePictures/)[0];
+  const audioRule = rules.match(/match \/userPosts\/\{uid\}\/\{postId\}\/media \{[\s\S]*?\n    \}/)[0];
   assert.match(audioRule, /allow read: if false/);
   assert.doesNotMatch(audioRule, /postIsReadable/);
 });
