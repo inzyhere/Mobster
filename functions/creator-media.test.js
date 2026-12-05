@@ -9,6 +9,7 @@ const {
   isCreatorMediaPublishable,
   publicationStateFor,
   tryPublishCreatorMedia,
+  listProfileCreatorMedia,
   MAX_VIDEO_BYTES
 } = require("./creator-media");
 
@@ -100,4 +101,57 @@ test("automatic creator publication updates only after every independent gate pa
   assert.equal(published.published, true);
   assert.equal(update.publicationState, "published");
   assert.ok(update.publishedAt);
+});
+
+
+test("profile creator videos stay hidden for private profiles until the viewer follows", async () => {
+  const documents = {
+    usernameReservations: { uid: "creator-1" },
+    publicProfiles: { username: "creator", discoverable: true, visibility: "private" },
+    accountDeletionJobs: null,
+    blockEdges: null,
+    followEdges: null
+  };
+  const db = {
+    collection(name) {
+      return {
+        doc() {
+          return {
+            async get() {
+              const value = documents[name];
+              return { exists: value !== null, data: () => value };
+            }
+          };
+        }
+      };
+    }
+  };
+  await assert.rejects(
+    listProfileCreatorMedia({ db, bucket: {}, uid: "viewer-1", username: "creator" }),
+    { code: "profile_not_found" }
+  );
+});
+
+test("profile creator videos are hidden when either account has blocked the viewer", async () => {
+  const db = {
+    collection(name) {
+      return {
+        doc(id) {
+          return {
+            async get() {
+              if (name === "usernameReservations") return { exists: true, data: () => ({ uid: "creator-1" }) };
+              if (name === "publicProfiles") return { exists: true, data: () => ({ username: "creator", discoverable: true, visibility: "public" }) };
+              if (name === "accountDeletionJobs") return { exists: false, data: () => null };
+              if (name === "blockEdges" && id === "viewer-1__creator-1") return { exists: true, data: () => ({}) };
+              return { exists: false, data: () => null };
+            }
+          };
+        }
+      };
+    }
+  };
+  await assert.rejects(
+    listProfileCreatorMedia({ db, bucket: {}, uid: "viewer-1", username: "@creator" }),
+    { code: "profile_not_found" }
+  );
 });
