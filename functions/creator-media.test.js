@@ -37,6 +37,34 @@ test("creator media rejects undeclared fields, unsupported MIME and oversized up
   assert.throws(() => validateCreatorMediaInput({ ...valid, rightsAccepted: false }), { code: "rights_attestation_required" });
 });
 
+test("a clean safety state without a trusted scan evidence record still blocks publication", async () => {
+  const mediaId = "123e4567-e89b-12d3-a456-426614174000";
+  const media = {
+    mediaId,
+    objectPath: `creatorMedia/creator-uid/${mediaId}/source`,
+    objectGeneration: "1700000000000000",
+    visibility: "public", deletedAt: null, uploadState: "uploaded",
+    processingState: "ready", rightsState: "cleared",
+    safetyState: "clean", safetyEvidenceRef: "missing-scan-record",
+    moderationState: "approved", publicationState: "pending"
+  };
+  const db = {
+    collection(name) { return { doc: id => ({ collection: name, id }) }; },
+    async runTransaction(callback) {
+      return callback({
+        async get(ref) {
+          if (ref.collection === "creatorMedia") return { exists: true, data: () => ({ ...media }) };
+          return { exists: false, data: () => null };
+        },
+        update() { throw new Error("Publication must remain blocked."); }
+      });
+    }
+  };
+  const result = await tryPublishCreatorMedia({ db, mediaId });
+  assert.equal(result.published, false);
+  assert.deepEqual(result.blockedGates, ["safety"]);
+});
+
 test("creator media cannot publish until upload, processing, rights, safety and moderation all pass", () => {
   const base = {
     visibility: "public", deletedAt: null, uploadState: "uploaded",
