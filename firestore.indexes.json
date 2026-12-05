@@ -145,6 +145,38 @@
           "order": "ASCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "creatorMedia",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "rightsState",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "creatorMedia",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "safetyState",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "processingState",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "ASCENDING"
+        }
+      ]
     }
   ],
   "fieldOverrides": [
