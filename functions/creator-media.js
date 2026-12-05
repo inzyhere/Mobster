@@ -59,7 +59,7 @@ function detectCreatorVideoContainer(header) {
   return null;
 }
 
-async function inspectCreatorVideoHeader({ bucket, objectPath }) {
+async function inspectCreatorVideoHeader({ bucket, objectPath, contentType }) {
   if (!bucket || typeof objectPath !== "string" || !objectPath) {
     throw new CreatorMediaError("invalid_video_object", "The uploaded video object is invalid.");
   }
@@ -67,7 +67,15 @@ async function inspectCreatorVideoHeader({ bucket, objectPath }) {
   const chunks = [];
   for await (const chunk of file.createReadStream({ start: 0, end: 63 })) chunks.push(chunk);
   const container = detectCreatorVideoContainer(Buffer.concat(chunks));
-  if (!container) throw new CreatorMediaError("invalid_video_container", "The uploaded file is not a supported video container.");
+  const allowedTypes = {
+    mp4: ["video/mp4", "video/quicktime", "video/3gpp", "video/x-m4v"],
+    webm: ["video/webm"],
+    avi: ["video/x-msvideo"],
+    mpeg: ["video/mpeg"]
+  };
+  if (!container || !allowedTypes[container]?.includes(String(contentType || "").toLowerCase())) {
+    throw new CreatorMediaError("invalid_video_container", "The uploaded video signature does not match its declared media type.");
+  }
   return { container };
 }
 
