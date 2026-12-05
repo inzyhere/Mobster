@@ -1598,7 +1598,7 @@ paths:
   /v1/staff/creator-media/{mediaId}/safety:
     patch:
       operationId: reviewCreatorMediaSafety
-      summary: Record a safety decision with a verifiable external scan evidence reference
+      summary: Record a safety decision using a server-side scan evidence record bound to the uploaded object generation
       security:
         - firebaseBearer: []
       parameters:
