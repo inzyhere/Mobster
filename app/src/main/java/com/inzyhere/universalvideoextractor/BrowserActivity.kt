@@ -248,7 +248,7 @@ private fun MobsterBrowser(
                         override fun onShowFileChooser(
                             webView: WebView?,
                             filePathCallback: ValueCallback<Array<Uri>>?,
-                            fileChooserParams: FileChooserParams?
+                            fileChooserParams: WebChromeClient.FileChooserParams?
                         ): Boolean {
                             pendingFileChooser.value?.onReceiveValue(null)
                             pendingFileChooser.value = filePathCallback
@@ -261,7 +261,7 @@ private fun MobsterBrowser(
                                     addCategory(Intent.CATEGORY_OPENABLE)
                                     putExtra(
                                         Intent.EXTRA_ALLOW_MULTIPLE,
-                                        fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                                        fileChooserParams.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
                                     )
                                     val accepted = fileChooserParams.acceptTypes
                                         .map { it.trim() }
