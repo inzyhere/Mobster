@@ -122,7 +122,9 @@ exports.verifyMobsterCreatorMediaUpload = onObjectFinalized(
     const size = Number(object.size);
     const contentType = String(object.contentType || "").toLowerCase();
     const custom = object.metadata || {};
+    const objectGeneration = String(object.generation || "");
     const valid = custom.ownerUid === uid && custom.mediaId === mediaId &&
+      objectGeneration.length > 0 &&
       size === media.sizeBytes && size > 0 && size <= 2 * 1024 * 1024 * 1024 &&
       contentType === media.contentType && contentType.startsWith("video/");
     if (!valid) {
@@ -149,16 +151,37 @@ exports.verifyMobsterCreatorMediaUpload = onObjectFinalized(
       }
       throw error;
     }
+    const jobRef = db.collection("creatorMediaProcessingJobs").doc(mediaId);
     await db.runTransaction(async tx => {
-      const current = await tx.get(ref);
+      const [current, existingJob] = await Promise.all([tx.get(ref), tx.get(jobRef)]);
       if (!current.exists || current.data().ownerUid !== uid ||
           current.data().objectPath !== object.name) return;
+      const previousJob = existingJob.exists ? existingJob.data() : null;
+      if (previousJob && String(previousJob.objectGeneration || "") === objectGeneration) {
+        return;
+      }
       tx.update(ref, {
         uploadState: "uploaded",
         processingState: "queued",
         detectedContainer: inspection.container,
         containerVerifiedAt: FieldValue.serverTimestamp(),
-        objectGeneration: String(object.generation || ""),
+        objectGeneration,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+      tx.set(jobRef, {
+        mediaId,
+        ownerUid: uid,
+        objectPath: object.name,
+        objectGeneration,
+        status: "queued",
+        attemptCount: 0,
+        maxAttempts: 5,
+        leaseOwner: null,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        nextAttemptAt: FieldValue.serverTimestamp(),
+        lastErrorCode: null,
+        createdAt: previousJob?.createdAt || FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp()
       });
     });
