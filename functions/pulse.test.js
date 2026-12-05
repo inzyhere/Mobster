@@ -198,6 +198,7 @@ test("Pulse hides expression aggregates until five distinct viewers participate"
   assert.equal(fifth.audienceVisible, true);
   assert.equal(publicMoment.participantCount, 5);
   assert.equal(Object.values(publicMoment.expressionCounts).reduce((sum, count) => sum + count, 0), 5);
+  advance(1_001);
   await service.leavePulseMoment({ uid: "u5", streamId: "live_privacy", momentId: first.momentId });
   publicMoment = db.docs.get("livePulseMoments/" + first.momentId);
   assert.equal(publicMoment.audienceVisible, false);
