@@ -73,6 +73,8 @@ test("creator media cannot publish until upload, processing, rights, safety and 
   };
   assert.equal(isCreatorMediaPublishable(base), true);
   assert.equal(publicationStateFor(base), "published");
+  assert.equal(isCreatorMediaPublishable({ ...base, safetyEvidenceRef: undefined }), false);
+  assert.equal(publicationStateFor({ ...base, safetyEvidenceRef: undefined }), "pending");
   for (const gate of ["uploadState", "processingState", "rightsState", "safetyState", "moderationState"]) {
     const blocked = { ...base, [gate]: "pending" };
     assert.equal(isCreatorMediaPublishable(blocked), false, gate);
