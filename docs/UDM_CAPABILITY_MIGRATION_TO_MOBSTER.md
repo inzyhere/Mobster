@@ -47,6 +47,7 @@
 - `firestore.indexes.json`: owner/time listing index.
 - Android `MobsterApi`: creator-video upload, owner status, public discovery and profile playback clients.
 - `functions/creator-media.js`: staff moderation queue/actions, rights and safety review gates, audit records and automatic publication trigger wiring.
+- Creator safety clearance now requires a server-only `creatorMediaScanEvidence` record bound to the media ID, immutable Storage object path and generation, a clean verdict, scanner engine/version, SHA-256 and completion timestamp. A caller-supplied evidence string alone can no longer mark a video clean.
 - API tests and OpenAPI documentation.
 
 ## Verified client gaps
