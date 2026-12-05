@@ -21,6 +21,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: functions/package-lock.json
+      - name: Resolve patched websocket-driver integrity
+        working-directory: functions
+        run: npm view websocket-driver@0.8.3 dist.integrity
       - name: Install dependencies
         working-directory: functions
         run: npm ci
