@@ -1477,6 +1477,9 @@ private fun MobsterSocialSection(
         found = null
         foundPosts = emptyList()
         foundPostsCursor = null
+        foundCreatorVideos = emptyList()
+        foundCreatorVideosCursor = null
+        foundCreatorVideosBusy = false
         foundPostsRequestToken += 1
         foundPostsBusy = false
         try {
