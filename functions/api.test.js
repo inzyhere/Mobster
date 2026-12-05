@@ -1545,3 +1545,24 @@ test("creator video moderation routes pass only the verified staff identity", as
   assert.equal(moderated.decision, "approved");
   assert.equal(moderated.note, "Policy review passed.");
 });
+
+test("creator media rights review uses its own staff permission route", async () => {
+  let reviewed;
+  const handler = createApiHandler({
+    verifyIdToken: async () => ({ uid: "verified-rights-reviewer" }),
+    reviewCreatorMediaRights: async args => {
+      reviewed = args;
+      return { mediaId: args.mediaId, rightsState: args.decision };
+    }
+  });
+  const response = await invoke(handler, {
+    method: "PATCH",
+    path: "/v1/staff/creator-media/123e4567-e89b-12d3-a456-426614174000/rights",
+    headers: { authorization: "Bearer staff" },
+    body: { decision: "cleared", note: "Ownership evidence reviewed." }
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(reviewed.uid, "verified-rights-reviewer");
+  assert.equal(reviewed.decision, "cleared");
+  assert.equal(reviewed.note, "Ownership evidence reviewed.");
+});
