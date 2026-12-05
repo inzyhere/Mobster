@@ -360,8 +360,8 @@ object MobsterApi {
         request("POST", "/v1/me/username", JSONObject().put("username", username), expectedUid = expectedUid, baseUrl = BACKEND_BASE_URL)
 
     suspend fun myProfile(expectedUid: String? = null): JSONObject =
-        runCatching { request("GET", "/v1/me/profile", expectedUid = expectedUid) }
-            .getOrElse { request("GET", "/v1/me/profile", expectedUid = expectedUid, baseUrl = BACKEND_BASE_URL) }
+        runCatching { request("GET", "/v1/me/profile", expectedUid = expectedUid, baseUrl = BACKEND_BASE_URL) }
+            .getOrElse { request("GET", "/v1/me/profile", expectedUid = expectedUid) }
 
     /** Confirms a post that may have been committed even if its publish response was lost. */
     suspend fun myPost(postId: String, expectedUid: String? = null): MobsterPost {
