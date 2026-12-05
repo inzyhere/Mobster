@@ -303,7 +303,7 @@ test("profile edits accept explicit discoverability independently of account pri
     patch: { displayName: " Alice ", bio: " Hello ", visibility: "private", discoverable: true }
   });
   assert.deepEqual(result, {
-    username: "alice_1", displayName: "Alice", bio: "Hello", visibility: "private", discoverable: true
+    username: "alice_1", displayName: "Alice", bio: "Hello", photoPath: "", visibility: "private", discoverable: true
   });
   assert.equal(db.documents.get("publicProfiles/user-1").email, undefined);
   assert.deepEqual(Object.keys(db.documents.get("publicProfiles/user-1")).sort(), [
