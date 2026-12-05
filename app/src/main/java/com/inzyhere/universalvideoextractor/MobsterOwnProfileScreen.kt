@@ -1,7 +1,10 @@
 package com.inzyhere.universalvideoextractor
 
 import android.graphics.BitmapFactory
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +27,10 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +74,58 @@ fun MobsterOwnProfileScreen(
     var avatar by remember(uid) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var loading by remember(uid) { mutableStateOf(true) }
     var failure by remember(uid) { mutableStateOf<String?>(null) }
+    var creatorMedia by remember(uid) { mutableStateOf<List<MobsterCreatorMedia>>(emptyList()) }
+    var showCreatorUpload by remember { mutableStateOf(false) }
+    var uploadRightsBasis by remember { mutableStateOf("owns") }
+    var uploadRightsConfirmed by remember { mutableStateOf(false) }
+    var creatorUploadBusy by remember { mutableStateOf(false) }
+    var creatorUploadStatus by remember { mutableStateOf<String?>(null) }
+
+    val creatorVideoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && uid != null) {
+            scope.launch {
+                creatorUploadBusy = true
+                creatorUploadStatus = "Uploading video…"
+                try {
+                    val metadata = context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null, null, null
+                    )?.use { cursor ->
+                        if (!cursor.moveToFirst()) null else {
+                            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            val name = if (nameIndex >= 0) cursor.getString(nameIndex) else null
+                            val size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else null
+                            name to size
+                        }
+                    }
+                    val fileName = metadata?.first?.takeIf { it.isNotBlank() } ?: "video.mp4"
+                    val sizeBytes = metadata?.second
+                        ?: throw IllegalStateException("Mobster could not read the selected video's file size.")
+                    val mimeType = context.contentResolver.getType(uri)
+                        ?.lowercase()
+                        ?.takeIf { it.startsWith("video/") }
+                        ?: throw IllegalStateException("Choose a supported video file.")
+                    val title = fileName.substringBeforeLast('.', fileName).take(160).ifBlank { "Untitled video" }
+                    MobsterApi.uploadCreatorVideo(
+                        context, uri, title, "", fileName, mimeType, sizeBytes,
+                        uploadRightsBasis, uid
+                    )
+                    creatorMedia = MobsterApi.myCreatorMedia(uid)
+                    creatorUploadStatus = "Upload verified. Processing and review are pending."
+                    showCreatorUpload = false
+                    uploadRightsConfirmed = false
+                } catch (error: Exception) {
+                    creatorUploadStatus = error.localizedMessage ?: "Video upload failed."
+                } finally {
+                    creatorUploadBusy = false
+                }
+            }
+        }
+    }
 
     BackHandler(onBack = onBack)
 
@@ -89,6 +147,7 @@ fun MobsterOwnProfileScreen(
         loading = true
         failure = null
         try {
+            creatorMedia = MobsterApi.myCreatorMedia(uid)
             val loadedProfile = MobsterApi.myProfile(expectedUid = uid)
             if (FirebaseAuth.getInstance().currentUser?.uid != uid) return@LaunchedEffect
             profile = loadedProfile
@@ -118,6 +177,53 @@ fun MobsterOwnProfileScreen(
         } finally {
             if (FirebaseAuth.getInstance().currentUser?.uid == uid) loading = false
         }
+    }
+
+    if (showCreatorUpload) {
+        AlertDialog(
+            onDismissRequest = { if (!creatorUploadBusy) showCreatorUpload = false },
+            title = { Text("Upload a creator video") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Choose the rights basis for this video.")
+                    listOf(
+                        "owns" to "I created or own this video",
+                        "authorized" to "I am authorized to upload it",
+                        "licensed" to "I have a valid licence",
+                        "public_domain" to "It is in the public domain",
+                        "permission" to "I have permission from the rights holder"
+                    ).forEach { (value, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(
+                                selected = uploadRightsBasis == value,
+                                onClick = { uploadRightsBasis = value },
+                                enabled = !creatorUploadBusy
+                            )
+                            Text(label, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = uploadRightsConfirmed,
+                            onCheckedChange = { uploadRightsConfirmed = it },
+                            enabled = !creatorUploadBusy
+                        )
+                        Text("I confirm this declaration is accurate.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { creatorVideoPicker.launch(arrayOf("video/*")) },
+                    enabled = uploadRightsConfirmed && !creatorUploadBusy
+                ) { Text("Choose video") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreatorUpload = false }, enabled = !creatorUploadBusy) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -185,6 +291,27 @@ fun MobsterOwnProfileScreen(
                 TextButton(onClick = onEditProfile, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.Edit, contentDescription = null)
                     Text("  Edit profile")
+                }
+                Text("Creator videos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs))
+                Button(
+                    onClick = { showCreatorUpload = true },
+                    enabled = !creatorUploadBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (creatorUploadBusy) "Uploading…" else "Upload video")
+                }
+                creatorUploadStatus?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = MobsterSpacing.xs))
+                }
+                creatorMedia.take(3).forEach { media ->
+                    Text(
+                        "${media.title} · ${media.publicationState} · ${media.processingState}",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = MobsterSpacing.xs)
+                    )
                 }
                 Text("Posts · $postCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = MobsterSpacing.sm, bottom = MobsterSpacing.xs))
