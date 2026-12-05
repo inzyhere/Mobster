@@ -40,7 +40,7 @@ class _FakeCursor:
             self._one = (datetime(2026, 12, 3, tzinfo=timezone.utc),)
         elif "SELECT d.declaration_id" in query:
             self._all = self.connection.rights_queue_rows
-        elif "FROM social_post_rights_declaration" in query and "WHERE declaration_id" in query:
+        elif "FROM social_post_rights_declaration" in query and "WHERE d.declaration_id" in query:
             self._one = self.connection.review_declaration
         elif "FROM social_post_rights_declaration" in query:
             self._one = self.connection.rights_idempotency_prior
@@ -452,7 +452,7 @@ class FeedRepositoryTests(unittest.TestCase):
     def test_text_post_creates_pending_rights_projection(self):
         account_id = "11111111-1111-4111-8111-111111111111"
         result = self.repo.create_social_post(
-            account_id, post_type="text", body="A test post", visibility="public"
+            account_id, idempotency_key="text-post-create-0002", post_type="text", body="A test post", visibility="public"
         )
         self.assertEqual(result["postType"], "text")
         self.assertEqual(result["rightsState"], "pending")
@@ -474,7 +474,7 @@ class FeedRepositoryTests(unittest.TestCase):
         account_id = "11111111-1111-4111-8111-111111111111"
         asset_id = "33333333-3333-4333-8333-333333333333"
         result = self.repo.create_social_post(
-            account_id, post_type="image", body="Caption",
+            account_id, idempotency_key="image-post-create-0001", post_type="image", body="Caption",
             attachment_content_id=asset_id, visibility="public"
         )
         self.assertEqual(result["attachmentContentId"], asset_id)
@@ -491,7 +491,7 @@ class FeedRepositoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.repo.create_social_post(
                 "11111111-1111-4111-8111-111111111111",
-                post_type="text", body="  ", visibility="public"
+                idempotency_key="empty-text-post-0001", post_type="text", body="  ", visibility="public"
             )
 
     def test_feed_query_joins_public_social_post_attachment_projection(self):
@@ -502,7 +502,7 @@ class FeedRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(query.count("%s"), len(params))
         self.assertIn("sp.attachment_content_id", query)
-        self.assertIn("sp.visibility = 'public'", query)
+        self.assertIn("sp.visibility IN ('public','followers')", query)
         self.assertIn("sp.publication_state = 'published'", query)
         self.assertIn("account_follow audience", query)
         self.assertIn("sp.visibility = 'followers'", query)
@@ -512,7 +512,7 @@ class FeedRepositoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.repo.create_social_post(
                 "11111111-1111-4111-8111-111111111111",
-                post_type="video", body="Caption",
+                idempotency_key="wrong-media-post-0001", post_type="video", body="Caption",
                 attachment_content_id="33333333-3333-4333-8333-333333333333",
                 visibility="public",
             )

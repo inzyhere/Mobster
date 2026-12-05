@@ -699,6 +699,8 @@ class FeedHttpApi:
                 idempotency_key = self._header(environ, "Idempotency-Key")
                 if not idempotency_key:
                     raise ValueError("Idempotency-Key is required")
+                if payload.get("attested") is not True:
+                    raise ValueError("explicit rights attestation is required")
                 result = repository.submit_social_post_rights_declaration(
                     account_id,
                     rights_match.group(1),
@@ -804,7 +806,7 @@ class FeedHttpApi:
         except InvalidFeedSession as exc:
             self._rollback(connection)
             return self._response(start_response, "401 Unauthorized",
-                                  self._problem(request_id, 401, "invalid_feed_session", "Invalid feed session", str(exc)))
+                                  self._problem(request_id, 401, "invalid_feed_session", "Unauthorized", str(exc)))
         except InvalidFeedCursor as exc:
             self._rollback(connection)
             return self._response(start_response, "400 Bad Request",

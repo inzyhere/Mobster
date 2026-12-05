@@ -285,8 +285,8 @@ class FeedHttpApiTests(unittest.TestCase):
             "/auth/accounts", method="POST",
             payload={"username": "creator_02", "credentialMethod": "passkey"},
         )
-        self.assertEqual(response["status"], "501 Not Implemented")
-        self.assertEqual(body["code"], "passkey_flow_pending")
+        self.assertEqual(response["status"], "503 Service Unavailable")
+        self.assertEqual(body["code"], "passkey_unavailable")
 
     def test_username_session_route_returns_generic_invalid_credentials(self):
         self.app.auth_service = FakeAuthService()
