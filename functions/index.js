@@ -1,5 +1,5 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onObjectFinalized } = require("firebase-functions/v2/storage");
 const { createApiHandler } = require("./api");
@@ -89,6 +89,24 @@ exports.deliverMobsterNotificationPush = onDocumentCreated(
 );
 
 // Storage finalization is the trusted signal that upload bytes have arrived.
+// Any trusted processing/moderation adapter that updates a gate can complete
+// publication automatically. This trigger never marks a gate as passed itself.
+exports.autoPublishReadyMobsterCreatorMedia = onDocumentUpdated(
+  { document: "creatorMedia/{mediaId}", retry: true },
+  async event => {
+    if (!event.data) return;
+    const before = event.data.before.data() || {};
+    const after = event.data.after.data() || {};
+    const gateFields = [
+      "uploadState", "processingState", "rightsState",
+      "safetyState", "moderationState", "visibility", "deletedAt"
+    ];
+    if (!gateFields.some(field => before[field] !== after[field]) ||
+        after.publicationState === "published") return;
+    await tryPublishCreatorMedia({ db, mediaId: event.params.mediaId });
+  }
+);
+
 exports.verifyMobsterCreatorMediaUpload = onObjectFinalized(
   { retry: true, memory: "512MiB", timeoutSeconds: 60 },
   async event => {
