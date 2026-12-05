@@ -307,7 +307,7 @@ test("profile edits accept explicit discoverability independently of account pri
   });
   assert.equal(db.documents.get("publicProfiles/user-1").email, undefined);
   assert.deepEqual(Object.keys(db.documents.get("publicProfiles/user-1")).sort(), [
-    "bio", "createdAt", "discoverable", "displayName", "lastUsernameChangeAt",
+    "bio", "createdAt", "discoverable", "displayName", "lastUsernameChangeAt", "photoPath",
     "updatedAt", "username", "usernameNormalized", "visibility"
   ].sort());
 });
