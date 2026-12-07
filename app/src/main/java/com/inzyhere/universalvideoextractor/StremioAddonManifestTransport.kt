@@ -131,7 +131,11 @@ internal class StremioAddonManifestTransport(
                     "Invalid HTTP status line"
                 }
                 val status = statusParts[1].toIntOrNull() ?: error("Invalid HTTP status")
+                check(status in 100..599) { "HTTP status is out of range" }
                 val headers = readHeaders(input)
+                check(!(headers.containsKey("transfer-encoding") && headers.containsKey("content-length"))) {
+                    "Ambiguous HTTP response framing"
+                }
                 check(headers["content-encoding"].isNullOrBlank() ||
                     headers["content-encoding"]!!.equals("identity", true)) {
                     "Compressed manifest responses are not supported"
@@ -161,7 +165,7 @@ internal class StremioAddonManifestTransport(
             if (line.isEmpty()) return headers
             val colon = line.indexOf(':')
             check(colon in 1 until line.length) { "Malformed HTTP header" }
-            val name = line.substring(0, colon).trim().lowercase()
+            val name = line.substring(0, colon).trim().lowercase(Locale.ROOT)
             check(name.matches(Regex("[a-z0-9-]{1,128}"))) { "Invalid HTTP header name" }
             val value = line.substring(colon + 1).trim()
             check(value.length <= 8 * 1024 && !value.contains('\r') && !value.contains('\n'))
