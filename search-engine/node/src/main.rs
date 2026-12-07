@@ -231,7 +231,8 @@ fn html_to_text(input: &str) -> String {
     }
 
     let decoded = html_escape::decode_html_entities(&output);
-    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+    let normalized = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_utf8(&normalized, MAX_BODY_BYTES).to_owned()
 }
 
 fn extract_html_title(input: &str) -> Option<String> {
@@ -617,6 +618,50 @@ mod tests {
         assert_eq!(hits.len(), 1);
         let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
         assert_eq!(doc.get_first(fields.title).and_then(|v| v.as_str()), Some("WARC Replay Example"));
+    }
+
+    #[test]
+    fn html_extraction_removes_non_content_and_decodes_entities() {
+        let html = concat!(
+            "<html><head><title>Tea &amp; Coffee &#x2605;</title>",
+            "<style>hidden_style_token</style>",
+            "<script>hidden_script_token</script></head>",
+            "<body>Hello&nbsp;world <b>bold</b><!-- hidden_comment_token -->",
+            "<noscript>hidden_noscript_token</noscript></body></html>"
+        );
+        let text = html_to_text(html);
+        assert!(text.contains("Hello world"));
+        assert!(text.contains("bold"));
+        assert!(!text.contains("hidden_style_token"));
+        assert!(!text.contains("hidden_script_token"));
+        assert!(!text.contains("hidden_comment_token"));
+        assert!(!text.contains("hidden_noscript_token"));
+        assert_eq!(extract_html_title(html).as_deref(), Some("Tea & Coffee ★"));
+    }
+
+    #[test]
+    fn html_title_handles_attributes_and_malformed_missing_title() {
+        assert_eq!(
+            extract_html_title("<TITLE lang='en'>A &lt; B</TITLE>").as_deref(),
+            Some("A < B")
+        );
+        assert_eq!(extract_html_title("<html><body>no title</body></html>"), None);
+    }
+
+    #[test]
+    fn response_charset_decoding_supports_windows_1252_and_rejects_unknown() {
+        let decoded = decode_response_text("text/plain; charset=windows-1252", &[0x63, 0x61, 0x66, 0xe9]).unwrap();
+        assert_eq!(decoded, "café");
+        assert!(decode_response_text("text/plain; charset=not-a-real-charset", b"text").is_none());
+        assert!(decode_response_text("text/plain; charset=utf-8", &[0xff]).is_none());
+    }
+
+    #[test]
+    fn html_extraction_output_respects_body_byte_limit() {
+        let html = format!("<p>{}</p>", "é".repeat(MAX_BODY_BYTES));
+        let text = html_to_text(&html);
+        assert!(text.len() <= MAX_BODY_BYTES);
+        assert!(text.is_char_boundary(text.len()));
     }
 
     #[test]
