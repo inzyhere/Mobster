@@ -2022,7 +2022,7 @@ def search_videos(query="", limit=24, page=0, profile_json='{}', surface='home')
     cached = _get_search_cache(cache_key)
     if cached is not None:
         return cached
-    if not _DISCOVERY_ADMISSION.acquire(timeout=0.12):
+    if not _DISCOVERY_ADMISSION.acquire(timeout=1.5):
         return json.dumps({
             "ok": False,
             "query": (query or "").strip(),
