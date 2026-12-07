@@ -1242,8 +1242,8 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::V
             (0, 0, 0, 0)
         };
         let archive_path = data_dir.join("crawl.warc.gz");
-        let archive_bytes = fs::metadata(&archive_path).map(|metadata| metadata.len()).unwrap_or(0);
-        let checkpoint_offset = read_warc_checkpoint(&data_dir).unwrap_or(0);
+        let archive_bytes = fs::metadata(&archive_path).ok().map(|metadata| metadata.len());
+        let checkpoint_offset = read_warc_checkpoint(&data_dir)?;
         Ok(serde_json::json!({
             "crawler_frontier": {
                 "queued": queued,
