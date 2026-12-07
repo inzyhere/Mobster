@@ -37,10 +37,17 @@ The JSONL format is one JSON document per line:
 
 Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, page number, and page size are bounded.
 
+## Current implementation status
+
+- Local Tantivy index and HTTP search API implemented in source.
+- JSONL seed-corpus ingestion implemented for deterministic development tests.
+- Append-only gzip-member WARC response writer implemented with tests.
+- Search queries execute on bounded blocking workers, not on the async request executor.
+
 ## Current limitations
 
 - No network crawler yet.
-- No WARC archive yet; JSONL is a temporary deterministic ingestion format.
+- WARC response writer exists, but crawl ingestion and index recovery from WARC are not yet connected; JSONL remains the current index ingestion path.
 - No federation or peer discovery yet.
 - No authentication, TLS termination, or public-network deployment.
 - No production performance or search-quality claims.
