@@ -623,8 +623,7 @@ async fn main() -> Result<()> {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
             frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
-            let mut jobs = frontier.claim_due(now, 300, 1)?;
-            let Some(job) = jobs.pop() else {
+            let Some(job) = frontier.claim_url(&normalized_url, now, 300)? else {
                 info!(url = %normalized_url, "no due crawl job; it may already be complete or delayed by origin policy");
                 return Ok(());
             };
