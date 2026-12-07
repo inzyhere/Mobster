@@ -1,6 +1,6 @@
 # Mobster Provider Engine — Integration Plan
 
-Status: architecture baseline; implementation not yet merged.
+Status: baseline inspected; existing extraction contracts reused; curated repository ingestion awaits first approved repository URL.
 
 ## Goal
 
@@ -18,6 +18,19 @@ The current feature branch already has:
 - A shared playback/source-resolution lifecycle used by discovery surfaces.
 
 Do not replace these working paths or introduce a second player/downloader merely to imitate another application.
+
+## Verified existing Mobster implementation
+
+The current branch already contains a provider-neutral extraction engine in `MobsterExtractionEngine.kt`:
+- `ProviderAdapter`, `ProviderRegistry`, `Request`, `Descriptor`, and typed `Attempt` outcomes.
+- Native direct-media, Reddit-public, PeerTube-public, Internet Archive-public, and public-page metadata adapters.
+- A bounded yt-dlp fallback, concurrency limits, per-adapter timeouts, circuit-breaker cooldowns, and extraction metrics.
+- `PlaybackStreamResolver` owns the shared resolution path and short-lived cache; Media3 and WorkManager remain the playback/download consumers.
+- The Python yt-dlp bridge already has optional extractor-plugin archive validation and lifecycle tests. This is not the same format or runtime contract as CloudStream `.cs3` plugins.
+
+Do not create a second provider registry or replace this engine. Extend it through explicit adapter registration and a reviewed compatibility layer.
+
+The Home feed autoplay behavior was disabled in commit `408abf9`; feed visibility no longer starts playback. Explicit user play remains supported.
 
 ## Target architecture
 
@@ -55,15 +68,18 @@ If Mobster incorporates covered CloudStream code into a distributed derivative, 
 - Pin the exact CloudStream upstream revision to study.
 - Build a file-level reuse matrix and license inventory.
 
-### Phase 1 — internal provider contract
-- Define typed provider capabilities and request/result/error models.
-- Add an adapter for the existing yt-dlp path and the existing PeerTube path.
+### Phase 1 — internal provider contract (existing foundation verified)
+- Reuse the existing typed `ProviderAdapter` / `ProviderRegistry` / `Engine` contracts.
+- Keep the existing yt-dlp and native public adapters as the baseline.
+- Add explicit adapter registration hooks only where the first curated repository requires them.
+- Add/extend tests for cancellation, timeout, deduplication, compatibility and error classification.
 - Keep current UI and playback/download behavior unchanged.
-- Add unit tests for cancellation, timeout, deduplication and error classification.
 
 ### Phase 2 — curated repository ingestion
-- Add only owner-approved repository URLs.
-- Parse and validate repository manifests without executing remote code.
+- Add only owner-approved repository URLs supplied by the project owner.
+- Identify each repository's actual artifact format first. CloudStream `.cs3` plugins are compiled extensions and are not interchangeable with yt-dlp Python plugin archives.
+- Prefer reviewed, pinned source adapters or a constrained manifest-driven adapter format over loading arbitrary third-party code.
+- Parse and validate manifests without executing remote code.
 - Check license, provenance, compatibility, integrity and update policy.
 - Keep repository configuration out of consumer-facing screens.
 
