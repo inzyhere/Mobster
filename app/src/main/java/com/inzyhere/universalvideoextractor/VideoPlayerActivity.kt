@@ -495,7 +495,8 @@ private fun PlayerScreen(
                     title = video.title,
                     thumbnail = video.thumbnailUrl,
                     uploader = video.creatorName,
-                    platform = video.providerId
+                    platform = video.providerId,
+                    channelId = video.creatorId
                 )
             }.filter { it.url != url && knownUrls.add(it.url) }
             recommendationItems = rankPlayerRecommendations(recommendationItems + additions)
