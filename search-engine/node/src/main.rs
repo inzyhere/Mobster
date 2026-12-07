@@ -1431,7 +1431,7 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
             }
         }
 
-        if processed > 0 && archive_path.is_file() {
+        if archived > 0 && archive_path.is_file() {
             let indexed = ingest_warc(&index, &fields, &archive_path)?;
             info!(processed, archived, indexed, "crawler batch indexed");
             continue;
