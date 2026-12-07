@@ -3,7 +3,7 @@ use reqwest::{
     Client,
     header::{ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH},
 };
-use std::{net::IpAddr, time::Duration};
+use std::{collections::HashSet, net::IpAddr, time::Duration};
 use url::Url;
 
 const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
@@ -57,9 +57,18 @@ pub async fn fetch_public(raw_url: &str) -> Result<FetchedResponse> {
         .send().await.context("send crawler HTTP request")?;
 
     let status = response.status();
+    let mut connection_tokens = HashSet::new();
+    for value in response.headers().get_all("connection").iter() {
+        if let Ok(value) = value.to_str() {
+            for token in value.split(',') {
+                connection_tokens.insert(token.trim().to_ascii_lowercase());
+            }
+        }
+    }
     let mut header_bytes = 0usize;
     let mut headers = Vec::new();
     for (name, value) in response.headers() {
+        if should_skip_response_header(name.as_str(), &connection_tokens) { continue; }
         let value = value.to_str().context("response contains a non-text header value")?;
         header_bytes = header_bytes
             .saturating_add(name.as_str().len())
@@ -108,6 +117,16 @@ pub async fn fetch_public(raw_url: &str) -> Result<FetchedResponse> {
     })
 }
 
+fn should_skip_response_header(name: &str, connection_tokens: &HashSet<String>) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "connection" | "keep-alive" | "proxy-authenticate" | "proxy-authorization"
+            | "proxy-connection" | "te" | "trailer" | "transfer-encoding" | "upgrade"
+            | "set-cookie" | "set-cookie2"
+    ) || connection_tokens.contains(&name)
+}
+
 pub fn is_redirect_status(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
@@ -128,6 +147,18 @@ pub fn redirect_target(current: &Url, location: &str) -> Result<Url> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_hop_by_hop_and_cookie_headers_before_archiving() {
+        let mut connection_tokens = HashSet::new();
+        connection_tokens.insert("x-hop".to_owned());
+        for name in ["connection", "transfer-encoding", "keep-alive", "set-cookie", "x-hop"] {
+            assert!(should_skip_response_header(name, &connection_tokens));
+        }
+        for name in ["content-type", "content-length", "x-robots-tag", "location"] {
+            assert!(!should_skip_response_header(name, &connection_tokens));
+        }
+    }
 
     #[test]
     fn recognizes_only_supported_redirect_statuses() {
