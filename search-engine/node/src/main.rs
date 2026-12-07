@@ -1263,7 +1263,9 @@ fn search_sync(
     let offset = page.saturating_mul(limit);
     let end = offset.saturating_add(limit);
     let has_more = page < MAX_PAGE && (ordered.len() > end || candidate_pool_full);
-    let results = ordered.drain(offset.min(ordered.len())..end.min(ordered.len())).collect();
+    let start = offset.min(ordered.len());
+    let stop = end.min(ordered.len());
+    let results = ordered.drain(start..stop).collect();
 
     Ok(SearchResponse {
         query,
