@@ -5,9 +5,11 @@ trained from local engagement.  A separate reference-distillation API can learn
 surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
+import json
 import math
 import re
 import time
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -17,6 +19,8 @@ STOP = {
     "the", "and", "for", "with", "from", "this", "that", "you", "your",
     "are", "was", "how", "what", "why", "video", "videos", "official",
     "short", "shorts", "reel", "reels", "new", "best", "top", "full",
+    "in", "to", "of", "on", "at", "is", "it", "an", "or", "as", "by",
+    "be", "we", "he", "she", "am", "do", "no", "so", "if", "my", "me",
 }
 BASE_WEIGHTS = {
     "query_overlap": 1.15,
@@ -33,8 +37,24 @@ BASE_WEIGHTS = {
 
 
 def _tokens(value):
-    return [token for token in re.findall(r"[a-z0-9]{3,}", str(value or "").lower())
-            if token not in STOP]
+    """Tokenize Unicode words so Hindi and other non-Latin titles rank normally."""
+    normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    tokens = []
+    current = []
+    for character in normalized:
+        category = unicodedata.category(character)
+        if category[0] in ("L", "N") or (category[0] == "M" and current):
+            current.append(character)
+        elif current:
+            token = "".join(current)
+            if len(token) >= 2 and token not in STOP:
+                tokens.append(token)
+            current = []
+    if current:
+        token = "".join(current)
+        if len(token) >= 2 and token not in STOP:
+            tokens.append(token)
+    return tokens
 
 
 def _safe_int(value, default=0):
@@ -1107,3 +1127,27 @@ def rank_candidates(videos, profile=None, surface="home"):
         if chosen_topic:
             topic_counts[chosen_topic] += 1
     return ranked
+
+
+def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exclude_url=""):
+    """JSON bridge for Android player suggestions; uses the same local feed ranker."""
+    try:
+        candidates = json.loads(candidates_json) if isinstance(candidates_json, str) else candidates_json
+        profile = json.loads(profile_json) if isinstance(profile_json, str) else profile_json
+        if not isinstance(candidates, list):
+            candidates = []
+        if not isinstance(profile, dict):
+            profile = {}
+        candidates = [
+            item for item in candidates
+            if isinstance(item, dict) and str(item.get("url") or "") != str(exclude_url or "")
+        ]
+        ranking_surface = surface if surface in ("home", "shorts") else "home"
+        ranked = rank_candidates(candidates, profile, ranking_surface)
+        return json.dumps(ranked, ensure_ascii=False, separators=(",", ":"))
+    except Exception:
+        fallback = candidates if isinstance(candidates, list) else []
+        return json.dumps([
+            item for item in fallback
+            if isinstance(item, dict) and str(item.get("url") or "") != str(exclude_url or "")
+        ], ensure_ascii=False, separators=(",", ":"))
