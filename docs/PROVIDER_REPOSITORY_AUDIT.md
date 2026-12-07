@@ -145,3 +145,28 @@ The CSX source tree was inspected beyond the README. This is a static source rev
 - The 58 non-torrent/non-subtitle entries are not thereby approved or classified as lawful/public; each still requires inspection of its implementation, endpoint, credential model, redirect behavior, and content authorization.
 - This inventory is not a per-resolver security review. Individual resolver implementations remain pending and must not be treated as approved for import.
 - The 63-entry registry is a strong reason not to bulk-port CineStream into Mobster. Any candidate must be isolated and assessed on its own.
+### CineStream resolver implementation review — first pass (2026-12-08)
+
+Static inspection of CineStreamExtractors.kt confirms that the registry's non-torrent/non-subtitle entries are implemented as media-source lookup and link-resolution functions, not general public video APIs. The code dispatches by title/IMDb/TMDB/episode identifiers and returns third-party extractor links.
+
+Observed implementation patterns include:
+- Site-specific search/detail scraping and outbound host-page resolution across the movie, series, and anime provider families.
+- Shared extractor/link helpers and Stremio-addon stream lookup paths; these require their own source and content-rights review.
+- Token/account-dependent code paths, including Showbox/Febbox-related handling and other provider-specific token/API flows.
+- Cookie/session use and Cloudflare challenge helper paths in selected resolvers.
+- Encoded-link decoding and chained redirects in selected site-specific resolvers.
+- Torrent-oriented endpoints and magnet/torrent result handling are separately identified by the registry's three `isTorrent` entries.
+- Subtitle-only entries are separately identified and should not be mixed into Mobster's video-source adapter list.
+
+Classification outcome:
+- The three torrent entries are not candidates for a general direct-stream provider port.
+- The two subtitle entries need a separate subtitle-only API and licence review; they are not video providers.
+- The remaining 58 entries are media-source resolvers. Their source implementations rely on third-party sites/services and link-resolution chains. The current static review does not establish content authorization, service terms, or reliable public API contracts for any of them.
+- Some individual resolver bodies and their helper chains remain to be reviewed in detail. This is a first-pass classification, not a certification or claim that every function has been exhaustively audited.
+
+Mobster decision:
+- Do not port the 58 media-source resolver entries as a bundle or expose them as enabled providers.
+- Do not import token scraping, account/session reuse, Cloudflare challenge solving, torrent resolution, or arbitrary third-party host extraction into the generic Mobster engine.
+- A future candidate must have a documented public/authorized content source or a legitimate API/embed contract, and must pass its own implementation and runtime tests.
+- Keep catalogue metadata APIs (TMDB, Cinemeta-compatible catalogues, Kitsu, Simkl) in a separate workstream. Their metadata availability does not authorize the linked media.
+- No resolver code was copied; no Mobster runtime code was changed; no compile or device test was run during this review.
