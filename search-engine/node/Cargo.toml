@@ -2,6 +2,7 @@
 name = "mobster-search-node"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 description = "Standalone, zero-cost-first search node prototype for Mobster"
 
 [[bin]]
