@@ -1234,23 +1234,6 @@ internal fun YouTubeCustomPlayer(
             )
         }
 
-        if (isFullscreen && fullscreenControlsVisible && mediaTitle.isNotBlank()) {
-            Surface(
-                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp),
-                color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .68f),
-                contentColor = androidx.compose.ui.graphics.Color.White,
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Text(
-                    mediaTitle,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-            }
-        }
         if (fullscreenControlsVisible) {
         Row(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
@@ -1333,93 +1316,43 @@ internal fun YouTubeCustomPlayer(
                 }
         }
         }
-        if (showFullscreenButton && fullscreenControlsVisible) {
-            IconButton(
-                onClick = { revealFullscreenControls(); onToggleFullscreen() },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
-            ) {
-                Icon(
-                    if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                    tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-        AnimatedVisibility(
-            visible = playbackFeedback == "seek_forward" || playbackFeedback == "seek_backward",
-            modifier = Modifier.align(Alignment.Center),
-            enter = fadeIn() + scaleIn(initialScale = .65f),
-            exit = fadeOut() + scaleOut(targetScale = .8f)
-        ) {
-            Row(
-                Modifier.background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 22.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    if (playbackFeedback == "seek_forward") Icons.Outlined.Forward10 else Icons.Outlined.Replay10,
-                    contentDescription = null,
-                    tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(34.dp)
-                )
-                Text("10s", color = androidx.compose.ui.graphics.Color.White,
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            }
-        }
-        if (playbackFeedback.isNotBlank() &&
-            playbackFeedback != "seek_forward" && playbackFeedback != "seek_backward") {
-            Box(
-                Modifier.align(Alignment.Center).size(56.dp)
-                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (playbackFeedback == "play") Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                    contentDescription = null,
-                    tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
-        }
-        if (isFullscreen && fullscreenControlsVisible) {
-            IconButton(
-                onClick = {
-                    revealFullscreenControls()
-                    if (playing) {
-                        webView?.evaluateJavascript("mobsterPause()", null)
-                        showPlaybackFeedback("pause")
-                    } else {
-                        webView?.evaluateJavascript("mobsterPlay()", null)
-                        showPlaybackFeedback("play")
-                        onPlaybackStarted()
-                    }
-                },
-                modifier = Modifier.align(Alignment.Center).size(56.dp)
-                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), CircleShape)
-            ) {
-                Icon(
-                    if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    contentDescription = if (playing) "Pause" else "Play",
-                    tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
-        }
-        if (fullscreenControlsVisible) {
-        MobsterSlimSeekBar(
+        MobsterPlayerChrome(
+            mediaTitle = mediaTitle,
+            isFullscreen = isFullscreen,
+            controlsVisible = fullscreenControlsVisible,
+            isPlaying = playing,
             positionMs = currentPositionMs,
             durationMs = totalDurationMs,
+            playbackFeedback = playbackFeedback,
+            showFullscreenButton = showFullscreenButton,
+            onPlayPause = {
+                revealFullscreenControls()
+                if (playing) {
+                    webView?.evaluateJavascript("mobsterPause()", null)
+                    showPlaybackFeedback("pause")
+                } else {
+                    val shouldReplay = ended || (totalDurationMs > 0L &&
+                        currentPositionMs >= (totalDurationMs - 750L).coerceAtLeast(0L))
+                    webView?.evaluateJavascript(if (shouldReplay) "mobsterReplay()" else "mobsterPlay()", null)
+                    if (shouldReplay) {
+                        ended = false
+                        currentPositionMs = 0L
+                    }
+                    showPlaybackFeedback("play")
+                    onPlaybackStarted()
+                }
+            },
+            onToggleFullscreen = {
+                revealFullscreenControls()
+                onToggleFullscreen()
+            },
             onSeek = { target ->
                 revealFullscreenControls()
                 webView?.evaluateJavascript("mobsterSeek(${target / 1000f})", null)
                 currentPositionMs = target
             },
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.fillMaxSize()
         )
-        }
     }
 
     DisposableEffect(videoId) {
@@ -2030,24 +1963,6 @@ fun ResolvedMediaPlayer(
             }
             Box(surfaceModifier) {
 
-                if (isFullscreen && fullscreenControlsVisible && mediaTitle.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .68f),
-                        contentColor = androidx.compose.ui.graphics.Color.White,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            mediaTitle,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
                 if (isLiveStream) {
                     Surface(
                         modifier = Modifier.align(
@@ -2295,73 +2210,40 @@ fun ResolvedMediaPlayer(
                         }
                 }
                 }
-                if (fullscreenControlsVisible) {
-                    IconButton(
-                        onClick = { revealFullscreenControls(); onToggleFullscreen() },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
-                    ) {
-                        Icon(
-                            if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                            tint = androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                if (playbackFeedback.isNotBlank()) {
-                    Box(
-                        Modifier.align(Alignment.Center).size(56.dp)
-                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (playbackFeedback == "play") Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                            contentDescription = null,
-                            tint = androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-                if (isFullscreen && fullscreenControlsVisible) {
-                    IconButton(
-                        onClick = {
-                            revealFullscreenControls()
-                            if (playerIsPlaying) {
-                                player.pause()
-                                showPlaybackFeedback("pause")
-                            } else {
-                                if (player.playbackState == Player.STATE_ENDED) {
-                                    player.seekTo(0L)
-                                    currentPosition = 0L
-                                }
-                                player.play()
-                                showPlaybackFeedback("play")
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.Center).size(56.dp)
-                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .55f), CircleShape)
-                    ) {
-                        Icon(
-                            if (playerIsPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = if (playerIsPlaying) "Pause" else "Play",
-                            tint = androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-                if (fullscreenControlsVisible) {
-                MobsterSlimSeekBar(
+                MobsterPlayerChrome(
+                    mediaTitle = mediaTitle,
+                    isFullscreen = isFullscreen,
+                    controlsVisible = fullscreenControlsVisible,
+                    isPlaying = playerIsPlaying,
                     positionMs = currentPosition,
                     durationMs = totalDuration,
+                    playbackFeedback = playbackFeedback,
+                    gestureFeedback = gestureMessage,
+                    onPlayPause = {
+                        revealFullscreenControls()
+                        if (playerIsPlaying) {
+                            player.pause()
+                            showPlaybackFeedback("pause")
+                        } else {
+                            if (player.playbackState == Player.STATE_ENDED) {
+                                player.seekTo(0L)
+                                currentPosition = 0L
+                            }
+                            player.play()
+                            showPlaybackFeedback("play")
+                        }
+                    },
+                    onToggleFullscreen = {
+                        revealFullscreenControls()
+                        onToggleFullscreen()
+                    },
                     onSeek = { target ->
                         revealFullscreenControls()
                         player.seekTo(target)
                         currentPosition = target
                     },
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                    modifier = Modifier.fillMaxSize()
                 )
-                }
         }
         }
         }
@@ -2436,84 +2318,6 @@ fun ResolvedMediaPlayer(
         }
     }
 }
-}
-
-@Composable
-private fun MobsterSlimSeekBar(
-    positionMs: Long,
-    durationMs: Long,
-    onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val progress = if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    Column(
-        modifier = modifier.pointerInput(durationMs) {
-            if (durationMs > 0L) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    fun update(x: Float) {
-                        if (size.width > 0) {
-                            onSeek((x / size.width).coerceIn(0f, 1f).times(durationMs).toLong())
-                        }
-                    }
-                    update(down.position.x)
-                    down.consume()
-                    var change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                    while (change?.pressed == true) {
-                        update(change.position.x)
-                        change.consume()
-                        change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                    }
-                }
-            }
-        }
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 3.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                formatPlayerTime(positionMs),
-                color = androidx.compose.ui.graphics.Color.White,
-                style = MaterialTheme.typography.labelSmall
-            )
-            Text(
-                if (durationMs > 0L) "-${formatPlayerTime((durationMs - positionMs).coerceAtLeast(0L))}" else "LIVE",
-                color = androidx.compose.ui.graphics.Color.White,
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-        Box(Modifier.fillMaxWidth().height(18.dp)) {
-            Box(
-                Modifier.align(Alignment.CenterStart).fillMaxWidth()
-                    .height(2.dp)
-                    .background(androidx.compose.ui.graphics.Color.White.copy(alpha = .32f))
-            )
-            Box(
-                Modifier.align(Alignment.CenterStart).fillMaxWidth(progress)
-                    .height(2.5.dp)
-                    .background(androidx.compose.ui.graphics.Color.White)
-            )
-            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(10.dp)) {
-                Box(
-                    Modifier.align(Alignment.CenterEnd).size(5.dp)
-                        .background(androidx.compose.ui.graphics.Color.White, CircleShape)
-                )
-            }
-        }
-    }
-}
-
-private fun formatPlayerTime(milliseconds: Long): String {
-    val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
-    val hours = totalSeconds / 3600L
-    val minutes = (totalSeconds % 3600L) / 60L
-    val seconds = totalSeconds % 60L
-    return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
-    else "%d:%02d".format(minutes, seconds)
 }
 
 private fun showSafeTrackSelectionDialog(
