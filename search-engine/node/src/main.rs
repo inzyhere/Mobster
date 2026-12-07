@@ -1234,13 +1234,14 @@ fn search_sync(
         parsed
     };
 
-    let offset = page.saturating_mul(limit);
-    let mut docs = searcher.search(final_query.as_ref(), &TopDocs::with_limit(limit + 1).and_offset(offset))
+    // Collect a bounded candidate window so host diversity is applied before
+    // pagination. Every page therefore uses the same deterministic ordering.
+    const MAX_CANDIDATES: usize = (MAX_PAGE + 1) * MAX_PAGE_SIZE + 1;
+    let docs = searcher.search(final_query.as_ref(), &TopDocs::with_limit(MAX_CANDIDATES))
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let has_more = docs.len() > limit;
-    if has_more { docs.truncate(limit); }
+    let candidate_pool_full = docs.len() == MAX_CANDIDATES;
 
-    let mut results = Vec::with_capacity(docs.len());
+    let mut candidates = Vec::with_capacity(docs.len());
     for (_score, address) in docs {
         let doc: TantivyDocument = searcher.doc(address)
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
@@ -1255,8 +1256,14 @@ fn search_sync(
         let thumbnail_url = doc.get_first(state.fields.thumbnail_url).and_then(|v| v.as_str()).map(str::to_owned);
         let duration = doc.get_first(state.fields.duration).and_then(|v| v.as_str()).map(str::to_owned);
         let published_at = doc.get_first(state.fields.published_at).and_then(|v| v.as_str()).map(str::to_owned);
-        results.push(SearchHit { title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at });
+        candidates.push(SearchHit { title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at });
     }
+
+    let mut ordered = diversify_search_hits(candidates);
+    let offset = page.saturating_mul(limit);
+    let end = offset.saturating_add(limit);
+    let has_more = page < MAX_PAGE && (ordered.len() > end || candidate_pool_full);
+    let results = ordered.drain(offset.min(ordered.len())..end.min(ordered.len())).collect();
 
     Ok(SearchResponse {
         query,
@@ -1264,6 +1271,22 @@ fn search_sync(
         has_more,
         results,
     })
+}
+
+fn diversify_search_hits(hits: Vec<SearchHit>) -> Vec<SearchHit> {
+    let mut first_from_host = Vec::with_capacity(hits.len());
+    let mut additional_from_host = Vec::new();
+    let mut seen_hosts = std::collections::HashSet::new();
+    for hit in hits {
+        let host_key = if hit.domain.is_empty() { hit.url.clone() } else { hit.domain.to_ascii_lowercase() };
+        if seen_hosts.insert(host_key) {
+            first_from_host.push(hit);
+        } else {
+            additional_from_host.push(hit);
+        }
+    }
+    first_from_host.extend(additional_from_host);
+    first_from_host
 }
 
 fn make_snippet(body: &str, query: &str) -> String {
@@ -1598,6 +1621,31 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_host_diversity_preserves_rank_within_each_pass() {
+        let make_hit = |domain: &str, title: &str| SearchHit {
+            title: title.into(),
+            url: format!("https://{domain}/{title}"),
+            domain: domain.into(),
+            snippet: String::new(),
+            content_type: "web".into(),
+            video_description: None,
+            thumbnail_url: None,
+            duration: None,
+            published_at: None,
+        };
+        let ordered = diversify_search_hits(vec![
+            make_hit("same.example", "first"),
+            make_hit("same.example", "second"),
+            make_hit("other.example", "third"),
+            make_hit("third.example", "fourth"),
+        ]);
+        assert_eq!(
+            ordered.iter().map(|hit| hit.title.as_str()).collect::<Vec<_>>(),
+            vec!["first", "third", "fourth", "second"]
+        );
+    }
 
     #[test]
     fn extracts_video_metadata_from_jsonld_and_open_graph_without_media_urls() {
