@@ -34,7 +34,7 @@ fn polite_delay_ms(policy: &RobotsPolicy) -> u64 {
 }
 
 fn delay_seconds(delay_ms: u64) -> i64 {
-    delay_ms.saturating_add(999).saturating_div(1_000).min(i64::MAX as u64) as i64
+    delay_ms.saturating_add(999) / 1_000.min(i64::MAX as u64) as i64
 }
 
 fn schedule_origin(frontier: &mut Frontier, host: &str, now: i64, delay_ms: u64) -> Result<()> {
