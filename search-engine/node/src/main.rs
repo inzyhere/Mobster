@@ -578,6 +578,22 @@ fn resolve_metadata_url(value: String, page_url: Option<&str>) -> Option<String>
     safe_metadata_url(Some(value))
 }
 
+fn safe_jsonld_thumbnail_url(value: &serde_json::Value, page_url: Option<&str>) -> Option<String> {
+    match value {
+        serde_json::Value::String(candidate) => {
+            resolve_metadata_url(candidate.clone(), page_url)
+        }
+        serde_json::Value::Object(object) => object
+            .get("@value")
+            .and_then(|nested| safe_jsonld_thumbnail_url(nested, page_url))
+            .or_else(|| object.get("url").and_then(|nested| safe_jsonld_thumbnail_url(nested, page_url))),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .find_map(|item| safe_jsonld_thumbnail_url(item, page_url)),
+        _ => None,
+    }
+}
+
 fn extract_html_video_metadata(input: &str) -> Vec<VideoMetadata> {
     extract_html_video_metadata_for_page(input, None)
 }
@@ -605,7 +621,7 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
             let mut metadata = VideoMetadata {
                 title: video.get("name").and_then(jsonld_string).or_else(|| video.get("headline").and_then(jsonld_string)).map(|text| truncate_utf8(&text, MAX_TITLE_BYTES).to_owned()),
                 description: video.get("description").and_then(jsonld_string).map(|text| truncate_utf8(&text, MAX_DESCRIPTION_BYTES).to_owned()),
-                thumbnail_url: video.get("thumbnailUrl").and_then(jsonld_string).or_else(|| video.get("thumbnail").and_then(jsonld_string)).and_then(|value| safe_metadata_url(Some(value))),
+                thumbnail_url: video.get("thumbnailUrl").and_then(|value| safe_jsonld_thumbnail_url(value, page_url)).or_else(|| video.get("thumbnail").and_then(|value| safe_jsonld_thumbnail_url(value, page_url))),
                 duration: video.get("duration").and_then(jsonld_string).map(|text| truncate_utf8(&text, 128).to_owned()),
                 published_at: video.get("uploadDate").and_then(jsonld_string).or_else(|| video.get("datePublished").and_then(jsonld_string)).map(|text| truncate_utf8(&text, 128).to_owned()),
             };
@@ -1625,6 +1641,31 @@ mod tests {
         assert_eq!(videos.len(), 1);
         assert_eq!(videos[0].title.as_deref(), Some("Fallback title"));
         assert_eq!(videos[0].description.as_deref(), Some("Fallback description"));
+    }
+
+    #[test]
+    fn jsonld_thumbnail_skips_unsafe_candidates_and_uses_next_valid_url() {
+        let html = r#"
+            <script type="application/ld+json">
+            {"@type":"VideoObject","contentUrl":"https://media.example.org/clip.mp4",
+             "thumbnailUrl":["http://127.0.0.1/private.jpg","https://cdn.example.org/valid.jpg"]}
+            </script>
+        "#;
+        let videos = extract_html_video_metadata_for_page(html, Some("https://example.org/watch/clip"));
+        assert_eq!(videos.len(), 1);
+        assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/valid.jpg"));
+    }
+
+    #[test]
+    fn jsonld_relative_thumbnail_url_resolves_against_source_page() {
+        let html = r#"
+            <script type="application/ld+json">
+            {"@type":"VideoObject","contentUrl":"https://media.example.org/clip.mp4",
+             "thumbnailUrl":["/images/clip-poster.jpg"]}
+            </script>
+        "#;
+        let videos = extract_html_video_metadata_for_page(html, Some("https://example.org/watch/clip"));
+        assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://example.org/images/clip-poster.jpg"));
     }
 
     #[test]
