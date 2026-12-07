@@ -902,8 +902,9 @@ fun VideoDiscoverySection(
         }
     }
 
-    // Select the Home card nearest the viewport centre. Only that card owns
-    // the shared player, so scrolling replaces the current source.
+    // Home feed playback is opt-in: scrolling only observes which card is
+    // centred so an explicitly started inline player can be stopped when it
+    // leaves the active position. Visibility never starts playback.
     LaunchedEffect(listState, videos, videoItemsStartIndex, homeScreenResumed) {
         if (!homeScreenResumed) {
             if (activePlayer != null) {
@@ -924,24 +925,14 @@ fun VideoDiscoverySection(
             }.minByOrNull { it.second }?.first
         }.distinctUntilChanged().debounce(180).collect { candidate ->
             if (!homeScreenResumed) return@collect
-            if (candidate == null || candidate.url == suppressedAutoPlayUrl) {
-                // A Home player is service-owned, so removing its card from the
-                // composition does not stop playback by itself. Stop it explicitly.
-                if (activePlayer != null) {
-                    context.startService(Intent(context, MobsterPlaybackService::class.java)
-                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
-                    activePlayer = null
-                }
-            } else if (candidate.url != manuallyClosedVideo && activePlayer?.url != candidate.url) {
-                // Stop the previous service-owned item before handing ownership to
-                // the newly centred card; otherwise the old audio can outlive its view.
-                if (activePlayer != null) {
-                    context.startService(Intent(context, MobsterPlaybackService::class.java)
-                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
-                }
-                suppressedAutoPlayUrl = ""
-                manuallyClosedVideo = ""
-                activePlayer = candidate
+            val playing = activePlayer
+            if (playing != null && (candidate == null ||
+                    candidate.url != playing.url || candidate.url == suppressedAutoPlayUrl)) {
+                // The inline player is service-owned. Stop it when its card is no
+                // longer the active feed item; never replace it with another card.
+                context.startService(Intent(context, MobsterPlaybackService::class.java)
+                    .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                activePlayer = null
             }
         }
     }
