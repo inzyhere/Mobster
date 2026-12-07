@@ -782,7 +782,7 @@ private fun DiscoverySearchScreen(
                                 MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                         }
                     }
-                    if (results.isEmpty() && playlists.isEmpty() && !loading && selectedTab != "Playlists") {
+                    if (((selectedTab == "Playlists" && playlists.none { selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true) }) || (selectedTab != "Playlists" && results.isEmpty() && playlists.none { selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true) })) && !loading) {
                         item {
                             Surface(
                                 onClick = { runSearch(query, selectedTab, append = hasMore) },
