@@ -3,6 +3,8 @@ use url::Url;
 
 const MAX_ROBOTS_BYTES: usize = 512 * 1024;
 const PRODUCT_TOKEN: &str = "mobsterbot";
+const MAX_ROBOTS_RULES: usize = 10_000;
+const MAX_RULE_PATTERN_BYTES: usize = 2_048;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Rule {
@@ -66,6 +68,9 @@ impl RobotsPolicy {
                 }
             } else if name == "allow" || name == "disallow" {
                 if value.is_empty() { continue; }
+                if value.len() > MAX_RULE_PATTERN_BYTES || current.rules.len() >= MAX_ROBOTS_RULES {
+                    bail!("robots.txt contains an oversized or excessive rule");
+                }
                 let specificity = value.chars().filter(|ch| *ch != '*').count();
                 current.rules.push(Rule {
                     allow: name == "allow",
@@ -89,7 +94,7 @@ impl RobotsPolicy {
             for agent in &group.agents {
                 if agent == "*" {
                     best_specificity = Some(best_specificity.unwrap_or(0));
-                } else if PRODUCT_TOKEN.contains(agent.as_str()) || agent.contains(PRODUCT_TOKEN) {
+                } else if PRODUCT_TOKEN.starts_with(agent.as_str()) || agent.contains(PRODUCT_TOKEN) {
                     let specificity = agent.len();
                     best_specificity = Some(best_specificity.map_or(specificity, |best| best.max(specificity)));
                 }
@@ -161,26 +166,35 @@ fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
 }
 
 fn wildcard_prefix_match(pattern: &[u8], path: &[u8], anchored: bool) -> bool {
-    // Small dynamic-programming matcher; robots.txt patterns are bounded to
-    // 512 KiB and path input to a URL-sized string by the caller.
-    let mut previous = vec![false; path.len() + 1];
-    previous[0] = true;
-    for token in pattern {
-        let mut next = vec![false; path.len() + 1];
-        if *token == b'*' {
-            next[0] = previous[0];
-            for index in 1..=path.len() {
-                next[index] = previous[index] || next[index - 1];
-            }
-        } else {
-            for index in 1..=path.len() {
-                next[index] = previous[index - 1] && path[index - 1] == *token;
-            }
+    // Greedy wildcard matcher keeps runtime linear for bounded input.
+    let (mut p, mut s) = (0usize, 0usize);
+    let mut last_star = None;
+    let mut star_match = 0usize;
+
+    while s < path.len() {
+        if !anchored && p == pattern.len() {
+            return true;
         }
-        previous = next;
+        if p < pattern.len() && pattern[p] == path[s] {
+            p += 1;
+            s += 1;
+        } else if p < pattern.len() && pattern[p] == b'*' {
+            last_star = Some(p);
+            p += 1;
+            star_match = s;
+        } else if let Some(star) = last_star {
+            star_match += 1;
+            s = star_match;
+            p = star + 1;
+        } else {
+            return false;
+        }
     }
-    if anchored { previous[path.len()] }
-    else { previous.iter().any(|matched| *matched) }
+
+    while p < pattern.len() && pattern[p] == b'*' {
+        p += 1;
+    }
+    p == pattern.len()
 }
 
 #[cfg(test)]
