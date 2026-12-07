@@ -43,12 +43,17 @@ Success response:
           "title": "Robots Exclusion Protocol",
           "url": "https://example.org/robots",
           "domain": "example.org",
-          "snippet": "The Robots Exclusion Protocol..."
+          "snippet": "The Robots Exclusion Protocol...",
+          "content_type": "web",
+          "video_description": null,
+          "thumbnail_url": null,
+          "duration": null,
+          "published_at": null
         }
       ]
     }
 
-Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing metadata. `kind=video` returns pages classified from public video metadata during WARC replay; it does not guarantee that the page's media is still playable.
+Video results also include nullable `video_description`, `thumbnail_url`, `duration` and `published_at` fields. Web results return null for those fields. Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing metadata. `kind=video` returns pages classified from public video metadata during WARC replay; it does not guarantee that the page's media is still playable.
 
 ## Errors
 
@@ -78,4 +83,4 @@ Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing me
 These are not forgotten features. They are excluded until the underlying engine is proven and each addition has a clear user benefit.
 
 
-The `content_type` schema addition makes older Tantivy indexes incompatible with this node version. Rebuild/re-ingest an older prototype index rather than deleting it automatically; the node deliberately refuses incompatible indexes.
+The video metadata field additions make older Tantivy indexes incompatible with this node version. Rebuild/re-ingest an older prototype index rather than deleting it automatically; the node deliberately refuses incompatible indexes.
