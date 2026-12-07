@@ -972,10 +972,14 @@ fn header_has_noindex(headers: &[(String, String)]) -> bool {
 }
 
 fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
+    Ok(ingest_warc_from(index, fields, input, 0)?.0)
+}
+
+fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: u64) -> Result<(usize, u64)> {
     let mut writer: IndexWriter = index.writer(50_000_000).context("open index writer")?;
     let mut accepted = 0usize;
 
-    archive::for_each_response(input, |response| {
+    let replay = archive::for_each_response_from(input, start_offset, |response| {
         let (normalized_url, host) = match normalize_url(&response.target_url) {
             Ok(value) => value,
             Err(error) => {
@@ -1080,7 +1084,61 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
     })?;
 
     writer.commit().context("commit WARC replay batch")?;
-    Ok(accepted)
+    Ok((accepted, replay.end_offset))
+}
+
+fn warc_checkpoint_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("crawl.warc.offset")
+}
+
+fn write_warc_checkpoint(data_dir: &Path, offset: u64) -> Result<()> {
+    fs::create_dir_all(data_dir)?;
+    let path = warc_checkpoint_path(data_dir);
+    let temporary = data_dir.join("crawl.warc.offset.tmp");
+    fs::write(&temporary, offset.to_string())
+        .with_context(|| format!("write WARC checkpoint {}", temporary.display()))?;
+    fs::rename(&temporary, &path)
+        .with_context(|| format!("activate WARC checkpoint {}", path.display()))?;
+    Ok(())
+}
+
+fn read_warc_checkpoint(data_dir: &Path) -> Result<u64> {
+    let path = warc_checkpoint_path(data_dir);
+    if !path.exists() { return Ok(0); }
+    let raw = fs::read_to_string(&path)
+        .with_context(|| format!("read WARC checkpoint {}", path.display()))?;
+    raw.trim().parse::<u64>()
+        .context("WARC checkpoint must contain a valid byte offset")
+}
+
+fn ingest_warc_incremental(
+    index: &Index,
+    fields: &Fields,
+    archive_path: &Path,
+    data_dir: &Path,
+) -> Result<usize> {
+    let mut offset = read_warc_checkpoint(data_dir)?;
+    let archive_len = fs::metadata(archive_path)
+        .with_context(|| format!("read WARC archive metadata {}", archive_path.display()))?
+        .len();
+    // Recovery may have truncated a damaged tail after the saved checkpoint.
+    // Replaying from zero is safe because WARC replacement is idempotent.
+    if offset > archive_len { offset = 0; }
+    let (count, end_offset) = ingest_warc_from(index, fields, archive_path, offset)?;
+    write_warc_checkpoint(data_dir, end_offset)?;
+    Ok(count)
+}
+
+fn ingest_warc_and_checkpoint(
+    index: &Index,
+    fields: &Fields,
+    archive_path: &Path,
+    data_dir: &Path,
+) -> Result<usize> {
+    let count = ingest_warc(index, fields, archive_path)?;
+    let end_offset = fs::metadata(archive_path)?.len();
+    write_warc_checkpoint(data_dir, end_offset)?;
+    Ok(count)
 }
 
 fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
