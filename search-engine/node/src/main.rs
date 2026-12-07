@@ -114,7 +114,13 @@ fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
         .with_context(|| format!("create index directory {}", index_dir.display()))?;
     let (schema, fields) = schema_and_fields();
     let index = if index_dir.join("meta.json").exists() {
-        Index::open_in_dir(&index_dir).context("open existing Tantivy index")?
+        let index = Index::open_in_dir(&index_dir).context("open existing Tantivy index")?;
+        if index.schema() != schema {
+            return Err(anyhow!(
+                "existing Tantivy index schema does not match this search-node version; refusing to query or ingest with incompatible field IDs"
+            ));
+        }
+        index
     } else {
         Index::create_in_dir(&index_dir, schema).context("create Tantivy index")?
     };
@@ -597,6 +603,20 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_index_with_incompatible_schema_is_rejected() {
+        let temp = tempfile::tempdir().unwrap();
+        let index_dir = temp.path().join("index");
+        std::fs::create_dir_all(&index_dir).unwrap();
+
+        let mut builder = Schema::builder();
+        builder.add_text_field("incompatible_field", TEXT | STORED);
+        Index::create_in_dir(&index_dir, builder.build()).unwrap();
+
+        let error = open_or_create_index(temp.path()).unwrap_err();
+        assert!(error.to_string().contains("schema does not match"));
+    }
 
     #[test]
     fn public_api_bind_is_rejected() {
