@@ -35,7 +35,7 @@ pub fn append_response(
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(anyhow!("WARC target must use HTTP or HTTPS"));
     }
-    if status_line.contains('\r') || status_line.contains('\n') {
+    if status_line.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
         return Err(anyhow!("invalid HTTP status line"));
     }
 
@@ -45,8 +45,7 @@ pub fn append_response(
     for (name, value) in headers {
         if name.is_empty()
             || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || value.contains('\r')
-            || value.contains('\n')
+            || value.bytes().any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f)
         {
             return Err(anyhow!("invalid HTTP header"));
         }
