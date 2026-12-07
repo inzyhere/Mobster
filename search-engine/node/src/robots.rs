@@ -3,8 +3,9 @@ use url::Url;
 
 const MAX_ROBOTS_BYTES: usize = 512 * 1024;
 const PRODUCT_TOKEN: &str = "mobsterbot";
-const MAX_ROBOTS_RULES: usize = 10_000;
-const MAX_RULE_PATTERN_BYTES: usize = 2_048;
+const MAX_ROBOTS_RULES: usize = 128;
+const MAX_RULE_PATTERN_BYTES: usize = 512;
+const MAX_RULE_WILDCARDS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Rule {
@@ -44,6 +45,7 @@ impl RobotsPolicy {
 
         let mut groups = Vec::<Group>::new();
         let mut current = Group::default();
+        let mut total_rules = 0usize;
 
         for raw_line in body.lines() {
             let line = raw_line.split('#').next().unwrap_or("").trim();
@@ -68,9 +70,14 @@ impl RobotsPolicy {
                 }
             } else if name == "allow" || name == "disallow" {
                 if value.is_empty() { continue; }
-                if value.len() > MAX_RULE_PATTERN_BYTES || current.rules.len() >= MAX_ROBOTS_RULES {
+                let wildcards = value.bytes().filter(|byte| *byte == b'*').count();
+                if value.len() > MAX_RULE_PATTERN_BYTES
+                    || total_rules >= MAX_ROBOTS_RULES
+                    || wildcards > MAX_RULE_WILDCARDS
+                {
                     bail!("robots.txt contains an oversized or excessive rule");
                 }
+                total_rules += 1;
                 let specificity = value.chars().filter(|ch| *ch != '*').count();
                 current.rules.push(Rule {
                     allow: name == "allow",
@@ -166,35 +173,41 @@ fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
 }
 
 fn wildcard_prefix_match(pattern: &[u8], path: &[u8], anchored: bool) -> bool {
-    // Greedy wildcard matcher keeps runtime linear for bounded input.
-    let (mut p, mut s) = (0usize, 0usize);
-    let mut last_star = None;
-    let mut star_match = 0usize;
+    // '*' is the only metacharacter here. Splitting into literal runs avoids
+    // regex backtracking and bounds matching work by the number of runs.
+    let parts = pattern.split(|byte| *byte == b'*').collect::<Vec<_>>();
+    let leading_star = pattern.first() == Some(&b'*');
+    let trailing_star = pattern.last() == Some(&b'*');
+    let last = parts.len().saturating_sub(1);
+    let mut cursor = 0usize;
 
-    while s < path.len() {
-        if !anchored && p == pattern.len() {
-            return true;
-        }
-        if p < pattern.len() && pattern[p] == path[s] {
-            p += 1;
-            s += 1;
-        } else if p < pattern.len() && pattern[p] == b'*' {
-            last_star = Some(p);
-            p += 1;
-            star_match = s;
-        } else if let Some(star) = last_star {
-            star_match += 1;
-            s = star_match;
-            p = star + 1;
+    for (index, part) in parts.iter().enumerate() {
+        if part.is_empty() { continue; }
+        if index == 0 && !leading_star {
+            if !path.starts_with(part) { return false; }
+            cursor = part.len();
+        } else if index == last && anchored && !trailing_star {
+            if part.len() > path.len() { return false; }
+            let suffix_start = path.len() - part.len();
+            if suffix_start < cursor || &path[suffix_start..] != *part {
+                return false;
+            }
+            cursor = path.len();
         } else {
-            return false;
+            let Some(relative) = path.get(cursor..)
+                .and_then(|remaining| remaining.windows(part.len()).position(|window| window == *part))
+            else {
+                return false;
+            };
+            cursor = cursor.saturating_add(relative).saturating_add(part.len());
         }
     }
 
-    while p < pattern.len() && pattern[p] == b'*' {
-        p += 1;
+    if anchored && !trailing_star {
+        cursor == path.len()
+    } else {
+        true
     }
-    p == pattern.len()
 }
 
 #[cfg(test)]
