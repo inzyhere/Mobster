@@ -1,6 +1,6 @@
 # Crawler design and safety requirements
 
-**Status:** Design gate. A bounded SQLite URL frontier, leases, per-origin schedule and persistent robots response cache exist in source. The HTTP fetch worker, robots parser/enforcement, link extraction/discovery and WARC/index pipeline are not implemented.
+**Status:** A bounded single-node crawler is implemented in source and exposed through `crawl-once` and `crawl-run`. It has not been compiled or exercised against a live test site. Several production-grade crawler capabilities remain out of scope.
 
 
 ## Implemented source behavior
@@ -23,14 +23,14 @@ The crawler supplies the node's own index. It must be polite, bounded, reproduci
 3. Reject loopback, private, link-local, multicast, unspecified, reserved and metadata-service IP ranges. If any DNS answer is non-public, reject the hostname.
 4. Pin the validated DNS answers into the HTTP client's resolver for that request. Do not resolve a second time after validation.
 5. Disable automatic redirects. Follow redirects manually with a small fixed hop limit; repeat URL validation, DNS validation and pinning for every hop. Reject HTTPS-to-HTTP downgrade unless an explicit policy allows it.
-6. Fetch and cache robots.txt per origin. Follow only bounded, revalidated redirects. Fail closed and defer on network errors, 5xx and 429. A 404 means no policy file; 401/403 and other unexpected statuses deny crawling. Bound robots.txt response size. to 512 KiB.
-7. Parse rules for the exact crawler product token. Respect Allow/Disallow, Crawl-Delay, Sitemap, meta robots, X-Robots-Tag, and link rel=nofollow.
-8. Enforce one in-flight request per origin and a minimum delay. Honor Crawl-Delay and Retry-After; back off on 429/503. Persist next-eligible-fetch time so restarts do not reset politeness.
-9. Enforce connection and total timeouts, response byte caps, content-type allowlist, decompression limits, redirect caps, URL length caps, crawl depth caps, per-host URL caps, and a global concurrency semaphore.
-10. Extract title, description, canonical URL, language, body text and links without executing page JavaScript.
-11. Append the original HTTP response to a gzip-member WARC archive before indexing extracted fields. WARC is the source of truth; the Tantivy index is rebuildable.
-12. Persist fetch outcome and discovered links transactionally. Deduplicate canonical URLs and content hashes.
-13. Re-crawl with bounded freshness policies; do not crawl arbitrary query-parameter traps or calendar/pagination infinite spaces.
+6. Fetch and cache robots.txt per origin. Follow only bounded, revalidated redirects. Fail closed and defer on network errors, 5xx and 429. A 404 means no policy file; 401/403 and other unexpected statuses deny crawling. Bound robots.txt response size to 512 KiB.
+7. Parse rules for the MobsterBot product token. The implemented subset respects Allow/Disallow, longest-match precedence, wildcard and terminal-anchor patterns, and Crawl-delay. Sitemap directives are not implemented. Index replay honors HTML meta robots and X-Robots-Tag noindex; link discovery honors nofollow.
+8. Enforce one active lease per origin and a minimum one-second delay. Persist next-eligible-fetch time so restarts do not reset politeness. Exponential backoff is used for failures; Retry-After parsing is not yet implemented.
+9. Enforce DNS/connect/request timeouts, response header/body caps, identity-only content encoding, redirect caps, URL length caps, crawl depth caps, per-host active queue caps, and a global frontier cap. A global worker concurrency semaphore is not yet implemented; `crawl-run` is sequential.
+10. Extract basic anchor links without executing JavaScript. Title and body extraction occur during WARC replay. Meta description, canonical URL, language hints and browser-grade HTML parsing are not implemented.
+11. Append each HTTP response to a gzip-member WARC archive before marking the frontier job complete. WARC replay rebuilds the local Tantivy index from supported responses.
+12. SQLite persists frontier state and discovered links, but WARC append and SQLite link enqueue are not one atomic transaction. Duplicate URL identity is normalized URL, not content hash.
+13. Automatic freshness-based recrawling and query-parameter/calendar trap detection are not implemented.
 
 ## SSRF and DNS-rebinding protection
 
@@ -47,14 +47,14 @@ Reference: https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html
 
 ## Robots implementation
 
-Candidate parser: texting_robots 0.2. It exposes Robot::new(user_agent, bytes), allowed(url), delay, and sitemaps. It does not fetch or cache robots.txt; the crawler owns that behavior.
+The current source uses a small in-house bounded parser for the MobsterBot product token. It supports common group and path directives but is not a complete RFC 9309 implementation; percent-encoding edge cases and some parser semantics require further qualification.
 
-The crate's documentation recommends:
+The crawler currently applies a conservative policy:
 - 2xx: parse response.
-- ordinary 4xx: assume no restrictions.
-- 429: retry/back off.
-- 5xx: do not crawl until the server recovers.
-- always send a descriptive User-Agent.
+- 404: treat as no robots file.
+- 401/403 and unexpected 4xx: deny crawling.
+- 429/5xx and network/parse errors: defer and retry.
+- always send the descriptive `MobsterBot/0.1` User-Agent.
 
 References:
 - https://docs.rs/texting_robots/latest/texting_robots/
