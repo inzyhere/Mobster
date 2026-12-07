@@ -16,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tantivy::{
     Index, IndexReader, IndexWriter, TantivyDocument,
     collector::{Count, TopDocs},
@@ -45,6 +46,7 @@ struct AppState {
     index: Index,
     reader: IndexReader,
     fields: Fields,
+    query_slots: Arc<Semaphore>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -172,6 +174,25 @@ async fn search(
 
     let page = params.page.min(MAX_PAGE);
     let limit = params.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+    let permit = state.query_slots.clone().acquire_owned().await
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "search is shutting down".into()))?;
+    let worker_state = state.clone();
+
+    let result = tokio::task::spawn_blocking(move || {
+        search_sync(worker_state, query, page, limit, permit)
+    }).await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("search worker failed: {error}")))?;
+
+    result.map(Json)
+}
+
+fn search_sync(
+    state: Arc<AppState>,
+    query: String,
+    page: usize,
+    limit: usize,
+    _permit: OwnedSemaphorePermit,
+) -> Result<SearchResponse, (StatusCode, String)> {
     let searcher = state.reader.searcher();
     let mut parser = QueryParser::for_index(
         &state.index,
@@ -199,12 +220,12 @@ async fn search(
         results.push(SearchHit { title, url, domain, snippet });
     }
 
-    Ok(Json(SearchResponse {
+    Ok(SearchResponse {
         query,
         page,
         has_more: offset.saturating_add(results.len()) < count,
         results,
-    }))
+    })
 }
 
 fn make_snippet(body: &str, query: &str) -> String {
@@ -238,7 +259,7 @@ async fn main() -> Result<()> {
     match command {
         "init" => {
             let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
-            let (index, _) = open_or_create_index(&data_dir)?;
+            let (_index, _) = open_or_create_index(&data_dir)?;
             info!(path = %data_dir.display(), "search index initialized");
         }
         "ingest-jsonl" => {
@@ -254,7 +275,7 @@ async fn main() -> Result<()> {
                 .context("invalid bind address")?;
             let (index, fields) = open_or_create_index(&data_dir)?;
             let reader = index.reader().context("open index reader")?;
-            let state = Arc::new(AppState { index, reader, fields });
+            let state = Arc::new(AppState { index, reader, fields, query_slots: Arc::new(Semaphore::new(4)) });
             let app = Router::new()
                 .route("/healthz", get(health))
                 .route("/v1/search", get(search))
