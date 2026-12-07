@@ -518,6 +518,54 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().len(), valid_len);
     }
 
+
+    #[test]
+    fn append_recovers_a_damaged_tail_before_writing_the_next_member() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("append-after-crash.warc.gz");
+        append_response(&path, "https://example.org/before", "HTTP/1.1 200 OK", &[], b"before").unwrap();
+
+        let valid_prefix_len = std::fs::metadata(&path).unwrap().len();
+        let damaged_tail = b"\x1f\x8b\x08\0interrupted-gzip-member";
+        OpenOptions::new().append(true).open(&path).unwrap()
+            .write_all(damaged_tail).unwrap();
+
+        // The next writer must repair the interrupted tail before appending.
+        append_response(&path, "https://example.org/after", "HTTP/1.1 200 OK", &[], b"after").unwrap();
+
+        let mut targets = Vec::new();
+        let count = for_each_response(&path, |response| {
+            targets.push(response.target_url);
+            Ok(())
+        }).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(targets, vec![
+            "https://example.org/before".to_owned(),
+            "https://example.org/after".to_owned(),
+        ]);
+        assert!(std::fs::metadata(&path).unwrap().len() > valid_prefix_len);
+        assert_eq!(recover_archive(&path).unwrap().complete_members, 2);
+    }
+
+    #[test]
+    fn replay_repairs_a_damaged_tail_before_visiting_records() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("replay-after-crash.warc.gz");
+        append_response(&path, "https://example.org/complete", "HTTP/1.1 200 OK", &[], b"complete").unwrap();
+        let valid_len = std::fs::metadata(&path).unwrap().len();
+        OpenOptions::new().append(true).open(&path).unwrap()
+            .write_all(b"partial-member-after-process-crash").unwrap();
+
+        let mut visited_targets = Vec::new();
+        assert_eq!(for_each_response(&path, |response| {
+            visited_targets.push(response.target_url);
+            Ok(())
+        }).unwrap(), 1);
+
+        assert_eq!(visited_targets, vec!["https://example.org/complete".to_owned()]);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), valid_len);
+    }
+
     #[test]
     fn rejects_oversized_response_and_headers() {
         let temp = tempfile::tempdir().unwrap();
