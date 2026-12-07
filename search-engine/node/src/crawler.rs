@@ -49,7 +49,7 @@ fn schedule_origin(frontier: &mut Frontier, host: &str, now: i64, delay_ms: u64)
 /// wait out the origin's minimum delay before allowing the page request.
 async fn ensure_robots(
     frontier: &mut Frontier,
-    original_job_url: &str,
+    job: &mut CrawlJob,
     target: &Url,
 ) -> Result<Option<RobotsPolicy>> {
     let host = target.host_str().ok_or_else(|| anyhow!("target URL has no host"))?.to_ascii_lowercase();
@@ -58,7 +58,7 @@ async fn ensure_robots(
     if let Some(cached) = frontier.cached_robots(&host, now, ROBOTS_CACHE_MAX_AGE_SECONDS)? {
         if cached.status_code == 429 || (500..=599).contains(&cached.status_code) {
             let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-            frontier.retry_at(original_job_url, retry_at, "robots endpoint temporarily unavailable")?;
+            frontier.retry_at(&job.url, retry_at, "robots endpoint temporarily unavailable")?;
             return Ok(None);
         }
         let policy = RobotsPolicy::from_http(cached.status_code, &cached.body)
@@ -90,7 +90,7 @@ async fn ensure_robots(
             robots_url = match fetch::redirect_target(&robots_url, location) {
                 Ok(next) => next,
                 Err(error) => {
-                    frontier.mark_failed(original_job_url, &format!("unsafe robots redirect: {error}"))?;
+                    frontier.mark_failed(&job.url, &format!("unsafe robots redirect: {error}"))?;
                     return Err(error);
                 }
             };
@@ -141,7 +141,7 @@ async fn ensure_robots(
     frontier.cache_robots(&host, response.status_code, &body, now)?;
     let delay_ms = polite_delay_ms(&policy);
     schedule_origin(frontier, &host, now, delay_ms)?;
-    tokio::time::sleep(Duration::from_secs(delay_seconds(delay_ms) as u64)).await;
+    wait_with_lease(frontier, job, delay_ms).await?;
     Ok(Some(policy))
 }
 
@@ -199,7 +199,7 @@ fn retry_backoff(attempts: u32) -> i64 {
 /// to WARC before the frontier lease is completed.
 pub async fn crawl_one(
     frontier: &mut Frontier,
-    job: &CrawlJob,
+    job: &mut CrawlJob,
     archive_path: &Path,
 ) -> Result<CrawlOutcome> {
     let mut current = crate::url_safety::validate_crawl_url(&job.url)
@@ -219,7 +219,7 @@ pub async fn crawl_one(
             return Err(anyhow!("redirect loop detected"));
         }
 
-        let Some(policy) = ensure_robots(frontier, &job.url, &current).await? else {
+        let Some(policy) = ensure_robots(frontier, job, &current).await? else {
             let retry_at = unix_now().saturating_add(ROBOTS_RETRY_SECONDS);
             return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
         };
@@ -281,7 +281,7 @@ pub async fn crawl_one(
                 }
             };
             redirects += 1;
-            tokio::time::sleep(Duration::from_secs(delay_seconds(delay_ms) as u64)).await;
+            wait_with_lease(frontier, job, delay_ms).await?;
             current = next;
             continue;
         }
