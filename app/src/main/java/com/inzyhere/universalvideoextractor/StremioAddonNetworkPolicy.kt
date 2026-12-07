@@ -97,10 +97,10 @@ internal object StremioAddonNetworkPolicy {
         val fourth = bytes[3].toInt() and 0xff
         if (first == 0x20 && second == 0x01) {
             if (third == 0x0d && fourth == 0xb8) return false // Documentation.
-            if (third == 0x00 && fourth == 0x00) return false // Teredo.
-            if (third == 0x00 && fourth == 0x02) return false // Benchmarking.
+            if (third == 0x00 && (fourth and 0x80) == 0) return false // IETF special-purpose 2001::/23.
         }
         if (first == 0x20 && second == 0x02) return false // 6to4 embeds IPv4.
+        if (first == 0x3f && second == 0xff && (third and 0xf0) == 0) return false // Documentation 3fff::/20.
         if ((0 until 10).all { bytes[it].toInt() == 0 }) return false // Mapped/compatible IPv4.
         return true
     }
