@@ -467,7 +467,8 @@ private fun PlayerScreen(
     LaunchedEffect(
         recommendationScrollState.value,
         recommendationScrollState.maxValue,
-        recommendationItems.size
+        recommendationItems.size,
+        recommendationCursor
     ) {
         val nearEnd = recommendationScrollState.maxValue > 0 &&
             recommendationScrollState.value >= recommendationScrollState.maxValue - 600
