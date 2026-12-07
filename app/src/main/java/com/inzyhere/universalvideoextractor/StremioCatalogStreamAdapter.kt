@@ -33,9 +33,9 @@ internal class StremioCatalogStreamAdapter(
                 retryable = true
             )
         val selected = streams.firstOrNull { stream ->
-            stream.url?.let(MobsterExtractionEngine::isHttpUrl) == true
+            stream.url?.let { MobsterExtractionEngine.isHttpUrl(it) } == true
         } ?: streams.firstOrNull { stream ->
-            stream.externalUrl?.let(MobsterExtractionEngine::isHttpUrl) == true
+            stream.externalUrl?.let { MobsterExtractionEngine.isHttpUrl(it) } == true
         } ?: return MobsterExtractionEngine.Attempt.Failure(
             "catalog_stream_unavailable",
             "No directly playable stream was returned for this title",
