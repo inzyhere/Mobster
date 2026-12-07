@@ -59,6 +59,7 @@ impl Frontier {
                  lease_until INTEGER,
                  attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
                  discovered_at INTEGER NOT NULL,
+                 completed_at INTEGER,
                  last_error TEXT
              );
              CREATE INDEX IF NOT EXISTS frontier_due_idx
@@ -82,6 +83,15 @@ impl Frontier {
         };
         if !has_robots_status {
             connection.execute("ALTER TABLE origin_schedule ADD COLUMN robots_status INTEGER", [])?;
+        }
+        let has_completed_at = {
+            let mut statement = connection.prepare("PRAGMA table_info(frontier)")?;
+            let columns = statement.query_map([], |row| row.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            columns.iter().any(|column| column == "completed_at")
+        };
+        if !has_completed_at {
+            connection.execute("ALTER TABLE frontier ADD COLUMN completed_at INTEGER", [])?;
         }
         Ok(Self { connection })
     }
@@ -352,12 +362,50 @@ impl Frontier {
     /// time. An expired worker cannot complete, retry, or fail a reclaimed job.
     pub fn mark_done(&mut self, url: &str, expected_lease_until: i64, now: i64) -> Result<bool> {
         let changed = self.connection.execute(
-            "UPDATE frontier SET state = 'done', lease_until = NULL, last_error = NULL
+            "UPDATE frontier SET state = 'done', lease_until = NULL, completed_at = ?3, last_error = NULL
              WHERE url = ?1 AND state = 'leased'
                AND lease_until = ?2 AND lease_until > ?3",
             params![url, expected_lease_until, now],
         )?;
         Ok(changed == 1)
+    }
+
+    /// Requeue completed pages whose last successful fetch is older than
+    /// max_age_seconds. Work is bounded so a CLI run cannot flood the queue.
+    pub fn requeue_stale_done(
+        &mut self,
+        now: i64,
+        max_age_seconds: i64,
+        limit: usize,
+    ) -> Result<usize> {
+        if max_age_seconds <= 0 {
+            bail!("recrawl age must be positive");
+        }
+        if limit == 0 {
+            return Ok(0);
+        }
+        let cutoff = now.saturating_sub(max_age_seconds);
+        let limit = limit.min(1_000) as i64;
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut statement = tx.prepare(
+            "SELECT url FROM frontier
+             WHERE state = 'done' AND completed_at IS NOT NULL AND completed_at <= ?1
+             ORDER BY completed_at ASC LIMIT ?2"
+        )?;
+        let urls = statement.query_map(params![cutoff, limit], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(statement);
+        let mut requeued = 0usize;
+        for url in urls {
+            requeued += tx.execute(
+                "UPDATE frontier
+                 SET state = 'queued', next_fetch_at = ?2, lease_until = NULL, last_error = NULL
+                 WHERE url = ?1 AND state = 'done'",
+                params![url, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(requeued)
     }
 
     pub fn retry_at(
@@ -443,6 +491,30 @@ fn validate_key(url: &str, host: &str, depth: u32) -> Result<()> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn stale_completed_pages_are_requeued_with_a_limit() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        for suffix in ["a", "b", "c"] {
+            let url = format!("https://example.org/{suffix}");
+            frontier.enqueue(&url, "example.org", 0, 10, 10).unwrap();
+            let job = frontier.claim_url(&url, 10, 30).unwrap().unwrap();
+            assert!(frontier.mark_done(&url, job.lease_until, 11).unwrap());
+        }
+        assert_eq!(frontier.requeue_stale_done(100, 50, 2).unwrap(), 2);
+        assert_eq!(frontier.counts().unwrap(), (2, 0, 1, 0));
+        assert_eq!(frontier.requeue_stale_done(100, 50, 10).unwrap(), 1);
+        assert_eq!(frontier.counts().unwrap(), (3, 0, 0, 0));
+    }
+
+    #[test]
+    fn pages_without_completion_timestamp_are_not_recrawled() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://example.org/a", "example.org", 0, 10, 10).unwrap();
+        assert_eq!(frontier.requeue_stale_done(100, 50, 10).unwrap(), 0);
+    }
 
     #[test]
     fn enqueue_is_deduplicated_and_respects_host_cap() {
