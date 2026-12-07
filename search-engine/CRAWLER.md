@@ -5,7 +5,7 @@
 ## Implemented source behavior
 
 - `crawl-once <url> [data-dir]` queues and processes the specified URL.
-- `crawl-run <seed-url> <max-pages:1-1000> [data-dir]` processes a bounded queue, discovers HTML anchor links and waits up to 60 seconds for delayed work.
+- `crawl-run <seed-url> <max-pages:1-1000> [data-dir]` processes a bounded queue, discovers HTML anchor links, robots.txt Sitemap directives, sitemap XML entries and basic RSS/Atom links, then waits up to 60 seconds for delayed work.
 - SQLite persists normalized URL frontier state, leases, retries, per-origin scheduling and robots responses. The global frontier is capped at one million records; active per-host queue size is capped by the worker; crawl depth is capped at 32.
 - Only one active lease per origin is issued. Default politeness delay is at least one second. Robots Crawl-delay is bounded and persisted.
 - Lease renewal and all frontier state transitions are fenced by the exact lease deadline and current time; an expired worker cannot complete, retry or fail a job reclaimed by another worker.
@@ -14,9 +14,10 @@
 - HTTP response headers are capped at 64 KiB and bodies at 10 MiB. Hop-by-hop and cookie headers are stripped before WARC storage. Compressed entity bodies are rejected.
 - Robots responses are cached for 24 hours. The bounded parser supports MobsterBot product-token groups, Allow/Disallow, longest-match precedence, wildcard and terminal-anchor patterns, and Crawl-delay. It is a practical subset, not a claim of full RFC 9309 conformance.
 - Robots 404 means no policy file. 401/403 and unexpected statuses deny crawling. Network/parse errors, 429 and 5xx defer work. Numeric Retry-After values are honored up to one hour; HTTP-date values are not parsed.
-- HTML anchor discovery is capped at 1,000 links per page. Unsafe schemes/private IPs, duplicate normalized URLs, rel=nofollow, robots nofollow and URLs beyond depth 32 are excluded.
+- HTML anchor and XML sitemap/feed discovery are capped at 1,000 links per document. Up to 20 Sitemap directives per robots file are queued. Unsafe schemes/private IPs, duplicate normalized URLs, rel=nofollow, robots nofollow and URLs beyond depth 32 are excluded.
+- WARC replay classifies HTML pages as video-bearing when public `og:video` / `twitter:player:stream` metadata, a video/source element, recognized embed iframe, or VideoObject content metadata is present. The search API supports `kind=video` and returns the source page URL. It never stores an expiring media URL as durable index data.
 - X-Robots-Tag and HTML robots/MobsterBot noindex directives are honored during index replay. Noindex pages remain in WARC but are not added to Tantivy.
-- HTTP responses are appended to the locked WARC archive before the frontier job is marked complete. WARC replay indexes successful text/html and text/plain identity-encoded responses.
+- HTTP responses are appended to the locked WARC archive before the frontier job is marked complete. WARC replay indexes successful text/html and text/plain identity-encoded responses. Video classification is metadata-based and does not verify playback.
 
 ## Required fetch safety
 
@@ -49,3 +50,8 @@
 - Disk full, interrupted WARC append, partial gzip member, SQLite crash recovery and reindex-from-WARC.
 
 Do not launch a broad crawler until these tests pass in a real Rust build and controlled integration environment.
+
+
+## Video discovery boundary
+
+This first video-indexing slice can only classify what the crawler actually reaches and what a page exposes in its fetched HTML. It does not execute JavaScript, enumerate Instagram/Facebook/X/LinkedIn feeds, bypass sign-in, or provide complete web coverage. Social-platform discovery still needs permitted public APIs or explicit public feeds. The index is not yet connected to Mobster's Android search/feed.
