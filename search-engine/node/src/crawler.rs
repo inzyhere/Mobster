@@ -105,7 +105,7 @@ fn enqueue_robots_sitemaps(frontier: &mut Frontier, body: &str, depth: u32) -> R
         if !name.trim().eq_ignore_ascii_case("sitemap") { continue; }
         let raw = value.trim();
         if raw.is_empty() || raw.len() > 2_048 { continue; }
-        let Ok(parsed) = crate::url_safety::validate_crawl_url(raw) else { continue };
+        let Ok(parsed) = crate::url_safety::canonicalize_discovery_url(raw) else { continue };
         let Some(host) = parsed.host_str() else { continue };
         if frontier.enqueue(
             parsed.as_str(),
@@ -268,7 +268,7 @@ fn extract_xml_feed_urls(input: &str, base_url: &str) -> Vec<String> {
                 .trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().to_owned();
             if candidate.is_empty() { continue; }
             let Ok(joined) = base.join(&candidate) else { continue };
-            let Ok(normalized) = crate::url_safety::validate_crawl_url(joined.as_str()) else { continue };
+            let Ok(normalized) = crate::url_safety::canonicalize_discovery_url(joined.as_str()) else { continue };
             if normalized.as_str().len() <= 2_048 && seen.insert(normalized.as_str().to_owned()) {
                 found.push(normalized.to_string());
             }
@@ -307,7 +307,7 @@ fn enqueue_discovered_links(
     let mut accepted = 0usize;
     let now = unix_now();
     for link in links {
-        let parsed = crate::url_safety::validate_crawl_url(&link)?;
+        let parsed = crate::url_safety::canonicalize_discovery_url(&link)?;
         let Some(host) = parsed.host_str() else { continue };
         if frontier.enqueue(
             parsed.as_str(),
