@@ -1,3 +1,5 @@
+mod archive;
+
 use anyhow::{Context, Result, anyhow};
 use axum::{
     Json, Router,
