@@ -170,3 +170,36 @@ Mobster decision:
 - A future candidate must have a documented public/authorized content source or a legitimate API/embed contract, and must pass its own implementation and runtime tests.
 - Keep catalogue metadata APIs (TMDB, Cinemeta-compatible catalogues, Kitsu, Simkl) in a separate workstream. Their metadata availability does not authorize the linked media.
 - No resolver code was copied; no Mobster runtime code was changed; no compile or device test was run during this review.
+## Catalogue API terms and integration review (2026-12-08)
+
+### TMDB
+- CSX's CineTmdb implementation uses TMDB v3 endpoints and reads its API key from that project's BuildConfig. Mobster must not reuse that project's credential.
+- TMDB's current official FAQ says API use is free for non-commercial purposes with required attribution, while commercial projects must contact TMDB for a commercial licence. TMDB describes a project as commercial when its primary purpose is to create revenue for its owner.
+- Decision: do not ship TMDB-backed catalogue functionality in Mobster until the project's commercial/non-commercial status is settled and the appropriate API permission/credential is obtained. If approved, use Mobster-owned credentials and required TMDB branding/attribution. Do not commit secrets to source control.
+- Official references: https://developer.themoviedb.org/docs/faq and https://developer.themoviedb.org/docs/authentication-application
+
+### Cinemeta / Stremio metadata protocol
+- Stremio's official add-on documentation describes a protocol for metadata, catalogues, streams, and subtitles. Its documentation identifies Cinemeta as the official Stremio metadata add-on and documents the metadata endpoint/protocol.
+- The reviewed public documentation establishes the protocol shape, but this audit did not find a clear standalone licence or terms grant specifically authorizing a third-party commercial app to depend on Cinemeta's hosted endpoint and re-present its metadata/images.
+- Decision: technically plausible as a metadata-only adapter, but not approved for production until endpoint stability, data/image attribution, and permitted third-party/commercial use are confirmed. Never treat Cinemeta metadata as a stream source.
+- Official references: https://github.com/Stremio/stremio-addons/blob/master/docs/tutorial/using-cinemeta.md and https://stremio.github.io/stremio-addon-sdk/protocol.html
+
+### Kitsu anime catalogue (kitsu.io)
+- Important naming distinction: the anime discovery service at https://kitsu.io/api/edge is separate from the CGWire production-management product also named Kitsu. The CGWire API documentation found in an earlier search is not relevant to CSX's anime catalogue integration.
+- The anime Kitsu JSON:API documentation describes public GET endpoints, text filtering, pagination (normally 10 records, maximum 20), and OAuth for user-specific actions. It identifies the documentation as Apache-2.0 licensed and links the service Terms of Service.
+- Decision: best current metadata candidate for an isolated anime catalogue adapter. Before shipping, review Kitsu's linked Terms of Service and branding/attribution guidance, implement only public catalogue GET operations, respect mature-content visibility rules, pagination and rate limits, and do not copy CSX's Kitsu/Stremio proxy endpoints or user credentials.
+- Official references: https://hummingbird-me.github.io/api-docs/ and https://kitsu.io/api/edge
+
+### Simkl
+- Current Simkl documentation distinguishes public catalogue lookups (no per-user token) from user-data operations (per-user OAuth access token). Its new AUTH V2 supports PKCE for mobile clients.
+- Simkl's current API rules require a visible Simkl brand mark and item-level deep link wherever Simkl data is shown. Trending sections must identify Simkl in the section title.
+- Simkl says tracker apps that already sync with another tracker may use its API only if they also offer Simkl login and sync. It also says a media app using Simkl catalogue data without offering Simkl sync should contact Simkl first. Simkl API use is free for non-commercial apps and commercial apps below USD 150/month; at or above that revenue threshold, a commercial licence is required.
+- Decision: do not use Simkl as a generic metadata provider for Mobster without written/explicit confirmation from Simkl or a product decision to implement its login and sync integration. If later approved, use AUTH V2 + PKCE, never embed a client secret in the Android app, obey rate limits, and provide required branded item-level links.
+- Official references: https://api.simkl.org/authentication, https://api.simkl.org/guides/search, https://api.simkl.org/api-rules, and https://api.simkl.org/resources/rate-limits
+
+### Metadata workstream decision
+- Kitsu anime public catalogue reads are the only current first-choice candidate for a limited metadata-only prototype, pending Terms of Service and attribution review.
+- TMDB is gated on Mobster's commercial-use classification and a suitable licence/credential.
+- Cinemeta is gated on explicit confirmation of permitted third-party endpoint use and data/image attribution.
+- Simkl is gated on Simkl's approval for the intended Mobster use or a deliberate Simkl login/sync product integration.
+- No metadata adapter has been implemented yet. This section records a source/terms review only; it is not a runtime availability test or legal opinion.
