@@ -18,8 +18,6 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -149,8 +147,6 @@ internal fun MobsterBottomBar(
     val destinations = listOf(
         Destination(0, "Home", Icons.Outlined.Home),
         Destination(2, "Shorts", Icons.Outlined.SmartDisplay),
-        Destination(6, "Search", Icons.Outlined.Search),
-        Destination(7, "Notifications", Icons.Outlined.Notifications),
         Destination(5, "Me", Icons.Outlined.PersonOutline)
     )
 
