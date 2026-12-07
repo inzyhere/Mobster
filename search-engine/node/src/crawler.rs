@@ -19,6 +19,12 @@ const MAX_REDIRECTS: usize = 5;
 const LEASE_RENEWAL_SECONDS: i64 = 3_600;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum RobotsLoad {
+    Ready(RobotsPolicy),
+    Deferred(i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrawlOutcome {
     Archived { url: String, status_code: u16, body_bytes: usize, redirects: usize, discovered_links: usize },
     Disallowed { url: String },
@@ -75,7 +81,7 @@ async fn ensure_robots(
     frontier: &mut Frontier,
     job: &mut CrawlJob,
     target: &Url,
-) -> Result<Option<RobotsPolicy>> {
+) -> Result<RobotsLoad> {
     let host = target.host_str().ok_or_else(|| anyhow!("target URL has no host"))?.to_ascii_lowercase();
     let now = unix_now();
 
@@ -83,7 +89,7 @@ async fn ensure_robots(
         if cached.status_code == 429 || (500..=599).contains(&cached.status_code) {
             let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
             frontier.retry_at(&job.url, retry_at, "robots endpoint temporarily unavailable")?;
-            return Ok(None);
+            return Ok(RobotsLoad::Deferred(retry_at));
         }
         let policy = RobotsPolicy::from_http(cached.status_code, &cached.body)
             .context("parse cached robots policy")?;
@@ -167,7 +173,7 @@ async fn ensure_robots(
     let delay_ms = polite_delay_ms(&policy);
     schedule_origin(frontier, &host, now, delay_ms)?;
     wait_with_lease(frontier, job, delay_ms).await?;
-    Ok(Some(policy))
+    Ok(RobotsLoad::Ready(policy))
 }
 
 fn header_value<'a>(response: &'a FetchedResponse, name: &str) -> Option<&'a str> {
@@ -250,9 +256,11 @@ pub async fn crawl_one(
             return Err(anyhow!("redirect loop detected"));
         }
 
-        let Some(policy) = ensure_robots(frontier, job, &current).await? else {
-            let retry_at = unix_now().saturating_add(ROBOTS_RETRY_SECONDS);
-            return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
+        let policy = match ensure_robots(frontier, job, &current).await? {
+            RobotsLoad::Ready(policy) => policy,
+            RobotsLoad::Deferred(retry_at) => {
+                return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
+            }
         };
 
         if policy.decision(&current) == RobotsDecision::Disallow {
