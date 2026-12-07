@@ -6,11 +6,12 @@ use std::{
     path::Path,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-use url::Url;
 use uuid::Uuid;
 
 const MAX_RESPONSE_BODY_BYTES: usize = 10 * 1024 * 1024;
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+const MAX_TARGET_URL_BYTES: usize = 2_048;
+const MAX_STATUS_LINE_BYTES: usize = 128;
 
 /// Append one complete WARC response record as its own gzip member.
 /// Multiple calls can append members to the same .warc.gz file.
@@ -31,12 +32,25 @@ pub fn append_response(
         return Err(anyhow!("WARC HTTP headers exceed the 64 KiB archive limit"));
     }
 
-    let parsed = Url::parse(target_url).context("invalid WARC target URL")?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(anyhow!("WARC target must use HTTP or HTTPS"));
+    if target_url.len() > MAX_TARGET_URL_BYTES {
+        return Err(anyhow!("WARC target URL exceeds the 2 KiB limit"));
     }
-    if status_line.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
-        return Err(anyhow!("invalid HTTP status line"));
+    let parsed = crate::url_safety::validate_crawl_url(target_url)
+        .context("invalid or unsafe WARC target URL")?;
+
+    let status = status_line.as_bytes();
+    let valid_protocol = status_line.starts_with("HTTP/1.0 ")
+        || status_line.starts_with("HTTP/1.1 ");
+    let valid_code = status.get(9..12)
+        .is_some_and(|code| code.iter().all(u8::is_ascii_digit));
+    let valid_separator = status.get(12).is_none_or(|byte| *byte == b' ');
+    if status.len() > MAX_STATUS_LINE_BYTES
+        || !valid_protocol
+        || !valid_code
+        || !valid_separator
+        || status.iter().any(|byte| *byte < 0x20 || *byte == 0x7f)
+    {
+        return Err(anyhow!("invalid or oversized HTTP status line"));
     }
 
     let mut http_message = Vec::with_capacity(body.len().saturating_add(512));
@@ -141,6 +155,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("bad.warc.gz");
         assert!(append_response(&path, "file:///etc/passwd", "HTTP/1.1 200 OK", &[], b"x").is_err());
+        assert!(append_response(&path, "http://127.0.0.1/private", "HTTP/1.1 200 OK", &[], b"x").is_err());
+        assert!(append_response(&path, "https://example.org/", "NOT-HTTP 200 OK", &[], b"x").is_err());
+        assert!(append_response(&path, "https://example.org/", &format!("HTTP/1.1 200 {}", "x".repeat(MAX_STATUS_LINE_BYTES)), &[], b"x").is_err());
+        assert!(append_response(&path, &format!("https://example.org/{}", "x".repeat(MAX_TARGET_URL_BYTES)), "HTTP/1.1 200 OK", &[], b"x").is_err());
         assert!(append_response(
             &path,
             "https://example.org/",
