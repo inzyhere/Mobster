@@ -19,7 +19,7 @@ const MAX_REDIRECTS: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrawlOutcome {
-    Archived { url: String, status_code: u16, body_bytes: usize, redirects: usize },
+    Archived { url: String, status_code: u16, body_bytes: usize, redirects: usize, discovered_links: usize },
     Disallowed { url: String },
     Deferred { url: String, retry_at: i64 },
 }
@@ -132,6 +132,37 @@ fn header_value<'a>(response: &'a FetchedResponse, name: &str) -> Option<&'a str
         .map(|(_, value)| value.as_str())
 }
 
+fn enqueue_discovered_links(
+    frontier: &mut Frontier,
+    response: &FetchedResponse,
+    depth: u32,
+) -> Result<usize> {
+    let content_type = response.headers.iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !content_type.starts_with("text/html")
+        || crate::header_has_nofollow(&response.headers)
+        || !(200..=299).contains(&response.status_code)
+    {
+        return Ok(0);
+    }
+    let Some(html) = crate::decode_response_text(&content_type, &response.body) else {
+        return Ok(0);
+    };
+    let links = crate::extract_html_links(&html, &response.final_url);
+    let mut accepted = 0usize;
+    let now = unix_now();
+    for link in links {
+        let parsed = crate::url_safety::validate_crawl_url(&link)?;
+        let Some(host) = parsed.host_str() else { continue };
+        if frontier.enqueue(parsed.as_str(), &host.to_ascii_lowercase(), depth.saturating_add(1), now, 1_000)? {
+            accepted += 1;
+        }
+    }
+    Ok(accepted)
+}
+
 fn retry_backoff(attempts: u32) -> i64 {
     let exponent = attempts.saturating_sub(1).min(5);
     30i64.saturating_mul(1i64 << exponent).min(900)
@@ -205,6 +236,7 @@ pub async fn crawl_one(
                     status_code: response.status_code,
                     body_bytes: response.body.len(),
                     redirects,
+                    discovered_links: 0,
                 });
             };
             archive::append_response(
@@ -227,12 +259,14 @@ pub async fn crawl_one(
             archive_path, &response.final_url, &response.status_line,
             &response.headers, &response.body,
         )?;
+        let discovered_links = enqueue_discovered_links(frontier, &response, job.depth)?;
         frontier.mark_done(&job.url)?;
         return Ok(CrawlOutcome::Archived {
             url: response.final_url,
             status_code: response.status_code,
             body_bytes: response.body.len(),
             redirects,
+            discovered_links,
         });
     }
 }
