@@ -314,6 +314,81 @@ fn decode_response_text(content_type: &str, bytes: &[u8]) -> Option<String> {
     Some(decoded.into_owned())
 }
 
+fn html_attribute<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
+    let bytes = tag.as_bytes();
+    let mut position = 5usize; // after "<meta"
+    while position < bytes.len() {
+        while position < bytes.len() && (bytes[position].is_ascii_whitespace() || bytes[position] == b'/') {
+            position += 1;
+        }
+        if position >= bytes.len() || bytes[position] == b'>' { break; }
+        let name_start = position;
+        while position < bytes.len()
+            && !bytes[position].is_ascii_whitespace()
+            && !matches!(bytes[position], b'=' | b'/' | b'>')
+        {
+            position += 1;
+        }
+        if name_start == position { position += 1; continue; }
+        let name = &tag[name_start..position];
+        while position < bytes.len() && bytes[position].is_ascii_whitespace() { position += 1; }
+        if position >= bytes.len() || bytes[position] != b'=' { continue; }
+        position += 1;
+        while position < bytes.len() && bytes[position].is_ascii_whitespace() { position += 1; }
+        if position >= bytes.len() { break; }
+        let value = if bytes[position] == b'"' || bytes[position] == b'\'' {
+            let quote = bytes[position];
+            position += 1;
+            let start = position;
+            while position < bytes.len() && bytes[position] != quote { position += 1; }
+            let end = position;
+            if position < bytes.len() { position += 1; }
+            &tag[start..end]
+        } else {
+            let start = position;
+            while position < bytes.len() && !bytes[position].is_ascii_whitespace() && bytes[position] != b'>' {
+                position += 1;
+            }
+            &tag[start..position]
+        };
+        if name.eq_ignore_ascii_case(wanted) { return Some(value); }
+    }
+    None
+}
+
+fn html_has_noindex(input: &str) -> bool {
+    let lower = input.to_ascii_lowercase();
+    let mut search_from = 0usize;
+    while let Some(relative) = lower[search_from..].find("<meta") {
+        let start = search_from + relative;
+        let boundary = lower.as_bytes().get(start + 5).copied();
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
+            search_from = start + 5;
+            continue;
+        }
+        let Some(end) = find_html_tag_end(&lower, start) else { break };
+        let tag = &lower[start..=end];
+        let name = html_attribute(tag, "name").unwrap_or("");
+        if name == "robots" || name == "mobsterbot" {
+            let content = html_attribute(tag, "content").unwrap_or("");
+            if content.split(|ch: char| ch == ',' || ch.is_ascii_whitespace())
+                .any(|directive| directive == "noindex" || directive == "none")
+            {
+                return true;
+            }
+        }
+        search_from = end + 1;
+    }
+    false
+}
+
+fn header_has_noindex(headers: &[(String, String)]) -> bool {
+    headers.iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("x-robots-tag"))
+        .any(|(_, value)| value.split(|ch: char| ch == ',' || ch == ':' || ch.is_ascii_whitespace())
+            .any(|directive| directive.eq_ignore_ascii_case("noindex") || directive.eq_ignore_ascii_case("none")))
+}
+
 fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
     let mut writer: IndexWriter = index.writer(50_000_000).context("open index writer")?;
     let mut accepted = 0usize;
@@ -348,11 +423,17 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         if content_encoding != "identity" {
             return Ok(());
         }
+        if header_has_noindex(&response.headers) {
+            return Ok(());
+        }
         let Some(raw) = decode_response_text(&content_type, &response.body) else {
             warn!(url = %response.target_url, "skipping response with unsupported charset or invalid text encoding");
             return Ok(());
         };
         let is_html = content_type.starts_with("text/html");
+        if is_html && html_has_noindex(&raw) {
+            return Ok(());
+        }
         let body = if is_html { html_to_text(&raw) } else {
             truncate_utf8(&raw, MAX_BODY_BYTES).to_owned()
         };
@@ -785,6 +866,17 @@ mod tests {
             Some("A < B")
         );
         assert_eq!(extract_html_title("<html><body>no title</body></html>"), None);
+    }
+
+    #[test]
+    fn noindex_directives_in_headers_and_meta_tags_are_respected() {
+        assert!(header_has_noindex(&[("X-Robots-Tag".into(), "noindex, nofollow".into())]));
+        assert!(header_has_noindex(&[("x-robots-tag".into(), "MobsterBot: noindex".into())]));
+        assert!(!header_has_noindex(&[("X-Robots-Tag".into(), "index, follow".into())]));
+        assert!(html_has_noindex(r#"<meta name="robots" content="index, noindex">"#));
+        assert!(html_has_noindex(r#"<META content='none' name='MobsterBot'>"#));
+        assert!(!html_has_noindex(r#"<meta name="googlebot" content="noindex">"#));
+        assert!(!html_has_noindex(r#"<meta name="robots" content="index, follow">"#));
     }
 
     #[test]
