@@ -2,7 +2,7 @@
 
 This directory is an isolated, standalone search-engine project for Mobster.
 
-**Status: architecture and feasibility phase. Not production-ready.**
+**Status: local Rust crawler/index/API prototype with continuous CLI worker and rebuild support. Not production-ready or Mobster-integrated.**
 
 ## Non-negotiable constraints
 
@@ -19,7 +19,7 @@ Investigate a federation of complete search nodes rather than a single central i
 
 Each node owns its crawler, durable document archive, local full-text index, ranking, and HTTP API. Trusted nodes can exchange immutable crawl shards and answer federated queries. The Mobster client uses one API contract and can query a changing set of healthy nodes.
 
-This is a design direction, not a claim that a reliable volunteer network already exists.
+The source includes a local crawler, WARC archive, Tantivy index and loopback API. It also includes a continuous single-worker crawler command and safe index rebuild from WARC. Federation is still limited to peer validation and result-rank fusion; no remote query transport, shard exchange, public node, or volunteer network exists. This is not a claim that a reliable global index already exists.
 
 ## Read next
 
