@@ -659,9 +659,10 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
             .filter(|value| !value.is_empty())
         else { continue };
         let mut metadata = page_metadata.clone();
-        if metadata.thumbnail_url.is_none() {
-            metadata.thumbnail_url = resolve_metadata_url(poster, page_url);
-        }
+        // A poster attached directly to this <video> is more specific than
+        // a page-wide social preview image, so prefer it when it is safe.
+        metadata.thumbnail_url = resolve_metadata_url(poster, page_url)
+            .or(metadata.thumbnail_url);
         poster_videos.push(metadata);
     }
     if !poster_videos.is_empty() { return poster_videos; }
@@ -1680,6 +1681,18 @@ mod tests {
         assert_eq!(videos[0].title.as_deref(), None);
         assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/poster.jpg"));
         assert!(!format!("{:?}", videos).contains("temporary-stream"));
+    }
+
+    #[test]
+    fn native_video_poster_takes_precedence_over_generic_open_graph_image() {
+        let html = r#"
+            <meta property="og:image" content="https://cdn.example.org/site-share.jpg">
+            <video src="https://media.example.org/clip.mp4"
+                   poster="https://cdn.example.org/actual-video-poster.jpg"></video>
+        "#;
+        let videos = extract_html_video_metadata(html);
+        assert_eq!(videos.len(), 1);
+        assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/actual-video-poster.jpg"));
     }
 
     #[test]
