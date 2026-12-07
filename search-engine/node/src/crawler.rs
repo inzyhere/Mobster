@@ -93,7 +93,7 @@ async fn ensure_robots(
         }
         let policy = RobotsPolicy::from_http(cached.status_code, &cached.body)
             .context("parse cached robots policy")?;
-        return Ok(Some(policy));
+        return Ok(RobotsLoad::Ready(policy));
     }
 
     let mut robots_url = target.clone();
@@ -112,7 +112,7 @@ async fn ensure_robots(
             Err(error) => {
                 let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
                 frontier.retry_at(&job.url, retry_at, &format!("robots fetch failed: {error}"))?;
-                return Ok(None);
+                return Ok(RobotsLoad::Deferred(retry_at));
             }
         };
         if fetch::is_redirect_status(response.status_code) {
