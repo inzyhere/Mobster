@@ -22,7 +22,7 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tantivy::{
     Index, IndexReader, IndexWriter, TantivyDocument, Term,
-    collector::{Count, TopDocs},
+    collector::TopDocs,
     query::QueryParser,
     schema::{Field, Schema, STORED, TEXT, STRING, Value},
 };
@@ -212,11 +212,11 @@ fn search_sync(
     let parsed = parser.parse_query(&query)
         .map_err(|error| (StatusCode::BAD_REQUEST, format!("invalid query: {error}")))?;
 
-    let count = searcher.search(&parsed, &Count)
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let offset = page.saturating_mul(limit);
-    let docs = searcher.search(&parsed, &TopDocs::with_limit(limit).and_offset(offset))
+    let mut docs = searcher.search(&parsed, &TopDocs::with_limit(limit + 1).and_offset(offset))
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let has_more = docs.len() > limit;
+    if has_more { docs.truncate(limit); }
 
     let mut results = Vec::with_capacity(docs.len());
     for (_score, address) in docs {
@@ -233,23 +233,30 @@ fn search_sync(
     Ok(SearchResponse {
         query,
         page,
-        has_more: offset.saturating_add(results.len()) < count,
+        has_more,
         results,
     })
 }
 
 fn make_snippet(body: &str, query: &str) -> String {
     let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.chars().count() <= 220 { return normalized; }
+    let chars = normalized.chars().collect::<Vec<_>>();
+    if chars.len() <= 220 { return normalized; }
+
     let needle = query.split_whitespace().next().unwrap_or("").to_lowercase();
     let lower = normalized.to_lowercase();
-    let start = if needle.is_empty() { 0 } else { lower.find(&needle).unwrap_or(0) };
-    let start = start.saturating_sub(70);
-    let end = (start + 220).min(normalized.len());
-    let safe_end = normalized.char_indices().map(|(i, _)| i).take_while(|i| *i <= end).last().unwrap_or(0);
-    let safe_start = normalized.char_indices().map(|(i, _)| i).find(|i| *i >= start).unwrap_or(0);
-    let excerpt = &normalized[safe_start..safe_end];
-    format!("{}{}{}", if safe_start > 0 { "…" } else { "" }, excerpt, if safe_end < normalized.len() { "…" } else { "" })
+    let match_char = if needle.is_empty() {
+        0
+    } else {
+        lower.find(&needle)
+            .map(|byte_index| lower[..byte_index].chars().count())
+            .unwrap_or(0)
+    };
+    let start = match_char.saturating_sub(70);
+    let excerpt = chars.iter().skip(start).take(220).collect::<String>();
+    let has_prefix = start > 0;
+    let has_suffix = start + excerpt.chars().count() < chars.len();
+    format!("{}{}{}", if has_prefix { "…" } else { "" }, excerpt, if has_suffix { "…" } else { "" })
 }
 
 fn validate_bind(bind: SocketAddr) -> Result<()> {
