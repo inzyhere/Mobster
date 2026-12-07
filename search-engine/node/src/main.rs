@@ -996,6 +996,10 @@ async fn main() -> Result<()> {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
             frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
+            // Revisit successfully fetched pages every seven days. The batch
+            // cap prevents one CLI invocation from flooding the frontier.
+            let recrawled = frontier.requeue_stale_done(now, 7 * 24 * 60 * 60, max_pages)?;
+            info!(recrawled, "stale pages queued for freshness recrawl");
 
             let archive_path = data_dir.join("crawl.warc.gz");
             let mut processed = 0usize;
