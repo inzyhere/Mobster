@@ -48,7 +48,7 @@ fn validate_warc_member(bytes: &[u8]) -> bool {
         .and_then(|end| end.checked_add(4))
         .is_some_and(|end| end == bytes.len()
             && response_record
-            && bytes[end - 4..] == *b"\r\n\r\n")
+            && &bytes[end - 4..] == b"\r\n\r\n")
 }
 
 /// Retain only complete, CRC-valid gzip members with a valid WARC response envelope.
@@ -250,6 +250,26 @@ mod tests {
         let mut bytes = std::fs::read(&path).unwrap();
         *bytes.last_mut().unwrap() ^= 0xff;
         std::fs::write(&path, bytes).unwrap();
+
+        let report = recover_archive(&path).unwrap();
+        assert_eq!(report.complete_members, 1);
+        assert_eq!(report.valid_bytes, valid_len);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), valid_len);
+    }
+
+    #[test]
+    fn recovery_rejects_valid_gzip_with_invalid_warc_payload() {
+        use flate2::write::GzEncoder;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("invalid-record.warc.gz");
+        append_response(&path, "https://example.org/good", "HTTP/1.1 200 OK", &[], b"good").unwrap();
+        let valid_len = std::fs::metadata(&path).unwrap().len();
+
+        let file = OpenOptions::new().append(true).open(&path).unwrap();
+        let mut encoder = GzEncoder::new(file, Compression::default());
+        encoder.write_all(b"this is gzip-valid but not a WARC response").unwrap();
+        encoder.finish().unwrap().sync_all().unwrap();
 
         let report = recover_archive(&path).unwrap();
         assert_eq!(report.complete_members, 1);
