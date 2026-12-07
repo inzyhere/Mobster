@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, HashSet};
 use url::Url;
 
@@ -55,6 +55,8 @@ impl PeerRegistry {
         for peer in peers {
             validate_node_id(&peer.node_id)?;
             let parsed = Url::parse(&peer.base_url)?;
+            crate::url_safety::validate_crawl_url(&peer.base_url)
+                .context("trusted peer URL failed public-address URL policy")?;
             if parsed.scheme() != "https"
                 || parsed.host_str().is_none()
                 || !parsed.username().is_empty()
@@ -227,6 +229,10 @@ mod tests {
         assert!(PeerRegistry::new(vec![TrustedPeer {
             node_id: "node_identity_0003".into(),
             base_url: "http://search.example".into(),
+        }]).is_err());
+        assert!(PeerRegistry::new(vec![TrustedPeer {
+            node_id: "node_identity_0004".into(),
+            base_url: "https://127.0.0.1:443".into(),
         }]).is_err());
     }
 
