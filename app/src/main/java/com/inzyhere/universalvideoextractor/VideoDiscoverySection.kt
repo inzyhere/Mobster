@@ -1182,7 +1182,7 @@ fun VideoDiscoverySection(
             }
         }
         if (videos.isNotEmpty() && loading) {
-            items(2, key = { "append-skeleton-$it" }) { FeedSkeletonCard() }
+            item(key = "append-skeleton") { FeedSkeletonCard() }
         }
         item {
             when {
@@ -1840,25 +1840,29 @@ private fun copyFeedLink(context: Context, url: String) {
 private fun FeedSkeletonCard() {
     val shape = RoundedCornerShape(MobsterCorners.card)
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+        Column(
+            Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+        ) {
+            // Fixed geometry: no shimmer, translation, or animated placement that
+            // can make the feed body appear to move while the user scrolls.
             Box(
-                Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(13.dp))
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(13.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(38.dp).clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surfaceVariant))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Box(Modifier.fillMaxWidth(0.78f).height(12.dp).clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant))
-                    Box(Modifier.fillMaxWidth(0.46f).height(10.dp).clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant))
-                }
-            }
+            Box(
+                Modifier.fillMaxWidth(0.78f).height(12.dp).clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
+            Box(
+                Modifier.fillMaxWidth(0.46f).height(10.dp).clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
         }
     }
 }
