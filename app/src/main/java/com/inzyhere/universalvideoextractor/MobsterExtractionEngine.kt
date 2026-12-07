@@ -27,7 +27,9 @@ internal object MobsterExtractionEngine {
         val headers: Map<String, String> = emptyMap(),
         val forceRefresh: Boolean = false,
         val preferredVideoCodec: String? = null,
-        val maxVideoHeight: Int? = null
+        val maxVideoHeight: Int? = null,
+        /** Optional catalogue identity; never inferred from a generic source URL. */
+        val contentContext: CatalogContentContext? = null
     )
 
     data class Descriptor(
