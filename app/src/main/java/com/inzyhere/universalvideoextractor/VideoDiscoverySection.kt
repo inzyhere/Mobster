@@ -217,6 +217,28 @@ fun VideoDiscoverySection(
     onOpenCommunity: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var homeScreenResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> homeScreenResumed = true
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> homeScreenResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            context.startService(
+                Intent(context, MobsterPlaybackService::class.java)
+                    .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK)
+            )
+        }
+    }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
@@ -438,7 +460,12 @@ fun VideoDiscoverySection(
                             .onFailure { android.util.Log.w("MobsterFeed", "Optional recommendation sync unavailable; continuing locally", it) }
                     }
                 }
-                MobsterCloudInteractions.awaitEngagementEvents()
+                // Cloud event delivery must not delay discovery's first result.
+                // Ranking uses the locally available profile for this request.
+                scope.launch(Dispatchers.IO) {
+                    runCatching { MobsterCloudInteractions.awaitEngagementEvents() }
+                        .onFailure { android.util.Log.w("MobsterFeed", "Engagement sync delayed; loading feed locally", it) }
+                }
                 val profile = FeedEngagement.profile(context)
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
                 val discoverySurface = when (search.trim().lowercase()) {
@@ -877,7 +904,17 @@ fun VideoDiscoverySection(
 
     // Select the Home card nearest the viewport centre. Only that card owns
     // the shared player, so scrolling replaces the current source.
-    LaunchedEffect(listState, videos, videoItemsStartIndex) {
+    LaunchedEffect(listState, videos, videoItemsStartIndex, homeScreenResumed) {
+        if (!homeScreenResumed) {
+            if (activePlayer != null) {
+                context.startService(
+                    Intent(context, MobsterPlaybackService::class.java)
+                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK)
+                )
+                activePlayer = null
+            }
+            return@LaunchedEffect
+        }
         snapshotFlow {
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
@@ -886,6 +923,7 @@ fun VideoDiscoverySection(
                 video to abs((info.offset + info.size / 2) - center)
             }.minByOrNull { it.second }?.first
         }.distinctUntilChanged().debounce(180).collect { candidate ->
+            if (!homeScreenResumed) return@collect
             if (candidate == null || candidate.url == suppressedAutoPlayUrl) {
                 // A Home player is service-owned, so removing its card from the
                 // composition does not stop playback by itself. Stop it explicitly.
