@@ -71,22 +71,41 @@ async fn ensure_robots(
     robots_url.set_query(None);
     robots_url.set_fragment(None);
 
-    let response = match fetch::fetch_public(robots_url.as_str()).await {
-        Ok(response) => response,
-        Err(error) => {
-            let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-            frontier.retry_at(original_job_url, retry_at, &format!("robots fetch failed: {error}"))?;
-            return Ok(None);
+    let mut visited_robots = HashSet::new();
+    let mut fetched = None;
+    for _ in 0..=MAX_REDIRECTS {
+        if !visited_robots.insert(robots_url.as_str().to_owned()) {
+            break;
         }
+        let response = match fetch::fetch_public(robots_url.as_str()).await {
+            Ok(response) => response,
+            Err(error) => {
+                let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+                frontier.retry_at(original_job_url, retry_at, &format!("robots fetch failed: {error}"))?;
+                return Ok(None);
+            }
+        };
+        if fetch::is_redirect_status(response.status_code) {
+            let Some(location) = header_value(&response, "location") else { break };
+            robots_url = fetch::redirect_target(&robots_url, location)?;
+            continue;
+        }
+        fetched = Some(response);
+        break;
+    }
+
+    let Some(response) = fetched else {
+        let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+        frontier.retry_at(original_job_url, retry_at, "robots redirect chain failed")?;
+        return Ok(None);
     };
 
-    if fetch::is_redirect_status(response.status_code)
-        || response.status_code == 429
+    if response.status_code == 429
         || (500..=599).contains(&response.status_code)
         || response.body.len() > 512 * 1024
     {
         let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-        frontier.retry_at(original_job_url, retry_at, "robots response requires retry");
+        frontier.retry_at(original_job_url, retry_at, "robots response requires retry")?;
         return Ok(None);
     }
 
@@ -103,7 +122,7 @@ async fn ensure_robots(
     frontier.cache_robots(&host, response.status_code, &body, now)?;
     let delay_ms = polite_delay_ms(&policy);
     schedule_origin(frontier, &host, now, delay_ms)?;
-    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+    tokio::time::sleep(Duration::from_secs(delay_seconds(delay_ms) as u64)).await;
     Ok(Some(policy))
 }
 
@@ -199,7 +218,7 @@ pub async fn crawl_one(
             let next = fetch::redirect_target(&current, location)
                 .context("validate crawler redirect target")?;
             redirects += 1;
-            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            tokio::time::sleep(Duration::from_secs(delay_seconds(delay_ms) as u64)).await;
             current = next;
             continue;
         }
