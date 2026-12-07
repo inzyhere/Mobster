@@ -349,8 +349,8 @@ mod tests {
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let query = parser.parse_query("robots").unwrap();
-        let count = searcher.search(&query, &Count).unwrap();
-        assert!(count >= 1);
+        let hits = searcher.search(&query, &TopDocs::with_limit(10)).unwrap();
+        assert!(!hits.is_empty());
     }
 
     #[test]
