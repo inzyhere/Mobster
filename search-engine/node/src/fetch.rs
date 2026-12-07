@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::{
     Client,
-    header::{ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH},
+    header::{ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH, IF_MODIFIED_SINCE, IF_NONE_MATCH},
 };
 use std::{collections::HashSet, net::IpAddr, time::Duration};
 use url::Url;
@@ -21,9 +21,17 @@ pub struct FetchedResponse {
     pub body: Vec<u8>,
 }
 
-/// Fetch exactly one URL without following redirects. The crawler must check
-/// robots policy for each redirect destination before calling this again.
+/// Fetch without conditional headers. Used for robots.txt and first-time fetches.
 pub async fn fetch_public(raw_url: &str) -> Result<FetchedResponse> {
+    fetch_public_conditional(raw_url, None, None).await
+}
+
+/// Fetch exactly one URL with optional HTTP validators, without following redirects.
+pub async fn fetch_public_conditional(
+    raw_url: &str,
+    etag: Option<&str>,
+    last_modified: Option<&str>,
+) -> Result<FetchedResponse> {
     let current = crate::url_safety::validate_crawl_url(raw_url)?;
     if current.as_str().len() > MAX_URL_BYTES {
         bail!("crawler URL exceeds {MAX_URL_BYTES} bytes");
@@ -51,10 +59,16 @@ pub async fn fetch_public(raw_url: &str) -> Result<FetchedResponse> {
     }
 
     let client = builder.build().context("build pinned crawler HTTP client")?;
-    let response = client.get(current.clone())
+    let mut request = client.get(current.clone())
         .header(ACCEPT, "text/html, text/plain;q=0.9, */*;q=0.1")
-        .header(ACCEPT_ENCODING, "identity")
-        .send().await.context("send crawler HTTP request")?;
+        .header(ACCEPT_ENCODING, "identity");
+    if let Some(etag) = etag.filter(|value| !value.is_empty() && value.len() <= 4_096) {
+        request = request.header(IF_NONE_MATCH, etag);
+    }
+    if let Some(last_modified) = last_modified.filter(|value| !value.is_empty() && value.len() <= 256) {
+        request = request.header(IF_MODIFIED_SINCE, last_modified);
+    }
+    let response = request.send().await.context("send crawler HTTP request")?;
 
     let status = response.status();
     let mut connection_tokens = HashSet::new();
