@@ -1,7 +1,5 @@
 package com.inzyhere.universalvideoextractor
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -21,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -37,7 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MusicNote
@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -180,7 +181,7 @@ private fun DiscoverySearchScreen(
     var query by remember { mutableStateOf(defaultQuery) }
     var selectedTab by remember {
         mutableStateOf(
-            initialTab.takeIf { it in setOf("All", "Videos", "Music", "Shorts", "Live") } ?: "All"
+            initialTab.takeIf { it in setOf("All", "Web", "Videos", "Playlists", "Music", "Shorts", "Live") } ?: "All"
         )
     }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
@@ -210,6 +211,8 @@ private fun DiscoverySearchScreen(
     var searchGeneration by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("Search videos, music and creators across supported platforms") }
     var hasSearched by remember { mutableStateOf(false) }
+    var selectedProvider by remember { mutableStateOf("All providers") }
+    var showProviderFilters by remember { mutableStateOf(false) }
 
     fun surfaceFor(tab: String): String = when (tab) {
         "Videos" -> "videos"
@@ -306,6 +309,18 @@ private fun DiscoverySearchScreen(
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false) {
         val clean = term.trim()
         if (clean.isBlank() || (append && loading)) return
+        if (tab == "Web") {
+            query = clean
+            selectedTab = "Web"
+            hasSearched = true
+            focusManager.clearFocus()
+            status = "Google search results open in Mobster Browser"
+            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                putExtra(BrowserActivity.EXTRA_START_URL,
+                    "https://www.google.com/search?q=${Uri.encode(clean)}")
+            })
+            return
+        }
         val candidateAddress = if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
             clean
         } else {
@@ -560,10 +575,10 @@ private fun DiscoverySearchScreen(
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { runSearch(query) },
-                            enabled = query.isNotBlank()
+                            onClick = { showProviderFilters = true },
+                            enabled = hasSearched
                         ) {
-                            Icon(Icons.Outlined.Search, contentDescription = "Search")
+                            Icon(Icons.Outlined.Tune, contentDescription = "Filter results")
                         }
                         if (query.isNotBlank()) IconButton(onClick = {
                             query = ""
@@ -575,17 +590,6 @@ private fun DiscoverySearchScreen(
                             hasSearched = false
                         }) {
                             Icon(Icons.Outlined.Clear, contentDescription = "Clear search")
-                        }
-                        IconButton(onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val pasted = runCatching {
-                                clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-                                    ?.coerceToText(context)?.toString()?.trim()
-                            }.getOrNull().orEmpty()
-                            if (pasted.isNotBlank()) query = pasted
-                            else Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Icon(Icons.Outlined.ContentPaste, contentDescription = "Paste link")
                         }
                     }
                 },
@@ -698,10 +702,11 @@ private fun DiscoverySearchScreen(
 
         if (hasSearched) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("All", "Videos", "Music", "Shorts", "Live").forEach { tab ->
+                listOf("All", "Web", "Videos", "Playlists", "Music", "Shorts", "Live").forEach { tab ->
                     FilterChip(
                         selected = selectedTab == tab,
                         onClick = { if (selectedTab != tab) runSearch(query, tab) },
@@ -718,15 +723,30 @@ private fun DiscoverySearchScreen(
             Text(status, Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xxs),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (results.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-                    horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { returnResultsToHome() }) {
-                        Text("Show ${results.size} results in Home")
+            if (selectedTab == "Web") {
+                Surface(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(MobsterSpacing.md)
+                        .clickable {
+                            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                                putExtra(BrowserActivity.EXTRA_START_URL,
+                                    "https://www.google.com/search?q=${Uri.encode(query)}")
+                            })
+                        },
+                    shape = RoundedCornerShape(MobsterCorners.card),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Column(Modifier.padding(MobsterSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.Search, null, Modifier.size(36.dp),
+                            tint = MaterialTheme.colorScheme.primary)
+                        Text("Google search results", style = MaterialTheme.typography.titleMedium)
+                        Text("Open web results in Mobster Browser",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-            }
-            if (selectedTab == "Shorts") {
+            } else if (selectedTab == "Shorts") {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -762,7 +782,7 @@ private fun DiscoverySearchScreen(
                                 MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                         }
                     }
-                    if (results.isEmpty() && playlists.isEmpty() && !loading) {
+                    if (results.isEmpty() && playlists.isEmpty() && !loading && selectedTab != "Playlists") {
                         item {
                             Surface(
                                 onClick = { runSearch(query, selectedTab, append = hasMore) },
@@ -781,7 +801,12 @@ private fun DiscoverySearchScreen(
                             }
                         }
                     }
-                    items(playlists, key = { "playlist:${it.url}" }) { playlist ->
+                    items(
+                        if (selectedTab == "Playlists" || selectedTab == "All") playlists.filter {
+                            selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
+                        } else emptyList(),
+                        key = { "playlist:${it.url}" }
+                    ) { playlist ->
                         Card(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 context.startActivity(Intent(context, SearchActivity::class.java).apply {
@@ -809,7 +834,18 @@ private fun DiscoverySearchScreen(
                             }
                         }
                     }
-                    items(results, key = { it.url }) { item ->
+                    items(
+                        results.filter { item ->
+                            (selectedProvider == "All providers" || item.platform.equals(selectedProvider, ignoreCase = true)) &&
+                            when (selectedTab) {
+                                "Videos" -> !item.isLive && !isShortSearchResult(item)
+                                "Live" -> item.isLive
+                                "Playlists" -> false
+                                else -> true
+                            }
+                        },
+                        key = { it.url }
+                    ) { item ->
                         SearchResultCard(item = item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
                     }
                     item {
@@ -835,6 +871,42 @@ private fun DiscoverySearchScreen(
         MobsterBottomBar(selectedTab = 6, onSelect = { destination ->
             if (destination != 6) onNavigate(destination)
         })
+    }
+    if (showProviderFilters) {
+        val providers = (results.map { it.platform } + playlists.map { it.platform })
+            .filter { it.isNotBlank() }.distinct().sorted()
+        AlertDialog(
+            onDismissRequest = { showProviderFilters = false },
+            title = { Text("Filter search results") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                    (listOf("All providers") + providers).forEach { provider ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { selectedProvider = provider },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.RadioButton(
+                                selected = selectedProvider == provider,
+                                onClick = { selectedProvider = provider }
+                            )
+                            Text(provider)
+                        }
+                    }
+                    Text("Use the tabs to filter videos, playlists, Shorts, music and live results.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProviderFilters = false }) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    selectedProvider = "All providers"
+                    showProviderFilters = false
+                }) { Text("Reset") }
+            }
+        )
     }
     downloadTarget?.let { item ->
         val headers = org.json.JSONObject().apply {
@@ -946,7 +1018,7 @@ private fun SearchResultCard(
     onDownload: () -> Unit
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay),
         shape = RoundedCornerShape(MobsterCorners.card),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
