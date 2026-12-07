@@ -6,7 +6,7 @@
 
 - `crawl-once <url> [data-dir]` queues and processes the specified URL.
 - `crawl-run <seed-url> <max-pages:1-1000> [data-dir]` processes a bounded queue, discovers HTML anchor links, robots.txt Sitemap directives, sitemap XML entries and basic RSS/Atom links, then waits up to 60 seconds for delayed work.
-- SQLite persists normalized URL frontier state, leases, retries, per-origin scheduling and robots responses. The global frontier is capped at one million records; active per-host queue size is capped by the worker; crawl depth is capped at 32.
+- SQLite persists normalized URL frontier state, leases, retries, per-origin scheduling, robots responses and successful-completion timestamps. `crawl-run` requeues completed pages after seven days, with the requeue batch capped by the requested `max-pages`. The global frontier is capped at one million records; active per-host queue size is capped by the worker; crawl depth is capped at 32.
 - Only one active lease per origin is issued. Default politeness delay is at least one second. Robots Crawl-delay is bounded and persisted.
 - Lease renewal and all frontier state transitions are fenced by the exact lease deadline and current time; an expired worker cannot complete, retry or fail a job reclaimed by another worker.
 - Every HTTP request resolves DNS once, rejects the entire hostname if any answer is non-public, and pins the accepted addresses into a no-proxy reqwest client. DNS, connect and total request timeouts are bounded.
@@ -32,7 +32,7 @@
 ## Remaining limitations
 
 - The worker is sequential and CLI-driven, not an always-on daemon. There is no global worker semaphore, crawler admin API or production crawl observability.
-- Sitemap ingestion, freshness-based recrawling, Retry-After HTTP-date parsing and query-parameter/calendar trap detection are not implemented.
+- Freshness recrawling uses one fixed seven-day interval rather than page-specific change rates. Retry-After HTTP-date parsing and query-parameter/calendar trap detection are not implemented.
 - The HTML parser is lightweight, not a standards-compliant HTML5 parser. It extracts basic anchor links and visible text; meta descriptions, language hints and JavaScript-rendered content are not supported.
 - Compressed response bodies are rejected. There is no browser-grade decompression or content pipeline.
 - WARC append and SQLite link enqueue are not one atomic transaction. Recovery behavior under process crashes is source-tested only; full power-loss and directory-entry durability are not established.
@@ -47,6 +47,7 @@
 - Missing/oversized Content-Length, chunked responses, oversized bodies, compressed responses and slow streams.
 - HTML noindex/nofollow and X-Robots-Tag.
 - Duplicate URLs, URL normalization, link extraction from hostile/malformed HTML.
+- Seven-day recrawl eligibility, bounded requeue batches, and successful-fetch timestamps surviving a frontier database restart.
 - Per-origin concurrency and persisted crawl delay after restart.
 - Disk full, interrupted WARC append, partial gzip member, SQLite crash recovery and reindex-from-WARC.
 
