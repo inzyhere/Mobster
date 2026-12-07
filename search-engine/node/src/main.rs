@@ -658,7 +658,7 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         } else {
             normalized_url.clone()
         };
-        let indexed_host = Url::parse(&indexed_url).ok()
+        let indexed_host = url::Url::parse(&indexed_url).ok()
             .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
             .unwrap_or_else(|| host.clone());
         // Remove the fetched and canonical URL before writing the replacement.
