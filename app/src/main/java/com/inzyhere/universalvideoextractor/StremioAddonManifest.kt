@@ -34,8 +34,11 @@ internal data class StremioAddonManifest(
     val supportsMovie: Boolean get() = "movie" in types
     val supportsSeries: Boolean get() = "series" in types
 
+    fun canBrowseCatalogue(): Boolean =
+        supportsCatalog && supportsMeta && (supportsMovie || supportsSeries)
+
     fun canResolveCatalogueContent(): Boolean =
-        supportsCatalog && supportsMeta && supportsStream && (supportsMovie || supportsSeries)
+        canBrowseCatalogue() && supportsStream
 
     companion object {
         private val safeId = Regex("[A-Za-z0-9._:-]{1,256}")
