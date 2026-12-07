@@ -10,6 +10,7 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -27,6 +28,14 @@ internal class StremioAddonManifestTransport(
     private val maxRedirects: Int = 5,
     private val maxBodyBytes: Int = 512 * 1024
 ) {
+    init {
+        require(connectTimeoutMs in 1..30_000)
+        require(readTimeoutMs in 1..30_000)
+        require(maxRedirects in 0..10)
+        require(maxBodyBytes in 1..(512 * 1024))
+    }
+
+    /** Call from a background thread; DNS and socket operations are blocking. */
     fun fetchManifest(initialUrl: String): String {
         require(StremioAddonNetworkPolicy.isAllowedHttpsUrl(initialUrl)) { "Manifest URL is not allowed" }
         var currentUrl = initialUrl
@@ -41,7 +50,7 @@ internal class StremioAddonManifestTransport(
             } else {
                 check(response.status == 200) { "Manifest server returned HTTP ${response.status}" }
                 val contentType = response.headers["content-type"]?.substringBefore(';')
-                    ?.trim()?.lowercase()
+                    ?.trim()?.lowercase(Locale.ROOT)
                 check(contentType == "application/json" || contentType?.endsWith("+json") == true) {
                     "Manifest response is not JSON"
                 }
@@ -56,6 +65,12 @@ internal class StremioAddonManifestTransport(
         val headers: Map<String, String>,
         val body: ByteArray
     )
+
+    fun fetchAndParse(initialUrl: String): StremioAddonManifest {
+        val json = fetchManifest(initialUrl)
+        return StremioAddonManifest.parse(initialUrl, json)
+            ?: throw IllegalStateException("Manifest JSON is invalid or unsupported")
+    }
 
     private fun executeSingleHop(url: String): HttpResponse {
         val uri = URI(url)
@@ -182,13 +197,22 @@ internal class StremioAddonManifestTransport(
         }
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
+        if (expected != null) {
+            var remaining = expected
+            while (remaining > 0) {
+                val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                if (count < 0) throw EOFException("Truncated manifest response")
+                output.write(buffer, 0, count)
+                remaining -= count
+            }
+            return output.toByteArray()
+        }
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
             check(output.size() + count <= limit) { "Manifest response exceeds size limit" }
             output.write(buffer, 0, count)
         }
-        if (expected != null) check(output.size().toLong() == expected) { "Truncated manifest response" }
         return output.toByteArray()
     }
 
