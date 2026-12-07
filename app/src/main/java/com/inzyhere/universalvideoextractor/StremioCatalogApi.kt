@@ -169,8 +169,10 @@ internal object StremioCatalogApi {
             "Source URL is not allowed"
         }
         val manifest = URI(manifestUrl)
+        // Build from already-validated origin and pre-encoded path/query. The
+        // multi-argument URI constructor would escape '%' a second time.
         val endpoint = URI(
-            "https", null, manifest.host, 443, path, query, null
+            "https://${manifest.host}$path" + (query?.let { "?$it" } ?: "")
         ).toASCIIString()
         check(StremioAddonNetworkPolicy.isAllowedHttpsUrl(endpoint)) {
             "Generated source endpoint is not allowed"
