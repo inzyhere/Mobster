@@ -41,34 +41,9 @@ internal data class StremioAddonManifest(
         private val safeId = Regex("[A-Za-z0-9._:-]{1,256}")
         private val safeType = Regex("[a-z][a-z0-9_-]{0,31}")
 
-        /**
-         * Accept only HTTPS host-based manifest URLs. This is an early syntactic
-         * guard, not a substitute for DNS/IP and redirect validation at request time.
-         */
-        fun isAllowedManifestUrl(raw: String): Boolean {
-            if (raw.isBlank() || raw.length > 2048 || raw.any { it.isWhitespace() || it.isISOControl() }) {
-                return false
-            }
-            val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return false
-            val host = uri.host?.lowercase(Locale.ROOT)?.removeSuffix(".") ?: return false
-            if (!uri.scheme.equals("https", ignoreCase = true)) return false
-            if (uri.userInfo != null || uri.fragment != null || uri.port !in listOf(-1, 443)) return false
-            if (host == "localhost" || host.endsWith(".localhost") ||
-                host.endsWith(".local") || host.endsWith(".internal") ||
-                host.endsWith(".test") || host.endsWith(".invalid")
-            ) return false
-            // Reject IPv4/IPv6 literals here; transport must resolve and validate DNS.
-            if (host.startsWith("[") || host.contains(":") ||
-                host.matches(Regex("\\d{1,3}(?:\\.\\d{1,3}){3}"))
-            ) return false
-            if (!host.contains('.') || host.length > 253) return false
-            return host.split('.').all { label ->
-                label.length in 1..63 &&
-                    label.first().isLetterOrDigit() &&
-                    label.last().isLetterOrDigit() &&
-                    label.all { it.isLetterOrDigit() || it == '-' }
-            }
-        }
+        /** Early syntactic check; DNS and connection peer validation are transport responsibilities. */
+        fun isAllowedManifestUrl(raw: String): Boolean =
+            StremioAddonNetworkPolicy.isAllowedHttpsUrl(raw)
 
         fun parse(manifestUrl: String, raw: String): StremioAddonManifest? {
             if (!isAllowedManifestUrl(manifestUrl) || raw.isBlank() || raw.length > 512 * 1024) return null
