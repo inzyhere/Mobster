@@ -93,6 +93,10 @@ impl Frontier {
         if !has_completed_at {
             connection.execute("ALTER TABLE frontier ADD COLUMN completed_at INTEGER", [])?;
         }
+        connection.execute_batch(
+            "CREATE INDEX IF NOT EXISTS frontier_completed_at_idx
+             ON frontier(state, completed_at);"
+        )?;
         Ok(Self { connection })
     }
 
