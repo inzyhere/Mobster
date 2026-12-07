@@ -22,6 +22,75 @@ pub struct RecoveryReport {
     pub truncated_bytes: u64,
 }
 
+#[derive(Debug)]
+pub struct ArchivedResponse {
+    pub target_url: String,
+    pub status_line: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// Visit each complete response record after repairing any invalid archive tail.
+/// Only one bounded gzip member is decompressed at a time.
+pub fn for_each_response<F>(archive_path: &Path, mut visit: F) -> Result<u64>
+where
+    F: FnMut(ArchivedResponse) -> Result<()>,
+{
+    use flate2::bufread::GzDecoder;
+
+    recover_archive(archive_path)?;
+    let file = OpenOptions::new().read(true).open(archive_path)
+        .with_context(|| format!("open WARC archive {} for replay", archive_path.display()))?;
+    let mut reader = BufReader::new(file);
+    let mut visited = 0u64;
+
+    loop {
+        if reader.fill_buf()?.is_empty() { break; }
+        let mut decoded = Vec::new();
+        {
+            let decoder = GzDecoder::new(&mut reader);
+            let mut bounded = decoder.take((MAX_WARC_MEMBER_BYTES + 1) as u64);
+            bounded.read_to_end(&mut decoded)
+                .context("decompress WARC member during replay")?;
+        }
+        if decoded.len() > MAX_WARC_MEMBER_BYTES || !validate_warc_member(&decoded) {
+            return Err(anyhow!("archive changed or became invalid during replay"));
+        }
+
+        let header_end = decoded.windows(4).position(|window| window == b"\\r\\n\\r\\n")
+            .ok_or_else(|| anyhow!("WARC header terminator missing"))?;
+        let warc_header = std::str::from_utf8(&decoded[..header_end])
+            .context("WARC header is not UTF-8")?;
+        let target_url = warc_header.lines()
+            .find_map(|line| line.strip_prefix("WARC-Target-URI: "))
+            .ok_or_else(|| anyhow!("WARC target URI missing"))?
+            .to_owned();
+        let content_length = warc_header.lines()
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+            .ok_or_else(|| anyhow!("WARC content length missing"))?
+            .parse::<usize>()
+            .context("invalid WARC content length")?;
+        let block_start = header_end + 4;
+        let block = &decoded[block_start..block_start + content_length];
+        let http_header_end = block.windows(4).position(|window| window == b"\\r\\n\\r\\n")
+            .ok_or_else(|| anyhow!("embedded HTTP header terminator missing"))?;
+        let http_header = std::str::from_utf8(&block[..http_header_end])
+            .context("embedded HTTP headers are not UTF-8")?;
+        let mut lines = http_header.split("\\r\\n");
+        let status_line = lines.next().ok_or_else(|| anyhow!("HTTP status line missing"))?.to_owned();
+        let mut headers = Vec::new();
+        for line in lines {
+            let (name, value) = line.split_once(':')
+                .ok_or_else(|| anyhow!("malformed embedded HTTP header"))?;
+            headers.push((name.to_owned(), value.trim_start().to_owned()));
+        }
+        let body = block[http_header_end + 4..].to_vec();
+        visit(ArchivedResponse { target_url, status_line, headers, body })?;
+        visited = visited.saturating_add(1);
+    }
+    Ok(visited)
+}
+
 fn validate_warc_member(bytes: &[u8]) -> bool {
     let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
         return false;
