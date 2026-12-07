@@ -32,6 +32,10 @@ use url::Url;
 
 const DEFAULT_DATA_DIR: &str = "./mobster-search-data";
 const MAX_QUERY_CHARS: usize = 512;
+const MAX_URL_BYTES: usize = 2_048;
+const MAX_TITLE_BYTES: usize = 512;
+const MAX_DESCRIPTION_BYTES: usize = 4_096;
+const MAX_BODY_BYTES: usize = 1_048_576;
 const MAX_PAGE: usize = 100;
 const DEFAULT_PAGE_SIZE: usize = 10;
 const MAX_PAGE_SIZE: usize = 20;
@@ -142,6 +146,16 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         if line.trim().is_empty() { continue; }
         let doc: IngestDocument = serde_json::from_str(&line)
             .with_context(|| format!("parse JSON on line {}", line_no + 1))?;
+        if doc.url.len() > MAX_URL_BYTES
+            || doc.title.trim().is_empty()
+            || doc.title.len() > MAX_TITLE_BYTES
+            || doc.description.len() > MAX_DESCRIPTION_BYTES
+            || doc.body.len() > MAX_BODY_BYTES
+        {
+            warn!(line = line_no + 1, "skipping document that exceeds ingestion limits or has an empty title");
+            continue;
+        }
+
         let (normalized_url, host) = match normalize_url(&doc.url) {
             Ok(value) => value,
             Err(error) => {
@@ -358,5 +372,13 @@ mod tests {
         let body = "word ".repeat(100);
         let snippet = make_snippet(&body, "word");
         assert!(snippet.chars().count() <= 222);
+    }
+
+    #[test]
+    fn ingestion_limits_are_explicit_and_bounded() {
+        assert!(MAX_URL_BYTES < 4_096);
+        assert!(MAX_TITLE_BYTES < 1_024);
+        assert!(MAX_DESCRIPTION_BYTES < 8_192);
+        assert!(MAX_BODY_BYTES <= 1_048_576);
     }
 }
