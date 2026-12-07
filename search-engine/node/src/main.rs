@@ -397,8 +397,7 @@ fn html_attribute<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
         let name = &tag[name_start..position];
         while position < bytes.len() && bytes[position].is_ascii_whitespace() { position += 1; }
         if position >= bytes.len() || bytes[position] != b'=' { continue; }
-        position += 1;
-        while position < bytes.len() && bytes[position].is_ascii_whitespace() { position += 1; }
+        position += 1;        while position < bytes.len() && bytes[position].is_ascii_whitespace() { position += 1; }
         if position >= bytes.len() { break; }
         let value = if bytes[position] == b'"' || bytes[position] == b'\'' {
             let quote = bytes[position];
@@ -609,6 +608,35 @@ fn extract_html_video_metadata(input: &str) -> Vec<VideoMetadata> {
         if videos.len() >= MAX_VIDEO_OBJECTS_PER_PAGE { break; }
     }
     if !videos.is_empty() { return videos; }
+
+    // Native HTML video elements often expose a stable poster image even
+    // when the page has no JSON-LD or Open Graph video metadata. Keep the
+    // poster only; never persist the media src from <video> or <source>.
+    let mut poster_videos = Vec::new();
+    let mut poster_search_from = 0usize;
+    while poster_videos.len() < MAX_VIDEO_OBJECTS_PER_PAGE {
+        let Some(relative) = lower.get(poster_search_from..).and_then(|tail| tail.find("<video")) else { break };
+        let start = poster_search_from + relative;
+        let boundary = lower.as_bytes().get(start + "<video".len()).copied();
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+            poster_search_from = start + "<video".len();
+            continue;
+        }
+        let Some(end) = find_html_tag_end(input, start) else { break };
+        let tag = &input[start..=end];
+        poster_search_from = end + 1;
+        let Some(poster) = html_attribute(tag, "poster")
+            .map(html_escape::decode_html_entities)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+        else { continue };
+        let mut metadata = page_metadata.clone();
+        if metadata.thumbnail_url.is_none() {
+            metadata.thumbnail_url = safe_metadata_url(Some(poster));
+        }
+        poster_videos.push(metadata);
+    }
+    if !poster_videos.is_empty() { return poster_videos; }
     vec![page_metadata]
 }
 
@@ -797,8 +825,7 @@ pub fn extract_html_links(input: &str, base_url: &str) -> Vec<String> {
                             }
                             _ => {}
                         }
-                    }
-                }
+                    }                }
             }
         }
         if skipped_raw_text { continue; }
@@ -1197,8 +1224,7 @@ async fn main() -> Result<()> {
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
             let (index, fields) = open_or_create_index(&data_dir)?;
             let count = ingest_jsonl(&index, &fields, Path::new(input))?;
-            info!(documents = count, "ingestion committed");
-        }
+            info!(documents = count, "ingestion committed");        }
         "ingest-warc" => {
             let input = args.get(1).ok_or_else(|| anyhow!("missing input WARC path"))?;
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
@@ -1597,8 +1623,7 @@ mod tests {
         assert!(html_has_video_metadata(r#"<meta property="og:video:secure_url" content="https://cdn.example/video.mp4">"#));
         assert!(html_has_video_metadata(r#"<video controls><source src="https://cdn.example/video.webm"></video>"#));
         assert!(html_has_video_metadata(r#"<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"https://cdn.example/video.mp4"}</script>"#));
-        assert!(html_has_video_metadata(r#"<iframe src="https://www.youtube.com/embed/abc123"></iframe>"#));
-        assert!(!html_has_video_metadata(r#"<meta property="og:title" content="A normal article"><p>Text</p>"#));
+        assert!(html_has_video_metadata(r#"<iframe src="https://www.youtube.com/embed/abc123"></iframe>"#));        assert!(!html_has_video_metadata(r#"<meta property="og:title" content="A normal article"><p>Text</p>"#));
         assert!(!html_has_video_metadata(r#"<video src="javascript:alert(1)"></video>"#));
     }
 
