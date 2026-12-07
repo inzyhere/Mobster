@@ -1342,6 +1342,7 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
         let mut processed = 0usize;
         let mut archived = 0usize;
         while processed < 50 {
+            if *shutdown_rx.borrow() { break; }
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
             let mut due = frontier.claim_due(now, 300, 1)?;
