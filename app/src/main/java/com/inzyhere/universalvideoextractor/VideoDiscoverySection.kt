@@ -982,15 +982,22 @@ fun VideoDiscoverySection(
             return@LaunchedEffect
         }
     }
-    LaunchedEffect(listState, videos.size, hasMore, feedQuery, loading, retryScheduled) {
+    LaunchedEffect(listState, videos.size, page, hasMore, feedQuery, loading, retryScheduled) {
         if (retryScheduled) return@LaunchedEffect
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+        // Observe both the viewport and the current item count. Watching only the
+        // last visible index can miss a newly appended page when the viewport's
+        // final visible index stays unchanged across a layout update.
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to layout.totalItemsCount
+        }
             .distinctUntilChanged()
-            .collect { lastVisible ->
-                val total = listState.layoutInfo.totalItemsCount
-                // Start the next request with roughly ten list items still ahead,
-                // not when the user reaches the final card or starts its playback.
-                if (!loading && hasMore && total > 0 && lastVisible >= total - 10) {
+            .collect { (lastVisible, total) ->
+                // Keep at least ten rows buffered. If the first batch is shorter
+                // than the viewport, this also fills the screen automatically.
+                val prefetchBoundary = (total - 10).coerceAtLeast(0)
+                if (!loading && hasMore && total > 0 && lastVisible >= prefetchBoundary) {
                     load(feedQuery, page + 1, append = true)
                 }
             }
