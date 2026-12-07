@@ -323,10 +323,18 @@ fn enqueue_discovered_links(
 }
 
 fn retry_after_seconds(response: &FetchedResponse, attempts: u32) -> i64 {
-    header_value(response, "retry-after")
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .map(|seconds| seconds.clamp(1, 3_600) as i64)
-        .unwrap_or_else(|| retry_backoff(attempts))
+    let Some(value) = header_value(response, "retry-after").map(str::trim) else {
+        return retry_backoff(attempts);
+    };
+    if let Ok(seconds) = value.parse::<u64>() {
+        return seconds.clamp(1, 3_600) as i64;
+    }
+    if let Ok(retry_at) = httpdate::parse_http_date(value) {
+        let remaining = retry_at.duration_since(SystemTime::now())
+            .unwrap_or_default().as_secs();
+        return remaining.clamp(1, 3_600) as i64;
+    }
+    retry_backoff(attempts)
 }
 
 fn retry_backoff(attempts: u32) -> i64 {
@@ -507,6 +515,32 @@ mod tests {
             ..response
         };
         assert_eq!(retry_after_seconds(&invalid, 2), 60);
+    }
+
+    #[test]
+    fn http_date_retry_after_is_parsed_and_bounded() {
+        let retry_at = SystemTime::now() + Duration::from_secs(1_800);
+        let response = FetchedResponse {
+            final_url: "https://example.org/".into(),
+            status_code: 503,
+            status_line: "HTTP/1.1 503 Service Unavailable".into(),
+            headers: vec![("Retry-After".into(), httpdate::fmt_http_date(retry_at))],
+            body: Vec::new(),
+        };
+        let delay = retry_after_seconds(&response, 1);
+        assert!((1_790..=1_800).contains(&delay));
+
+        let expired = FetchedResponse {
+            headers: vec![("Retry-After".into(), httpdate::fmt_http_date(SystemTime::UNIX_EPOCH))],
+            ..response.clone()
+        };
+        assert_eq!(retry_after_seconds(&expired, 1), 1);
+
+        let excessive = FetchedResponse {
+            headers: vec![("Retry-After".into(), httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(7_200)))],
+            ..response
+        };
+        assert_eq!(retry_after_seconds(&excessive, 1), 3_600);
     }
 
     #[test]
