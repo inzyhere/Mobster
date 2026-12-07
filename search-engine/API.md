@@ -51,13 +51,13 @@ Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing me
 
 ## Errors
 
-- 400: empty query or query parser rejected the expression.
+- 400: empty query, query longer than 512 Unicode characters, or query parser rejected the expression.
 - 500: index/search worker failure.
 - 503: search worker semaphore is closed during shutdown.
 
 ## Resource protection
 
-- Query length is bounded.
+- Query length is bounded; oversized queries are rejected rather than silently truncated.
 - Page and result count are bounded.
 - At most four blocking search workers run concurrently in the prototype.
 - Tantivy operations run on Tokio blocking workers, not on the async executor.
