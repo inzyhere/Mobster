@@ -147,7 +147,7 @@ fn read_bounded_line<R: BufRead>(
             if available.is_empty() {
                 return if !saw_bytes { Ok(None) } else { Ok(Some(!oversized)) };
             }
-            let newline = available.iter().position(|byte| *byte == b'\\n');
+            let newline = available.iter().position(|byte| *byte == b'\n');
             let consumed = newline.map_or(available.len(), |position| position + 1);
             let remaining = max_bytes.saturating_sub(buffer.len());
             let retained = consumed.min(remaining);
