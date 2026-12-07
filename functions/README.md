@@ -74,3 +74,9 @@ Audio social posts support optional, bounded `title` and `artist` metadata along
 The followed-user feed and public profile post list accept an optional `type` filter (`text`, `voice`, or `audio`; omit or use `all` for mixed posts). Filtering is performed in Firestore with a matching composite index, and cursors are validated against the selected type to prevent cross-filter pagination confusion.
 
 Uploaded audio posts require an explicit uploader declaration that the person owns the audio or has permission to share it on Mobster. The declaration and server timestamp are stored with the post for moderation context; this is not independent proof of copyright ownership or a substitute for a formal notice-and-takedown process. Post reports include a dedicated `copyright` reason so staff can triage rights complaints.
+
+## Global public video discovery
+
+The authenticated `GET /v1/discover/videos` endpoint queries independent public catalogues in parallel. The current server-side adapters are YouTube Data API (requires the `YOUTUBE_DATA_API_KEY` Firebase secret) and the Internet Archive Advanced Search API (public, no paid credential). Results are normalized into provider-neutral records and interleaved; opaque cursors preserve each provider's own pagination position. A failed provider is isolated from successful providers. Exhausting YouTube's shared daily quota does not suppress Internet Archive results.
+
+This is **multi-catalogue video discovery**, not a complete web index. It does not crawl the whole web, index arbitrary pages, or provide distributed search shards. The Android local discovery path separately queries additional public providers and search-indexed domains; its coverage depends on provider availability and public indexing. No claim of exhaustive web coverage is made.
