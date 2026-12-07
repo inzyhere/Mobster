@@ -1095,6 +1095,10 @@ mod tests {
             "https://example.org/"
         ).is_empty());
         assert!(header_has_nofollow(&[("X-Robots-Tag".into(), "nofollow".into())]));
+        assert!(extract_html_links(
+            r#"<meta name="MobsterBot/0.1" content="nofollow"><a href="/blocked">x</a>"#,
+            "https://example.org/"
+        ).is_empty());
     }
 
     #[test]
@@ -1104,6 +1108,7 @@ mod tests {
         assert!(!header_has_noindex(&[("X-Robots-Tag".into(), "index, follow".into())]));
         assert!(html_has_noindex(r#"<meta name="robots" content="index, noindex">"#));
         assert!(html_has_noindex(r#"<META content='none' name='MobsterBot'>"#));
+        assert!(html_has_noindex(r#"<meta name="MobsterBot/0.1" content="noindex">"#));
         assert!(!html_has_noindex(r#"<meta name="googlebot" content="noindex">"#));
         assert!(!html_has_noindex(r#"<meta name="robots" content="index, follow">"#));
     }
