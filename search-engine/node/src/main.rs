@@ -816,8 +816,9 @@ async fn main() -> Result<()> {
             while processed < max_pages {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
-                let Some(job) = frontier.claim_due(now, 3_600, 1)?.pop() else {
-                    let (queued, leased, _, _) = frontier.counts()?;
+                let mut due_jobs = frontier.claim_due(now, 3_600, 1)?;
+                let Some(job) = due_jobs.pop() else {
+                    let (queued, _, _, _) = frontier.counts()?;
                     if queued == 0 || idle_seconds >= 60 { break; }
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     idle_seconds += 1;
