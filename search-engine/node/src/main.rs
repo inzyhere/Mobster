@@ -536,6 +536,21 @@ fn collect_jsonld_videos<'a>(value: &'a serde_json::Value, output: &mut Vec<&'a 
     }
 }
 
+fn jsonld_video_identity(
+    video: &serde_json::Map<String, serde_json::Value>,
+    page_url: Option<&str>,
+) -> Option<String> {
+    // Only stable public page identities are used for deduplication.
+    // Never use contentUrl/embedUrl: those may be transient media endpoints.
+    ["@id", "url"]
+        .iter()
+        .filter_map(|key| video.get(*key))
+        .find_map(|value| {
+            let candidate = jsonld_string(value)?;
+            resolve_metadata_url(candidate, page_url)
+        })
+}
+
 fn safe_metadata_url(value: Option<String>) -> Option<String> {
     let value = value?;
     if value.len() > MAX_URL_BYTES { return None; }
@@ -602,6 +617,7 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
     let page_metadata = extract_open_graph_video_metadata(input);
     let lower = input.to_ascii_lowercase();
     let mut videos = Vec::new();
+    let mut seen_video_identities: Vec<String> = Vec::new();
     let mut search_from = 0usize;
     while let Some(relative) = lower.get(search_from..).and_then(|tail| tail.find("<script")) {
         let start = search_from + relative;
@@ -618,6 +634,12 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
         let mut found = Vec::new();
         collect_jsonld_videos(&value, &mut found);
         for video in found {
+            if let Some(identity) = jsonld_video_identity(video, page_url) {
+                if seen_video_identities.iter().any(|seen| seen == &identity) {
+                    continue;
+                }
+                seen_video_identities.push(identity);
+            }
             let mut metadata = VideoMetadata {
                 title: video.get("name").and_then(jsonld_string).or_else(|| video.get("headline").and_then(jsonld_string)).map(|text| truncate_utf8(&text, MAX_TITLE_BYTES).to_owned()),
                 description: video.get("description").and_then(jsonld_string).map(|text| truncate_utf8(&text, MAX_DESCRIPTION_BYTES).to_owned()),
@@ -1714,6 +1736,61 @@ mod tests {
         let videos = extract_html_video_metadata(html);
         assert_eq!(videos.len(), 1);
         assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/site-share.jpg"));
+    }
+
+    #[test]
+    fn repeated_jsonld_video_identity_is_deduplicated_across_scripts() {
+        let html = r#"
+            <script type="application/ld+json">
+                {"@type":"VideoObject","@id":"https://example.org/watch/one#video",
+                 "contentUrl":"https://media.example.org/one.mp4",
+                 "name":"Same clip","description":"Same description"}
+            </script>
+            <script type="application/ld+json">
+                {"@type":"VideoObject","@id":"https://example.org/watch/one#video",
+                 "contentUrl":"https://media.example.org/one.mp4",
+                 "name":"Same clip","description":"Same description"}
+            </script>
+        "#;
+        let videos = extract_html_video_metadata_for_page(html, Some("https://example.org/watch/one"));
+        assert_eq!(videos.len(), 1);
+        assert_eq!(videos[0].title.as_deref(), Some("Same clip"));
+    }
+
+    #[test]
+    fn jsonld_videos_with_distinct_identities_are_not_merged() {
+        let html = r#"
+            <script type="application/ld+json">
+                {"@graph":[
+                    {"@type":"VideoObject","@id":"https://example.org/watch/one#video",
+                     "contentUrl":"https://media.example.org/one.mp4",
+                     "name":"Same clip","description":"Same description"},
+                    {"@type":"VideoObject","@id":"https://example.org/watch/two#video",
+                     "contentUrl":"https://media.example.org/two.mp4",
+                     "name":"Same clip","description":"Same description"}
+                ]}
+            </script>
+        "#;
+        let videos = extract_html_video_metadata_for_page(html, Some("https://example.org/channel"));
+        assert_eq!(videos.len(), 2);
+    }
+
+    #[test]
+    fn jsonld_video_identity_can_use_url_when_id_is_not_a_public_url() {
+        let html = r#"
+            <script type="application/ld+json">
+                {"@type":"VideoObject","@id":"urn:video:one",
+                 "url":"/watch/one","contentUrl":"https://media.example.org/one.mp4",
+                 "name":"One"}
+            </script>
+            <script type="application/ld+json">
+                {"@type":"VideoObject","@id":"urn:video:one",
+                 "url":"https://example.org/watch/one","contentUrl":"https://media.example.org/one.mp4",
+                 "name":"One"}
+            </script>
+        "#;
+        let videos = extract_html_video_metadata_for_page(html, Some("https://example.org/channel"));
+        assert_eq!(videos.len(), 1);
     }
 
     #[test]
