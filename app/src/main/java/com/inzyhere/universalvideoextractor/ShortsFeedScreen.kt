@@ -652,7 +652,13 @@ private fun ShortVideoPage(
     var muted by remember(video.url) { mutableStateOf(false) }
     var subtitlesEnabled by remember(video.url) { mutableStateOf(false) }
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
-    var playbackControlVisible by remember(video.url) { mutableStateOf(false) }
+    val controlsVisibility = rememberMobsterPlayerControlsVisibility(
+        playerKey = video.url,
+        isPlaying = !manuallyPaused,
+        isFullscreen = false,
+        autoHideDelayMs = 1_000L,
+        initiallyVisible = false
+    )
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     DisposableEffect(playbackCoordinator.player, video.url) {
         val player = playbackCoordinator.player
@@ -714,12 +720,6 @@ private fun ShortVideoPage(
             showLikeBurst = false
         }
     }
-    LaunchedEffect(manuallyPaused, playbackControlVisible) {
-        if (!manuallyPaused && playbackControlVisible) {
-            delay(1_000)
-            playbackControlVisible = false
-        }
-    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
             Modifier.fillMaxSize().pointerInput(video.url, liked) {
@@ -772,7 +772,7 @@ private fun ShortVideoPage(
                                 pendingSingleTap = tapScope.launch {
                                     delay(300)
                                     manuallyPaused = !manuallyPaused
-                                    playbackControlVisible = true
+                                    controlsVisibility.reveal()
                                     lastTapTime = 0L
                                     pendingSingleTap = null
                                 }
@@ -817,7 +817,7 @@ private fun ShortVideoPage(
             )
         }
         AnimatedVisibility(
-            visible = manuallyPaused || playbackControlVisible,
+            visible = manuallyPaused || controlsVisibility.visible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
@@ -826,7 +826,7 @@ private fun ShortVideoPage(
                 isPlaying = !manuallyPaused,
                 onClick = {
                     manuallyPaused = !manuallyPaused
-                    playbackControlVisible = true
+                    controlsVisibility.reveal()
                 },
                 buttonSize = 64.dp,
                 iconSize = 38.dp,
