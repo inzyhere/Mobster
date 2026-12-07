@@ -256,3 +256,23 @@ Do not port:
 - remote token/decryption workflows or their credential logging.
 
 No resolver code was copied. No Mobster runtime code was changed, compiled, or device-tested. This remains a bounded static review of the inspected source range, not an exhaustive audit of the remaining resolver functions.
+
+
+### CineStream resolver review — third resolver batch (2026-12-08)
+
+Static inspection of the next resolver range in `CineStreamExtractors.kt` covers ToonStream, Stremio subtitle endpoints, Asiaflix, Allmovieland, Hindmoviez, and OneTouchTV.
+
+- **ToonStream:** derives movie/episode URLs from a title slug, scrapes iframe elements, then passes nested iframe URLs to CloudStream's host extractor chain. This is site-specific page scraping and third-party host resolution, not a documented public media API.
+- **Stremio subtitle endpoints:** queries two fixed third-party Stremio subtitle add-ons and returns their subtitle URLs. These are subtitle-only integrations, not video-source adapters. The inspected code does not establish the add-ons' data-use terms, attribution requirements, or reliability for a third-party app. Keep subtitle discovery separate from video providers and do not assume Stremio's protocol documentation grants rights to every add-on's content.
+- **Asiaflix:** calls a drama search endpoint with a web-client marker header, matches a title, then scrapes an episode page's embedded application state to extract stream URLs and dispatches them to host extractors. Although it exposes JSON at one step, the inspected code does not provide a public API contract or establish Mobster's authorization to consume the resulting media.
+- **Allmovieland:** downloads a remote player script to discover a changing stream host, scrapes playlist state and a CSRF value, then calls host-specific playlist endpoints to obtain HLS URLs. This is a coupled player implementation and dynamic-host extraction chain, not a documented public streaming API.
+- **Hindmoviez:** scrapes search/detail/download pages, extracts encoded share identifiers, calls provider-specific signing logic, and delegates to a further link-resolution helper. This is a site-specific download-link chain, not a public API.
+- **OneTouchTV:** sends encrypted search and playback responses to a separate multi-decryption service, then parses the returned catalogue and source data. This is a third-party private/player protocol with remote decryption dependency; no authorization or stable public contract for Mobster was established.
+
+#### Batch decision
+
+None of the inspected implementations is approved for Mobster integration on the available evidence. In particular:
+- Do not port iframe scraping, dynamic player-host discovery, CSRF/session-based playlist extraction, share-link signing, or remote decryption chains.
+- Do not add third-party subtitle add-ons to the video provider registry. A future subtitle feature needs its own source-by-source terms, attribution, privacy, and safety review.
+- Treat an endpoint returning JSON as an implementation detail, not proof that it is a documented public API or that its media is authorized for Mobster.
+- No resolver code was copied. No Mobster runtime code was changed, compiled, or device-tested. This is a bounded static review of the inspected range, not a complete audit of all remaining resolver functions.
