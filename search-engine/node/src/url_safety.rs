@@ -36,6 +36,28 @@ pub fn validate_crawl_url(raw: &str) -> Result<Url> {
     Ok(url)
 }
 
+/// Normalize discovered page URLs without changing application query parameters.
+/// Only well-known analytics parameters are removed; fragments are never sent to servers.
+pub fn canonicalize_discovery_url(raw: &str) -> Result<Url> {
+    let mut url = validate_crawl_url(raw)?;
+    let tracking_names = ["fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "igshid"];
+    if let Some(query) = url.query() {
+        let retained = url::form_urlencoded::parse(query.as_bytes())
+            .filter(|(name, _)| {
+                let lower = name.to_ascii_lowercase();
+                !lower.starts_with("utm_") && !tracking_names.contains(&lower.as_str())
+            })
+            .map(|(name, value)| (name.into_owned(), value.into_owned()))
+            .collect::<Vec<_>>();
+        if retained.is_empty() {
+            url.set_query(None);
+        } else {
+            url.query_pairs_mut().clear().extend_pairs(retained);
+        }
+    }
+    Ok(url)
+}
+
 /// Resolve once, reject the whole host if any answer is non-public, then pin
 /// this exact result set in the HTTP client's resolver before connecting.
 pub async fn resolve_public_addrs(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
