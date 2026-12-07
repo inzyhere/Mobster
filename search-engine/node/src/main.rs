@@ -3,6 +3,7 @@ pub mod frontier;
 pub mod federation;
 pub mod fetch;
 pub mod robots;
+pub mod crawler;
 pub mod url_safety;
 
 use anyhow::{Context, Result, anyhow};
@@ -579,7 +580,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
 }
 
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  crawl-once <url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -611,6 +612,35 @@ async fn main() -> Result<()> {
             let (index, fields) = open_or_create_index(&data_dir)?;
             let count = ingest_warc(&index, &fields, Path::new(input))?;
             info!(documents = count, "WARC replay committed");
+        }
+        "crawl-once" => {
+            let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let (index, fields) = open_or_create_index(&data_dir)?;
+            let frontier_path = data_dir.join("frontier.sqlite");
+            let mut frontier = frontier::Frontier::open(&frontier_path)?;
+            let (normalized_url, host) = normalize_url(seed)?;
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+            frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
+            let mut jobs = frontier.claim_due(now, 300, 1)?;
+            let Some(job) = jobs.pop() else {
+                info!(url = %normalized_url, "no due crawl job; it may already be complete or delayed by origin policy");
+                return Ok(());
+            };
+            let archive_path = data_dir.join("crawl.warc.gz");
+            match crawler::crawl_one(&mut frontier, &job, &archive_path).await? {
+                crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects } => {
+                    let indexed = ingest_warc(&index, &fields, &archive_path)?;
+                    info!(%url, status_code, body_bytes, redirects, indexed, "crawl response archived and replayed into search index");
+                }
+                crawler::CrawlOutcome::Disallowed { url } => {
+                    info!(%url, "robots policy disallowed this URL");
+                }
+                crawler::CrawlOutcome::Deferred { url, retry_at } => {
+                    info!(%url, retry_at, "crawl deferred by origin or network policy");
+                }
+            }
         }
         "serve" => {
             let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
