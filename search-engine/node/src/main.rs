@@ -11,7 +11,6 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
     env,
     fs::{self, File},
     io::{BufRead, BufReader},
@@ -138,7 +137,6 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
     let file = File::open(input).with_context(|| format!("open {}", input.display()))?;
     let reader = BufReader::new(file);
     let mut writer: IndexWriter = index.writer(50_000_000).context("open index writer")?;
-    let mut seen = HashSet::new();
     let mut accepted = 0usize;
 
     for (line_no, line) in reader.lines().enumerate() {
@@ -163,7 +161,6 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
                 continue;
             }
         };
-        if !seen.insert(normalized_url.clone()) { continue; }
 
         writer.delete_term(Term::from_field_text(fields.url, &normalized_url));
         let mut record = TantivyDocument::default();
@@ -395,6 +392,31 @@ mod tests {
         assert!(MAX_TITLE_BYTES < 1_024);
         assert!(MAX_DESCRIPTION_BYTES < 8_192);
         assert!(MAX_BODY_BYTES <= 1_048_576);
+    }
+
+    #[test]
+    fn duplicate_urls_in_one_batch_keep_the_last_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("duplicates.jsonl");
+        let (index, fields) = open_or_create_index(temp.path()).unwrap();
+
+        std::fs::write(
+            &input,
+            concat!(
+                r#"{"url":"https://example.org/item","title":"Old title","body":"first token"}"#,
+                "\n",
+                r#"{"url":"https://example.org/item","title":"Updated title","body":"second token"}"#
+            ),
+        ).unwrap();
+
+        assert_eq!(ingest_jsonl(&index, &fields, &input).unwrap(), 2);
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        let first = parser.parse_query("first").unwrap();
+        let second = parser.parse_query("second").unwrap();
+        assert!(searcher.search(&first, &TopDocs::with_limit(10)).unwrap().is_empty());
+        assert_eq!(searcher.search(&second, &TopDocs::with_limit(10)).unwrap().len(), 1);
     }
 
     #[test]
