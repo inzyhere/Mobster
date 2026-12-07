@@ -2,6 +2,16 @@
 
 **Status:** Design gate. A bounded SQLite URL frontier, leases, per-origin schedule and persistent robots response cache exist in source. The HTTP fetch worker, robots parser/enforcement, link extraction/discovery and WARC/index pipeline are not implemented.
 
+
+## Implemented source behavior
+
+- `crawl-once <url> [data-dir]` queues and processes the specified URL. `crawl-run <seed-url> <max-pages:1-1000> [data-dir]` processes a bounded queue, discovers HTML anchor links and waits up to 60 seconds for delayed jobs.
+- Each request uses a fresh no-proxy HTTP/1 client with Rustls, DNS resolution timeout, pinned public IP addresses, bounded connect/request timeouts, a 64 KiB response-header cap and a 10 MiB body cap. Compressed entity bodies are rejected for now.
+- Redirects are manual and limited to five hops. Every destination gets its own URL validation, DNS pinning and robots decision. HTTPS-to-HTTP downgrade is blocked.
+- The robots parser supports product-token groups, Allow/Disallow, longest-match precedence, wildcard and end-anchor patterns, and a bounded Crawl-delay. It is a pragmatic subset, not a claim of full RFC 9309 conformance.
+- HTML anchor discovery is limited to 1,000 links per page; unsafe schemes/private IPs, duplicate URLs, `rel=nofollow`, robots nofollow and URLs beyond depth 32 are excluded. `X-Robots-Tag` and HTML `noindex` are honored during index replay.
+- WARC responses are appended before the frontier job is marked complete. WARC replay indexes only successful text/html and text/plain identity-encoded responses.
+
 ## Purpose
 
 The crawler supplies the node's own index. It must be polite, bounded, reproducible and safe to operate. It is not a general-purpose URL fetch proxy.
@@ -13,7 +23,7 @@ The crawler supplies the node's own index. It must be polite, bounded, reproduci
 3. Reject loopback, private, link-local, multicast, unspecified, reserved and metadata-service IP ranges. If any DNS answer is non-public, reject the hostname.
 4. Pin the validated DNS answers into the HTTP client's resolver for that request. Do not resolve a second time after validation.
 5. Disable automatic redirects. Follow redirects manually with a small fixed hop limit; repeat URL validation, DNS validation and pinning for every hop. Reject HTTPS-to-HTTP downgrade unless an explicit policy allows it.
-6. Fetch and cache robots.txt per origin. Fail closed on network errors, 5xx and 429; treat ordinary 4xx as no robots file, consistent with the selected policy. Bound robots.txt response size to 512 KiB.
+6. Fetch and cache robots.txt per origin. Follow only bounded, revalidated redirects. Fail closed and defer on network errors, 5xx and 429. A 404 means no policy file; 401/403 and other unexpected statuses deny crawling. Bound robots.txt response size. to 512 KiB.
 7. Parse rules for the exact crawler product token. Respect Allow/Disallow, Crawl-Delay, Sitemap, meta robots, X-Robots-Tag, and link rel=nofollow.
 8. Enforce one in-flight request per origin and a minimum delay. Honor Crawl-Delay and Retry-After; back off on 429/503. Persist next-eligible-fetch time so restarts do not reset politeness.
 9. Enforce connection and total timeouts, response byte caps, content-type allowlist, decompression limits, redirect caps, URL length caps, crawl depth caps, per-host URL caps, and a global concurrency semaphore.
