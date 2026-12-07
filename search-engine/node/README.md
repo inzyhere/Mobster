@@ -42,6 +42,7 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 - Local Tantivy index and HTTP search API implemented in source.
 - JSONL seed-corpus ingestion implemented for deterministic development tests.
 - Append-only gzip-member WARC response writer implemented with tests.
+- Full page body is indexed but not stored twice in Tantivy; only a bounded preview is stored for result snippets.
 - Search queries execute on bounded blocking workers, not on the async request executor.
 
 ## Current limitations
