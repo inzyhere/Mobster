@@ -168,6 +168,32 @@ fn content_fingerprint(title: &str, body: &str, content_type: &str) -> String {
     format!("{:x}", digest.finalize())
 }
 
+/// Video records include publisher metadata in their identity. Two clips on
+/// one page can share a title and page text while having different thumbnails,
+/// durations or publication dates; hashing only searchable text would collapse
+/// those distinct clips into one Tantivy document.
+fn video_content_fingerprint(
+    source_url: &str,
+    title: &str,
+    body: &str,
+    metadata: &VideoMetadata,
+) -> String {
+    let mut digest = Sha256::new();
+    for part in [
+        source_url,
+        title.trim(),
+        "video",
+        body,
+        metadata.thumbnail_url.as_deref().unwrap_or(""),
+        metadata.duration.as_deref().unwrap_or(""),
+        metadata.published_at.as_deref().unwrap_or(""),
+    ] {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
 fn normalize_url(raw: &str) -> Result<(String, String)> {
     let parsed = url_safety::validate_crawl_url(raw)
         .context("document URL failed crawler safety validation")?;
@@ -884,7 +910,11 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             if let Some(value) = metadata.thumbnail_url.as_deref() { record.add_text(fields.thumbnail_url, value); }
             if let Some(value) = metadata.duration.as_deref() { record.add_text(fields.duration, value); }
             if let Some(value) = metadata.published_at.as_deref() { record.add_text(fields.published_at, value); }
-            let fingerprint = content_fingerprint(indexed_title, &searchable_text, content_type);
+            let fingerprint = if content_type == "video" {
+                video_content_fingerprint(&indexed_url, indexed_title, &searchable_text, &metadata)
+            } else {
+                content_fingerprint(indexed_title, &searchable_text, content_type)
+            };
             writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
             record.add_text(fields.content_hash, &fingerprint);
             record.add_u64(fields.fetched_at, 0);
@@ -1700,6 +1730,53 @@ mod tests {
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let query = parser.parse_query("distinctive").unwrap();
         assert_eq!(searcher.search(&query, &TopDocs::with_limit(10)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn video_fingerprint_keeps_distinct_clips_with_shared_text_separate() {
+        let first = VideoMetadata {
+            title: Some("Same page title".into()),
+            description: Some("Same description".into()),
+            thumbnail_url: Some("https://cdn.example.org/first.jpg".into()),
+            duration: Some("PT1M".into()),
+            published_at: Some("2026-12-01".into()),
+        };
+        let second = VideoMetadata {
+            thumbnail_url: Some("https://cdn.example.org/second.jpg".into()),
+            duration: Some("PT2M".into()),
+            ..first.clone()
+        };
+        let first_hash = video_content_fingerprint(
+            "https://example.org/channel",
+            "Same page title",
+            "Same description shared page text",
+            &first,
+        );
+        let second_hash = video_content_fingerprint(
+            "https://example.org/channel",
+            "Same page title",
+            "Same description shared page text",
+            &second,
+        );
+        assert_ne!(first_hash, second_hash);
+        assert_eq!(
+            first_hash,
+            video_content_fingerprint(
+                "https://example.org/channel",
+                "Same page title",
+                "Same description shared page text",
+                &first,
+            )
+        );
+        assert_ne!(
+            first_hash,
+            video_content_fingerprint(
+                "https://mirror.example.org/channel",
+                "Same page title",
+                "Same description shared page text",
+                &first,
+            )
+        );
     }
 
     #[test]
