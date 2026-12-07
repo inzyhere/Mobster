@@ -28,8 +28,10 @@ cargo run -- serve ./data 127.0.0.1:8787
 The JSONL format is one JSON document per line:
 
 ```json
-{"url":"https://example.org/","title":"Example domain","body":"Example content for search.","fetched_at":1796601600}
+{"url":"https://example.org/","title":"Example domain","description":"Short page summary (optional and searchable).","body":"Full page text for search.","fetched_at":1796601600}
 ```
+
+The optional `description` is indexed alongside `body`, so description-only records remain searchable. It is also preferred as the result snippet; when absent, the body supplies the preview.
 
 ## API
 
