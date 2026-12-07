@@ -20,10 +20,10 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tantivy::{
-    Index, IndexReader, IndexWriter, TantivyDocument,
+    Index, IndexReader, IndexWriter, TantivyDocument, Term,
     collector::{Count, TopDocs},
     query::QueryParser,
-    schema::{Field, Schema, STORED, TEXT, STRING, Term, Value},
+    schema::{Field, Schema, STORED, TEXT, STRING, Value},
 };
 use tokio::net::TcpListener;
 use tracing::{info, warn};
