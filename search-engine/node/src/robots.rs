@@ -106,7 +106,7 @@ impl RobotsPolicy {
         for group in groups {
             let matches = group.agents.iter().any(|agent| {
                 if best == 0 { agent == "*" }
-                else { agent != "*" && (PRODUCT_TOKEN.contains(agent.as_str()) || agent.contains(PRODUCT_TOKEN)) && agent.len() == best }
+                else { agent != "*" && (PRODUCT_TOKEN.starts_with(agent.as_str()) || agent.contains(PRODUCT_TOKEN)) && agent.len() == best }
             });
             if matches {
                 policy.rules.extend(group.rules);
