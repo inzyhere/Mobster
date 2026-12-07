@@ -1,8 +1,8 @@
-# Mobster global discovery: first provider implementation
+# Legacy Mobster provider search endpoint — YouTube only
 
 ## Delivered
 
-The authenticated `GET /v1/discover/videos` endpoint now uses a provider registry and the official YouTube Data API adapter.
+The authenticated `GET /v1/discover/videos` endpoint is a legacy provider-search endpoint. It currently uses only the official YouTube Data API adapter. It is not the global web discovery engine.
 
 Query parameters:
 
@@ -28,7 +28,7 @@ The 100-call default is subject to change and may differ for this Google Cloud p
 
 ## Important boundaries
 
-- Discovery currently queries YouTube only. The registry is the extension point for additional permitted providers.
+- This endpoint queries YouTube only. It does not query the standalone Rust web crawler/index and must not be described as global discovery.
 - This endpoint returns transient search results; it does not yet persist a canonical global content index.
 - It does not scrape arbitrary websites, bypass provider restrictions, resolve signed playback URLs, or claim universal coverage.
 - Provider errors fail closed with bounded user-facing messages. API keys remain in Secret Manager-backed function configuration and are never returned to clients.
@@ -42,3 +42,8 @@ The 100-call default is subject to change and may differ for this Google Cloud p
 4. Add explicit Shorts classification using reliable metadata rather than guessing from titles or duration alone.
 5. Android discovery search now queries this endpoint in parallel with the existing local multi-provider search for All, Videos and Live tabs. Signed-out users and an undeployed/unavailable endpoint fall back to local discovery without blocking it.
 6. Add more adapter coverage and metadata enrichment, then automated integration tests, deployment checks and manual device testing.
+
+
+## Replacement direction
+
+The standalone `search-engine/node` prototype is being developed as a separate public-web indexing engine. Its current video metadata classification and sitemap/feed crawling are source-level foundations only. It is not deployed, federated, or connected to Android. Do not claim that the YouTube endpoint has become universal until a tested search-node network replaces this path.
