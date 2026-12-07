@@ -113,6 +113,7 @@ fn normalize_peer_url(url: &Url) -> String {
 }
 
 fn canonical_result_url(raw: &str) -> Option<(String, String)> {
+    crate::url_safety::validate_crawl_url(raw).ok()?;
     let mut url = Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
@@ -129,7 +130,7 @@ fn canonical_result_url(raw: &str) -> Option<(String, String)> {
 /// Merge independently ranked peer results without comparing their raw
 /// Tantivy scores. Reciprocal-rank fusion combines rank positions instead.
 /// Invalid URLs and duplicate entries from a single peer are discarded.
-pub fn merge_ranked_results(batches: &[PeerResults], limit: usize) -> Vec<MergedHit> {
+pub fn merge_ranked_results(registry: &PeerRegistry, batches: &[PeerResults], limit: usize) -> Vec<MergedHit> {
     if limit == 0 {
         return Vec::new();
     }
@@ -137,7 +138,7 @@ pub fn merge_ranked_results(batches: &[PeerResults], limit: usize) -> Vec<Merged
     let mut seen_nodes = HashSet::new();
 
     for batch in batches.iter().take(MAX_TRUSTED_PEERS) {
-        if validate_node_id(&batch.node_id).is_err() || !seen_nodes.insert(batch.node_id.clone()) {
+        if !registry.contains(&batch.node_id) || !seen_nodes.insert(batch.node_id.clone()) {
             continue;
         }
         let mut seen_urls = HashSet::new();
@@ -270,7 +271,11 @@ mod tests {
                 ],
             },
         ];
-        let merged = merge_ranked_results(&batches, 10);
+        let registry = PeerRegistry::new(vec![
+            TrustedPeer { node_id: "node_identity_0001".into(), base_url: "https://peer-one.example".into() },
+            TrustedPeer { node_id: "node_identity_0002".into(), base_url: "https://peer-two.example".into() },
+        ]).unwrap();
+        let merged = merge_ranked_results(&registry, &batches, 10);
         assert_eq!(merged.len(), 2);
         let a = merged.iter().find(|item| item.url.ends_with("/a")).unwrap();
         let b = merged.iter().find(|item| item.url.ends_with("/b")).unwrap();
@@ -285,7 +290,10 @@ mod tests {
             node_id: "node_identity_0001".into(),
             results: vec![hit("file:///etc/passwd", "bad"), hit("https://example.org/good", "good")],
         };
-        let merged = merge_ranked_results(&[batch.clone(), batch], 10);
+        let registry = PeerRegistry::new(vec![TrustedPeer {
+            node_id: "node_identity_0001".into(), base_url: "https://peer-one.example".into(),
+        }]).unwrap();
+        let merged = merge_ranked_results(&registry, &[batch.clone(), batch], 10);
         assert_eq!(merged.len(), 1);
         assert!(merged[0].url.starts_with("https://"));
     }
@@ -300,7 +308,10 @@ mod tests {
                 hit("https://other.example/three", "three"),
             ],
         }];
-        let merged = merge_ranked_results(&batches, 2);
+        let registry = PeerRegistry::new(vec![TrustedPeer {
+            node_id: "node_identity_0001".into(), base_url: "https://peer-one.example".into(),
+        }]).unwrap();
+        let merged = merge_ranked_results(&registry, &batches, 2);
         assert_eq!(merged.len(), 2);
         assert!(merged.iter().any(|item| item.url.ends_with("/three")));
     }
