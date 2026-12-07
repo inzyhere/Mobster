@@ -36,6 +36,27 @@ fn unix_now() -> i64 {
         .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64
 }
 
+fn complete_job(frontier: &mut Frontier, job: &CrawlJob) -> Result<()> {
+    if !frontier.mark_done(&job.url, job.lease_until, unix_now())? {
+        return Err(anyhow!("crawl lease lost before job completion"));
+    }
+    Ok(())
+}
+
+fn retry_job(frontier: &mut Frontier, job: &CrawlJob, retry_at: i64, error: &str) -> Result<()> {
+    if !frontier.retry_at(&job.url, job.lease_until, unix_now(), retry_at, error)? {
+        return Err(anyhow!("crawl lease lost before scheduling retry"));
+    }
+    Ok(())
+}
+
+fn fail_job(frontier: &mut Frontier, job: &CrawlJob, error: &str) -> Result<()> {
+    if !frontier.mark_failed(&job.url, job.lease_until, unix_now(), error)? {
+        return Err(anyhow!("crawl lease lost before marking job failed"));
+    }
+    Ok(())
+}
+
 fn polite_delay_ms(policy: &RobotsPolicy) -> u64 {
     policy.crawl_delay_ms().unwrap_or(1_000).max(1_000)
 }
@@ -88,7 +109,7 @@ async fn ensure_robots(
     if let Some(cached) = frontier.cached_robots(&host, now, ROBOTS_CACHE_MAX_AGE_SECONDS)? {
         if cached.status_code == 429 || (500..=599).contains(&cached.status_code) {
             let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-            frontier.retry_at(&job.url, retry_at, "robots endpoint temporarily unavailable")?;
+            retry_job(frontier, job, retry_at, "robots endpoint temporarily unavailable")?;
             return Ok(RobotsLoad::Deferred(retry_at));
         }
         let policy = RobotsPolicy::from_http(cached.status_code, &cached.body)
@@ -111,7 +132,7 @@ async fn ensure_robots(
             Ok(response) => response,
             Err(error) => {
                 let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-                frontier.retry_at(&job.url, retry_at, &format!("robots fetch failed: {error}"))?;
+                retry_job(frontier, job, retry_at, &format!("robots fetch failed: {error}"))?;
                 return Ok(RobotsLoad::Deferred(retry_at));
             }
         };
@@ -120,7 +141,7 @@ async fn ensure_robots(
             robots_url = match fetch::redirect_target(&robots_url, location) {
                 Ok(next) => next,
                 Err(error) => {
-                    frontier.mark_failed(&job.url, &format!("unsafe robots redirect: {error}"))?;
+                    fail_job(frontier, job, &format!("unsafe robots redirect: {error}"))?;
                     return Err(error);
                 }
             };
@@ -131,18 +152,18 @@ async fn ensure_robots(
     }
 
     let Some(response) = fetched else {
-        frontier.mark_failed(&job.url, "robots redirect loop, missing Location, or hop limit exceeded")?;
+        fail_job(frontier, job, "robots redirect loop, missing Location, or hop limit exceeded")?;
         return Err(anyhow!("robots redirect chain is invalid"));
     };
 
     if response.status_code == 429 || (500..=599).contains(&response.status_code) {
         let retry_at = now.saturating_add(retry_after_seconds(&response, 1));
-        frontier.retry_at(&job.url, retry_at, "robots endpoint temporarily unavailable")?;
+        retry_job(frontier, job, retry_at, "robots endpoint temporarily unavailable")?;
         return Ok(RobotsLoad::Deferred(retry_at));
     }
     if (200..=299).contains(&response.status_code) && response.body.len() > 512 * 1024 {
         let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-        frontier.retry_at(&job.url, retry_at, "robots response exceeds 512 KiB")?;
+        retry_job(frontier, job, retry_at, "robots response exceeds 512 KiB")?;
         return Ok(RobotsLoad::Deferred(retry_at));
     }
 
@@ -151,7 +172,7 @@ async fn ensure_robots(
             Ok(body) => body,
             Err(error) => {
                 let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-                frontier.retry_at(&job.url, retry_at, &format!("robots.txt is not valid UTF-8: {error}"))?;
+                retry_job(frontier, job, retry_at, &format!("robots.txt is not valid UTF-8: {error}"))?;
                 return Ok(RobotsLoad::Deferred(retry_at));
             }
         }
@@ -163,7 +184,7 @@ async fn ensure_robots(
         Ok(policy) => policy,
         Err(error) => {
             let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-            frontier.retry_at(&job.url, retry_at, &format!("robots parse failed: {error}"))?;
+            retry_job(frontier, job, retry_at, &format!("robots parse failed: {error}"))?;
             return Ok(RobotsLoad::Deferred(retry_at));
         }
     };
@@ -242,7 +263,7 @@ pub async fn crawl_one(
         .context("frontier job URL failed crawler safety policy")?;
     let original_host = current.host_str().ok_or_else(|| anyhow!("job URL has no host"))?.to_ascii_lowercase();
     if original_host != job.host.to_ascii_lowercase() {
-        frontier.mark_failed(&job.url, "frontier URL host does not match stored host")?;
+        fail_job(frontier, job, "frontier URL host does not match stored host")?;
         return Err(anyhow!("frontier URL host mismatch"));
     }
 
@@ -251,7 +272,7 @@ pub async fn crawl_one(
 
     loop {
         if !visited.insert(current.as_str().to_owned()) {
-            frontier.mark_failed(&job.url, "redirect loop detected")?;
+            fail_job(frontier, job, "redirect loop detected")?;
             return Err(anyhow!("redirect loop detected"));
         }
 
@@ -263,7 +284,7 @@ pub async fn crawl_one(
         };
 
         if policy.decision(&current) == RobotsDecision::Disallow {
-            frontier.mark_done(&job.url)?;
+            complete_job(frontier, job)?;
             return Ok(CrawlOutcome::Disallowed { url: current.to_string() });
         }
 
@@ -272,7 +293,7 @@ pub async fn crawl_one(
             Err(error) => {
                 let now = unix_now();
                 let retry_at = now.saturating_add(retry_backoff(job.attempts));
-                frontier.retry_at(&job.url, retry_at, &format!("HTTP fetch failed: {error}"))?;
+                retry_job(frontier, job, retry_at, &format!("HTTP fetch failed: {error}"))?;
                 return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
             }
         };
@@ -284,7 +305,7 @@ pub async fn crawl_one(
         if response.status_code == 429 || (500..=599).contains(&response.status_code) {
             let now = unix_now();
             let retry_at = now.saturating_add(retry_after_seconds(&response, job.attempts));
-            frontier.retry_at(&job.url, retry_at, &format!("origin returned HTTP {}", response.status_code))?;
+            retry_job(frontier, job, retry_at, &format!("origin returned HTTP {}", response.status_code))?;
             return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
         }
 
@@ -294,7 +315,7 @@ pub async fn crawl_one(
                     archive_path, &response.final_url, &response.status_line,
                     &response.headers, &response.body,
                 )?;
-                frontier.mark_done(&job.url)?;
+                complete_job(frontier, job)?;
                 return Ok(CrawlOutcome::Archived {
                     url: response.final_url,
                     status_code: response.status_code,
@@ -308,13 +329,13 @@ pub async fn crawl_one(
                 &response.headers, &response.body,
             )?;
             if redirects >= MAX_REDIRECTS {
-                frontier.mark_failed(&job.url, "maximum redirect count exceeded")?;
+                fail_job(frontier, job, "maximum redirect count exceeded")?;
                 return Err(anyhow!("maximum redirect count exceeded"));
             }
             let next = match fetch::redirect_target(&current, location) {
                 Ok(next) => next,
                 Err(error) => {
-                    frontier.mark_failed(&job.url, &format!("unsafe redirect target: {error}"))?;
+                    fail_job(frontier, job, &format!("unsafe redirect target: {error}"))?;
                     return Err(error).context("validate crawler redirect target");
                 }
             };
@@ -329,7 +350,7 @@ pub async fn crawl_one(
             &response.headers, &response.body,
         )?;
         let discovered_links = enqueue_discovered_links(frontier, &response, job.depth)?;
-        frontier.mark_done(&job.url)?;
+        complete_job(frontier, job)?;
         return Ok(CrawlOutcome::Archived {
             url: response.final_url,
             status_code: response.status_code,
