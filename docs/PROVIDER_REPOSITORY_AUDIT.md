@@ -93,3 +93,48 @@ Commit `9790275b1bc70f8b6c295d600a7a2ce0b0f77bee` changes the generic public-pag
 - Normal public redirects to legitimate media/CDN hosts remain supported.
 - This protection currently applies to `PublicPageMetadataAdapter`; other native adapters have their own HTTP behavior and have not all been migrated to a shared redirect policy.
 - Compilation and automated/device tests have not yet been run for this change.
+
+## CSX module-by-module source review (2026-12-08)
+
+The CSX source tree was inspected beyond the README. This is a static source review; no target websites were probed and no provider was runtime-tested.
+
+### Bollyflix
+- The provider scrapes a third-party movie/series site and resolves outbound download-link pages. Its source includes a separate link-decoding/resolution path.
+- It also enriches title metadata through a Cinemeta-compatible endpoint.
+- Decision: do not port its media-site scraper or link resolver without evidence that the underlying catalogue and media are authorized for Mobster to access. The metadata enrichment endpoint can be assessed independently.
+
+### MoviesDrive
+- The provider scrapes a third-party movie/series site, performs site-specific search/detail parsing, and follows outbound episode/download pages.
+- It enriches metadata through an AIO metadata endpoint.
+- Decision: no site scraper or media-link resolver approved. Metadata enrichment is separable and can be reviewed independently.
+
+### Moviesmod / TopMovies
+- The provider scrapes third-party movie/series pages and follows episode/download link pages. A related TopMovies class inherits the same base provider behavior but changes the source domain.
+- It uses CloudStream-specific helpers and a Cloudflare challenge helper.
+- Decision: no scraper, challenge-solving behavior, or media-link resolver approved. Do not port access-restriction circumvention. Metadata enrichment is separable.
+
+### VegaMovies / RogMovies
+- The providers scrape third-party movie/series pages and resolve links through external host pages. RogMovies inherits the VegaMovies provider implementation with a different source domain.
+- Metadata is enriched through a Cinemeta-compatible endpoint.
+- Decision: no site scraper or host-link resolver approved. Metadata enrichment is separable.
+
+### CineStream
+- The CineStream catalogue/search/detail path uses Cinemeta-compatible and Kitsu catalogue/metadata endpoints. This is distinct from the media-source resolution subsystem.
+- CineStream's separate source registry includes a large set of third-party resolvers, torrent sources, and subtitle providers. Its code also contains account/token-dependent paths (including Showbox) and Cloudflare challenge/cookie handling.
+- CineTmdb uses TMDB's API for catalogue and metadata, but its load-link path also dispatches into the same third-party source-resolution subsystem. The TMDB API key is supplied through that project's BuildConfig; Mobster cannot assume it can reuse that credential.
+- CineSimkl uses Simkl API credentials and account/sync functionality, and also dispatches into the shared source-resolution subsystem.
+- Decision: the catalogue/metadata portions are candidates for a separate API integration review, not a direct port. The source registry, torrent resolvers, account/token-dependent resolvers, challenge-solving code, and subtitle aggregation are not approved for import as a bundle.
+
+### Cross-cutting technical and provenance findings
+- The five modules depend heavily on CloudStream's MainAPI, response models, request helpers, extractor registry, settings, and coroutine utilities. They are not drop-in Kotlin libraries for Mobster's ProviderAdapter.
+- CSX's GPL-3.0-or-later notice permits reuse of covered code under GPL terms; any incorporation must preserve notices and comply with corresponding-source and distribution obligations. This does not grant rights to third-party media, websites, or services.
+- Some providers fetch their active domains from a separate SaurabhKaperwan/Utils urls.json. This creates a remote configuration and domain-trust dependency that Mobster must not silently inherit.
+- Static inspection is not proof that any configured domain, API endpoint, credential, or resolver currently works or is authorized.
+
+### Updated integration decision
+1. Do not bulk-port the five CSX modules or their shared extractor registry.
+2. Keep the metadata/catalogue candidate set separate: TMDB, Cinemeta-compatible catalogues, Kitsu, and Simkl each need an independent review of current API terms, credentials, rate limits, and data attribution.
+3. Do not reuse CSX-embedded API credentials or mutable domain configuration. Mobster must use its own authorized credentials/configuration, if any.
+4. Do not import challenge-solving, authenticated account, token-dependent, torrent, or third-party host-resolution paths as part of a generic provider integration.
+5. Only after a metadata API passes its own review should it be implemented as a native Mobster adapter using the existing registry and typed contracts.
+6. No CSX code has been copied and no Mobster runtime code has been changed by this module review.
