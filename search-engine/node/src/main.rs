@@ -1242,8 +1242,17 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::V
             (0, 0, 0, 0)
         };
         let archive_path = data_dir.join("crawl.warc.gz");
-        let archive_bytes = fs::metadata(&archive_path).ok().map(|metadata| metadata.len());
+        let archive_metadata = fs::metadata(&archive_path).ok();
+        let archive_bytes = archive_metadata.as_ref().map(|metadata| metadata.len());
+        let archive_modified_unix = archive_metadata.as_ref()
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs());
         let checkpoint_offset = read_warc_checkpoint(&data_dir)?;
+        let checkpoint_ahead_of_archive = archive_bytes
+            .is_some_and(|length| checkpoint_offset > length);
+        let unindexed_archive_bytes = archive_bytes
+            .map(|length| length.saturating_sub(checkpoint_offset));
         Ok(serde_json::json!({
             "crawler_frontier": {
                 "queued": queued,
@@ -1254,7 +1263,10 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::V
             "index": {
                 "documents": index_documents,
                 "archive_bytes": archive_bytes,
-                "indexed_archive_offset": checkpoint_offset
+                "archive_modified_unix": archive_modified_unix,
+                "indexed_archive_offset": checkpoint_offset,
+                "unindexed_archive_bytes": unindexed_archive_bytes,
+                "checkpoint_ahead_of_archive": checkpoint_ahead_of_archive
             }
         }))
     }).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("status worker failed: {error}")))?
