@@ -913,8 +913,8 @@ internal fun YouTubeCustomPlayer(
     var muted by remember(videoId) { mutableStateOf(autoplayMuted) }
     var captionsEnabled by remember(videoId) { mutableStateOf(false) }
     var playerMenuExpanded by remember(videoId) { mutableStateOf(false) }
-    var fullscreenControlsVisible by remember(videoId) { mutableStateOf(true) }
-    var controlsInteractionVersion by remember(videoId) { mutableIntStateOf(0) }
+    val controlsVisibility = rememberMobsterPlayerControlsVisibility(videoId, playing, isFullscreen)
+    val fullscreenControlsVisible = controlsVisibility.visible
     var playbackFeedback by remember(videoId) { mutableStateOf("") }
     var feedbackVersion by remember(videoId) { mutableIntStateOf(0) }
     fun showPlaybackFeedback(value: String) {
@@ -928,21 +928,7 @@ internal fun YouTubeCustomPlayer(
         }
     }
     fun revealFullscreenControls() {
-        fullscreenControlsVisible = true
-        controlsInteractionVersion += 1
-    }
-
-    LaunchedEffect(isFullscreen) {
-        revealFullscreenControls()
-    }
-    LaunchedEffect(playing) {
-        if (!playing) revealFullscreenControls()
-    }
-    LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion, playing) {
-        if (fullscreenControlsVisible && playing) {
-            delay(3_000)
-            fullscreenControlsVisible = false
-        }
+        controlsVisibility.reveal()
     }
 
     LaunchedEffect(webView, playerReady, shouldPlay) {
@@ -1925,23 +1911,10 @@ fun ResolvedMediaPlayer(
                 mutableStateOf(player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION))
             }
             var playerIsPlaying by remember(player) { mutableStateOf(player.isPlaying) }
-            var fullscreenControlsVisible by remember(player) { mutableStateOf(true) }
-            var controlsInteractionVersion by remember(player) { mutableIntStateOf(0) }
+            val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen)
+            val fullscreenControlsVisible = controlsVisibility.visible
             fun revealFullscreenControls() {
-                fullscreenControlsVisible = true
-                controlsInteractionVersion += 1
-            }
-            LaunchedEffect(isFullscreen) {
-                revealFullscreenControls()
-            }
-            LaunchedEffect(playerIsPlaying) {
-                if (!playerIsPlaying) revealFullscreenControls()
-            }
-            LaunchedEffect(isFullscreen, fullscreenControlsVisible, controlsInteractionVersion, playerIsPlaying) {
-                if (fullscreenControlsVisible && playerIsPlaying) {
-                    delay(3_000)
-                    fullscreenControlsVisible = false
-                }
+                controlsVisibility.reveal()
             }
             LaunchedEffect(gestureMessage) {
                 if (gestureMessage.startsWith("10s")) {
