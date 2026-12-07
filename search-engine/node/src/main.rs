@@ -1370,6 +1370,47 @@ mod tests {
     }
 
     #[test]
+    fn content_fingerprint_is_stable_and_separates_content_types() {
+        assert_eq!(
+            content_fingerprint("Title", "same body", "web"),
+            content_fingerprint("Title", "same body", "web")
+        );
+        assert_ne!(
+            content_fingerprint("Title", "same body", "web"),
+            content_fingerprint("Title", "same body", "video")
+        );
+        assert_ne!(
+            content_fingerprint("Title", "same body", "web"),
+            content_fingerprint("Title", "different body", "web")
+        );
+    }
+
+    #[test]
+    fn identical_content_at_different_urls_is_indexed_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("cross-url-duplicates.jsonl");
+        let (index, fields) = open_or_create_index(temp.path()).unwrap();
+        std::fs::write(
+            &input,
+            concat!(
+                r#"{"url":"https://example.org/first","title":"Same title","body":"identical searchable payload"}"#,
+                "\\n",
+                r#"{"url":"https://mirror.example/second","title":"Same title","body":"identical searchable payload"}"#
+            ),
+        ).unwrap();
+
+        assert_eq!(ingest_jsonl(&index, &fields, &input).unwrap(), 2);
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        let query = parser.parse_query("identical").unwrap();
+        let hits = searcher.search(&query, &TopDocs::with_limit(10)).unwrap();
+        assert_eq!(hits.len(), 1);
+        let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
+        assert_eq!(doc.get_first(fields.url).and_then(|value| value.as_str()), Some("https://mirror.example/second"));
+    }
+
+    #[test]
     fn duplicate_urls_in_one_batch_keep_the_last_record() {
         let temp = tempfile::tempdir().unwrap();
         let input = temp.path().join("duplicates.jsonl");
