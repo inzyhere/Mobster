@@ -439,7 +439,10 @@ private fun DiscoverySearchScreen(
                             thumbnail = item.thumbnailUrl,
                             uploader = item.creatorName,
                             duration = 0,
-                            platform = "YouTube",
+                            platform = when (item.providerId) {
+                                "internet_archive" -> "Internet Archive"
+                                else -> "YouTube"
+                            },
                             channelId = item.creatorId,
                             isLive = item.liveState == "live",
                             liveStatus = item.liveState
