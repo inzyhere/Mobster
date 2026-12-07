@@ -1307,6 +1307,72 @@ fn validate_query(raw: &str) -> Result<String, String> {
     Ok(raw.to_owned())
 }
 
+async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
+    let (index, fields) = open_or_create_index(data_dir)?;
+    let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
+    let (normalized_url, host) = normalize_url(seed)?;
+    let archive_path = data_dir.join("crawl.warc.gz");
+    let mut last_recrawl = 0i64;
+
+    info!(seed = %normalized_url, "continuous crawler started; press Ctrl+C to stop");
+    loop {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+        frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
+
+        // Periodically requeue old pages; the frontier bounds each recrawl batch.
+        if now.saturating_sub(last_recrawl) >= 60 * 60 {
+            let recrawled = frontier.requeue_stale_done(now, 7 * 24 * 60 * 60, 1_000)?;
+            if recrawled > 0 {
+                info!(recrawled, "stale pages queued for recrawl");
+            }
+            last_recrawl = now;
+        }
+
+        let mut processed = 0usize;
+        let mut archived = 0usize;
+        while processed < 50 {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+            let mut due = frontier.claim_due(now, 300, 1)?;
+            let Some(mut job) = due.pop() else { break };
+            processed += 1;
+            match crawler::crawl_one(&mut frontier, &mut job, &archive_path).await? {
+                crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
+                    archived += 1;
+                    info!(%url, status_code, body_bytes, redirects, discovered_links, "page archived");
+                }
+                crawler::CrawlOutcome::NotModified { url } => {
+                    info!(%url, "page unchanged; conditional recrawl completed");
+                }
+                crawler::CrawlOutcome::Disallowed { url } => {
+                    info!(%url, "robots policy disallowed this URL");
+                }
+                crawler::CrawlOutcome::Deferred { url, retry_at } => {
+                    info!(%url, retry_at, "crawl deferred");
+                }
+            }
+        }
+
+        if processed > 0 && archive_path.is_file() {
+            let indexed = ingest_warc(&index, &fields, &archive_path)?;
+            info!(processed, archived, indexed, "crawler batch indexed");
+            continue;
+        }
+
+        // Do not busy-loop when all queued work is delayed or the frontier is empty.
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => {
+                result.context("wait for Ctrl+C")?;
+                info!("continuous crawler stopped");
+                break;
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+        }
+    }
+    Ok(())
+}
+
 fn validate_bind(bind: SocketAddr) -> Result<()> {
     if !bind.ip().is_loopback() {
         return Err(anyhow!("public API binding is disabled until authentication, TLS, and abuse controls are implemented; use a loopback address"));
@@ -1314,7 +1380,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -1444,6 +1510,11 @@ async fn main() -> Result<()> {
                 ingest_warc(&index, &fields, &archive_path)?
             } else { 0 };
             info!(processed, archived, indexed, "bounded crawl run finished");
+        }
+        "crawl-daemon" => {
+            let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            run_crawl_daemon(seed, &data_dir).await?;
         }
         "serve" => {
             let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
