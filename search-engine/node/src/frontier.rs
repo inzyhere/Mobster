@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 const MAX_FRONTIER_ITEMS: i64 = 1_000_000;
 const MAX_URL_BYTES: usize = 2_048;
@@ -158,6 +158,11 @@ impl Frontier {
              WHERE ((f.state = 'queued' AND f.next_fetch_at <= ?1)
                  OR (f.state = 'leased' AND f.lease_until <= ?1))
                AND COALESCE(o.next_allowed_at, 0) <= ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM frontier active
+                   WHERE active.host = f.host AND active.state = 'leased'
+                     AND active.lease_until > ?1 AND active.url <> f.url
+               )
              ORDER BY f.depth ASC, f.next_fetch_at ASC, f.discovered_at ASC
              LIMIT ?2"
         )?;
@@ -172,7 +177,9 @@ impl Frontier {
         drop(statement);
 
         let mut jobs = Vec::with_capacity(selected.len());
+        let mut claimed_hosts = HashSet::new();
         for (url, host, depth, attempts) in selected {
+            if !claimed_hosts.insert(host.clone()) { continue; }
             let changed = tx.execute(
                 "UPDATE frontier
                  SET state = 'leased', lease_until = ?2, attempts = attempts + 1
@@ -211,7 +218,12 @@ impl Frontier {
              WHERE f.url = ?1
                AND ((f.state = 'queued' AND f.next_fetch_at <= ?2)
                  OR (f.state = 'leased' AND f.lease_until <= ?2))
-               AND COALESCE(o.next_allowed_at, 0) <= ?2",
+               AND COALESCE(o.next_allowed_at, 0) <= ?2
+               AND NOT EXISTS (
+                   SELECT 1 FROM frontier active
+                   WHERE active.host = f.host AND active.state = 'leased'
+                     AND active.lease_until > ?2 AND active.url <> f.url
+               )",
             params![url, now],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).optional()?;
@@ -410,6 +422,19 @@ mod tests {
         assert_eq!(recovered[0].attempts, 2);
         assert!(frontier.mark_done(&recovered[0].url).unwrap());
         assert_eq!(frontier.counts().unwrap(), (0, 0, 1, 0));
+    }
+
+    #[test]
+    fn batch_claims_never_lease_two_live_jobs_for_one_origin() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://one.example/a", "one.example", 0, 1, 10).unwrap();
+        frontier.enqueue("https://one.example/b", "one.example", 0, 1, 10).unwrap();
+        frontier.enqueue("https://two.example/a", "two.example", 0, 1, 10).unwrap();
+        let jobs = frontier.claim_due(1, 30, 10).unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert_ne!(jobs[0].host, jobs[1].host);
+        assert!(frontier.claim_due(2, 30, 10).unwrap().is_empty());
     }
 
     #[test]
