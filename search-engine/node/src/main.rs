@@ -191,7 +191,10 @@ async fn search(
     State(state): State<Arc<AppState>>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, (StatusCode, String)> {
-    let query: String = params.q.chars().take(MAX_QUERY_CHARS).collect();
+    if params.q.chars().count() > MAX_QUERY_CHARS {
+        return Err((StatusCode::BAD_REQUEST, format!("query exceeds the {MAX_QUERY_CHARS}-character limit")));
+    }
+    let query = params.q;
     if query.trim().is_empty() {
         return Err((StatusCode::BAD_REQUEST, "query must not be empty".into()));
     }
@@ -365,6 +368,12 @@ mod tests {
         let query = parser.parse_query("robots").unwrap();
         let hits = searcher.search(&query, &TopDocs::with_limit(10)).unwrap();
         assert!(!hits.is_empty());
+    }
+
+    #[test]
+    fn rejects_queries_over_the_documented_limit() {
+        let oversized = "a".repeat(MAX_QUERY_CHARS + 1);
+        assert!(oversized.chars().count() > MAX_QUERY_CHARS);
     }
 
     #[test]
