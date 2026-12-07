@@ -467,9 +467,7 @@ private fun PlayerScreen(
     LaunchedEffect(
         recommendationScrollState.value,
         recommendationScrollState.maxValue,
-        recommendationItems.size,
-        recommendationsLoading,
-        recommendationsExhausted
+        recommendationItems.size
     ) {
         val nearEnd = recommendationScrollState.maxValue > 0 &&
             recommendationScrollState.value >= recommendationScrollState.maxValue - 600
@@ -842,14 +840,12 @@ private fun PlayerScreen(
                             }
                         }
                     }
-                            if (recommendationsLoading) {
-                                Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
-                                    androidx.compose.material3.CircularProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                }
-                            }
+                    if (recommendationsLoading) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp
+                            )
                         }
                     }
                     Spacer(Modifier.height(MobsterSpacing.sm))
