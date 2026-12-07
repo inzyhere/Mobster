@@ -53,8 +53,8 @@ import androidx.compose.ui.unit.dp
  * The playback adapter only reports play state and calls reveal() on interaction.
  */
 @Stable
-internal class MobsterPlayerControlsVisibilityState {
-    var visible by mutableStateOf(true)
+internal class MobsterPlayerControlsVisibilityState(initiallyVisible: Boolean) {
+    var visible by mutableStateOf(initiallyVisible)
         private set
     private var interactionVersion by mutableIntStateOf(0)
 
@@ -74,18 +74,20 @@ internal class MobsterPlayerControlsVisibilityState {
 internal fun rememberMobsterPlayerControlsVisibility(
     playerKey: Any?,
     isPlaying: Boolean,
-    isFullscreen: Boolean
+    isFullscreen: Boolean,
+    autoHideDelayMs: Long = 3_000L,
+    initiallyVisible: Boolean = true
 ): MobsterPlayerControlsVisibilityState {
-    val state = remember(playerKey) { MobsterPlayerControlsVisibilityState() }
+    val state = remember(playerKey, initiallyVisible) { MobsterPlayerControlsVisibilityState(initiallyVisible) }
     LaunchedEffect(isFullscreen) {
         state.reveal()
     }
     LaunchedEffect(isPlaying) {
         if (!isPlaying) state.reveal()
     }
-    LaunchedEffect(isFullscreen, state.visible, state.timerKey(), isPlaying) {
+    LaunchedEffect(isFullscreen, state.visible, state.timerKey(), isPlaying, autoHideDelayMs) {
         if (state.visible && isPlaying) {
-            delay(3_000)
+            delay(autoHideDelayMs)
             state.hide()
         }
     }
