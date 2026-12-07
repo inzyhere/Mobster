@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::{
-    Client, StatusCode,
-    header::{ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH, LOCATION},
+    Client,
+    header::{ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH},
 };
-use std::{collections::HashSet, net::IpAddr, time::Duration};
+use std::{net::IpAddr, time::Duration};
 use url::Url;
 
 const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
