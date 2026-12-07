@@ -138,3 +138,10 @@ The CSX source tree was inspected beyond the README. This is a static source rev
 4. Do not import challenge-solving, authenticated account, token-dependent, torrent, or third-party host-resolution paths as part of a generic provider integration.
 5. Only after a metadata API passes its own review should it be implemented as a native Mobster adapter using the existing registry and typed contracts.
 6. No CSX code has been copied and no Mobster runtime code has been changed by this module review.
+
+### CineStream source-registry inventory (2026-12-08)
+
+- The current CineStream ProviderRegistry.kt contains 63 ProviderDef entries: 3 explicitly marked torrent sources, 2 subtitle providers, and 58 other media-source entries.
+- The 58 non-torrent/non-subtitle entries are not thereby approved or classified as lawful/public; each still requires inspection of its implementation, endpoint, credential model, redirect behavior, and content authorization.
+- This inventory is not a per-resolver security review. Individual resolver implementations remain pending and must not be treated as approved for import.
+- The 63-entry registry is a strong reason not to bulk-port CineStream into Mobster. Any candidate must be isolated and assessed on its own.
