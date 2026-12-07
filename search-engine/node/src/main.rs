@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod frontier;
 pub mod url_safety;
 
 use anyhow::{Context, Result, anyhow};
