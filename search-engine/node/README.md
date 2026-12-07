@@ -4,7 +4,7 @@ This crate is the first isolated implementation milestone. It is a local full-te
 
 ## Requirements
 
-- Rust stable toolchain (edition 2024).
+- Rust 1.85 or newer (edition 2024; the crate declares `rust-version = "1.85"`).
 - No external API keys, paid services, Render, or cloud account.
 - Data directory is local and explicit.
 
