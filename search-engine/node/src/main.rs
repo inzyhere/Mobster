@@ -388,18 +388,26 @@ fn jsonld_has_video_object(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Array(items) => items.iter().any(jsonld_has_video_object),
         serde_json::Value::Object(object) => {
+            let is_video_type = |value: &str| {
+                let value = value.trim_end_matches('/');
+                value.eq_ignore_ascii_case("VideoObject")
+                    || value.rsplit(['/', '#']).next()
+                        .is_some_and(|tail| tail.eq_ignore_ascii_case("VideoObject"))
+            };
             let is_video = object.get("@type").is_some_and(|kind| match kind {
-                serde_json::Value::String(value) => value.eq_ignore_ascii_case("VideoObject"),
+                serde_json::Value::String(value) => is_video_type(value),
                 serde_json::Value::Array(values) => values.iter().any(|value| {
-                    value.as_str().is_some_and(|kind| kind.eq_ignore_ascii_case("VideoObject"))
+                    value.as_str().is_some_and(is_video_type)
                 }),
                 _ => false,
             });
-            let has_source = ["contentUrl", "embedUrl", "thumbnailUrl"]
+            let has_source = ["contentUrl", "embedUrl"]
                 .iter()
                 .any(|key| object.get(*key).is_some_and(|value| match value {
                     serde_json::Value::String(text) => !text.trim().is_empty(),
-                    serde_json::Value::Array(items) => !items.is_empty(),
+                    serde_json::Value::Array(items) => items.iter().any(|item| {
+                        item.as_str().is_some_and(|text| !text.trim().is_empty())
+                    }),
                     _ => false,
                 }));
             (is_video && has_source) || object.values().any(jsonld_has_video_object)
@@ -1122,6 +1130,9 @@ mod tests {
     fn jsonld_video_detection_requires_a_real_video_object_with_source_metadata() {
         let valid = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"A clip","thumbnailUrl":"https://cdn.example.org/thumb.jpg"}</script>"#;
         assert!(html_has_video_metadata(valid));
+
+        let schema_uri = r#"<script type="application/ld+json">{"@type":"https://schema.org/VideoObject","contentUrl":"https://cdn.example.org/clip.mp4"}</script>"#;
+        assert!(html_has_video_metadata(schema_uri));
 
         let graph = r#"<script type="application/ld+json">{"@graph":[{"@type":"Article","name":"Story"},{"@type":"VideoObject","embedUrl":"https://example.org/embed/7"}]}</script>"#;
         assert!(html_has_video_metadata(graph));
