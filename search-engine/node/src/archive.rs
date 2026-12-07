@@ -50,20 +50,52 @@ pub struct ArchivedResponse {
     pub body: Vec<u8>,
 }
 
-/// Visit each complete response record after repairing any invalid archive tail.
-/// Only one bounded gzip member is decompressed at a time.
-pub fn for_each_response<F>(archive_path: &Path, mut visit: F) -> Result<u64>
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayReport {
+    pub visited: u64,
+    /// Byte offset immediately after the last completely replayed gzip member.
+    pub end_offset: u64,
+}
+
+/// Visit every complete response record after repairing an invalid archive tail.
+pub fn for_each_response<F>(archive_path: &Path, visit: F) -> Result<u64>
+where
+    F: FnMut(ArchivedResponse) -> Result<()>,
+{
+    Ok(for_each_response_from(archive_path, 0, visit)?.visited)
+}
+
+/// Replay complete independent gzip members beginning at a previously returned
+/// member-boundary offset. This supports durable incremental indexing.
+pub fn for_each_response_from<F>(
+    archive_path: &Path,
+    start_offset: u64,
+    mut visit: F,
+) -> Result<ReplayReport>
 where
     F: FnMut(ArchivedResponse) -> Result<()>,
 {
     use flate2::bufread::GzDecoder;
+    use std::io::SeekFrom;
 
     let _lock = lock_archive(archive_path)?;
     recover_archive_locked(archive_path)?;
     let file = OpenOptions::new().read(true).open(archive_path)
         .with_context(|| format!("open WARC archive {} for replay", archive_path.display()))?;
+    let archive_len = file.metadata()?.len();
+    if start_offset > archive_len {
+        return Err(anyhow!("WARC replay offset exceeds the recovered archive length"));
+    }
     let mut reader = BufReader::new(file);
+    reader.seek(SeekFrom::Start(start_offset))?;
+    if start_offset < archive_len {
+        let prefix = reader.fill_buf()?;
+        if prefix.len() < 2 || prefix[0] != 0x1f || prefix[1] != 0x8b {
+            return Err(anyhow!("WARC replay offset is not at a gzip-member boundary"));
+        }
+    }
     let mut visited = 0u64;
+    let mut end_offset = start_offset;
 
     loop {
         if reader.fill_buf()?.is_empty() { break; }
@@ -108,8 +140,9 @@ where
         let body = block[http_header_end + 4..].to_vec();
         visit(ArchivedResponse { target_url, status_line, headers, body })?;
         visited = visited.saturating_add(1);
+        end_offset = reader.stream_position()?;
     }
-    Ok(visited)
+    Ok(ReplayReport { visited, end_offset })
 }
 
 fn valid_header_name(name: &str) -> bool {
@@ -396,6 +429,34 @@ mod tests {
         assert!(records[0].headers.iter().any(|(name, value)|
             name == "X-Check" && value == "header-value"));
         assert_eq!(records[0].body, b"replay-body");
+    }
+
+    #[test]
+    fn replay_from_offset_visits_only_new_complete_members() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("incremental.warc.gz");
+        append_response(&path, "https://example.org/one", "HTTP/1.1 200 OK", &[], b"one").unwrap();
+        let first = for_each_response_from(&path, 0, |_| Ok(())).unwrap();
+        assert_eq!(first.visited, 1);
+        let first_offset = first.end_offset;
+
+        append_response(&path, "https://example.org/two", "HTTP/1.1 200 OK", &[], b"two").unwrap();
+        let mut targets = Vec::new();
+        let second = for_each_response_from(&path, first_offset, |response| {
+            targets.push(response.target_url);
+            Ok(())
+        }).unwrap();
+        assert_eq!(second.visited, 1);
+        assert_eq!(targets, vec!["https://example.org/two"]);
+        assert_eq!(second.end_offset, std::fs::metadata(&path).unwrap().len());
+    }
+
+    #[test]
+    fn replay_from_offset_rejects_non_member_boundary() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("bad-offset.warc.gz");
+        append_response(&path, "https://example.org/one", "HTTP/1.1 200 OK", &[], b"one").unwrap();
+        assert!(for_each_response_from(&path, 1, |_| Ok(())).is_err());
     }
 
     #[test]
