@@ -53,7 +53,7 @@ Success response:
       ]
     }
 
-Video results also include nullable `video_description`, `thumbnail_url`, `duration` and `published_at` fields. Web results return null for those fields. Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing metadata. `kind=video` returns pages classified from public video metadata during WARC replay; it does not guarantee that the page's media is still playable.
+Video results also include nullable `video_description`, `thumbnail_url`, `duration` and `published_at` fields. A page declaring multiple source-bearing JSON-LD `VideoObject` entries can produce up to 20 separate results; each result retains the same source page URL, so the API does not yet expose a distinct per-video playback URL. Web results return null for those fields. Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing metadata. `kind=video` returns pages classified from public video metadata during WARC replay; it does not guarantee that the page's media is still playable.
 
 ## Errors
 
