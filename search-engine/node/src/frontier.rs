@@ -19,6 +19,12 @@ pub struct CrawlJob {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedRobots {
+    pub status_code: u16,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginSchedule {
     pub host: String,
     pub next_allowed_at: i64,
@@ -64,9 +70,19 @@ impl Frontier {
                  next_allowed_at INTEGER NOT NULL DEFAULT 0,
                  crawl_delay_ms INTEGER NOT NULL DEFAULT 1000 CHECK(crawl_delay_ms >= 0),
                  robots_body TEXT,
+                 robots_status INTEGER,
                  robots_fetched_at INTEGER
              );"
         ).context("initialize crawl frontier schema")?;
+        let has_robots_status = {
+            let mut statement = connection.prepare("PRAGMA table_info(origin_schedule)")?;
+            let columns = statement.query_map([], |row| row.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            columns.iter().any(|column| column == "robots_status")
+        };
+        if !has_robots_status {
+            connection.execute("ALTER TABLE origin_schedule ADD COLUMN robots_status INTEGER", [])?;
+        }
         Ok(Self { connection })
     }
 
@@ -183,7 +199,7 @@ impl Frontier {
     /// Persist a bounded robots.txt response so restarts do not silently
     /// forget a site's crawl policy. Parsing and fail-closed decisions belong
     /// to the crawler worker.
-    pub fn cache_robots(&mut self, host: &str, body: &str, fetched_at: i64) -> Result<()> {
+    pub fn cache_robots(&mut self, host: &str, status_code: u16, body: &str, fetched_at: i64) -> Result<()> {
         if host.is_empty() || host.len() > MAX_HOST_BYTES
             || body.len() > 512 * 1024
             || body.bytes().any(|byte| byte == 0)
@@ -191,32 +207,33 @@ impl Frontier {
             bail!("invalid or oversized robots.txt cache entry");
         }
         self.connection.execute(
-            "INSERT INTO origin_schedule(host, next_allowed_at, crawl_delay_ms, robots_body, robots_fetched_at)
-             VALUES (?1, 0, 1000, ?2, ?3)
+            "INSERT INTO origin_schedule(host, next_allowed_at, crawl_delay_ms, robots_body, robots_status, robots_fetched_at)
+             VALUES (?1, 0, 1000, ?2, ?3, ?4)
              ON CONFLICT(host) DO UPDATE SET
                  robots_body = excluded.robots_body,
+                 robots_status = excluded.robots_status,
                  robots_fetched_at = excluded.robots_fetched_at",
-            params![host, body, fetched_at],
+            params![host, body, i64::from(status_code), fetched_at],
         )?;
         Ok(())
     }
 
     /// Return a cached robots.txt body only while it is within the caller's
     /// freshness window. A missing or stale entry must be fetched before crawl.
-    pub fn cached_robots(&self, host: &str, now: i64, max_age_seconds: i64) -> Result<Option<String>> {
+    pub fn cached_robots(&self, host: &str, now: i64, max_age_seconds: i64) -> Result<Option<CachedRobots>> {
         if max_age_seconds < 0 {
             bail!("robots cache age must not be negative");
         }
-        let cached: Option<(String, i64)> = self.connection.query_row(
-            "SELECT robots_body, robots_fetched_at
+        let cached: Option<(String, u16, i64)> = self.connection.query_row(
+            "SELECT robots_body, robots_status, robots_fetched_at
              FROM origin_schedule
              WHERE host = ?1 AND robots_body IS NOT NULL AND robots_fetched_at IS NOT NULL",
             params![host],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).optional()?;
-        Ok(cached.and_then(|(body, fetched_at)| {
+        Ok(cached.and_then(|(body, status_code, fetched_at)| {
             let age = now.saturating_sub(fetched_at);
-            (age >= 0 && age <= max_age_seconds).then_some(body)
+            (age >= 0 && age <= max_age_seconds).then_some(CachedRobots { status_code, body })
         }))
     }
 
@@ -374,10 +391,10 @@ mod tests {
         let path = dir.path().join("frontier.sqlite");
         {
             let mut frontier = Frontier::open(&path).unwrap();
-            frontier.cache_robots("example.org", "User-agent: *\\nDisallow: /private", 100).unwrap();
-            assert_eq!(frontier.cached_robots("example.org", 150, 100).unwrap().as_deref(), Some("User-agent: *\\nDisallow: /private"));
+            frontier.cache_robots("example.org", 200, "User-agent: *\\nDisallow: /private", 100).unwrap();
+            assert_eq!(frontier.cached_robots("example.org", 150, 100).unwrap().as_deref(), Some(&CachedRobots { status_code: 200, body: "User-agent: *\\nDisallow: /private".into() }));
             assert!(frontier.cached_robots("example.org", 250, 100).unwrap().is_none());
-            assert!(frontier.cache_robots("example.org", &"x".repeat(512 * 1024 + 1), 100).is_err());
+            assert!(frontier.cache_robots("example.org", 200, &"x".repeat(512 * 1024 + 1), 100).is_err());
         }
         let reopened = Frontier::open(&path).unwrap();
         assert_eq!(reopened.cached_robots("example.org", 150, 100).unwrap().as_deref(), Some("User-agent: *\\nDisallow: /private"));
