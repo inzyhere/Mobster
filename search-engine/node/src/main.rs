@@ -1451,6 +1451,54 @@ mod tests {
     }
 
     #[test]
+    fn warc_replay_indexes_each_jsonld_video_as_a_searchable_result() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("multi-video.warc.gz");
+        let data_dir = temp.path().join("data");
+        let html = br#"<html><head><title>Channel page</title>
+            <script type="application/ld+json">{"@graph":[
+                {"@type":"VideoObject","name":"Quartz mountain film","description":"Distinctive firstclipdescription","thumbnailUrl":"https://cdn.example.org/first.jpg","contentUrl":"https://media.example.org/first.mp4","duration":"PT1M"},
+                {"@type":"VideoObject","name":"Amber ocean film","description":"Distinctive secondclipdescription","thumbnailUrl":"https://cdn.example.org/second.jpg","contentUrl":"https://media.example.org/second.mp4","duration":"PT2M"}
+            ]}</script></head><body>Channel landing page</body></html>"#;
+        archive::append_response(
+            &archive_path,
+            "https://example.org/channel",
+            "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            html,
+        ).unwrap();
+
+        let (index, fields) = open_or_create_index(&data_dir).unwrap();
+        assert_eq!(ingest_warc(&index, &fields, &archive_path).unwrap(), 2);
+        assert_eq!(ingest_warc(&index, &fields, &archive_path).unwrap(), 2);
+
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        let first = parser.parse_query("firstclipdescription").unwrap();
+        let second = parser.parse_query("secondclipdescription").unwrap();
+        let first_hits = searcher.search(&first, &TopDocs::with_limit(10)).unwrap();
+        let second_hits = searcher.search(&second, &TopDocs::with_limit(10)).unwrap();
+        assert_eq!(first_hits.len(), 1);
+        assert_eq!(second_hits.len(), 1);
+
+        let all_videos = parser.parse_query("film").unwrap();
+        let hits = searcher.search(&all_videos, &TopDocs::with_limit(10)).unwrap();
+        assert_eq!(hits.len(), 2);
+        for (_, address) in hits {
+            let document: TantivyDocument = searcher.doc(address).unwrap();
+            assert_eq!(
+                document.get_first(fields.url).and_then(|value| value.as_str()),
+                Some("https://example.org/channel")
+            );
+            assert_eq!(
+                document.get_first(fields.content_type).and_then(|value| value.as_str()),
+                Some("video")
+            );
+        }
+    }
+
+    #[test]
     fn latest_noindex_or_non_success_warc_response_removes_stale_search_entry() {
         let temp = tempfile::tempdir().unwrap();
         let archive_path = temp.path().join("latest-response.warc.gz");
