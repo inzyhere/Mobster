@@ -286,6 +286,22 @@ mod tests {
     }
 
     #[test]
+    fn fixture_ingests_and_is_searchable() {
+        let temp = tempfile::tempdir().unwrap();
+        let (index, fields) = open_or_create_index(temp.path()).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/seed.jsonl");
+        let ingested = ingest_jsonl(&index, &fields, &fixture).unwrap();
+        assert_eq!(ingested, 4);
+
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        let query = parser.parse_query("robots").unwrap();
+        let count = searcher.search(&query, &Count).unwrap();
+        assert!(count >= 1);
+    }
+
+    #[test]
     fn snippets_are_bounded() {
         let body = "word ".repeat(100);
         let snippet = make_snippet(&body, "word");
