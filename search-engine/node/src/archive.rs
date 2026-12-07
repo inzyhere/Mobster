@@ -228,7 +228,7 @@ fn recover_archive_locked(archive_path: &Path) -> Result<RecoveryReport> {
                 Ok(_) => false,
                 Err(error) if matches!(
                     error.kind(),
-                    std::io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof
+                    std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput | std::io::ErrorKind::UnexpectedEof
                 ) => false,
                 Err(error) => return Err(error).context("read WARC archive member"),
             };
