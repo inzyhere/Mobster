@@ -380,7 +380,7 @@ fn html_has_video_metadata(input: &str) -> bool {
         while let Some(relative) = lower.get(search_from..).and_then(|tail| tail.find(needle)) {
             let start = search_from + relative;
             let boundary = lower.as_bytes().get(start + needle.len()).copied();
-            if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+            if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
                 search_from = start + needle.len();
                 continue;
             }
