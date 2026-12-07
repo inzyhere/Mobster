@@ -135,6 +135,9 @@ class VideoPlayerActivity : ComponentActivity() {
         val url = intent.getStringExtra(EXTRA_PLAYER_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" }
         val requestHeadersJson = intent.getStringExtra(EXTRA_PLAYER_HEADERS).orEmpty()
+        val contentContext = CatalogContentContext.fromJsonString(
+            intent.getStringExtra(EXTRA_PLAYER_CONTENT_CONTEXT).orEmpty()
+        )
         val channelId = intent.getStringExtra(EXTRA_PLAYER_CHANNEL_ID).orEmpty().take(128)
         val channelUrl = intent.getStringExtra(EXTRA_PLAYER_CHANNEL_URL).orEmpty()
             .takeIf(::isValidPlayerUrl).orEmpty()
@@ -168,6 +171,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     title = title,
                     youtubeId = youtubeVideoId(url),
                     requestHeadersJson = requestHeadersJson,
+                    contentContext = contentContext,
                     uploader = historyEntry.uploader,
                     platform = historyEntry.platform,
                     channelId = channelId,
@@ -204,6 +208,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
         const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
+        const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
         const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
         const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
@@ -284,7 +289,8 @@ internal data class PlayerQueueItem(
     val uploader: String = "",
     val platform: String = "",
     val channelId: String = "",
-    val channelUrl: String = ""
+    val channelUrl: String = "",
+    val contentContext: CatalogContentContext? = null
 )
 
 internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
@@ -303,6 +309,7 @@ internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
                         .put("platform", item.platform.take(80))
                         .put("channelId", item.channelId.take(128))
                         .put("channelUrl", item.channelUrl.take(2048))
+                        .put("contentContext", item.contentContext?.toJson())
                 )
             }
     }.toString()
@@ -323,7 +330,8 @@ private fun parsePlayerQueue(raw: String): List<PlayerQueueItem> {
                     uploader = item.optString("uploader").take(160),
                     platform = item.optString("platform").take(80),
                     channelId = item.optString("channelId").take(128),
-                    channelUrl = item.optString("channelUrl").take(2048)
+                    channelUrl = item.optString("channelUrl").take(2048),
+                    contentContext = CatalogContentContext.fromJson(item.optJSONObject("contentContext"))
                 )
             )
         }
@@ -336,6 +344,7 @@ private fun PlayerScreen(
     title: String,
     youtubeId: String?,
     requestHeadersJson: String,
+    contentContext: CatalogContentContext?,
     uploader: String,
     platform: String,
     channelId: String,
@@ -407,6 +416,9 @@ private fun PlayerScreen(
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
+            item.contentContext?.let {
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_CONTENT_CONTEXT, it.toJson().toString())
+            }
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, recommendationSurface)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(remaining))
         }
@@ -653,6 +665,7 @@ private fun PlayerScreen(
                         pageUrl = url,
                         mediaTitle = title,
                         requestHeadersJson = requestHeadersJson,
+                        contentContext = contentContext,
                         modifier = Modifier.fillMaxSize(),
                         uploader = uploader,
                         platform = platform,
@@ -1484,6 +1497,7 @@ fun ResolvedMediaPlayer(
     autoplayMuted: Boolean = false,
     uploader: String = "",
     platform: String = "",
+    contentContext: CatalogContentContext? = null,
     recommendationSurface: String = "home",
     showPlayerMenu: Boolean = true,
     onPlaybackStarted: () -> Unit,
@@ -1602,7 +1616,8 @@ fun ResolvedMediaPlayer(
                 resolverHeaders,
                 forceRefresh = resolveAttempt > 0,
                 preferredVideoCodec = if (preferAvcOnNextResolve) "avc1" else null,
-                maxVideoHeight = preferredMaxVideoHeight.takeIf { it > 0 }
+                maxVideoHeight = preferredMaxVideoHeight.takeIf { it > 0 },
+                contentContext = contentContext
             )
             val resolveElapsedMs = SystemClock.elapsedRealtime() - resolveStartedAtMs
             resolveCompletedAtMs = SystemClock.elapsedRealtime()
@@ -1938,6 +1953,7 @@ fun ResolvedMediaPlayer(
                     )
                     val restoreDescriptor = JSONObject()
                         .put("page_url", pageUrl)
+                        .put("content_context", contentContext?.toJson())
                         .put("video_url", videoTrackUrl).put("audio_url", audioTrackUrl)
                         .put("video_headers", JSONObject(videoHeaders))
                         .put("audio_headers", JSONObject(audioHeaders)).toString()
@@ -1968,6 +1984,7 @@ fun ResolvedMediaPlayer(
                     )
                     val restoreDescriptor = JSONObject()
                         .put("page_url", pageUrl)
+                        .put("content_context", contentContext?.toJson())
                         .put("stream_url", streamUrl).put("headers", JSONObject(httpHeaders)).toString()
                     mediaSourceSubmittedAtMs = SystemClock.elapsedRealtime()
                     android.util.Log.d(
