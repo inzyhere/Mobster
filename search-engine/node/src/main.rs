@@ -178,6 +178,40 @@ fn truncate_utf8(input: &str, max_bytes: usize) -> &str {
     &input[..end]
 }
 
+// Find a tag's closing '>' without treating a '>' inside a quoted
+// attribute value as the end of the tag. Returns an absolute byte offset.
+fn find_html_tag_end(input: &str, tag_start: usize) -> Option<usize> {
+    let bytes = input.as_bytes();
+    if bytes.get(tag_start) != Some(&b'<') { return None; }
+
+    let mut quote = None;
+    for (offset, byte) in bytes.iter().enumerate().skip(tag_start + 1) {
+        match (quote, *byte) {
+            (Some(delimiter), value) if value == delimiter => quote = None,
+            (Some(_), _) => {}
+            (None, b'\\'' | b'"') => quote = Some(*byte),
+            (None, b'>') => return Some(offset),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn find_raw_text_close(input: &str, lower: &str, from: usize, tag_name: &str) -> Option<usize> {
+    let needle = format!("</{tag_name}");
+    let mut search_from = from;
+    while let Some(relative) = lower.get(search_from..)?.find(&needle) {
+        let candidate = search_from + relative;
+        let after_name = candidate + needle.len();
+        let boundary = lower.as_bytes().get(after_name).copied();
+        if matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+            return Some(candidate);
+        }
+        search_from = after_name;
+    }
+    None
+}
+
 fn html_to_text(input: &str) -> String {
     let lower = input.to_ascii_lowercase();
     let mut output = String::with_capacity(input.len().min(MAX_BODY_BYTES));
@@ -195,8 +229,7 @@ fn html_to_text(input: &str) -> String {
         }
 
         if remaining.starts_with('<') {
-            let Some(tag_end_rel) = remaining.find('>') else { break };
-            let tag_end = position + tag_end_rel;
+            let Some(tag_end) = find_html_tag_end(input, position) else { break };
             let tag_source = &input[position + 1..tag_end];
             let tag = tag_source.trim_start_matches('/').trim_start();
             let tag_name = tag.split(|ch: char| ch.is_ascii_whitespace() || ch == '/' || ch == '>')
@@ -208,10 +241,9 @@ fn html_to_text(input: &str) -> String {
                 continue;
             }
             if tag_name == "script" || tag_name == "style" || tag_name == "noscript" {
-                let closing = format!("</{tag_name}");
-                if let Some(close_at) = lower[position..].find(&closing) {
-                    if let Some(close_end) = input[position + close_at..].find('>') {
-                        position += close_at + close_end + 1;
+                if let Some(close_at) = find_raw_text_close(input, &lower, position, &tag_name) {
+                    if let Some(close_end) = find_html_tag_end(input, close_at) {
+                        position = close_end + 1;
                     } else {
                         break;
                     }
@@ -246,7 +278,7 @@ fn extract_html_title(input: &str) -> Option<String> {
             search_from = after_name;
             continue;
         }
-        let open_end = lower[after_name..].find('>')? + after_name + 1;
+        let open_end = find_html_tag_end(input, start)? + 1;
         let close = lower[open_end..].find("</title")? + open_end;
         let title = html_to_text(&input[open_end..close]);
         let title = title.trim();
@@ -637,6 +669,28 @@ mod tests {
         assert!(!text.contains("hidden_comment_token"));
         assert!(!text.contains("hidden_noscript_token"));
         assert_eq!(extract_html_title(html).as_deref(), Some("Tea & Coffee ★"));
+    }
+
+    #[test]
+    fn html_extraction_handles_greater_than_inside_quoted_attributes() {
+        let html = r#"<div data-note="a > b">visible searchable text</div>"#;
+        assert_eq!(html_to_text(html), "visible searchable text");
+    }
+
+    #[test]
+    fn raw_text_closing_tag_requires_a_name_boundary() {
+        let html = "<script>var x = '</scripture>'; hidden_script_token</script><p>visible token</p>";
+        let text = html_to_text(html);
+        assert!(!text.contains("hidden_script_token"));
+        assert!(text.contains("visible token"));
+    }
+
+    #[test]
+    fn html_title_opening_tag_handles_greater_than_inside_attributes() {
+        assert_eq!(
+            extract_html_title(r#"<title data-note="a > b">Correct title</title>"#).as_deref(),
+            Some("Correct title")
+        );
     }
 
     #[test]
