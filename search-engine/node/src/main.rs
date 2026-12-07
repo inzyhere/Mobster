@@ -34,6 +34,7 @@ const MAX_URL_BYTES: usize = 2_048;
 const MAX_TITLE_BYTES: usize = 512;
 const MAX_DESCRIPTION_BYTES: usize = 4_096;
 const MAX_BODY_BYTES: usize = 1_048_576;
+const MAX_SNIPPET_SOURCE_BYTES: usize = 8 * 1_024;
 // Allows worst-case JSON escaping overhead while preventing unbounded line allocation.
 const MAX_JSONL_LINE_BYTES: usize = 8 * 1_048_576;
 const MAX_PAGE: usize = 100;
@@ -436,9 +437,13 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             combined
         };
         record.add_text(fields.body, &searchable_text);
-        let preview_source = if doc.description.trim().is_empty() { &doc.body } else { &doc.description };
-        let preview = preview_source.chars().take(600).collect::<String>();
-        record.add_text(fields.snippet, &preview);
+        // Keep enough of the combined searchable text for snippets to show
+        // body matches even when a description is present, without storing the
+        // full 1 MiB indexed body in the stored snippet field.
+        record.add_text(
+            fields.snippet,
+            truncate_utf8(&searchable_text, MAX_SNIPPET_SOURCE_BYTES),
+        );
         record.add_u64(fields.fetched_at, doc.fetched_at);
         writer.add_document(record).context("add document to index")?;
         accepted += 1;
@@ -830,6 +835,30 @@ mod tests {
         assert!(MAX_TITLE_BYTES < 1_024);
         assert!(MAX_DESCRIPTION_BYTES < 8_192);
         assert!(MAX_BODY_BYTES <= 1_048_576);
+    }
+
+    #[test]
+    fn jsonl_body_match_appears_in_snippet_when_description_is_present() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("description-and-body.jsonl");
+        let (index, fields) = open_or_create_index(temp.path()).unwrap();
+
+        std::fs::write(
+            &input,
+            r#"{"url":"https://example.org/body-match","title":"A short page","description":"A general introduction that does not contain the search term","body":"The body contains a distinctive quartzneedle phrase for retrieval."}"#,
+        ).unwrap();
+
+        assert_eq!(ingest_jsonl(&index, &fields, &input).unwrap(), 1);
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        let query = parser.parse_query("quartzneedle").unwrap();
+        let hits = searcher.search(&query, &TopDocs::with_limit(10)).unwrap();
+        assert_eq!(hits.len(), 1);
+
+        let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
+        let stored_snippet = doc.get_first(fields.snippet).and_then(|value| value.as_str()).unwrap();
+        assert!(make_snippet(stored_snippet, "quartzneedle").contains("quartzneedle"));
     }
 
     #[test]
