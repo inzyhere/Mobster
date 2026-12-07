@@ -2,7 +2,6 @@
 name = "mobster-search-node"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
 description = "Standalone, zero-cost-first search node prototype for Mobster"
 
 [[bin]]
