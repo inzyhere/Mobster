@@ -372,7 +372,7 @@ fn html_has_noindex(input: &str) -> bool {
         let Some(end) = find_html_tag_end(&lower, start) else { break };
         let tag = &lower[start..=end];
         let name = html_attribute(tag, "name").unwrap_or("");
-        if name == "robots" || name == "mobsterbot" {
+        if name == "robots" || name.starts_with("mobsterbot") {
             let content = html_attribute(tag, "content").unwrap_or("");
             if content.split(|ch: char| ch == ',' || ch.is_ascii_whitespace())
                 .any(|directive| directive == "noindex" || directive == "none")
