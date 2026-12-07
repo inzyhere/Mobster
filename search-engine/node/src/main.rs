@@ -171,6 +171,85 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
+
+fn html_to_text(input: &str) -> String {
+    let mut output = String::with_capacity(input.len().min(MAX_BODY_BYTES));
+    let mut inside_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => inside_tag = true,
+            '>' => {
+                inside_tag = false;
+                output.push(' ');
+            }
+            _ if !inside_tag => output.push(ch),
+            _ => {}
+        }
+        if output.len() >= MAX_BODY_BYTES { break; }
+    }
+    output.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn extract_html_title(input: &str) -> Option<String> {
+    let lower = input.to_ascii_lowercase();
+    let start = lower.find("<title")?;
+    let open_end = lower[start..].find('>')? + start + 1;
+    let close = lower[open_end..].find("</title")? + open_end;
+    let title = html_to_text(&input[open_end..close]);
+    let title = title.trim();
+    if title.is_empty() { None } else { Some(title.chars().take(200).collect()) }
+}
+
+fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
+    let mut writer: IndexWriter = index.writer(50_000_000).context("open index writer")?;
+    let mut accepted = 0usize;
+
+    archive::for_each_response(input, |response| {
+        let content_type = response.headers.iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !(content_type.starts_with("text/html") || content_type.starts_with("text/plain")
+            || content_type.is_empty()) {
+            return Ok(());
+        }
+
+        let (normalized_url, host) = match normalize_url(&response.target_url) {
+            Ok(value) => value,
+            Err(error) => {
+                warn!(url = %response.target_url, %error, "skipping unsafe WARC target during replay");
+                return Ok(());
+            }
+        };
+        let raw = String::from_utf8_lossy(&response.body);
+        let is_html = content_type.starts_with("text/html") || raw.to_ascii_lowercase().contains("<html");
+        let body = if is_html { html_to_text(&raw) } else {
+            raw.chars().take(MAX_BODY_BYTES).collect::<String>()
+        };
+        let title = if is_html { extract_html_title(&raw) }
+            .unwrap_or_else(|| host.clone());
+        let title = title.trim();
+        if title.is_empty() || title.len() > MAX_TITLE_BYTES || body.is_empty() {
+            return Ok(());
+        }
+
+        writer.delete_term(Term::from_field_text(fields.url, &normalized_url));
+        let mut record = TantivyDocument::default();
+        record.add_text(fields.title, title);
+        record.add_text(fields.url, &normalized_url);
+        record.add_text(fields.host, &host);
+        record.add_text(fields.body, &body);
+        record.add_text(fields.snippet, &body.chars().take(600).collect::<String>());
+        record.add_u64(fields.fetched_at, 0);
+        writer.add_document(record).context("add replayed WARC document to index")?;
+        accepted += 1;
+        Ok(())
+    })?;
+
+    writer.commit().context("commit WARC replay batch")?;
+    Ok(accepted)
+}
+
 fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
     let file = File::open(input).with_context(|| format!("open {}", input.display()))?;
     let mut reader = BufReader::new(file);
@@ -368,6 +447,13 @@ async fn main() -> Result<()> {
             let (index, fields) = open_or_create_index(&data_dir)?;
             let count = ingest_jsonl(&index, &fields, Path::new(input))?;
             info!(documents = count, "ingestion committed");
+        }
+        "ingest-warc" => {
+            let input = args.get(1).ok_or_else(|| anyhow!("missing input WARC path"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let (index, fields) = open_or_create_index(&data_dir)?;
+            let count = ingest_warc(&index, &fields, Path::new(input))?;
+            info!(documents = count, "WARC replay committed");
         }
         "serve" => {
             let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
