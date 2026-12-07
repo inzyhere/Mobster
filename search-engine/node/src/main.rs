@@ -27,7 +27,6 @@ use tantivy::{
 };
 use tokio::net::TcpListener;
 use tracing::{info, warn};
-use url::Url;
 
 const DEFAULT_DATA_DIR: &str = "./mobster-search-data";
 const MAX_QUERY_CHARS: usize = 512;
