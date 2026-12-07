@@ -395,14 +395,14 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             || doc.description.len() > MAX_DESCRIPTION_BYTES
             || doc.body.len() > MAX_BODY_BYTES
         {
-            warn!(line = line_no + 1, "skipping document that exceeds ingestion limits or has an empty title");
+            warn!(line = line_no, "skipping document that exceeds ingestion limits or has an empty title");
             continue;
         }
 
         let (normalized_url, host) = match normalize_url(&doc.url) {
             Ok(value) => value,
             Err(error) => {
-                warn!(line = line_no + 1, %error, "skipping invalid document URL");
+                warn!(line = line_no, %error, "skipping invalid document URL");
                 continue;
             }
         };
