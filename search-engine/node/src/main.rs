@@ -1823,14 +1823,18 @@ mod tests {
             <video:duration>125</video:duration>
             <video:publication_date>2026-12-01</video:publication_date>
             <video:content_loc>https://media.example.org/signed.mp4?token=secret</video:content_loc>
-          </video:video></url>
+          </video:video>
+          <video:video><video:title>Second Clip</video:title><video:thumbnail_loc>https://cdn.example.org/two.jpg</video:thumbnail_loc></video:video>
+          </url>
           <url><loc>http://127.0.0.1/private</loc><video:video>
             <video:title>Unsafe page</video:title>
           </video:video></url>
         </urlset>"#;
         let entries = extract_video_sitemap_entries(xml);
-        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].0, "https://example.org/watch/one");
+        assert_eq!(entries[1].0, "https://example.org/watch/one");
+        assert_eq!(entries[1].1.title.as_deref(), Some("Second Clip"));
         assert_eq!(entries[0].1.title.as_deref(), Some("Public & Useful Clip"));
         assert_eq!(entries[0].1.thumbnail_url.as_deref(), Some("https://example.org/thumbs/one.jpg"));
         assert_eq!(entries[0].1.duration.as_deref(), Some("125"));
