@@ -506,21 +506,6 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
     let mut accepted = 0usize;
 
     archive::for_each_response(input, |response| {
-        let content_type = response.headers.iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value.to_ascii_lowercase())
-            .unwrap_or_default();
-        if !(content_type.starts_with("text/html") || content_type.starts_with("text/plain")
-            ) {
-            return Ok(());
-        }
-
-        let status_code = response.status_line.split_whitespace().nth(1)
-            .and_then(|value| value.parse::<u16>().ok());
-        if !matches!(status_code, Some(200..=299)) {
-            return Ok(());
-        }
-
         let (normalized_url, host) = match normalize_url(&response.target_url) {
             Ok(value) => value,
             Err(error) => {
@@ -528,16 +513,34 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
                 return Ok(());
             }
         };
+
+        // Archive order is chronological. Delete the prior indexed version
+        // before deciding whether this newer response is eligible for search.
+        // This also removes stale results after redirects, errors or noindex.
+        writer.delete_term(Term::from_field_text(fields.url, &normalized_url));
+
+        let status_code = response.status_line.split_whitespace().nth(1)
+            .and_then(|value| value.parse::<u16>().ok());
+        if !matches!(status_code, Some(200..=299)) {
+            return Ok(());
+        }
+
+        let content_type = response.headers.iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !(content_type.starts_with("text/html") || content_type.starts_with("text/plain")) {
+            return Ok(());
+        }
+
         let content_encoding = response.headers.iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
             .map(|(_, value)| value.trim().to_ascii_lowercase())
             .unwrap_or_else(|| "identity".into());
-        if content_encoding != "identity" {
+        if content_encoding != "identity" || header_has_noindex(&response.headers) {
             return Ok(());
         }
-        if header_has_noindex(&response.headers) {
-            return Ok(());
-        }
+
         let Some(raw) = decode_response_text(&content_type, &response.body) else {
             warn!(url = %response.target_url, "skipping response with unsupported charset or invalid text encoding");
             return Ok(());
@@ -556,7 +559,6 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             return Ok(());
         }
 
-        writer.delete_term(Term::from_field_text(fields.url, &normalized_url));
         let mut record = TantivyDocument::default();
         record.add_text(fields.title, title);
         record.add_text(fields.url, &normalized_url);
