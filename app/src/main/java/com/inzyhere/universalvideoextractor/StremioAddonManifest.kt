@@ -6,10 +6,10 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * Parsed, non-executable description of a user-configured Stremio add-on.
+ * Parsed, non-executable description of a Stremio source managed by Mobster.
  *
- * Parsing a manifest never enables the add-on or makes a network request.
- * Network policy, redirect checks and user consent belong to the transport layer.
+ * Parsing a manifest never installs or enables a source. Mobster controls the source registry;
+ * end users cannot submit arbitrary add-on URLs.
  */
 internal data class StremioAddonManifest(
     val manifestUrl: String,
