@@ -116,7 +116,7 @@ impl Frontier {
             return Ok(false);
         }
         let host_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM frontier WHERE host = ?1",
+            "SELECT COUNT(*) FROM frontier WHERE host = ?1 AND state IN ('queued', 'leased')",
             params![host],
             |row| row.get(0),
         )?;
@@ -255,6 +255,8 @@ impl Frontier {
     /// to the crawler worker.
     pub fn cache_robots(&mut self, host: &str, status_code: u16, body: &str, fetched_at: i64) -> Result<()> {
         if host.is_empty() || host.len() > MAX_HOST_BYTES
+            || host.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+            || !(100..=599).contains(&status_code)
             || body.len() > 512 * 1024
             || body.bytes().any(|byte| byte == 0)
         {
@@ -385,6 +387,12 @@ fn validate_key(url: &str, host: &str, depth: u32) -> Result<()> {
     {
         return Err(anyhow!("invalid frontier host"));
     }
+    let parsed = crate::url_safety::validate_crawl_url(url)
+        .context("frontier URL failed crawler safety validation")?;
+    let parsed_host = parsed.host_str().ok_or_else(|| anyhow!("frontier URL has no host"))?;
+    if parsed.as_str() != url || !parsed_host.eq_ignore_ascii_case(host) {
+        return Err(anyhow!("frontier URL and host must be canonical and consistent"));
+    }
     if depth > MAX_DEPTH {
         return Err(anyhow!("crawl depth exceeds {MAX_DEPTH}"));
     }
@@ -476,6 +484,15 @@ mod tests {
         }
         let reopened = Frontier::open(&path).unwrap();
         assert_eq!(reopened.cached_robots("example.org", 150, 100).unwrap(), Some(CachedRobots { status_code: 200, body: "User-agent: *\\nDisallow: /private".into() }));
+    }
+
+    #[test]
+    fn enqueue_rejects_unsafe_or_mismatched_url_keys() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        assert!(frontier.enqueue("http://127.0.0.1/private", "127.0.0.1", 0, 1, 10).is_err());
+        assert!(frontier.enqueue("https://example.org/a", "other.example", 0, 1, 10).is_err());
+        assert!(frontier.enqueue("https://example.org/a#fragment", "example.org", 0, 1, 10).is_err());
     }
 
     #[test]
