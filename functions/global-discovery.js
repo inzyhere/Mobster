@@ -151,6 +151,68 @@ function createYouTubeDiscoveryAdapter({
   };
 }
 
+/**
+ * Public Internet Archive moving-image catalogue. No paid credential required.
+ */
+function createInternetArchiveDiscoveryAdapter({ fetchImpl = globalThis.fetch, timeoutMs = 7_000 } = {}) {
+  return {
+    providerId: "internet_archive",
+    isConfigured() { return typeof fetchImpl === "function"; },
+    async search(input) {
+      const request = normalizeSearchRequest(input);
+      const page = request.cursor ? Number(request.cursor) : 1;
+      if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) {
+        throw discoveryError("invalid_discovery_cursor", "The Internet Archive search cursor is invalid.");
+      }
+      const url = new URL("https://archive.org/advancedsearch.php");
+      const escaped = request.query.replace(/[+\-&|!(){}[\]^"~*?:\\]/g, "\\$&");
+      url.searchParams.set("q", "mediatype:movies AND (" + escaped + ")");
+      for (const field of ["identifier", "title", "description", "creator", "date"]) {
+        url.searchParams.append("fl[]", field);
+      }
+      url.searchParams.set("rows", String(request.limit));
+      url.searchParams.set("page", String(page));
+      url.searchParams.set("output", "json");
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetchImpl(url, {
+          method: "GET", headers: { Accept: "application/json" }, signal: controller.signal
+        });
+        if (!response.ok) throw discoveryError("provider_search_failed", "Internet Archive search is temporarily unavailable.", 502);
+        const payload = await response.json();
+        const docs = payload?.response?.docs;
+        if (!Array.isArray(docs)) throw discoveryError("invalid_provider_response", "Internet Archive returned an invalid response.", 502);
+        const items = docs.flatMap(doc => {
+          const identifier = typeof doc?.identifier === "string" ? doc.identifier : "";
+          if (!/^[A-Za-z0-9._-]{1,160}$/.test(identifier)) return [];
+          const creator = Array.isArray(doc.creator) ? doc.creator.join(", ") : doc.creator;
+          return [{
+            contentId: "internet_archive:" + identifier,
+            providerId: "internet_archive",
+            providerContentId: identifier,
+            canonicalUrl: "https://archive.org/details/" + encodeURIComponent(identifier),
+            title: typeof doc.title === "string" ? doc.title.slice(0, 300) : identifier,
+            description: typeof doc.description === "string" ? doc.description.slice(0, 1_000) : "",
+            creatorName: typeof creator === "string" ? creator.slice(0, 160) : "",
+            creatorId: "",
+            thumbnailUrl: "https://archive.org/services/img/" + encodeURIComponent(identifier),
+            publishedAt: typeof doc.date === "string" ? doc.date : null,
+            contentType: "video", liveState: "none", availabilityState: "unknown"
+          }];
+        });
+        const total = Number(payload?.response?.numFound || 0);
+        return { providerId: "internet_archive", items, nextCursor: page * request.limit < total ? String(page + 1) : null };
+      } catch (error) {
+        if (error && error.code) throw error;
+        throw discoveryError("provider_search_failed", "Internet Archive search could not reach the provider.", 502);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  };
+}
+
 const GLOBAL_DAILY_SEARCH_BUDGET = 70;
 const USER_DAILY_SEARCH_LIMIT = 20;
 const USER_MINUTE_SEARCH_LIMIT = 5;
@@ -167,10 +229,28 @@ function youtubeQuotaDayKey(timestampMs) {
   return parts.year + "-" + parts.month + "-" + parts.day;
 }
 
+function encodeProviderCursor(cursors) {
+  return "g1." + Buffer.from(JSON.stringify(cursors), "utf8").toString("base64url");
+}
+
+function decodeProviderCursor(cursor) {
+  if (!cursor) return {};
+  try {
+    if (cursor.startsWith("g1.")) {
+      const parsed = JSON.parse(Buffer.from(cursor.slice(3), "base64url").toString("utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid");
+      return Object.fromEntries(Object.entries(parsed).filter(([key, value]) =>
+        /^[a-z_]{2,32}$/.test(key) && typeof value === "string" && value.length <= 200
+      ));
+    }
+    return { youtube: cursor };
+  } catch (_) {
+    throw discoveryError("invalid_discovery_cursor", "The video search cursor is invalid.");
+  }
+}
+
 function createGlobalDiscoveryService({
-  adapters = [],
-  db = null,
-  clock = () => Date.now(),
+  adapters = [], db = null, clock = () => Date.now(),
   globalDailyLimit = GLOBAL_DAILY_SEARCH_BUDGET,
   userDailyLimit = USER_DAILY_SEARCH_LIMIT,
   userMinuteLimit = USER_MINUTE_SEARCH_LIMIT
@@ -188,55 +268,79 @@ function createGlobalDiscoveryService({
     const globalRef = db.collection("globalDiscoveryQuota").doc(dayKey);
     const userRef = db.collection("globalDiscoveryRateLimits").doc(uid);
     await db.runTransaction(async transaction => {
-      const [globalSnapshot, userSnapshot] = await Promise.all([
-        transaction.get(globalRef),
-        transaction.get(userRef)
-      ]);
+      const [globalSnapshot, userSnapshot] = await Promise.all([transaction.get(globalRef), transaction.get(userRef)]);
       const globalCount = globalSnapshot.exists ? Number(globalSnapshot.data().requestCount || 0) : 0;
       const userData = userSnapshot.exists ? userSnapshot.data() : {};
       const userDayCount = userData.dayKey === dayKey ? Number(userData.dayCount || 0) : 0;
       const userMinuteCount = userData.minuteStart === minuteStart ? Number(userData.minuteCount || 0) : 0;
       if (globalCount >= globalDailyLimit) {
-        throw discoveryError("discovery_quota_exhausted", "Video search has reached today's shared provider quota. Try again tomorrow.", 429);
+        throw discoveryError("discovery_quota_exhausted", "Today's shared YouTube search quota is exhausted. Other public catalogues may still return results.", 429);
       }
       if (userDayCount >= userDailyLimit || userMinuteCount >= userMinuteLimit) {
         throw discoveryError("discovery_rate_limited", "You're searching too quickly. Wait a little and try again.", 429);
       }
-      transaction.set(globalRef, {
-        requestCount: globalCount + 1,
-        updatedAt: new Date(now)
-      }, { merge: true });
+      transaction.set(globalRef, { requestCount: globalCount + 1, updatedAt: new Date(now) }, { merge: true });
       transaction.set(userRef, {
-        dayKey,
-        dayCount: userDayCount + 1,
-        minuteStart,
-        minuteCount: userMinuteCount + 1,
-        updatedAt: new Date(now)
+        dayKey, dayCount: userDayCount + 1, minuteStart,
+        minuteCount: userMinuteCount + 1, updatedAt: new Date(now)
       }, { merge: true });
     });
   }
 
   return {
     async search({ uid, query, cursor = null, limit = 20, regionCode, language }) {
-      const adapter = registry.get("youtube");
-      if (!adapter) {
-        throw discoveryError("discovery_unavailable", "No supported video discovery provider is configured.", 503);
-      }
       const request = normalizeSearchRequest({ query, cursor, limit, regionCode, language });
-      // A missing secret is a configuration failure, not a provider request.
-      // Fail before consuming the shared daily budget so a misconfigured
-      // deployment cannot burn the quota on requests that never reach YouTube.
-      if (typeof adapter.isConfigured === "function" && !adapter.isConfigured()) {
-        throw discoveryError("discovery_unavailable", "Video discovery is not configured yet.", 503);
+      const cursors = decodeProviderCursor(request.cursor);
+      const active = Array.from(registry.values()).filter(adapter =>
+        typeof adapter.isConfigured !== "function" || adapter.isConfigured()
+      );
+      if (!active.length) throw discoveryError("discovery_unavailable", "No supported video discovery provider is currently configured.", 503);
+      if (active.some(adapter => adapter.providerId === "youtube")) await consumeQuota(uid);
+      const perProviderLimit = Math.max(1, Math.ceil(request.limit / active.length));
+      const outcomes = await Promise.all(active.map(async adapter => {
+        try {
+          const result = await adapter.search({
+            ...request, cursor: cursors[adapter.providerId] || null, limit: perProviderLimit
+          });
+          return { providerId: adapter.providerId, result };
+        } catch (error) {
+          return { providerId: adapter.providerId, error };
+        }
+      }));
+      const successful = outcomes.filter(item => item.result);
+      if (!successful.length) {
+        const firstError = outcomes.find(item => item.error)?.error;
+        throw firstError || discoveryError("discovery_unavailable", "All video search providers are unavailable.", 503);
       }
-      await consumeQuota(uid);
-      return adapter.search(request);
+      const nextCursors = {};
+      for (const outcome of outcomes) {
+        if (outcome.result?.nextCursor) nextCursors[outcome.providerId] = outcome.result.nextCursor;
+        else if (outcome.error && cursors[outcome.providerId]) nextCursors[outcome.providerId] = cursors[outcome.providerId];
+      }
+      const items = [];
+      const maxRows = Math.max(...successful.map(item => item.result.items.length), 0);
+      for (let index = 0; index < maxRows && items.length < request.limit; index += 1) {
+        for (const outcome of successful) {
+          const item = outcome.result.items[index];
+          if (item && items.length < request.limit) items.push(item);
+        }
+      }
+      return {
+        providerId: successful.length === 1 ? successful[0].providerId : "multi",
+        providerIds: successful.map(item => item.providerId),
+        items,
+        nextCursor: Object.keys(nextCursors).length ? encodeProviderCursor(nextCursors) : null,
+        providerErrors: outcomes.filter(item => item.error).map(item => ({
+          providerId: item.providerId, code: item.error.code || "provider_search_failed"
+        }))
+      };
     }
   };
 }
 
 module.exports = {
   createYouTubeDiscoveryAdapter,
+  createInternetArchiveDiscoveryAdapter,
   createGlobalDiscoveryService,
   normalizeSearchRequest,
   youtubeQuotaDayKey
