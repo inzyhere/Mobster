@@ -256,7 +256,7 @@ function decodeProviderCursor(cursor, request) {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid");
       if (parsed.__context !== undefined && parsed.__context !== searchContextKey(request)) throw new Error("context mismatch");
       return Object.fromEntries(Object.entries(parsed).filter(([key, value]) =>
-        /key !== "__context" && /^[a-z_]{2,32}$/.test(key) && typeof value === "string" && value.length <= 200
+        key !== "__context" && /^[a-z_]{2,32}$/.test(key) && typeof value === "string" && value.length <= 200
       ));
     }
     return { youtube: cursor };
