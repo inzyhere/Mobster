@@ -733,7 +733,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
 }
 
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  crawl-once <url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -793,6 +793,55 @@ async fn main() -> Result<()> {
                     info!(%url, retry_at, "crawl deferred by origin or network policy");
                 }
             }
+        }
+        "crawl-run" => {
+            let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
+            let max_pages = args.get(2).ok_or_else(|| anyhow!("missing max-pages value"))?
+                .parse::<usize>().context("max-pages must be an integer")?;
+            if !(1..=1_000).contains(&max_pages) {
+                return Err(anyhow!("max-pages must be between 1 and 1000"));
+            }
+            let data_dir = PathBuf::from(args.get(3).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let (index, fields) = open_or_create_index(&data_dir)?;
+            let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
+            let (normalized_url, host) = normalize_url(seed)?;
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+            frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
+
+            let archive_path = data_dir.join("crawl.warc.gz");
+            let mut processed = 0usize;
+            let mut archived = 0usize;
+            let mut idle_seconds = 0usize;
+            while processed < max_pages {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+                let Some(job) = frontier.claim_due(now, 3_600, 1)?.pop() else {
+                    let (queued, leased, _, _) = frontier.counts()?;
+                    if queued == 0 || idle_seconds >= 60 { break; }
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    idle_seconds += 1;
+                    continue;
+                };
+                idle_seconds = 0;
+                processed += 1;
+                match crawler::crawl_one(&mut frontier, &job, &archive_path).await? {
+                    crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
+                        archived += 1;
+                        info!(%url, status_code, body_bytes, redirects, discovered_links, "crawl page archived");
+                    }
+                    crawler::CrawlOutcome::Disallowed { url } => {
+                        info!(%url, "robots policy disallowed this URL");
+                    }
+                    crawler::CrawlOutcome::Deferred { url, retry_at } => {
+                        info!(%url, retry_at, "crawl deferred by origin or network policy");
+                    }
+                }
+            }
+            let indexed = if archive_path.exists() {
+                ingest_warc(&index, &fields, &archive_path)?
+            } else { 0 };
+            info!(processed, archived, indexed, "bounded crawl run finished");
         }
         "serve" => {
             let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
