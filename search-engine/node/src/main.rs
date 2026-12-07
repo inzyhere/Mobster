@@ -52,6 +52,7 @@ const MAX_PAGE_SIZE: usize = 20;
 struct Fields {
     title: Field,
     url: Field,
+    source_url: Field,
     host: Field,
     body: Field,
     snippet: Field,
@@ -121,6 +122,9 @@ fn schema_and_fields() -> (Schema, Fields) {
     let mut builder = Schema::builder();
     let title = builder.add_text_field("title", TEXT | STORED);
     let url = builder.add_text_field("url", STRING | STORED);
+    // The canonical/display URL may change between crawls. Keep the fetched
+    // URL separately so replay can always replace every record from its source.
+    let source_url = builder.add_text_field("source_url", STRING | STORED);
     let host = builder.add_text_field("host", STRING | STORED);
     let body = builder.add_text_field("body", TEXT);
     let snippet = builder.add_text_field("snippet", TEXT | STORED);
@@ -133,7 +137,7 @@ fn schema_and_fields() -> (Schema, Fields) {
     let fetched_at = builder.add_u64_field("fetched_at", STORED);
     (
         builder.build(),
-        Fields { title, url, host, body, snippet, content_type, video_description, thumbnail_url, duration, published_at, content_hash, fetched_at },
+        Fields { title, url, source_url, host, body, snippet, content_type, video_description, thumbnail_url, duration, published_at, content_hash, fetched_at },
     )
 }
 
@@ -934,7 +938,9 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         // Archive order is chronological. Delete the prior indexed version
         // before deciding whether this newer response is eligible for search.
         // This also removes stale results after redirects, errors or noindex.
-        writer.delete_term(Term::from_field_text(fields.url, &normalized_url));
+        writer.delete_term(Term::from_field_text(fields.source_url, &normalized_url));
+        // Also remove a prior canonical document that may have been created
+        // by older ingestion paths or by another fetched URL declaring it.
 
         let status_code = response.status_line.split_whitespace().nth(1)
             .and_then(|value| value.parse::<u16>().ok());
@@ -1001,6 +1007,7 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             let mut record = TantivyDocument::default();
             record.add_text(fields.title, indexed_title);
             record.add_text(fields.url, &indexed_url);
+            record.add_text(fields.source_url, &normalized_url);
             record.add_text(fields.host, &indexed_host);
             record.add_text(fields.body, &searchable_text);
             record.add_text(fields.snippet, &searchable_text.chars().take(600).collect::<String>());
@@ -1071,6 +1078,7 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         let mut record = TantivyDocument::default();
         record.add_text(fields.title, &doc.title);
         record.add_text(fields.url, &normalized_url);
+        record.add_text(fields.source_url, &normalized_url);
         record.add_text(fields.host, &host);
         // The description is already part of the ingestion contract. Include it
         // in the searchable body as well as the preview; otherwise description-only
@@ -1545,6 +1553,64 @@ mod tests {
         assert_eq!(hits.len(), 1);
         let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
         assert_eq!(doc.get_first(fields.title).and_then(|v| v.as_str()), Some("WARC Replay Example"));
+    }
+
+    #[test]
+    fn warc_replay_removes_previous_canonical_url_when_publisher_changes_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("canonical-change.warc.gz");
+        let data_dir = temp.path().join("data");
+        let fetched = "https://example.org/watch";
+        archive::append_response(
+            &archive_path, fetched, "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b#"<link rel="canonical" href="https://example.org/old"><title>Old canonical</title><body>oldcanonicalneedle</body>"#,
+        ).unwrap();
+        archive::append_response(
+            &archive_path, fetched, "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b#"<link rel="canonical" href="https://example.org/new"><title>New canonical</title><body>newcanonicalneedle</body>"#,
+        ).unwrap();
+
+        let (index, fields) = open_or_create_index(&data_dir).unwrap();
+        assert_eq!(ingest_warc(&index, &fields, &archive_path).unwrap(), 1);
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        assert!(searcher.search(&parser.parse_query("oldcanonicalneedle").unwrap(), &TopDocs::with_limit(10)).unwrap().is_empty());
+        let hits = searcher.search(&parser.parse_query("newcanonicalneedle").unwrap(), &TopDocs::with_limit(10)).unwrap();
+        assert_eq!(hits.len(), 1);
+        let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
+        assert_eq!(doc.get_first(fields.url).and_then(|v| v.as_str()), Some("https://example.org/new"));
+        assert_eq!(doc.get_first(fields.source_url).and_then(|v| v.as_str()), Some(fetched));
+    }
+
+    #[test]
+    fn latest_noindex_response_removes_document_by_fetched_source_after_canonicalization() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("canonical-noindex.warc.gz");
+        let data_dir = temp.path().join("data");
+        let fetched = "https://example.org/canonicalized";
+        archive::append_response(
+            &archive_path, fetched, "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b#"<link rel="canonical" href="https://example.org/pretty"><title>Visible result</title><body>canonicalstaletoken</body>"#,
+        ).unwrap();
+        archive::append_response(
+            &archive_path, fetched, "HTTP/1.1 200 OK",
+            &[
+                ("Content-Type".into(), "text/html; charset=utf-8".into()),
+                ("X-Robots-Tag".into(), "noindex".into()),
+            ],
+            b"<title>Now noindex</title><body>canonicalstaletoken</body>",
+        ).unwrap();
+
+        let (index, fields) = open_or_create_index(&data_dir).unwrap();
+        ingest_warc(&index, &fields, &archive_path).unwrap();
+        let reader = index.reader().unwrap();
+        let query = QueryParser::for_index(&index, vec![fields.title, fields.body])
+            .parse_query("canonicalstaletoken").unwrap();
+        assert!(reader.searcher().search(&query, &TopDocs::with_limit(10)).unwrap().is_empty());
     }
 
     #[test]
