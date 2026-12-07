@@ -8,6 +8,7 @@
 - `crawl-run <seed-url> <max-pages:1-1000> [data-dir]` processes a bounded queue, discovers HTML anchor links and waits up to 60 seconds for delayed work.
 - SQLite persists normalized URL frontier state, leases, retries, per-origin scheduling and robots responses. The global frontier is capped at one million records; active per-host queue size is capped by the worker; crawl depth is capped at 32.
 - Only one active lease per origin is issued. Default politeness delay is at least one second. Robots Crawl-delay is bounded and persisted.
+- Lease renewal and all frontier state transitions are fenced by the exact lease deadline and current time; an expired worker cannot complete, retry or fail a job reclaimed by another worker.
 - Every HTTP request resolves DNS once, rejects the entire hostname if any answer is non-public, and pins the accepted addresses into a no-proxy reqwest client. DNS, connect and total request timeouts are bounded.
 - Automatic redirects are disabled. Up to five redirects are followed manually; every destination is revalidated, DNS-pinned and checked against its own robots policy. HTTPS-to-HTTP downgrade is blocked.
 - HTTP response headers are capped at 64 KiB and bodies at 10 MiB. Hop-by-hop and cookie headers are stripped before WARC storage. Compressed entity bodies are rejected.
