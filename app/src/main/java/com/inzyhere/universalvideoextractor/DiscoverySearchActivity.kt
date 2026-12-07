@@ -1049,7 +1049,6 @@ private fun formatSearchCount(value: Long): String = when {
 @Composable
 private fun SearchResultCard(
     item: DiscoverySearchResult,
-    isPreviewing: Boolean,
     onPlay: () -> Unit,
     onDownload: () -> Unit
 ) {
