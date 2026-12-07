@@ -1313,9 +1313,19 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
     let (normalized_url, host) = normalize_url(seed)?;
     let archive_path = data_dir.join("crawl.warc.gz");
     let mut last_recrawl = 0i64;
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            let _ = shutdown_tx.send(true);
+        }
+    });
 
-    info!(seed = %normalized_url, "continuous crawler started; press Ctrl+C to stop");
+    info!(seed = %normalized_url, "continuous crawler started; press Ctrl+C to stop after the current request");
     loop {
+        if *shutdown_rx.borrow() {
+            info!("continuous crawler stopped");
+            break;
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
         frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
@@ -1362,8 +1372,7 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
 
         // Do not busy-loop when all queued work is delayed or the frontier is empty.
         tokio::select! {
-            result = tokio::signal::ctrl_c() => {
-                result.context("wait for Ctrl+C")?;
+            _ = shutdown_rx.changed() => {
                 info!("continuous crawler stopped");
                 break;
             }
