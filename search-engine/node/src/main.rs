@@ -41,7 +41,6 @@ struct Fields {
     fetched_at: Field,
 }
 
-#[derive(Clone)]
 struct AppState {
     index: Index,
     reader: IndexReader,
@@ -239,7 +238,7 @@ async fn main() -> Result<()> {
         "init" => {
             let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
             let (index, _) = open_or_create_index(&data_dir)?;
-            info!(path = %data_dir.display(), docs = index.searchable_segment_ids().len(), "search index initialized");
+            info!(path = %data_dir.display(), "search index initialized");
         }
         "ingest-jsonl" => {
             let input = args.get(1).ok_or_else(|| anyhow!("missing input JSONL path"))?;
