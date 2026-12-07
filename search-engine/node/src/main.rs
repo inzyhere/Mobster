@@ -432,6 +432,37 @@ fn html_has_video_metadata(input: &str) -> bool {
     false
 }
 
+/// Resolve a publisher-declared canonical link against the fetched page.
+/// Invalid, unsafe, or malformed declarations are ignored and the fetched URL
+/// remains the indexing fallback.
+fn extract_html_canonical_url(input: &str, page_url: &str) -> Option<String> {
+    let base = url_safety::validate_crawl_url(page_url).ok()?;
+    let lower = input.to_ascii_lowercase();
+    let mut search_from = 0usize;
+    while let Some(relative) = lower.get(search_from..)?.find("<link") {
+        let start = search_from + relative;
+        let boundary = lower.as_bytes().get(start + 5).copied();
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+            search_from = start + 5;
+            continue;
+        }
+        let end = find_html_tag_end(input, start)?;
+        let tag = &input[start..=end];
+        search_from = end + 1;
+        let rel = html_attribute(tag, "rel").unwrap_or("");
+        if !rel.split_ascii_whitespace().any(|token| token.eq_ignore_ascii_case("canonical")) {
+            continue;
+        }
+        let href = html_attribute(tag, "href")?;
+        let href = html_escape::decode_html_entities(href);
+        let joined = base.join(href.trim()).ok()?;
+        let canonical = url_safety::canonicalize_discovery_url(joined.as_str()).ok()?;
+        if canonical.as_str().len() > MAX_URL_BYTES { return None; }
+        return Some(canonical.to_string());
+    }
+    None
+}
+
 fn html_has_noindex(input: &str) -> bool {
     let lower = input.to_ascii_lowercase();
     let mut search_from = 0usize;
@@ -622,11 +653,21 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         if is_html && html_has_noindex(&raw) {
             return Ok(());
         }
+        let indexed_url = if is_html {
+            extract_html_canonical_url(&raw, &normalized_url).unwrap_or_else(|| normalized_url.clone())
+        } else {
+            normalized_url.clone()
+        };
+        let indexed_host = Url::parse(&indexed_url).ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+            .unwrap_or_else(|| host.clone());
+        // Remove the fetched and canonical URL before writing the replacement.
+        writer.delete_term(Term::from_field_text(fields.url, &indexed_url));
         let body = if is_html { html_to_text(&raw) } else {
             truncate_utf8(&raw, MAX_BODY_BYTES).to_owned()
         };
         let title = if is_html { extract_html_title(&raw) }
-            .unwrap_or_else(|| host.clone());
+            .unwrap_or_else(|| indexed_host.clone());
         let title = title.trim();
         let content_type = if is_html && html_has_video_metadata(&raw) { "video" } else { "web" };
         if title.is_empty() || title.len() > MAX_TITLE_BYTES || (body.is_empty() && content_type != "video") {
@@ -635,8 +676,8 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
 
         let mut record = TantivyDocument::default();
         record.add_text(fields.title, title);
-        record.add_text(fields.url, &normalized_url);
-        record.add_text(fields.host, &host);
+        record.add_text(fields.url, &indexed_url);
+        record.add_text(fields.host, &indexed_host);
         record.add_text(fields.body, &body);
         record.add_text(fields.snippet, &body.chars().take(600).collect::<String>());
         record.add_text(fields.content_type, content_type);
@@ -1015,6 +1056,23 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_link_resolves_relative_urls_and_strips_tracking_parameters() {
+        let html = r#"<html><head><link rel="alternate canonical" href="/watch/42?lang=en&utm_source=feed"></head></html>"#;
+        assert_eq!(
+            extract_html_canonical_url(html, "https://example.org/duplicate/page"),
+            Some("https://example.org/watch/42?lang=en".to_owned())
+        );
+    }
+
+    #[test]
+    fn canonical_link_ignores_unsafe_and_noncanonical_links() {
+        let unsafe_html = r#"<link rel="canonical" href="http://127.0.0.1/private">"#;
+        assert_eq!(extract_html_canonical_url(unsafe_html, "https://example.org/page"), None);
+        let unrelated = r#"<link rel="stylesheet" href="/style.css">"#;
+        assert_eq!(extract_html_canonical_url(unrelated, "https://example.org/page"), None);
+    }
 
     #[test]
     fn existing_index_with_incompatible_schema_is_rejected() {
