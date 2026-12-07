@@ -41,7 +41,8 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 
 - Local Tantivy index and HTTP search API implemented in source.
 - JSONL seed-corpus ingestion implemented for deterministic development tests.
-- Append-only gzip-member WARC response writer implemented with tests.
+- Append-only gzip-member WARC response writer implemented with bounded member recovery, CRC/WARC-envelope validation, and tests in source.
+- WARC recovery retains the contiguous prefix of complete valid gzip members and truncates an incomplete/corrupt final tail; each completed append is followed by a file sync.
 - WARC writer rejects response bodies above 10 MiB, aggregate HTTP headers above 64 KiB, target URLs above 2 KiB, and status lines above 128 bytes.
 - WARC targets reuse the crawler URL safety policy, rejecting private/local/special destinations as well as unsafe schemes, credentials, and non-standard ports.
 - WARC status lines must use HTTP/1.0 or HTTP/1.1 with a three-digit status code; malformed/control-byte status lines are rejected.
@@ -59,7 +60,7 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 ## Current limitations
 
 - No network crawler yet.
-- WARC response writer exists, but crawl ingestion and index recovery from WARC are not yet connected; JSONL remains the current index ingestion path. Crash-tail recovery and power-loss durability have not been implemented or verified.
+- WARC response writer exists, but crawl ingestion and index recovery from WARC are not yet connected; JSONL remains the current index ingestion path. Crash-tail recovery is implemented in source but not executed; full power-loss durability and directory-entry durability have not been established.
 - No federation or peer discovery yet.
 - No authentication, TLS termination, or public-network deployment.
 - No production performance or search-quality claims.
