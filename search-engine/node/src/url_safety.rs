@@ -78,13 +78,18 @@ fn is_public_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_multicast()
         || a == 0
         || (a == 100 && (64..=127).contains(&b))       // shared address space 100.64/10
-        || (a == 192 && b == 0)                       // IETF protocol assignments
+        || (a == 192 && b == 0 && c == 0)             // IETF protocol assignments
         || (a == 192 && b == 0 && c == 2)             // documentation
         || (a == 192 && b == 88 && c == 99)            // deprecated 6to4 relay
         || (a == 198 && (b == 18 || b == 19))          // benchmarking
         || (a == 198 && b == 51 && c == 100)           // documentation
         || (a == 203 && b == 0 && c == 113)            // documentation
         || a >= 240)
+}
+
+fn ipv6_in_prefix(ip: Ipv6Addr, network: Ipv6Addr, prefix_len: u32) -> bool {
+    let mask = if prefix_len == 0 { 0 } else { u128::MAX << (128 - prefix_len) };
+    (u128::from(ip) & mask) == (u128::from(network) & mask)
 }
 
 fn is_public_ipv6(ip: Ipv6Addr) -> bool {
@@ -94,13 +99,14 @@ fn is_public_ipv6(ip: Ipv6Addr) -> bool {
     let segments = ip.segments();
     let first = segments[0];
     let is_global_unicast = first & 0xe000 == 0x2000; // 2000::/3
-    let is_documentation = first == 0x2001 && segments[1] == 0x0db8;
-    let is_orchid = first == 0x2001 && (segments[1] & 0xfff0) == 0x0010;
-    let is_6to4 = first == 0x2002;
+    let is_iana_special = ipv6_in_prefix(ip, "2001::".parse().unwrap(), 23);
+    let is_documentation = ipv6_in_prefix(ip, "2001:db8::".parse().unwrap(), 32)
+        || ipv6_in_prefix(ip, "3fff::".parse().unwrap(), 20);
+    let is_6to4 = ipv6_in_prefix(ip, "2002::".parse().unwrap(), 16);
 
     is_global_unicast
+        && !is_iana_special
         && !is_documentation
-        && !is_orchid
         && !is_6to4
         && !ip.is_loopback()
         && !ip.is_unspecified()
@@ -117,7 +123,7 @@ mod tests {
         for raw in [
             "0.1.2.3", "10.0.0.1", "100.64.0.1", "127.0.0.1",
             "169.254.169.254", "172.16.0.1", "192.168.1.1",
-            "192.0.2.1", "198.18.0.1", "198.51.100.1",
+            "192.0.0.1", "192.0.2.1", "198.18.0.1", "198.51.100.1",
             "203.0.113.1", "224.0.0.1", "240.0.0.1",
         ] {
             assert!(!is_public_ip(raw.parse().unwrap()), "{raw} should be rejected");
@@ -128,6 +134,7 @@ mod tests {
     fn accepts_public_ipv4_and_ipv6() {
         assert!(is_public_ip("1.1.1.1".parse().unwrap()));
         assert!(is_public_ip("8.8.8.8".parse().unwrap()));
+        assert!(is_public_ip("192.0.1.1".parse().unwrap()));
         assert!(is_public_ip("2606:4700:4700::1111".parse().unwrap()));
     }
 
@@ -135,7 +142,8 @@ mod tests {
     fn rejects_private_and_special_ipv6_ranges() {
         for raw in [
             "::", "::1", "fc00::1", "fe80::1", "ff02::1",
-            "2001:db8::1", "2001:10::1", "2002::1",
+            "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1",
+            "2002::1", "3fff::1",
         ] {
             assert!(!is_public_ip(raw.parse().unwrap()), "{raw} should be rejected");
         }
