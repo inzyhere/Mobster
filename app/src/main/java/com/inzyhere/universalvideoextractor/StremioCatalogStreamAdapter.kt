@@ -89,18 +89,15 @@ internal class StremioCatalogStreamAdapter(
 
 /**
  * Only entries compiled into this registry can be used for catalogue playback.
- * Keep empty until Mobster approves and ships a specific public source.
+ * Playback entries are read from the central Mobster-owned allowlist.
  */
 internal object StremioManagedSourceRegistry : StremioStreamLookup {
-    private val sources: List<StremioCatalogSource> = emptyList()
-
     override suspend fun findStreams(
         context: CatalogContentContext
     ): List<StremioCatalogApi.Stream>? {
         if (!context.isValid()) return null
-        val source = sources.firstOrNull {
-            it.manifestUrl.equals(context.addonManifestUrl, ignoreCase = false)
-        } ?: return null
+        val source = StremioBuiltInSourceRegistry.playbackSource(context.addonManifestUrl)
+            ?: return null
         return StremioCatalogRepository(source).streams(
             type = context.contentType,
             streamVideoId = context.streamVideoId
