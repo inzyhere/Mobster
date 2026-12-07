@@ -139,12 +139,12 @@ async fn ensure_robots(
     if response.status_code == 429 || (500..=599).contains(&response.status_code) {
         let retry_at = now.saturating_add(retry_after_seconds(&response, 1));
         frontier.retry_at(&job.url, retry_at, "robots endpoint temporarily unavailable")?;
-        return Ok(None);
+        return Ok(RobotsLoad::Deferred(retry_at));
     }
     if (200..=299).contains(&response.status_code) && response.body.len() > 512 * 1024 {
         let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
         frontier.retry_at(&job.url, retry_at, "robots response exceeds 512 KiB")?;
-        return Ok(None);
+        return Ok(RobotsLoad::Deferred(retry_at));
     }
 
     let body = if (200..=299).contains(&response.status_code) {
@@ -153,7 +153,7 @@ async fn ensure_robots(
             Err(error) => {
                 let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
                 frontier.retry_at(&job.url, retry_at, &format!("robots.txt is not valid UTF-8: {error}"))?;
-                return Ok(None);
+                return Ok(RobotsLoad::Deferred(retry_at));
             }
         }
     } else {
@@ -165,7 +165,7 @@ async fn ensure_robots(
         Err(error) => {
             let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
             frontier.retry_at(&job.url, retry_at, &format!("robots parse failed: {error}"))?;
-            return Ok(None);
+            return Ok(RobotsLoad::Deferred(retry_at));
         }
     };
 
