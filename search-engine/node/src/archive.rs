@@ -91,6 +91,45 @@ where
     Ok(visited)
 }
 
+fn valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric()
+            || matches!(byte, b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*'
+                | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'))
+}
+
+fn valid_header_value(value: &str) -> bool {
+    value.bytes().all(|byte| (byte >= 0x20 && byte != 0x7f) || byte == b'\t')
+}
+
+fn validate_http_block(block: &[u8]) -> bool {
+    let Some(header_end) = block.windows(4).position(|window| window == b"\r\n\r\n") else {
+        return false;
+    };
+    let Ok(header) = std::str::from_utf8(&block[..header_end]) else {
+        return false;
+    };
+    let mut lines = header.split("\r\n");
+    let Some(status_line) = lines.next() else { return false };
+    let status = status_line.as_bytes();
+    let valid_protocol = status_line.starts_with("HTTP/1.0 ")
+        || status_line.starts_with("HTTP/1.1 ");
+    let valid_code = status.get(9..12)
+        .is_some_and(|code| code.iter().all(u8::is_ascii_digit));
+    let valid_separator = status.get(12).is_none_or(|byte| *byte == b' ');
+    if status.len() > MAX_STATUS_LINE_BYTES || !valid_protocol || !valid_code
+        || !valid_separator || status.iter().any(|byte| *byte < 0x20 || *byte == 0x7f) {
+        return false;
+    }
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else { return false };
+        if !valid_header_name(name) || !valid_header_value(value.trim_start_matches([' ', '\t'])) {
+            return false;
+        }
+    }
+    true
+}
+
 fn validate_warc_member(bytes: &[u8]) -> bool {
     let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
         return false;
@@ -103,21 +142,37 @@ fn validate_warc_member(bytes: &[u8]) -> bool {
         return false;
     };
     let mut content_length = None;
+    let mut target_url = None;
     let mut response_record = false;
     for line in header_text.split("\r\n").skip(1) {
-        if let Some(value) = line.strip_prefix("Content-Length: ") {
+        let Some((name, value)) = line.split_once(':') else { return false };
+        let value = value.trim_start_matches([' ', '\t']);
+        if !valid_header_name(name) || !valid_header_value(value) {
+            return false;
+        }
+        if name.eq_ignore_ascii_case("Content-Length") {
             if content_length.is_some() { return false; }
             content_length = value.parse::<usize>().ok();
         }
-        if line == "WARC-Type: response" { response_record = true; }
+        if name.eq_ignore_ascii_case("WARC-Target-URI") {
+            if target_url.is_some() || value.is_empty() || value.len() > MAX_TARGET_URL_BYTES {
+                return false;
+            }
+            target_url = Some(value);
+        }
+        if name.eq_ignore_ascii_case("WARC-Type") {
+            if response_record || !value.eq_ignore_ascii_case("response") { return false; }
+            response_record = true;
+        }
     }
     let Some(content_length) = content_length else { return false; };
+    let Some(_) = target_url else { return false; };
     let block_start = header_end + 4;
-    block_start.checked_add(content_length)
-        .and_then(|end| end.checked_add(4))
-        .is_some_and(|end| end == bytes.len()
-            && response_record
-            && &bytes[end - 4..] == b"\r\n\r\n")
+    let Some(block_end) = block_start.checked_add(content_length) else { return false };
+    if block_end.checked_add(4) != Some(bytes.len()) || &bytes[block_end..] != b"\r\n\r\n" {
+        return false;
+    }
+    response_record && validate_http_block(&bytes[block_start..block_end])
 }
 
 /// Retain only complete, CRC-valid gzip members with a valid WARC response envelope.
