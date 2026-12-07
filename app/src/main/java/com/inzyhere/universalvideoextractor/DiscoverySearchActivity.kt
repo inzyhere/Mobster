@@ -457,9 +457,17 @@ private fun DiscoverySearchScreen(
                     results = combined.distinctBy { it.url }
                     hasMore = json.optBoolean("has_more", false) || globalCursor != null
                     status = if (results.isNotEmpty()) "${results.size} results"
-                        else if (hasMore) "No matches in this batch · checking more sources…"
+                        else if (hasMore) "Search source is temporarily unavailable…"
                         else json.optString("error", "No results found. Try another search.")
-                    if (hasMore && consecutiveEmptyPages < 3) {
+                    if (json.optBoolean("retryable") && attempt < 3) {
+                        scope.launch {
+                            delay(700L * (attempt + 1))
+                            while (loading && requestId == searchGeneration) delay(100)
+                            if (requestId == searchGeneration && query.trim() == clean && selectedTab == tab) {
+                                runSearch(clean, tab, append = append, attempt = attempt + 1)
+                            }
+                        }
+                    } else if (hasMore && consecutiveEmptyPages < 3) {
                         consecutiveEmptyPages += 1
                         val retryNumber = consecutiveEmptyPages
                         scope.launch {
