@@ -663,6 +663,64 @@ fn safe_jsonld_thumbnail_url(value: &serde_json::Value, page_url: Option<&str>) 
     }
 }
 
+
+/// Extract Google Video Sitemap entries without retaining media/player URLs.
+fn extract_video_sitemap_entries(input: &str) -> Vec<(String, VideoMetadata)> {
+    let lower = input.to_ascii_lowercase();
+    let mut entries = Vec::new();
+    let mut position = 0usize;
+    while entries.len() < MAX_VIDEO_OBJECTS_PER_PAGE {
+        let Some(relative) = lower.get(position..).and_then(|tail| tail.find("<video:video")) else { break };
+        let start = position + relative;
+        let Some(open_end) = lower[start..].find('>').map(|offset| start + offset) else { break };
+        let Some(close_relative) = lower[open_end + 1..].find("</video:video>") else { break };
+        let close_start = open_end + 1 + close_relative;
+        let close_end = close_start + "</video:video>".len();
+        let video_block = &input[open_end + 1..close_start];
+        let url_start = lower[..start].rfind("<url").unwrap_or(start);
+        let url_end = lower[close_end..].find("</url>").map(|offset| close_end + offset);
+        let page_url = url_end.and_then(|end| extract_xml_element_text(&input[url_start..end], "loc"))
+            .and_then(|value| {
+                let decoded = html_escape::decode_html_entities(value.trim()).to_string();
+                url_safety::validate_crawl_url(&decoded).ok().map(|url| url.to_string())
+            });
+        if let Some(page_url) = page_url {
+            let thumbnail = extract_xml_element_text(video_block, "video:thumbnail_loc")
+                .and_then(|value| resolve_metadata_url(html_escape::decode_html_entities(value.trim()).to_string(), Some(&page_url)));
+            let metadata = VideoMetadata {
+                title: extract_xml_element_text(video_block, "video:title")
+                    .map(|value| truncate_utf8(html_escape::decode_html_entities(value.trim()).trim(), MAX_TITLE_BYTES).to_owned())
+                    .filter(|value| !value.is_empty()),
+                description: extract_xml_element_text(video_block, "video:description")
+                    .map(|value| truncate_utf8(html_escape::decode_html_entities(value.trim()).trim(), MAX_DESCRIPTION_BYTES).to_owned())
+                    .filter(|value| !value.is_empty()),
+                thumbnail_url: thumbnail,
+                duration: extract_xml_element_text(video_block, "video:duration").map(|value| truncate_utf8(value.trim(), 128).to_owned()),
+                published_at: extract_xml_element_text(video_block, "video:publication_date").map(|value| truncate_utf8(value.trim(), 128).to_owned()),
+            };
+            if metadata.title.as_ref().is_some_and(|title| !title.is_empty()) {
+                entries.push((page_url, metadata));
+            }
+        }
+        position = close_end;
+    }
+    entries
+}
+
+fn extract_xml_element_text(input: &str, tag_name: &str) -> Option<String> {
+    let lower = input.to_ascii_lowercase();
+    let opening = format!("<{tag_name}");
+    let closing = format!("</{tag_name}>");
+    let start = lower.find(&opening)?;
+    let open_end = start + opening.len();
+    if !matches!(lower.as_bytes().get(open_end), Some(b'>') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+        return None;
+    }
+    let content_start = lower[open_end..].find('>')? + open_end + 1;
+    let content_end = lower[content_start..].find(&closing)? + content_start;
+    Some(input[content_start..content_end].trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().to_owned())
+}
+
 fn extract_html_video_metadata(input: &str) -> Vec<VideoMetadata> {
     extract_html_video_metadata_for_page(input, None)
 }
@@ -1006,7 +1064,9 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             .map(|(_, value)| value.to_ascii_lowercase())
             .unwrap_or_default();
-        if !(content_type.starts_with("text/html") || content_type.starts_with("text/plain")) {
+        let is_xml = content_type.starts_with("application/xml")
+            || content_type.starts_with("text/xml");
+        if !(content_type.starts_with("text/html") || content_type.starts_with("text/plain") || is_xml) {
             return Ok(());
         }
 
@@ -1026,6 +1086,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         if is_html && html_has_noindex(&raw) {
             return Ok(());
         }
+        let is_video_sitemap = is_xml && raw.to_ascii_lowercase().contains("<video:video");
         let indexed_url = if is_html {
             extract_html_canonical_url(&raw, &normalized_url).unwrap_or_else(|| normalized_url.clone())
         } else {
@@ -1034,20 +1095,34 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         let indexed_host = url::Url::parse(&indexed_url).ok()
             .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
             .unwrap_or_else(|| host.clone());
-        // Remove the fetched and canonical URL before writing the replacement.
         writer.delete_term(Term::from_field_text(fields.url, &indexed_url));
-        let body = if is_html { html_to_text(&raw) } else {
+        let body = if is_html { html_to_text(&raw) } else if is_xml {
+            String::new()
+        } else {
             truncate_utf8(&raw, MAX_BODY_BYTES).to_owned()
         };
         let title = if is_html { extract_html_title(&raw) }
             .unwrap_or_else(|| indexed_host.clone());
         let title = title.trim();
-        let content_type = if is_html && html_has_video_metadata(&raw) { "video" } else { "web" };
-        let video_metadata = if is_html && content_type == "video" { extract_html_video_metadata_for_page(&raw, Some(&indexed_url)) } else { vec![VideoMetadata::default()] };
-        if (body.is_empty() && content_type != "video") || video_metadata.is_empty() { return Ok(()); }
+        let content_type = if is_video_sitemap || (is_html && html_has_video_metadata(&raw)) { "video" } else { "web" };
+        let video_entries = if is_video_sitemap {
+            extract_video_sitemap_entries(&raw)
+        } else if is_html && content_type == "video" {
+            extract_html_video_metadata_for_page(&raw, Some(&indexed_url))
+                .into_iter().map(|metadata| (indexed_url.clone(), metadata)).collect()
+        } else if !is_xml {
+            vec![(indexed_url.clone(), VideoMetadata::default())]
+        } else {
+            Vec::new()
+        };
+        if (body.is_empty() && content_type != "video") || video_entries.is_empty() { return Ok(()); }
 
-        for metadata in video_metadata {
-            let indexed_title = metadata.title.as_deref().unwrap_or(title).trim();
+        for (entry_url, metadata) in video_entries {
+            let entry_host = url::Url::parse(&entry_url).ok()
+                .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+                .unwrap_or_else(|| indexed_host.clone());
+            writer.delete_term(Term::from_field_text(fields.url, &entry_url));
+            let indexed_title = metadata.title.as_deref().unwrap_or(&entry_host).trim();
             if indexed_title.is_empty() || indexed_title.len() > MAX_TITLE_BYTES { continue; }
             let mut searchable_text = String::with_capacity(body.len().saturating_add(metadata.description.as_deref().unwrap_or("").len()).min(MAX_BODY_BYTES));
             if let Some(description) = metadata.description.as_deref() {
@@ -1060,9 +1135,9 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             }
             let mut record = TantivyDocument::default();
             record.add_text(fields.title, indexed_title);
-            record.add_text(fields.url, &indexed_url);
+            record.add_text(fields.url, &entry_url);
             record.add_text(fields.source_url, &normalized_url);
-            record.add_text(fields.host, &indexed_host);
+            record.add_text(fields.host, &entry_host);
             record.add_text(fields.body, &searchable_text);
             record.add_text(fields.snippet, &searchable_text.chars().take(600).collect::<String>());
             record.add_text(fields.content_type, content_type);
@@ -1071,7 +1146,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             if let Some(value) = metadata.duration.as_deref() { record.add_text(fields.duration, value); }
             if let Some(value) = metadata.published_at.as_deref() { record.add_text(fields.published_at, value); }
             let fingerprint = if content_type == "video" {
-                video_content_fingerprint(&indexed_url, indexed_title, &searchable_text, &metadata)
+                video_content_fingerprint(&entry_url, indexed_title, &searchable_text, &metadata)
             } else {
                 content_fingerprint(indexed_title, &searchable_text, content_type)
             };
@@ -1727,6 +1802,32 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn video_sitemap_extracts_safe_page_urls_and_video_metadata() {
+        let xml = r#"<urlset xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+          <url><loc>https://example.org/watch/one</loc><video:video>
+            <video:title>Public &amp; Useful Clip</video:title>
+            <video:description>Searchable description</video:description>
+            <video:thumbnail_loc>/thumbs/one.jpg</video:thumbnail_loc>
+            <video:duration>125</video:duration>
+            <video:publication_date>2026-12-01</video:publication_date>
+            <video:content_loc>https://media.example.org/signed.mp4?token=secret</video:content_loc>
+          </video:video></url>
+          <url><loc>http://127.0.0.1/private</loc><video:video>
+            <video:title>Unsafe page</video:title>
+          </video:video></url>
+        </urlset>"#;
+        let entries = extract_video_sitemap_entries(xml);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "https://example.org/watch/one");
+        assert_eq!(entries[0].1.title.as_deref(), Some("Public & Useful Clip"));
+        assert_eq!(entries[0].1.thumbnail_url.as_deref(), Some("https://example.org/thumbs/one.jpg"));
+        assert_eq!(entries[0].1.duration.as_deref(), Some("125"));
+        assert_eq!(entries[0].1.published_at.as_deref(), Some("2026-12-01"));
+        assert!(!format!("{:?}", entries).contains("signed.mp4"));
+    }
 
     #[test]
     fn search_host_diversity_preserves_rank_within_each_pass() {
