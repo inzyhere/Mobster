@@ -189,7 +189,7 @@ fn find_html_tag_end(input: &str, tag_start: usize) -> Option<usize> {
         match (quote, *byte) {
             (Some(delimiter), value) if value == delimiter => quote = None,
             (Some(_), _) => {}
-            (None, b'\\'' | b'"') => quote = Some(*byte),
+            (None, b'\'' | b'"') => quote = Some(*byte),
             (None, b'>') => return Some(offset),
             _ => {}
         }
@@ -197,14 +197,14 @@ fn find_html_tag_end(input: &str, tag_start: usize) -> Option<usize> {
     None
 }
 
-fn find_raw_text_close(input: &str, lower: &str, from: usize, tag_name: &str) -> Option<usize> {
+fn find_raw_text_close(lower: &str, from: usize, tag_name: &str) -> Option<usize> {
     let needle = format!("</{tag_name}");
     let mut search_from = from;
     while let Some(relative) = lower.get(search_from..)?.find(&needle) {
         let candidate = search_from + relative;
         let after_name = candidate + needle.len();
         let boundary = lower.as_bytes().get(after_name).copied();
-        if matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+        if matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
             return Some(candidate);
         }
         search_from = after_name;
@@ -241,7 +241,7 @@ fn html_to_text(input: &str) -> String {
                 continue;
             }
             if tag_name == "script" || tag_name == "style" || tag_name == "noscript" {
-                if let Some(close_at) = find_raw_text_close(input, &lower, position, &tag_name) {
+                if let Some(close_at) = find_raw_text_close(&lower, position, &tag_name) {
                     if let Some(close_end) = find_html_tag_end(input, close_at) {
                         position = close_end + 1;
                     } else {
