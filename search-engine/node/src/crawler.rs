@@ -18,7 +18,7 @@ const ROBOTS_RETRY_SECONDS: i64 = 60;
 const MAX_REDIRECTS: usize = 5;
 const LEASE_RENEWAL_SECONDS: i64 = 3_600;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum RobotsLoad {
     Ready(RobotsPolicy),
     Deferred(i64),
