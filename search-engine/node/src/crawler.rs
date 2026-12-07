@@ -131,9 +131,8 @@ async fn ensure_robots(
     }
 
     let Some(response) = fetched else {
-        let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-        frontier.retry_at(&job.url, retry_at, "robots redirect chain failed")?;
-        return Ok(RobotsLoad::Deferred(retry_at));
+        frontier.mark_failed(&job.url, "robots redirect loop, missing Location, or hop limit exceeded")?;
+        return Err(anyhow!("robots redirect chain is invalid"));
     };
 
     if response.status_code == 429 || (500..=599).contains(&response.status_code) {
