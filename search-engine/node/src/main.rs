@@ -53,6 +53,7 @@ struct Fields {
     host: Field,
     body: Field,
     snippet: Field,
+    content_type: Field,
     fetched_at: Field,
 }
 
@@ -72,6 +73,8 @@ struct IngestDocument {
     #[serde(default)]
     description: String,
     #[serde(default)]
+    content_type: String,
+    #[serde(default)]
     fetched_at: u64,
 }
 
@@ -82,6 +85,8 @@ struct SearchParams {
     page: usize,
     #[serde(default)]
     limit: Option<usize>,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -98,6 +103,7 @@ struct SearchHit {
     url: String,
     domain: String,
     snippet: String,
+    content_type: String,
 }
 
 fn schema_and_fields() -> (Schema, Fields) {
@@ -107,10 +113,11 @@ fn schema_and_fields() -> (Schema, Fields) {
     let host = builder.add_text_field("host", STRING | STORED);
     let body = builder.add_text_field("body", TEXT);
     let snippet = builder.add_text_field("snippet", TEXT | STORED);
+    let content_type = builder.add_text_field("content_type", STRING | STORED);
     let fetched_at = builder.add_u64_field("fetched_at", STORED);
     (
         builder.build(),
-        Fields { title, url, host, body, snippet, fetched_at },
+        Fields { title, url, host, body, snippet, content_type, fetched_at },
     )
 }
 
@@ -359,6 +366,57 @@ fn html_attribute<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
     None
 }
 
+/// Detect video-bearing pages from metadata that is already present in
+/// the fetched HTML. This deliberately does not execute JavaScript or persist
+/// short-lived media URLs; playback resolves the source page on demand.
+fn html_has_video_metadata(input: &str) -> bool {
+    let lower = input.to_ascii_lowercase();
+    if lower.contains("videoobject") && lower.contains("contenturl") {
+        return true;
+    }
+
+    for needle in ["<meta", "<video", "<source", "<iframe"] {
+        let mut search_from = 0usize;
+        while let Some(relative) = lower.get(search_from..).and_then(|tail| tail.find(needle)) {
+            let start = search_from + relative;
+            let boundary = lower.as_bytes().get(start + needle.len()).copied();
+            if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+                search_from = start + needle.len();
+                continue;
+            }
+            let Some(end) = find_html_tag_end(input, start) else { break };
+            let tag = &input[start..=end];
+            search_from = end + 1;
+
+            if needle == "<meta" {
+                let key = html_attribute(tag, "property")
+                    .or_else(|| html_attribute(tag, "name"))
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let content = html_attribute(tag, "content").unwrap_or("").trim();
+                if matches!(key.as_str(), "og:video" | "og:video:url" | "og:video:secure_url" | "twitter:player:stream")
+                    && Url::parse(content).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+                {
+                    return true;
+                }
+            } else if needle == "<video" || needle == "<source" {
+                if html_attribute(tag, "src")
+                    .and_then(|src| Url::parse(src).ok())
+                    .is_some_and(|url| matches!(url.scheme(), "http" | "https"))
+                {
+                    return true;
+                }
+            } else if needle == "<iframe" {
+                let src = html_attribute(tag, "src").unwrap_or("").to_ascii_lowercase();
+                if src.contains("/embed/") || src.contains("video.php") || src.contains("/videos/") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn html_has_noindex(input: &str) -> bool {
     let lower = input.to_ascii_lowercase();
     let mut search_from = 0usize;
@@ -555,7 +613,8 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         let title = if is_html { extract_html_title(&raw) }
             .unwrap_or_else(|| host.clone());
         let title = title.trim();
-        if title.is_empty() || title.len() > MAX_TITLE_BYTES || body.is_empty() {
+        let content_type = if is_html && html_has_video_metadata(&raw) { "video" } else { "web" };
+        if title.is_empty() || title.len() > MAX_TITLE_BYTES || (body.is_empty() && content_type != "video") {
             return Ok(());
         }
 
@@ -565,6 +624,7 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         record.add_text(fields.host, &host);
         record.add_text(fields.body, &body);
         record.add_text(fields.snippet, &body.chars().take(600).collect::<String>());
+        record.add_text(fields.content_type, content_type);
         record.add_u64(fields.fetched_at, 0);
         writer.add_document(record).context("add replayed WARC document to index")?;
         accepted += 1;
@@ -601,6 +661,7 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             || doc.title.len() > MAX_TITLE_BYTES
             || doc.description.len() > MAX_DESCRIPTION_BYTES
             || doc.body.len() > MAX_BODY_BYTES
+            || !doc.content_type.is_empty() && !matches!(doc.content_type.as_str(), "web" | "video")
         {
             warn!(line = line_no, "skipping document that exceeds ingestion limits or has an empty title");
             continue;
@@ -644,6 +705,10 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             fields.snippet,
             truncate_utf8(&searchable_text, MAX_SNIPPET_SOURCE_BYTES),
         );
+        record.add_text(
+            fields.content_type,
+            if doc.content_type.is_empty() { "web" } else { &doc.content_type },
+        );
         record.add_u64(fields.fetched_at, doc.fetched_at);
         writer.add_document(record).context("add document to index")?;
         accepted += 1;
@@ -676,8 +741,13 @@ async fn search(
         ))?;
     let worker_state = state.clone();
 
+    let kind = params.kind.as_deref().map(str::trim).filter(|value| !value.is_empty());
+    if kind.is_some_and(|value| !matches!(value, "video" | "web")) {
+        return Err((StatusCode::BAD_REQUEST, "kind must be either 'video' or 'web'".into()));
+    }
+    let kind = kind.map(str::to_owned);
     let result = tokio::task::spawn_blocking(move || {
-        search_sync(worker_state, query, page, limit, permit)
+        search_sync(worker_state, query, page, limit, kind, permit)
     }).await
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("search worker failed: {error}")))?;
 
@@ -689,6 +759,7 @@ fn search_sync(
     query: String,
     page: usize,
     limit: usize,
+    kind: Option<String>,
     _permit: OwnedSemaphorePermit,
 ) -> Result<SearchResponse, (StatusCode, String)> {
     let searcher = state.reader.searcher();
@@ -699,9 +770,22 @@ fn search_sync(
     parser.set_field_boost(state.fields.title, 2.0);
     let parsed = parser.parse_query(&query)
         .map_err(|error| (StatusCode::BAD_REQUEST, format!("invalid query: {error}")))?;
+    let final_query: Box<dyn tantivy::query::Query> = if let Some(kind) = kind.as_deref() {
+        use tantivy::query::{BooleanQuery, Occur, TermQuery};
+        use tantivy::schema::IndexRecordOption;
+        Box::new(BooleanQuery::new(vec![
+            (Occur::Must, parsed),
+            (Occur::Must, Box::new(TermQuery::new(
+                Term::from_field_text(state.fields.content_type, kind),
+                IndexRecordOption::Basic,
+            ))),
+        ]))
+    } else {
+        parsed
+    };
 
     let offset = page.saturating_mul(limit);
-    let mut docs = searcher.search(&parsed, &TopDocs::with_limit(limit + 1).and_offset(offset))
+    let mut docs = searcher.search(final_query.as_ref(), &TopDocs::with_limit(limit + 1).and_offset(offset))
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let has_more = docs.len() > limit;
     if has_more { docs.truncate(limit); }
@@ -715,7 +799,9 @@ fn search_sync(
         let domain = doc.get_first(state.fields.host).and_then(|v| v.as_str()).unwrap_or("").to_owned();
         let preview = doc.get_first(state.fields.snippet).and_then(|v| v.as_str()).unwrap_or("");
         let snippet = make_snippet(preview, &query);
-        results.push(SearchHit { title, url, domain, snippet });
+        let content_type = doc.get_first(state.fields.content_type)
+            .and_then(|v| v.as_str()).unwrap_or("web").to_owned();
+        results.push(SearchHit { title, url, domain, snippet, content_type });
     }
 
     Ok(SearchResponse {
@@ -1023,6 +1109,16 @@ mod tests {
         ingest_warc(&index, &fields, &archive_path).unwrap();
         reader.reload().unwrap();
         assert!(reader.searcher().search(&query, &TopDocs::with_limit(10)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn video_page_detection_uses_public_metadata_without_storing_stream_urls() {
+        assert!(html_has_video_metadata(r#"<meta property="og:video:secure_url" content="https://cdn.example/video.mp4">"#));
+        assert!(html_has_video_metadata(r#"<video controls><source src="https://cdn.example/video.webm"></video>"#));
+        assert!(html_has_video_metadata(r#"<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"https://cdn.example/video.mp4"}</script>"#));
+        assert!(html_has_video_metadata(r#"<iframe src="https://www.youtube.com/embed/abc123"></iframe>"#));
+        assert!(!html_has_video_metadata(r#"<meta property="og:title" content="A normal article"><p>Text</p>"#));
+        assert!(!html_has_video_metadata(r#"<video src="javascript:alert(1)"></video>"#));
     }
 
     #[test]
