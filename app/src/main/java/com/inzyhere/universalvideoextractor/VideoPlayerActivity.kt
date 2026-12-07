@@ -637,7 +637,14 @@ private fun PlayerScreen(
                         .verticalScroll(recommendationScrollState).padding(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        title,
+                        modifier = Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     if (uploader.isNotBlank() || channelId.isNotBlank() || channelUrl.isNotBlank()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
