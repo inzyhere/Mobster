@@ -330,3 +330,26 @@ test("Internet Archive results survive an unavailable YouTube provider", async (
   assert.equal(result.items[0].contentId, "ia:available");
   assert.deepEqual(result.providerErrors, [{ providerId: "youtube", code: "provider_search_failed" }]);
 });
+
+
+test("Internet Archive remains searchable after the shared YouTube daily quota is exhausted", async () => {
+  const { db } = fakeFirestore();
+  const service = createGlobalDiscoveryService({
+    db,
+    globalDailyLimit: 0,
+    adapters: [
+      { providerId: "youtube", search: async () => { throw new Error("YouTube should be skipped"); } },
+      {
+        providerId: "internet_archive",
+        search: async () => ({
+          providerId: "internet_archive",
+          items: [{ contentId: "ia:quota-independent" }],
+          nextCursor: null
+        })
+      }
+    ]
+  });
+  const result = await service.search({ uid: "viewer-1", query: "public films", limit: 10 });
+  assert.deepEqual(result.providerIds, ["internet_archive"]);
+  assert.deepEqual(result.items.map(item => item.contentId), ["ia:quota-independent"]);
+});
