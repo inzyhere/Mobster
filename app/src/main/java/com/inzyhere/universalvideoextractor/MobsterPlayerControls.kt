@@ -1,0 +1,268 @@
+package com.inzyhere.universalvideoextractor
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * Shared Mobster playback chrome. Playback adapters own transport operations;
+ * this component owns the common title, play/pause, seek and fullscreen UI.
+ */
+@Composable
+internal fun MobsterPlayerChrome(
+    mediaTitle: String,
+    isFullscreen: Boolean,
+    controlsVisible: Boolean,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    playbackFeedback: String = "",
+    gestureFeedback: String = "",
+    showFullscreenButton: Boolean = true,
+    onPlayPause: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier) {
+        if (isFullscreen && controlsVisible && mediaTitle.isNotBlank()) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                color = Color.Black.copy(alpha = .68f),
+                contentColor = Color.White,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    mediaTitle,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        val seekFeedback = playbackFeedback == "seek_forward" ||
+            playbackFeedback == "seek_backward" || gestureFeedback.startsWith("10s")
+        AnimatedVisibility(
+            visible = controlsVisible && seekFeedback,
+            modifier = Modifier.align(Alignment.Center),
+            enter = fadeIn() + scaleIn(initialScale = .65f),
+            exit = fadeOut() + scaleOut(targetScale = .8f)
+        ) {
+            Row(
+                Modifier.background(Color.Black.copy(alpha = .62f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    if (playbackFeedback == "seek_forward" || gestureFeedback.contains("⏩"))
+                        Icons.Outlined.Forward10 else Icons.Outlined.Replay10,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp)
+                )
+                Text(
+                    "10s",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        val simpleFeedback = playbackFeedback == "play" || playbackFeedback == "pause"
+        if (controlsVisible && simpleFeedback) {
+            Box(
+                Modifier.align(Alignment.Center).size(56.dp)
+                    .background(Color.Black.copy(alpha = .58f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (playbackFeedback == "play") Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+        } else if (controlsVisible && gestureFeedback.isNotBlank() && !gestureFeedback.startsWith("10s")) {
+            Text(
+                gestureFeedback,
+                Modifier.align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = .55f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                color = Color.White
+            )
+        }
+
+        if (isFullscreen && controlsVisible) {
+            MobsterPlayerCenterButton(
+                isPlaying = isPlaying,
+                onClick = onPlayPause,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        if (controlsVisible && showFullscreenButton) {
+            IconButton(
+                onClick = onToggleFullscreen,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
+            ) {
+                Icon(
+                    if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (controlsVisible) {
+            MobsterSlimSeekBar(
+                positionMs = positionMs,
+                durationMs = durationMs,
+                onSeek = onSeek,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+/** The same center play/pause control is used by full-screen video and Shorts. */
+@Composable
+internal fun MobsterPlayerCenterButton(
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 56.dp,
+    iconSize: Dp = 30.dp,
+    backgroundAlpha: Float = .55f
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(buttonSize)
+            .background(Color.Black.copy(alpha = backgroundAlpha), CircleShape)
+    ) {
+        Icon(
+            if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+            contentDescription = if (isPlaying) "Pause" else "Play",
+            tint = Color.White,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
+private fun MobsterSlimSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    Column(
+        modifier = modifier.pointerInput(durationMs) {
+            if (durationMs > 0L) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    fun update(x: Float) {
+                        if (size.width > 0) {
+                            onSeek((x / size.width).coerceIn(0f, 1f).times(durationMs).toLong())
+                        }
+                    }
+                    update(down.position.x)
+                    down.consume()
+                    var change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                    while (change?.pressed == true) {
+                        update(change.position.x)
+                        change.consume()
+                        change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                    }
+                }
+            }
+        }
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                formatPlayerTime(positionMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall
+            )
+            Text(
+                if (durationMs > 0L) "-${formatPlayerTime((durationMs - positionMs).coerceAtLeast(0L))}" else "LIVE",
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(18.dp)) {
+            Box(
+                Modifier.align(Alignment.CenterStart).fillMaxWidth()
+                    .height(2.dp).background(Color.White.copy(alpha = .32f))
+            )
+            Box(
+                Modifier.align(Alignment.CenterStart).fillMaxWidth(progress)
+                    .height(2.5.dp).background(Color.White)
+            )
+            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(10.dp)) {
+                Box(
+                    Modifier.align(Alignment.CenterEnd).size(5.dp)
+                        .background(Color.White, CircleShape)
+                )
+            }
+        }
+    }
+}
+
+private fun formatPlayerTime(milliseconds: Long): String {
+    val totalSeconds = milliseconds.coerceAtLeast(0L) / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
+    else "%d:%02d".format(minutes, seconds)
+}
