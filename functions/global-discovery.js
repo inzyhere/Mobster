@@ -1,3 +1,5 @@
+const { createHash } = require("node:crypto");
+
 const YOUTUBE_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
 
 function discoveryError(code, message, status = 400) {
@@ -229,16 +231,30 @@ function youtubeQuotaDayKey(timestampMs) {
   return parts.year + "-" + parts.month + "-" + parts.day;
 }
 
-function encodeProviderCursor(cursors) {
-  return "g1." + Buffer.from(JSON.stringify(cursors), "utf8").toString("base64url");
+function searchContextKey(request) {
+  const context = JSON.stringify({
+    query: request.query,
+    limit: request.limit,
+    regionCode: request.regionCode || null,
+    language: request.language || null
+  });
+  return createHash("sha256").update(context).digest("base64url");
 }
 
-function decodeProviderCursor(cursor) {
+function encodeProviderCursor(cursors, request) {
+  return "g1." + Buffer.from(JSON.stringify({
+    ...cursors,
+    __context: searchContextKey(request)
+  }), "utf8").toString("base64url");
+}
+
+function decodeProviderCursor(cursor, request) {
   if (!cursor) return {};
   try {
     if (cursor.startsWith("g1.")) {
       const parsed = JSON.parse(Buffer.from(cursor.slice(3), "base64url").toString("utf8"));
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid");
+      if (parsed.__context !== undefined && parsed.__context !== searchContextKey(request)) throw new Error("context mismatch");
       return Object.fromEntries(Object.entries(parsed).filter(([key, value]) =>
         /^[a-z_]{2,32}$/.test(key) && typeof value === "string" && value.length <= 200
       ));
@@ -290,7 +306,7 @@ function createGlobalDiscoveryService({
   return {
     async search({ uid, query, cursor = null, limit = 20, regionCode, language }) {
       const request = normalizeSearchRequest({ query, cursor, limit, regionCode, language });
-      const cursors = decodeProviderCursor(request.cursor);
+      const cursors = decodeProviderCursor(request.cursor, request);
       const active = Array.from(registry.values()).filter(adapter =>
         typeof adapter.isConfigured !== "function" || adapter.isConfigured()
       );
@@ -349,7 +365,7 @@ function createGlobalDiscoveryService({
         providerId: successful.length === 1 ? successful[0].providerId : "multi",
         providerIds: successful.map(item => item.providerId),
         items,
-        nextCursor: Object.keys(nextCursors).length ? encodeProviderCursor(nextCursors) : null,
+        nextCursor: Object.keys(nextCursors).length ? encodeProviderCursor(nextCursors, request) : null,
         providerErrors: outcomes.filter(item => item.error).map(item => ({
           providerId: item.providerId, code: item.error.code || "provider_search_failed"
         }))
