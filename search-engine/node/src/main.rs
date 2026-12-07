@@ -141,13 +141,12 @@ fn schema_and_fields() -> (Schema, Fields) {
     )
 }
 
-fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
-    let index_dir = data_dir.join("index");
-    fs::create_dir_all(&index_dir)
+fn open_or_create_index_at(index_dir: &Path) -> Result<(Index, Fields)> {
+    fs::create_dir_all(index_dir)
         .with_context(|| format!("create index directory {}", index_dir.display()))?;
     let (schema, fields) = schema_and_fields();
     let index = if index_dir.join("meta.json").exists() {
-        let index = Index::open_in_dir(&index_dir).context("open existing Tantivy index")?;
+        let index = Index::open_in_dir(index_dir).context("open existing Tantivy index")?;
         if index.schema() != schema {
             return Err(anyhow!(
                 "existing Tantivy index schema does not match this search-node version; refusing to query or ingest with incompatible field IDs"
@@ -155,9 +154,59 @@ fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
         }
         index
     } else {
-        Index::create_in_dir(&index_dir, schema).context("create Tantivy index")?
+        Index::create_in_dir(index_dir, schema).context("create Tantivy index")?
     };
     Ok((index, fields))
+}
+
+fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
+    open_or_create_index_at(&data_dir.join("index"))
+}
+
+/// Build separately from the durable WARC archive. The active index is not
+/// touched until replay succeeds. The previous index is retained as a backup.
+fn rebuild_index_from_warc(data_dir: &Path, archive_path: &Path) -> Result<(usize, Option<PathBuf>)> {
+    if !archive_path.is_file() {
+        return Err(anyhow!("WARC archive does not exist: {}", archive_path.display()));
+    }
+    fs::create_dir_all(data_dir)
+        .with_context(|| format!("create data directory {}", data_dir.display()))?;
+    let active = data_dir.join("index");
+    let staging = data_dir.join("index.rebuild");
+    if staging.exists() {
+        return Err(anyhow!("staging directory already exists at {}; inspect or move it before rebuilding", staging.display()));
+    }
+
+    let (index, fields) = open_or_create_index_at(&staging)?;
+    let count = ingest_warc(&index, &fields, archive_path)
+        .context("replay WARC into staging index; active index was not changed")?;
+    drop(fields);
+    drop(index);
+
+    let backup = if active.exists() {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_secs();
+        let mut candidate = data_dir.join(format!("index.backup-{timestamp}"));
+        let mut suffix = 1u32;
+        while candidate.exists() {
+            candidate = data_dir.join(format!("index.backup-{timestamp}-{suffix}"));
+            suffix = suffix.saturating_add(1);
+        }
+        fs::rename(&active, &candidate)
+            .with_context(|| format!("preserve previous index at {}", candidate.display()))?;
+        Some(candidate)
+    } else { None };
+
+    if let Err(error) = fs::rename(&staging, &active) {
+        if let Some(backup_path) = backup.as_ref() {
+            if let Err(restore_error) = fs::rename(backup_path, &active) {
+                return Err(anyhow!("activation failed ({error}); backup restoration failed ({}): {restore_error}", backup_path.display()));
+            }
+        }
+        return Err(error).context("activate rebuilt index; previous index restoration attempted");
+    }
+    Ok((count, backup))
 }
 
 
@@ -1265,7 +1314,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -1296,6 +1345,17 @@ async fn main() -> Result<()> {
             let (index, fields) = open_or_create_index(&data_dir)?;
             let count = ingest_warc(&index, &fields, Path::new(input))?;
             info!(documents = count, "WARC replay committed");
+        }
+        "rebuild-index" => {
+            let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let archive_path = args.get(2).map(PathBuf::from)
+                .unwrap_or_else(|| data_dir.join("crawl.warc.gz"));
+            let (documents, backup) = rebuild_index_from_warc(&data_dir, &archive_path)?;
+            if let Some(path) = backup {
+                info!(documents, backup = %path.display(), "rebuilt index activated; previous index preserved");
+            } else {
+                info!(documents, "rebuilt index activated");
+            }
         }
         "crawl-once" => {
             let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
@@ -1526,6 +1586,53 @@ mod tests {
         let (url, host) = normalize_url("https://Example.COM/path#section").unwrap();
         assert_eq!(url, "https://example.com/path");
         assert_eq!(host, "example.com");
+    }
+
+    #[test]
+    fn rebuild_index_uses_warc_and_preserves_previous_index() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let archive_path = data_dir.join("crawl.warc.gz");
+        fs::create_dir_all(&data_dir).unwrap();
+
+        let (old_index, old_fields) = open_or_create_index(&data_dir).unwrap();
+        let old_input = data_dir.join("old.jsonl");
+        fs::write(&old_input, r#"{"url":"https://example.org/old","title":"Old index entry","body":"oldindexmarker"}"#).unwrap();
+        ingest_jsonl(&old_index, &old_fields, &old_input).unwrap();
+        drop(old_fields);
+        drop(old_index);
+
+        archive::append_response(
+            &archive_path, "https://example.org/new", "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b"<title>Rebuilt entry</title><body>rebuiltindexmarker</body>",
+        ).unwrap();
+
+        let (count, backup) = rebuild_index_from_warc(&data_dir, &archive_path).unwrap();
+        assert_eq!(count, 1);
+        let backup = backup.expect("old index must be retained");
+        assert!(backup.is_dir());
+        assert!(backup.join("meta.json").is_file());
+
+        let (new_index, new_fields) = open_or_create_index(&data_dir).unwrap();
+        let reader = new_index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&new_index, vec![new_fields.title, new_fields.body]);
+        assert_eq!(searcher.search(&parser.parse_query("rebuiltindexmarker").unwrap(), &TopDocs::with_limit(10)).unwrap().len(), 1);
+        assert!(searcher.search(&parser.parse_query("oldindexmarker").unwrap(), &TopDocs::with_limit(10)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rebuild_index_refuses_missing_archive_without_touching_active_index() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let (index, fields) = open_or_create_index(&data_dir).unwrap();
+        drop(fields);
+        drop(index);
+        let active_meta = data_dir.join("index/meta.json");
+        let before = fs::read(&active_meta).unwrap();
+        assert!(rebuild_index_from_warc(&data_dir, &data_dir.join("missing.warc.gz")).is_err());
+        assert_eq!(fs::read(active_meta).unwrap(), before);
     }
 
     #[test]
