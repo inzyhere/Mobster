@@ -397,8 +397,7 @@ fn html_attribute<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
         let name = &tag[name_start..position];
         while position < bytes.len() && bytes[position].is_ascii_whitespace() { position += 1; }
         if position >= bytes.len() || bytes[position] != b'=' { continue; }
-        position += 1;        while position < bytes.len() && bytes[position].is_ascii_whitespace() { position += 1; }
-        if position >= bytes.len() { break; }
+        position += 1;        while position < bytes.len() && bytes[position].is_ascii_whitespace() { position += 1; }        if position >= bytes.len() { break; }
         let value = if bytes[position] == b'"' || bytes[position] == b'\'' {
             let quote = bytes[position];
             position += 1;
@@ -797,8 +796,7 @@ pub fn extract_html_links(input: &str, base_url: &str) -> Vec<String> {
                 if let Some(comment_end) = lower[start..].find("-->") {
                     search_from = start + comment_end + 3;
                     continue;
-                }
-                break;
+                }                break;
             }
         }
         let mut skipped_raw_text = false;
@@ -1198,7 +1196,6 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     }
     Ok(())
 }
-
 fn print_usage() {
     eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
@@ -1597,8 +1594,7 @@ mod tests {
         assert_eq!(videos.len(), 1);
         let video = &videos[0];
         assert_eq!(video.title.as_deref(), Some("Publisher video title"));
-        assert_eq!(video.description.as_deref(), Some("Shared page description"));
-        assert_eq!(video.thumbnail_url.as_deref(), Some("https://cdn.example.org/shared.jpg"));
+        assert_eq!(video.description.as_deref(), Some("Shared page description"));        assert_eq!(video.thumbnail_url.as_deref(), Some("https://cdn.example.org/shared.jpg"));
         assert_eq!(video.duration.as_deref(), Some("PT2M"));
         assert_eq!(video.published_at.as_deref(), Some("2026-11-30"));
     }
@@ -1616,6 +1612,28 @@ mod tests {
         assert_eq!(videos.len(), 1);
         assert_eq!(videos[0].title.as_deref(), Some("Fallback title"));
         assert_eq!(videos[0].description.as_deref(), Some("Fallback description"));
+    }
+
+    #[test]
+    fn native_video_poster_is_used_as_thumbnail_without_indexing_media_source() {
+        let html = r#"
+            <title>Native player page</title>
+            <video src="https://media.example.org/temporary-stream.mp4"
+                   poster="https://cdn.example.org/poster.jpg"></video>
+        "#;
+        let videos = extract_html_video_metadata(html);
+        assert_eq!(videos.len(), 1);
+        assert_eq!(videos[0].title.as_deref(), None);
+        assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/poster.jpg"));
+        assert!(!format!("{:?}", videos).contains("temporary-stream"));
+    }
+
+    #[test]
+    fn native_video_poster_rejects_unsafe_or_non_http_urls() {
+        let html = r#"<video src="https://media.example.org/clip.mp4" poster="javascript:alert(1)"></video>"#;
+        let videos = extract_html_video_metadata(html);
+        assert_eq!(videos.len(), 1);
+        assert_eq!(videos[0].thumbnail_url, None);
     }
 
     #[test]
