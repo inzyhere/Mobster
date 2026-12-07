@@ -447,7 +447,7 @@ mod tests {
             Ok(())
         }).unwrap();
         assert_eq!(second.visited, 1);
-        assert_eq!(targets, vec!["https://example.org/two"]);
+        assert_eq!(targets, vec!["https://example.org/two".to_owned()]);
         assert_eq!(second.end_offset, std::fs::metadata(&path).unwrap().len());
     }
 
