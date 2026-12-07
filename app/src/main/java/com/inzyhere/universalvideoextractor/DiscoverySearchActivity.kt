@@ -387,6 +387,7 @@ private fun DiscoverySearchScreen(
             consecutiveEmptyPages = 0
             results = emptyList()
             playlists = emptyList()
+            selectedProvider = "All providers"
             FeedEngagement.record(context, "search", "", clean, topic = tab.lowercase())
             history = FeedEngagement.searchHistory(context)
         }
