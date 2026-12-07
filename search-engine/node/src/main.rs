@@ -191,13 +191,8 @@ async fn search(
     State(state): State<Arc<AppState>>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, (StatusCode, String)> {
-    if params.q.chars().count() > MAX_QUERY_CHARS {
-        return Err((StatusCode::BAD_REQUEST, format!("query exceeds the {MAX_QUERY_CHARS}-character limit")));
-    }
-    let query = params.q;
-    if query.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "query must not be empty".into()));
-    }
+    let query = validate_query(&params.q)
+        .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
 
     let page = params.page.min(MAX_PAGE);
     let limit = params.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
@@ -274,6 +269,16 @@ fn make_snippet(body: &str, query: &str) -> String {
     let has_prefix = start > 0;
     let has_suffix = start + excerpt.chars().count() < chars.len();
     format!("{}{}{}", if has_prefix { "…" } else { "" }, excerpt, if has_suffix { "…" } else { "" })
+}
+
+fn validate_query(raw: &str) -> Result<String, String> {
+    if raw.chars().count() > MAX_QUERY_CHARS {
+        return Err(format!("query exceeds the {MAX_QUERY_CHARS}-character limit"));
+    }
+    if raw.trim().is_empty() {
+        return Err("query must not be empty".into());
+    }
+    Ok(raw.to_owned())
 }
 
 fn validate_bind(bind: SocketAddr) -> Result<()> {
@@ -371,9 +376,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_queries_over_the_documented_limit() {
-        let oversized = "a".repeat(MAX_QUERY_CHARS + 1);
-        assert!(oversized.chars().count() > MAX_QUERY_CHARS);
+    fn query_validation_rejects_empty_and_oversized_queries() {
+        assert!(validate_query("   ").is_err());
+        assert!(validate_query(&"a".repeat(MAX_QUERY_CHARS + 1)).is_err());
+        assert_eq!(validate_query("mobster search").unwrap(), "mobster search");
     }
 
     #[test]
