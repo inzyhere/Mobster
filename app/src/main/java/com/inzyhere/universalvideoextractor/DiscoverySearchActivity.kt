@@ -21,6 +21,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -44,6 +48,9 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
@@ -213,6 +220,17 @@ private fun DiscoverySearchScreen(
     var hasSearched by remember { mutableStateOf(false) }
     var selectedProvider by remember { mutableStateOf("All providers") }
     var showProviderFilters by remember { mutableStateOf(false) }
+    var searchChromeVisible by remember { mutableStateOf(true) }
+    var activePreviewUrl by remember { mutableStateOf<String?>(null) }
+    val searchChromeScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -6f) searchChromeVisible = false
+                else if (available.y > 6f) searchChromeVisible = true
+                return Offset.Zero
+            }
+        }
+    }
 
     fun surfaceFor(tab: String): String = when (tab) {
         "Videos" -> "videos"
@@ -551,8 +569,13 @@ private fun DiscoverySearchScreen(
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
+            .statusBarsPadding().nestedScroll(searchChromeScrollConnection)
     ) {
+        AnimatedVisibility(
+            visible = searchChromeVisible,
+            enter = slideInVertically { -it },
+            exit = slideOutVertically { -it }
+        ) {
         Row(
             Modifier.fillMaxWidth().padding(start = MobsterSpacing.xxs, end = MobsterSpacing.sm, top = MobsterSpacing.xs, bottom = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum),
             verticalAlignment = Alignment.CenterVertically
@@ -599,6 +622,7 @@ private fun DiscoverySearchScreen(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { runSearch(query) })
             )
+        }
         }
 
         if (suggestions.isNotEmpty() && !hasSearched) {
@@ -704,6 +728,11 @@ private fun DiscoverySearchScreen(
         }
 
         if (hasSearched) {
+            AnimatedVisibility(
+                visible = searchChromeVisible,
+                enter = slideInVertically { -it },
+                exit = slideOutVertically { -it }
+            ) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                     .padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
@@ -719,6 +748,7 @@ private fun DiscoverySearchScreen(
                         } else null
                     )
                 }
+            }
             }
         }
 
@@ -852,7 +882,14 @@ private fun DiscoverySearchScreen(
                         },
                         key = { it.url }
                     ) { item ->
-                        SearchResultCard(item = item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
+                        SearchResultCard(
+                            item = item,
+                            isPreviewing = activePreviewUrl == item.url,
+                            onPlay = {
+                                activePreviewUrl = if (activePreviewUrl == item.url) null else item.url
+                            },
+                            onDownload = { downloadMedia(item) }
+                        )
                     }
                     item {
                         if (loading && results.isNotEmpty()) {
@@ -1020,6 +1057,7 @@ private fun formatSearchCount(value: Long): String = when {
 @Composable
 private fun SearchResultCard(
     item: DiscoverySearchResult,
+    isPreviewing: Boolean,
     onPlay: () -> Unit,
     onDownload: () -> Unit
 ) {
@@ -1031,14 +1069,24 @@ private fun SearchResultCard(
         Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm), horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
             Box(Modifier.size(width = 132.dp, height = 88.dp).background(
                 MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.control)
-            ).clickable(onClick = onPlay)) {
-                if (item.thumbnail.isNotBlank()) {
+            ).clip(RoundedCornerShape(MobsterCorners.control)).clickable(onClick = onPlay)) {
+                if (isPreviewing) {
+                    SearchInlinePreview(item = item, onDownload = onDownload)
+                } else if (item.thumbnail.isNotBlank()) {
                     AsyncImage(model = item.thumbnail, contentDescription = item.title,
                         modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Surface(
+                        modifier = Modifier.align(Alignment.Center),
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f)
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Preview",
+                            modifier = Modifier.padding(7.dp).size(22.dp), tint = Color.White)
+                    }
                 } else {
                     Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(34.dp))
                 }
-                if (item.duration > 0) {
+                if (!isPreviewing && item.duration > 0) {
                     Surface(Modifier.align(Alignment.BottomEnd).padding(5.dp),
                         color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(5.dp)) {
                         Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -1047,7 +1095,8 @@ private fun SearchResultCard(
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
-                Text(item.title, style = MaterialTheme.typography.titleSmall,
+                Text(item.title, modifier = Modifier.clickable(onClick = onPlay),
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1079,6 +1128,50 @@ private fun SearchResultCard(
             }
         }
     }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun SearchInlinePreview(
+    item: DiscoverySearchResult,
+    onDownload: () -> Unit
+) {
+    val context = LocalContext.current
+    val headers = remember(item.url) {
+        JSONObject().put("referer", item.url)
+            .put("user-agent", runCatching {
+                android.webkit.WebSettings.getDefaultUserAgent(context)
+            }.getOrDefault("")).toString()
+    }
+    ResolvedMediaPlayer(
+        pageUrl = item.url,
+        mediaTitle = item.title,
+        requestHeadersJson = headers,
+        modifier = Modifier.fillMaxSize(),
+        thumbnailUrl = item.thumbnail,
+        autoplayMuted = true,
+        uploader = item.uploader,
+        platform = item.platform,
+        recommendationSurface = "search",
+        showPlayerMenu = false,
+        onPlaybackStarted = {
+            WatchHistoryStore.record(context, WatchHistoryEntry(
+                url = item.url, title = item.title, thumbnail = item.thumbnail,
+                uploader = item.uploader, platform = item.platform
+            ))
+        },
+        onToggleFullscreen = {
+            context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
+            })
+        },
+        onDownload = onDownload,
+        onUserInteraction = {}
+    )
 }
 
 private fun fetchDiscoverySuggestions(query: String): List<String> {
