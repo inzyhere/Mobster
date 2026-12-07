@@ -63,6 +63,7 @@ The API binds only to loopback. Public binding remains disabled until authentica
 - HTML anchor discovery is capped at 1,000 links per page. Unsafe schemes/private IPs, duplicate URLs, anchor rel=nofollow, robots nofollow and URLs beyond depth 32 are excluded.
 - X-Robots-Tag and HTML robots/MobsterBot noindex directives are respected during WARC replay. Noindex pages remain archived but are omitted from the search index.
 - Responses are appended to the locked WARC archive before frontier jobs are completed. Successful text/html and text/plain identity-encoded responses are replayed into Tantivy.
+- WARC append and replay both validate the archive and truncate an incomplete or corrupt tail before proceeding. Regression tests cover restart recovery when a process is interrupted during a gzip-member append.
 
 ## Remaining limitations
 
