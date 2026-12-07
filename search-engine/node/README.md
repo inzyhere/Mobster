@@ -45,6 +45,7 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 - Crawler URL validation rejects local/private/special IPs, unsafe schemes, credentials and non-standard ports; DNS resolution helper rejects mixed public/private answers.
 - Full page body is indexed but not stored twice in Tantivy; only a bounded preview is stored for result snippets.
 - Search queries execute on bounded blocking workers, not on the async request executor.
+- JSONL ingestion skips records with empty/oversized titles, URLs over 2 KiB, descriptions over 4 KiB, or bodies over 1 MiB.
 
 ## Current limitations
 
