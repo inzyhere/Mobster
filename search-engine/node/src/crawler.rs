@@ -202,6 +202,51 @@ fn header_value<'a>(response: &'a FetchedResponse, name: &str) -> Option<&'a str
         .map(|(_, value)| value.as_str())
 }
 
+fn extract_xml_feed_urls(input: &str, base_url: &str) -> Vec<String> {
+    const MAX_FEED_URLS: usize = 1_000;
+    let Ok(base) = crate::url_safety::validate_crawl_url(base_url) else { return Vec::new() };
+    let lower = input.to_ascii_lowercase();
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+
+    for tag_name in ["loc", "link"] {
+        let opening = format!("<{tag_name}");
+        let closing = format!("</{tag_name}>");
+        let mut position = 0usize;
+        while found.len() < MAX_FEED_URLS {
+            let Some(relative) = lower.get(position..).and_then(|tail| tail.find(&opening)) else { break };
+            let start = position + relative;
+            let after_name = start + opening.len();
+            let boundary = lower.as_bytes().get(after_name).copied();
+            if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+                position = after_name;
+                continue;
+            }
+            let Some(open_end) = lower[start..].find('>').map(|offset| start + offset) else { break };
+            let tag = &input[start..=open_end];
+            let raw_value = if tag_name == "link" {
+                crate::html_attribute(tag, "href").map(str::to_owned)
+            } else {
+                let content_start = open_end + 1;
+                lower.get(content_start..)
+                    .and_then(|tail| tail.find(&closing).map(|offset| content_start + offset))
+                    .map(|content_end| input[content_start..content_end].to_owned())
+            };
+            position = open_end + 1;
+            let Some(raw_value) = raw_value else { continue };
+            let candidate = html_escape::decode_html_entities(raw_value.trim())
+                .trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().to_owned();
+            if candidate.is_empty() { continue; }
+            let Ok(joined) = base.join(&candidate) else { continue };
+            let Ok(normalized) = crate::url_safety::validate_crawl_url(joined.as_str()) else { continue };
+            if normalized.as_str().len() <= 2_048 && seen.insert(normalized.as_str().to_owned()) {
+                found.push(normalized.to_string());
+            }
+        }
+    }
+    found
+}
+
 fn enqueue_discovered_links(
     frontier: &mut Frontier,
     response: &FetchedResponse,
@@ -211,16 +256,24 @@ fn enqueue_discovered_links(
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
         .map(|(_, value)| value.to_ascii_lowercase())
         .unwrap_or_default();
-    if !content_type.starts_with("text/html")
+    let is_html = content_type.starts_with("text/html");
+    let is_feed = content_type.contains("xml")
+        || content_type.contains("rss")
+        || content_type.contains("atom");
+    if !(is_html || is_feed)
         || crate::header_has_nofollow(&response.headers)
         || !(200..=299).contains(&response.status_code)
     {
         return Ok(0);
     }
-    let Some(html) = crate::decode_response_text(&content_type, &response.body) else {
+    let Some(document) = crate::decode_response_text(&content_type, &response.body) else {
         return Ok(0);
     };
-    let links = crate::extract_html_links(&html, &response.final_url);
+    let links = if is_html {
+        crate::extract_html_links(&document, &response.final_url)
+    } else {
+        extract_xml_feed_urls(&document, &response.final_url)
+    };
     let mut accepted = 0usize;
     let now = unix_now();
     for link in links {
@@ -364,6 +417,25 @@ pub async fn crawl_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sitemap_and_rss_urls_are_extracted_with_bounds_and_validation() {
+        let sitemap = r#"<urlset><url><loc>https://example.org/video/1</loc></url><url><loc>http://127.0.0.1/private</loc></url></urlset>"#;
+        assert_eq!(
+            extract_xml_feed_urls(sitemap, "https://example.org/sitemap.xml"),
+            vec!["https://example.org/video/1"]
+        );
+        let rss = r#"<rss><channel><item><link>https://example.org/watch/2</link></item></channel></rss>"#;
+        assert_eq!(
+            extract_xml_feed_urls(rss, "https://example.org/feed.xml"),
+            vec!["https://example.org/watch/2"]
+        );
+        let atom = r#"<feed><entry><link href="https://example.org/watch/3"/></entry></feed>"#;
+        assert_eq!(
+            extract_xml_feed_urls(atom, "https://example.org/feed.atom"),
+            vec!["https://example.org/watch/3"]
+        );
+    }
 
     #[test]
     fn politeness_delay_has_a_one_second_floor_and_rounds_up() {
