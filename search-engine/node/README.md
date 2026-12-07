@@ -50,6 +50,7 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 - The API fails fast with HTTP 503 when all four search slots are occupied instead of allowing requests to build up in an unbounded wait queue.
 - Snippet matching uses original UTF-8 character boundaries so Unicode lowercase expansions cannot produce invalid string offsets.
 - JSONL ingestion skips records with empty/oversized titles, URLs over 2 KiB, descriptions over 4 KiB, or bodies over 1 MiB.
+- JSONL input is read with an 8 MiB maximum line buffer; oversized lines are discarded without retaining the rest in memory, and ingestion continues at the next line.
 - Duplicate normalized URLs within an ingestion batch resolve to the last record; re-ingestion replaces stale content.
 - Search rejects queries longer than 512 Unicode characters instead of silently truncating them.
 
