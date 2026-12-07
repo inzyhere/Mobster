@@ -15,6 +15,7 @@
 - Robots responses are cached for 24 hours. The bounded parser supports MobsterBot product-token groups, Allow/Disallow, longest-match precedence, wildcard and terminal-anchor patterns, and Crawl-delay. It is a practical subset, not a claim of full RFC 9309 conformance.
 - Robots 404 means no policy file. 401/403 and unexpected statuses deny crawling. Network/parse errors, 429 and 5xx defer work. Numeric Retry-After values are honored up to one hour; HTTP-date values are not parsed.
 - HTML anchor and XML sitemap/feed discovery are capped at 1,000 links per document. Up to 20 Sitemap directives per robots file are queued. Unsafe schemes/private IPs, duplicate normalized URLs, rel=nofollow, robots nofollow and URLs beyond depth 32 are excluded.
+- WARC replay resolves a safe HTML `rel=canonical` declaration against the fetched page and indexes the canonical URL; malformed or unsafe declarations fall back to the fetched URL. It does not verify the target or resolve publisher disagreements.
 - WARC replay classifies HTML pages as video-bearing when public `og:video` / `twitter:player:stream` metadata, a video/source element, recognized embed iframe, or VideoObject content metadata is present. The search API supports `kind=video` and returns the source page URL. It never stores an expiring media URL as durable index data.
 - X-Robots-Tag and HTML robots/MobsterBot noindex directives are honored during index replay. Noindex pages remain in WARC but are not added to Tantivy.
 - HTTP responses are appended to the locked WARC archive before the frontier job is marked complete. WARC replay indexes successful text/html and text/plain identity-encoded responses. Video classification is metadata-based and does not verify playback.
@@ -31,8 +32,8 @@
 ## Remaining limitations
 
 - The worker is sequential and CLI-driven, not an always-on daemon. There is no global worker semaphore, crawler admin API or production crawl observability.
-- Sitemap ingestion, freshness-based recrawling, canonical URL processing, content-hash deduplication, Retry-After HTTP-date parsing and query-parameter/calendar trap detection are not implemented.
-- The HTML parser is lightweight, not a standards-compliant HTML5 parser. It extracts basic anchor links and visible text; meta descriptions, canonical URLs, language hints and JavaScript-rendered content are not supported.
+- Sitemap ingestion, freshness-based recrawling, Retry-After HTTP-date parsing and query-parameter/calendar trap detection are not implemented.
+- The HTML parser is lightweight, not a standards-compliant HTML5 parser. It extracts basic anchor links and visible text; meta descriptions, language hints and JavaScript-rendered content are not supported.
 - Compressed response bodies are rejected. There is no browser-grade decompression or content pipeline.
 - WARC append and SQLite link enqueue are not one atomic transaction. Recovery behavior under process crashes is source-tested only; full power-loss and directory-entry durability are not established.
 - The crawler and Rust test suite have not been compiled or executed in this environment.
