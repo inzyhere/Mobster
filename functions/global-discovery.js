@@ -311,6 +311,9 @@ function createGlobalDiscoveryService({
       }
       const perProviderLimit = Math.max(1, Math.ceil(request.limit / available.length));
       const outcomes = await Promise.all(available.map(async adapter => {
+        if (cursors[adapter.providerId] === "!") {
+          return { providerId: adapter.providerId, skipped: true };
+        }
         try {
           const result = await adapter.search({
             ...request, cursor: cursors[adapter.providerId] || null, limit: perProviderLimit
@@ -326,9 +329,13 @@ function createGlobalDiscoveryService({
         throw firstError || discoveryError("discovery_unavailable", "All video search providers are unavailable.", 503);
       }
       const nextCursors = {};
+      const hasSuccessfulMore = successful.some(item => item.result.nextCursor);
       for (const outcome of outcomes) {
         if (outcome.result?.nextCursor) nextCursors[outcome.providerId] = outcome.result.nextCursor;
-        else if (outcome.error && cursors[outcome.providerId]) nextCursors[outcome.providerId] = cursors[outcome.providerId];
+        else if (hasSuccessfulMore && outcome.error) {
+          nextCursors[outcome.providerId] = cursors[outcome.providerId] || "!";
+        }
+        else if (hasSuccessfulMore && outcome.skipped) nextCursors[outcome.providerId] = "!";
       }
       const items = [];
       const maxRows = Math.max(...successful.map(item => item.result.items.length), 0);
