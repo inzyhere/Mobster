@@ -418,7 +418,24 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         record.add_text(fields.title, &doc.title);
         record.add_text(fields.url, &normalized_url);
         record.add_text(fields.host, &host);
-        record.add_text(fields.body, &doc.body);
+        // The description is already part of the ingestion contract. Include it
+        // in the searchable body as well as the preview; otherwise description-only
+        // documents appear in results only when some unrelated body text matches.
+        let searchable_text = if doc.description.trim().is_empty() {
+            truncate_utf8(&doc.body, MAX_BODY_BYTES).to_owned()
+        } else {
+            let mut combined = String::with_capacity(
+                doc.description.len().saturating_add(doc.body.len()).min(MAX_BODY_BYTES),
+            );
+            combined.push_str(&doc.description);
+            if !doc.body.is_empty() && combined.len() < MAX_BODY_BYTES {
+                combined.push(' ');
+                let remaining = MAX_BODY_BYTES.saturating_sub(combined.len());
+                combined.push_str(truncate_utf8(&doc.body, remaining));
+            }
+            combined
+        };
+        record.add_text(fields.body, &searchable_text);
         let preview_source = if doc.description.trim().is_empty() { &doc.body } else { &doc.description };
         let preview = preview_source.chars().take(600).collect::<String>();
         record.add_text(fields.snippet, &preview);
@@ -813,6 +830,25 @@ mod tests {
         assert!(MAX_TITLE_BYTES < 1_024);
         assert!(MAX_DESCRIPTION_BYTES < 8_192);
         assert!(MAX_BODY_BYTES <= 1_048_576);
+    }
+
+    #[test]
+    fn jsonl_description_is_searchable_even_when_body_is_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("description-only.jsonl");
+        let (index, fields) = open_or_create_index(temp.path()).unwrap();
+
+        std::fs::write(
+            &input,
+            r#"{"url":"https://example.org/description","title":"A short page","description":"distinctive description phrase","body":""}"#,
+        ).unwrap();
+
+        assert_eq!(ingest_jsonl(&index, &fields, &input).unwrap(), 1);
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        let query = parser.parse_query("distinctive").unwrap();
+        assert_eq!(searcher.search(&query, &TopDocs::with_limit(10)).unwrap().len(), 1);
     }
 
     #[test]
