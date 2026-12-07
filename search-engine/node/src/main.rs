@@ -818,12 +818,12 @@ async fn main() -> Result<()> {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
             frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
-            let Some(job) = frontier.claim_url(&normalized_url, now, 300)? else {
+            let Some(mut job) = frontier.claim_url(&normalized_url, now, 300)? else {
                 info!(url = %normalized_url, "no due crawl job; it may already be complete or delayed by origin policy");
                 return Ok(());
             };
             let archive_path = data_dir.join("crawl.warc.gz");
-            match crawler::crawl_one(&mut frontier, &job, &archive_path).await? {
+            match crawler::crawl_one(&mut frontier, &mut job, &archive_path).await? {
                 crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
                     let indexed = ingest_warc(&index, &fields, &archive_path)?;
                     info!(%url, status_code, body_bytes, redirects, discovered_links, indexed, "crawl response archived and replayed into search index");
@@ -859,7 +859,7 @@ async fn main() -> Result<()> {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
                 let mut due_jobs = frontier.claim_due(now, 3_600, 1)?;
-                let Some(job) = due_jobs.pop() else {
+                let Some(mut job) = due_jobs.pop() else {
                     let (queued, _, _, _) = frontier.counts()?;
                     if queued == 0 || idle_seconds >= 60 { break; }
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
