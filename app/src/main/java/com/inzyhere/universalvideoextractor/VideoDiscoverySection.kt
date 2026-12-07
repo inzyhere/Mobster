@@ -81,7 +81,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -265,6 +264,9 @@ fun VideoDiscoverySection(
     // A source opened in Browser must not immediately auto-start again when Home regains focus.
     var suppressedAutoPlayUrl by remember { mutableStateOf("") }
     var retryScheduled by remember { mutableStateOf(false) }
+    // Fetch one additional discovery page as soon as the first page is ready.
+    // Further pages are requested from the scroll buffer, never from playback.
+    var initialPagePrefetchStarted by remember { mutableStateOf(false) }
     var manuallyClosedVideo by remember { mutableStateOf("") }
 
     val searchLauncher = rememberLauncherForActivityResult(
@@ -341,8 +343,8 @@ fun VideoDiscoverySection(
         val requestId = if (append) requestGeneration else ++requestGeneration
         if (!append) {
             retryScheduled = false
-            refreshMode = false
-            refreshing = false
+            initialPagePrefetchStarted = false
+            if (!refreshMode) refreshing = false
             // A refresh or new query starts a new feed generation. Clear stale
             // MediaSources before the new page indices are registered.
             context.startService(
@@ -358,7 +360,9 @@ fun VideoDiscoverySection(
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
         run {
-            val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
+            val cached = if (force) null else withContext(Dispatchers.IO) {
+                prefs.getString(cacheKey, null)
+            }
             if (requestId != requestGeneration) return
             if (!cached.isNullOrBlank()) {
                 runCatching {
@@ -678,28 +682,33 @@ fun VideoDiscoverySection(
         }
     }
 
-    // A Home-tab reselect refreshes discovery only when the feed is already at
-    // the top. Away from the top it simply returns the user to the beginning.
+    // Pull-to-refresh replaces the complete Home discovery session. It must
+    // not append a newer page beneath stale videos or keep an old player alive.
     fun refreshHomeFeed() {
         scope.launch {
             refreshing = true
             refreshMode = true
-            loading = true
             consecutiveEmptyPages = 0
             retryScheduled = false
-            requestGeneration += 1
+            initialPagePrefetchStarted = false
             hasMore = true
             feedQuery = feedQuery.ifBlank { query }
-            val prefs = mobsterAccountPreferences(context, "mobster_discovery")
-            val refreshPage = maxOf(
-                prefs.getInt("home_refresh_seed", 0),
-                prefs.getInt("last_page", 0) + 1
-            ) + 1
-            prefs.edit().putInt("home_refresh_seed", refreshPage).apply()
-            page = refreshPage
-            listState.animateScrollToItem(0)
+            videos = emptyList()
+            playlists = emptyList()
+            page = 0
+            message = "Refreshing your feed…"
+            activePlayer = null
+            context.startService(
+                Intent(context, MobsterPlaybackService::class.java)
+                    .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK)
+            )
+            context.startService(
+                Intent(context, MobsterPlaybackService::class.java)
+                    .setAction(MobsterPlaybackService.ACTION_RESET_HOME_PRELOADS)
+            )
+            listState.scrollToItem(0)
             try {
-                load(feedQuery, refreshPage, true, force = true)
+                load(feedQuery, 0, append = false, force = true)
             } finally {
                 if (!retryScheduled && refreshMode) {
                     refreshing = false
@@ -924,14 +933,27 @@ fun VideoDiscoverySection(
         }
     }
 
+    // Keep a full page buffered ahead of the viewport. The first extra page is
+    // prefetched immediately after initial discovery; subsequent pages are
+    // fetched while there is still a comfortable scroll buffer remaining.
+    LaunchedEffect(videos.size, page, loading, hasMore, retryScheduled, feedQuery) {
+        if (loading || retryScheduled || !hasMore || videos.isEmpty()) return@LaunchedEffect
+        if (!initialPagePrefetchStarted) {
+            initialPagePrefetchStarted = true
+            load(feedQuery, page + 1, append = true)
+            return@LaunchedEffect
+        }
+    }
     LaunchedEffect(listState, videos.size, hasMore, feedQuery, loading, retryScheduled) {
         if (retryScheduled) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
             .collect { lastVisible ->
                 val total = listState.layoutInfo.totalItemsCount
-                if (!loading && hasMore && total > 0 && lastVisible >= total - 6) {
-                    load(feedQuery, page + 1, true)
+                // Start the next request with roughly ten list items still ahead,
+                // not when the user reaches the final card or starts its playback.
+                if (!loading && hasMore && total > 0 && lastVisible >= total - 10) {
+                    load(feedQuery, page + 1, append = true)
                 }
             }
     }
@@ -1066,7 +1088,7 @@ fun VideoDiscoverySection(
             }
         }
         items(videos, key = { it.url }) { video ->
-            Box(Modifier.animateItem()) {
+            Box {
             FeedVideoCard(
                 video = video,
                 isPlaying = activePlayer?.url == video.url,
