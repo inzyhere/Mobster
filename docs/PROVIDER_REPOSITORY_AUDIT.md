@@ -36,9 +36,19 @@ This is a source/provenance audit, not a security certification or a claim that 
 
 - The repository contains readable Kotlin provider source modules including Bollyflix, CineStream, MoviesDrive, Moviesmod and VegaMovies.
 - README declares GPL-3.0-or-later and marks the repository as on hiatus.
-- Source files inspected include provider implementations and extractor helpers. Some helpers intentionally follow HTTP redirects or inspect redirect response headers to obtain final media URLs. A redirect is not inherently an ad; blanket redirect blocking would break legitimate playback.
+- Source search confirms that the Bollyflix module targets a third-party movie-streaming site (the provider's configured domain is `bollyflix.frl`). CineStream's registry dispatches to several similarly named movie-source providers.
+- The GPL licence governs reuse of covered code; it does not grant permission to access, stream, or redistribute the underlying films and shows.
+- These modules are therefore not approved for Mobster integration absent clear authorization for the content sources. No code was copied.
 - Some modules depend on CloudStream-specific APIs and helper libraries. They require a deliberate port to Mobster's contracts, not direct source inclusion.
-- Each source file and dependency still needs attribution/provenance review before copying. Preserve GPL notices and corresponding-source obligations if GPL-covered code is incorporated.
+- Preserve GPL notices and corresponding-source obligations if GPL-covered code is ever incorporated.
+
+### Official CloudStream extensions
+
+- The official `recloudstream/extensions` repository contains Dailymotion, Internet Archive, Invidious, Twitch and YouTube modules.
+- Its Dailymotion provider uses the legacy `api.dailymotion.com` endpoint and CloudStream's `loadExtractor` helper. This is not directly compatible with Mobster's adapter interface.
+- Current Dailymotion API v2 documentation requires an OAuth bearer access token for API calls. The older legacy API documentation describes a public API key requirement. Do not assume the old CloudStream implementation works against the current API or that an extractor helper is reusable.
+- The inspected repository root did not expose a LICENSE file. Do not copy its implementation unless an applicable licence/permission is established.
+- Dailymotion's official player/embed route may be evaluated separately, but it is not equivalent to a native direct-stream adapter and must respect the publisher's embed settings and platform advertising behavior.
 
 ## Mobster integration decision
 
@@ -55,9 +65,10 @@ This is a source/provenance audit, not a security certification or a claim that 
 - Repository manifests and high-level source availability inspected.
 - No third-party plugin binaries imported.
 - No third-party provider implementation copied.
+- No new provider selected from the audited CloudStream repositories: the CSX movie-source modules lack demonstrated content authorization; the official Dailymotion source has unresolved source-licence and current-API compatibility requirements.
+- Mobster already has native public adapters for PeerTube and Internet Archive; avoid duplicating these without a concrete capability gap.
 - No Mobster runtime behavior changed by this audit.
-- Next: inspect the CSX provider modules and their dependency contracts in detail, select one legally reusable and permission-safe provider, then port it behind the existing Mobster adapter interface with tests.
-
+- Next: evaluate an independently documented, public and authorized source/API (or an official embed integration) and verify its current access contract before writing an adapter.
 
 ## Implementation update (2026-12-08)
 
