@@ -85,6 +85,7 @@ dependencies {
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
