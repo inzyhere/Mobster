@@ -643,6 +643,40 @@ internal object MobsterExtractionEngine {
     }
 
     /**
+     * Reject known advertising/tracking destinations without blocking ordinary
+     * HTTP redirects used by CDNs and media hosts.
+     */
+    internal object AdNavigationPolicy {
+        private val blockedHosts = setOf(
+            "doubleclick.net",
+            "googlesyndication.com",
+            "googleadservices.com",
+            "googletagmanager.com",
+            "adservice.google.com",
+            "popads.net",
+            "popcash.net",
+            "propellerads.com",
+            "exoclick.com",
+            "trafficjunky.net",
+            "onclickads.net",
+            "adsterra.com",
+            "ad-maven.com",
+            "hilltopads.net"
+        )
+
+        fun isBlocked(rawUrl: String): Boolean {
+            val uri = runCatching { Uri.parse(rawUrl.trim()) }.getOrNull() ?: return true
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return true
+            if (!uri.userInfo.isNullOrBlank()) return true
+            val host = uri.host?.lowercase()?.trimEnd('.') ?: return true
+            return blockedHosts.any { domain ->
+                host == domain || host.endsWith(".$domain")
+            }
+        }
+    }
+
+    /**
      * Generic public-page adapter for sites that expose a direct media URL in
      * standard Open Graph, Twitter player-stream, HTML video/source or JSON-LD
      * metadata. It deliberately does not execute page JavaScript or defeat gates.
@@ -672,6 +706,9 @@ internal object MobsterExtractionEngine {
         override suspend fun extract(request: Request): Attempt = withContext(Dispatchers.IO) {
             val page = runCatching { URL(request.sourceUrl) }.getOrNull()
                 ?: return@withContext Attempt.Failure("metadata_invalid_url", "Invalid public page URL")
+            if (AdNavigationPolicy.isBlocked(page.toString())) {
+                return@withContext Attempt.Unsupported("Advertising or tracking destinations are not playable sources")
+            }
             val connection = runCatching { page.openConnection() as HttpURLConnection }.getOrNull()
                 ?: return@withContext Attempt.Unsupported()
             try {
@@ -709,6 +746,9 @@ internal object MobsterExtractionEngine {
 
                 val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
                 val finalPageUrl = connection.url.toString()
+                if (AdNavigationPolicy.isBlocked(finalPageUrl)) {
+                    return@withContext Attempt.Unsupported("Source redirected to an advertising or tracking destination")
+                }
                 val headers = buildMap {
                     putAll(request.headers)
                     put("Referer", finalPageUrl)
@@ -812,6 +852,7 @@ internal object MobsterExtractionEngine {
                         rawCandidate.startsWith("data:", true) || rawCandidate.startsWith("javascript:", true)) continue
                     val absolute = runCatching { URL(URL(finalPageUrl), rawCandidate).toString() }.getOrNull()
                         ?: continue
+                    if (AdNavigationPolicy.isBlocked(absolute)) continue
                     val mime = (rawMime ?: pageVideoMime)?.substringBefore(';')?.trim()?.lowercase()
                     descriptor(absolute, mime)?.let { return@withContext Attempt.Success(it) }
                 }
