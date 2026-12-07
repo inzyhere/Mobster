@@ -1572,7 +1572,7 @@ fun ResolvedMediaPlayer(
         }
     }
     var gestureMessage by remember(pageUrl) { mutableStateOf("") }
-    LaunchedEffect(pageUrl, requestHeadersJson, resolveAttempt) {
+    LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolveAttempt) {
         if (retryDelayMs > 0L) {
             error = "Reconnecting to live stream…"
             delay(retryDelayMs)
