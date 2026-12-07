@@ -1117,11 +1117,20 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         };
         if (body.is_empty() && content_type != "video") || video_entries.is_empty() { return Ok(()); }
 
+        // Delete old page records once per URL, before adding any new entries.
+        // Repeating this inside the write loop would delete earlier videos when
+        // a sitemap or page declares multiple clips for the same page URL.
+        let mut replaced_urls = std::collections::HashSet::new();
+        for (entry_url, _) in &video_entries {
+            if replaced_urls.insert(entry_url.clone()) {
+                writer.delete_term(Term::from_field_text(fields.url, entry_url));
+            }
+        }
+
         for (entry_url, metadata) in video_entries {
             let entry_host = url::Url::parse(&entry_url).ok()
                 .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
                 .unwrap_or_else(|| indexed_host.clone());
-            writer.delete_term(Term::from_field_text(fields.url, &entry_url));
             let indexed_title = metadata.title.as_deref().unwrap_or(&entry_host).trim();
             if indexed_title.is_empty() || indexed_title.len() > MAX_TITLE_BYTES { continue; }
             let mut searchable_text = String::with_capacity(body.len().saturating_add(metadata.description.as_deref().unwrap_or("").len()).min(MAX_BODY_BYTES));
