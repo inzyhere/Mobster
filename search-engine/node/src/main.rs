@@ -457,6 +457,7 @@ fn html_has_jsonld_video_object(input: &str) -> bool {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct VideoMetadata {
+    title: Option<String>,
     description: Option<String>,
     thumbnail_url: Option<String>,
     duration: Option<String>,
@@ -519,6 +520,9 @@ fn extract_html_video_metadata(input: &str) -> VideoMetadata {
         if json.len() > 256 * 1024 { continue; }
         let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else { continue };
         let Some(video) = find_jsonld_video(&value) else { continue };
+        metadata.title = video.get("name").and_then(jsonld_string)
+            .or_else(|| video.get("headline").and_then(jsonld_string))
+            .map(|text| truncate_utf8(&text, MAX_TITLE_BYTES).to_owned());
         metadata.description = video.get("description").and_then(jsonld_string)
             .map(|text| truncate_utf8(&text, MAX_DESCRIPTION_BYTES).to_owned());
         metadata.thumbnail_url = video.get("thumbnailUrl").and_then(jsonld_string)
@@ -543,6 +547,9 @@ fn extract_html_video_metadata(input: &str) -> VideoMetadata {
         let value = html_attribute(tag, "content").map(html_escape::decode_html_entities)
             .map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
         match key.as_str() {
+            "og:title" | "twitter:title" if metadata.title.is_none() => {
+                metadata.title = value.map(|text| truncate_utf8(&text, MAX_TITLE_BYTES).to_owned());
+            }
             "og:description" | "twitter:description" if metadata.description.is_none() => {
                 metadata.description = value.map(|text| truncate_utf8(&text, MAX_DESCRIPTION_BYTES).to_owned());
             }
@@ -848,12 +855,13 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         let title = title.trim();
         let content_type = if is_html && html_has_video_metadata(&raw) { "video" } else { "web" };
         let video_metadata = if is_html && content_type == "video" { extract_html_video_metadata(&raw) } else { VideoMetadata::default() };
-        if title.is_empty() || title.len() > MAX_TITLE_BYTES || (body.is_empty() && content_type != "video") {
+        let indexed_title = video_metadata.title.as_deref().unwrap_or(title).trim();
+        if indexed_title.is_empty() || indexed_title.len() > MAX_TITLE_BYTES || (body.is_empty() && content_type != "video") {
             return Ok(());
         }
 
         let mut record = TantivyDocument::default();
-        record.add_text(fields.title, title);
+        record.add_text(fields.title, indexed_title);
         record.add_text(fields.url, &indexed_url);
         record.add_text(fields.host, &indexed_host);
         record.add_text(fields.body, &body);
@@ -863,7 +871,7 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         if let Some(value) = video_metadata.thumbnail_url.as_deref() { record.add_text(fields.thumbnail_url, value); }
         if let Some(value) = video_metadata.duration.as_deref() { record.add_text(fields.duration, value); }
         if let Some(value) = video_metadata.published_at.as_deref() { record.add_text(fields.published_at, value); }
-        let fingerprint = content_fingerprint(title, &body, content_type);
+        let fingerprint = content_fingerprint(indexed_title, &body, content_type);
         writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
         record.add_text(fields.content_hash, &fingerprint);
         record.add_u64(fields.fetched_at, 0);
@@ -1257,6 +1265,7 @@ mod tests {
     fn extracts_video_metadata_from_jsonld_and_open_graph_without_media_urls() {
         let jsonld = r#"<script type="application/ld+json">{"@type":"VideoObject","name":"Sample","description":"A useful description","thumbnailUrl":"https://cdn.example.org/thumb.jpg","contentUrl":"https://temporary.example.org/signed.mp4?token=secret","duration":"PT2M5S","uploadDate":"2026-11-20"}</script>"#;
         let metadata = extract_html_video_metadata(jsonld);
+        assert_eq!(metadata.title.as_deref(), Some("Sample"));
         assert_eq!(metadata.description.as_deref(), Some("A useful description"));
         assert_eq!(metadata.thumbnail_url.as_deref(), Some("https://cdn.example.org/thumb.jpg"));
         assert_eq!(metadata.duration.as_deref(), Some("PT2M5S"));
@@ -1265,7 +1274,10 @@ mod tests {
 
         let open_graph = r#"<meta property="og:description" content="OG description"><meta property="og:image" content="https://cdn.example.org/poster.jpg"><meta property="video:duration" content="125"><meta property="article:published_time" content="2026-11-20T10:00:00Z">"#;
         let fallback = extract_html_video_metadata(open_graph);
+        assert_eq!(fallback.title, None);
         assert_eq!(fallback.description.as_deref(), Some("OG description"));
+        let with_og_title = r#"<meta property="og:title" content="Social video title">"#;
+        assert_eq!(extract_html_video_metadata(with_og_title).title.as_deref(), Some("Social video title"));
         assert_eq!(fallback.thumbnail_url.as_deref(), Some("https://cdn.example.org/poster.jpg"));
         assert_eq!(fallback.duration.as_deref(), Some("125"));
         assert_eq!(fallback.published_at.as_deref(), Some("2026-11-20T10:00:00Z"));
