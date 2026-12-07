@@ -431,6 +431,39 @@ pub fn extract_html_links(input: &str, base_url: &str) -> Vec<String> {
     while links.len() < MAX_LINKS_PER_PAGE {
         let Some(relative) = lower[search_from..].find("<a") else { break };
         let start = search_from + relative;
+        let prefix = &lower[search_from..start];
+        if let Some(comment_start) = prefix.rfind("<!--") {
+            if !prefix[comment_start..].contains("-->") {
+                if let Some(comment_end) = lower[start..].find("-->") {
+                    search_from = start + comment_end + 3;
+                    continue;
+                }
+                break;
+            }
+        }
+        let mut skipped_raw_text = false;
+        for tag_name in ["script", "style", "noscript"] {
+            let opening = format!("<{tag_name}");
+            if let Some(relative_open) = prefix.rfind(&opening) {
+                let open_start = search_from + relative_open;
+                let after_name = open_start + opening.len();
+                let open_boundary = lower.as_bytes().get(after_name).copied();
+                if matches!(open_boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
+                    if let Some(open_end) = find_html_tag_end(&lower, open_start) {
+                        if let Some(close_start) = find_raw_text_close(&lower, open_end + 1, tag_name) {
+                            if close_start >= start {
+                                if let Some(close_end) = find_html_tag_end(&lower, close_start) {
+                                    search_from = close_end + 1;
+                                    skipped_raw_text = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if skipped_raw_text { continue; }
         let boundary = lower.as_bytes().get(start + 2).copied();
         if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
             search_from = start + 2;
@@ -443,9 +476,10 @@ pub fn extract_html_links(input: &str, base_url: &str) -> Vec<String> {
         let rel = html_attribute(tag, "rel").unwrap_or("").to_ascii_lowercase();
         if rel.split_ascii_whitespace().any(|token| token == "nofollow") { continue; }
         let Some(href) = html_attribute(tag, "href") else { continue };
+        let href = html_escape::decode_html_entities(href).trim().to_owned();
         if href.is_empty() { continue; }
 
-        let Ok(joined) = base.join(href) else { continue };
+        let Ok(joined) = base.join(&href) else { continue };
         let Ok(normalized) = url_safety::validate_crawl_url(joined.as_str()) else { continue };
         if normalized.as_str().len() <= MAX_URL_BYTES && seen.insert(normalized.as_str().to_owned()) {
             links.push(normalized.to_string());
@@ -993,14 +1027,18 @@ mod tests {
     #[test]
     fn html_link_extraction_resolves_safe_links_and_honors_nofollow() {
         let html = r#"
-            <a href="/about">About</a>
+            <a href="/AboutUs">About</a>
             <a rel="nofollow" href="/skip">Skip</a>
             <a href="http://127.0.0.1/private">Private</a>
             <a href="https://example.org/about#section">Duplicate</a>
             <a href="mailto:hello@example.org">Mail</a>
         "#;
         let links = extract_html_links(html, "https://example.org/start");
-        assert_eq!(links, vec!["https://example.org/about"]);
+        assert_eq!(links, vec!["https://example.org/AboutUs"]);
+        assert_eq!(extract_html_links(
+            r#"<script>const fake = '<a href="/fake">';</script><!-- <a href="/comment"> --><a href="/real">x</a>"#,
+            "https://example.org/"
+        ), vec!["https://example.org/real"]);
         assert!(extract_html_links(
             r#"<meta name="robots" content="nofollow"><a href="/blocked">x</a>"#,
             "https://example.org/"
