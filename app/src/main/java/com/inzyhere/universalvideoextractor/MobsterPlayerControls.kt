@@ -31,6 +31,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,6 +47,50 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/**
+ * One visibility timer and interaction-reset contract for every Mobster player.
+ * The playback adapter only reports play state and calls reveal() on interaction.
+ */
+@Stable
+internal class MobsterPlayerControlsVisibilityState {
+    var visible by mutableStateOf(true)
+        private set
+    private var interactionVersion by mutableIntStateOf(0)
+
+    fun reveal() {
+        visible = true
+        interactionVersion += 1
+    }
+
+    fun hide() {
+        visible = false
+    }
+
+    internal fun timerKey(): Int = interactionVersion
+}
+
+@Composable
+internal fun rememberMobsterPlayerControlsVisibility(
+    playerKey: Any?,
+    isPlaying: Boolean,
+    isFullscreen: Boolean
+): MobsterPlayerControlsVisibilityState {
+    val state = remember(playerKey) { MobsterPlayerControlsVisibilityState() }
+    LaunchedEffect(isFullscreen) {
+        state.reveal()
+    }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) state.reveal()
+    }
+    LaunchedEffect(isFullscreen, state.visible, state.timerKey(), isPlaying) {
+        if (state.visible && isPlaying) {
+            delay(3_000)
+            state.hide()
+        }
+    }
+    return state
+}
 
 /**
  * Shared Mobster playback chrome. Playback adapters own transport operations;
