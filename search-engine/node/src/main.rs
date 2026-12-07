@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     env,
     fs::{self, File},
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader},
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -34,6 +34,8 @@ const MAX_URL_BYTES: usize = 2_048;
 const MAX_TITLE_BYTES: usize = 512;
 const MAX_DESCRIPTION_BYTES: usize = 4_096;
 const MAX_BODY_BYTES: usize = 1_048_576;
+// Allows worst-case JSON escaping overhead while preventing unbounded line allocation.
+const MAX_JSONL_LINE_BYTES: usize = 8 * 1_048_576;
 const MAX_PAGE: usize = 100;
 const DEFAULT_PAGE_SIZE: usize = 10;
 const MAX_PAGE_SIZE: usize = 20;
@@ -128,17 +130,68 @@ fn normalize_url(raw: &str) -> Result<(String, String)> {
     Ok((parsed.to_string(), host))
 }
 
+/// Read one line while retaining at most max_bytes. Oversized lines are
+/// discarded through their newline without allocating the remainder.
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    buffer: &mut Vec<u8>,
+    max_bytes: usize,
+) -> io::Result<Option<bool>> {
+    buffer.clear();
+    let mut oversized = false;
+    let mut saw_bytes = false;
+
+    loop {
+        let (consumed, found_newline, chunk) = {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                return if !saw_bytes { Ok(None) } else { Ok(Some(!oversized)) };
+            }
+            let newline = available.iter().position(|byte| *byte == b'\n');
+            let consumed = newline.map_or(available.len(), |position| position + 1);
+            let remaining = max_bytes.saturating_sub(buffer.len());
+            let retained = consumed.min(remaining);
+            let chunk = available[..retained].to_vec();
+            (consumed, newline.is_some(), chunk)
+        };
+
+        saw_bytes = true;
+        if !oversized {
+            if buffer.len().saturating_add(chunk.len()) > max_bytes {
+                oversized = true;
+                buffer.clear();
+            } else {
+                buffer.extend_from_slice(&chunk);
+            }
+        }
+        reader.consume(consumed);
+        if found_newline {
+            return Ok(Some(!oversized));
+        }
+    }
+}
+
 fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
     let file = File::open(input).with_context(|| format!("open {}", input.display()))?;
-    let reader = BufReader::new(file);
+    let mut reader = BufReader::new(file);
+    let mut line_buffer = Vec::with_capacity(64 * 1024);
     let mut writer: IndexWriter = index.writer(50_000_000).context("open index writer")?;
     let mut accepted = 0usize;
+    let mut line_no = 0usize;
 
-    for (line_no, line) in reader.lines().enumerate() {
-        let line = line.with_context(|| format!("read line {}", line_no + 1))?;
-        if line.trim().is_empty() { continue; }
-        let doc: IngestDocument = serde_json::from_str(&line)
-            .with_context(|| format!("parse JSON on line {}", line_no + 1))?;
+    while let Some(within_limit) = read_bounded_line(
+        &mut reader,
+        &mut line_buffer,
+        MAX_JSONL_LINE_BYTES,
+    ).with_context(|| format!("read line {}", line_no + 1))? {
+        line_no += 1;
+        if !within_limit {
+            warn!(line = line_no, max_bytes = MAX_JSONL_LINE_BYTES, "skipping oversized JSONL line");
+            continue;
+        }
+        if line_buffer.iter().all(u8::is_ascii_whitespace) { continue; }
+        let doc: IngestDocument = serde_json::from_slice(&line_buffer)
+            .with_context(|| format!("parse JSON on line {}", line_no))?;
         if doc.url.len() > MAX_URL_BYTES
             || doc.title.trim().is_empty()
             || doc.title.len() > MAX_TITLE_BYTES
@@ -406,6 +459,32 @@ mod tests {
         let snippet = make_snippet(&body, "target");
         assert!(snippet.contains("target"));
         assert!(snippet.chars().count() <= 222);
+    }
+
+    #[test]
+    fn bounded_jsonl_reader_discards_oversized_line_and_recovers() {
+        let oversized = "x".repeat(32);
+        let input = format!("{oversized}\n{{\"ok\":true}}\n");
+        let mut reader = std::io::Cursor::new(input.into_bytes());
+        let mut buffer = Vec::new();
+
+        assert_eq!(read_bounded_line(&mut reader, &mut buffer, 16).unwrap(), Some(false));
+        assert_eq!(read_bounded_line(&mut reader, &mut buffer, 16).unwrap(), Some(true));
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&buffer).unwrap()["ok"], true);
+        assert_eq!(read_bounded_line(&mut reader, &mut buffer, 16).unwrap(), None);
+    }
+
+    #[test]
+    fn bounded_jsonl_reader_accepts_exact_limit_and_final_line_without_newline() {
+        let input = b"12345678\nabcdefgh";
+        let mut reader = std::io::Cursor::new(input.as_slice());
+        let mut buffer = Vec::new();
+
+        assert_eq!(read_bounded_line(&mut reader, &mut buffer, 9).unwrap(), Some(true));
+        assert_eq!(buffer, b"12345678\n");
+        assert_eq!(read_bounded_line(&mut reader, &mut buffer, 8).unwrap(), Some(true));
+        assert_eq!(buffer, b"abcdefgh");
+        assert_eq!(read_bounded_line(&mut reader, &mut buffer, 8).unwrap(), None);
     }
 
     #[test]
