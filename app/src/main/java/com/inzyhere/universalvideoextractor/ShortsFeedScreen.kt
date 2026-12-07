@@ -269,7 +269,12 @@ internal fun ShortsFeedScreen(
                             .onFailure { android.util.Log.w("MobsterShorts", "Optional recommendation sync unavailable; continuing locally", it) }
                     }
                 }
-                MobsterCloudInteractions.awaitEngagementEvents()
+                // Do not wait for remote engagement delivery before returning
+                // Shorts candidates. Local ranking is available immediately.
+                scope.launch(Dispatchers.IO) {
+                    runCatching { MobsterCloudInteractions.awaitEngagementEvents() }
+                        .onFailure { android.util.Log.w("MobsterShorts", "Engagement sync delayed; loading Shorts locally", it) }
+                }
                 val profile = FeedEngagement.profile(context)
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
                 Python.getInstance().getModule("feed_bridge")
