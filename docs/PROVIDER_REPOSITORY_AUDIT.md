@@ -70,3 +70,15 @@ Commit `28be9f73e7743408a67c2831cb62c79854b8d883` adds a conservative `AdNavigat
 - This is a narrow hostname denylist, not a universal ad blocker. It does not guarantee removal of ads embedded in media players or ads served from first-party domains.
 - No CloudStream `.cs3` binary has been imported and no third-party provider source has been copied.
 - This change has been committed but not compiled or device-tested in this session.
+
+### Redirect validation hardening (2026-12-08)
+
+Commit `9790275b1bc70f8b6c295d600a7a2ce0b0f77bee` changes the generic public-page adapter to follow HTTP redirects manually instead of allowing `HttpURLConnection` to follow them automatically.
+
+- Each redirect target is resolved relative to the current URL and validated before a connection is made to that target.
+- Known advertising/tracking hosts and invalid/non-HTTP(S) destinations are rejected before the next request.
+- HTTPS-to-HTTP downgrade redirects are rejected.
+- Redirect chains are capped at five hops.
+- Normal public redirects to legitimate media/CDN hosts remain supported.
+- This protection currently applies to `PublicPageMetadataAdapter`; other native adapters have their own HTTP behavior and have not all been migrated to a shared redirect policy.
+- Compilation and automated/device tests have not yet been run for this change.
