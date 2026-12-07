@@ -1,6 +1,6 @@
 # Crawler design and safety requirements
 
-**Status:** Design gate; not yet implemented.
+**Status:** Design gate. A bounded SQLite URL frontier, leases, per-origin schedule and persistent robots response cache exist in source. The HTTP fetch worker, robots parser/enforcement, link extraction/discovery and WARC/index pipeline are not implemented.
 
 ## Purpose
 
