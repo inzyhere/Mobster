@@ -348,33 +348,51 @@ impl Frontier {
         Ok((changed == 1).then_some(next_lease_until))
     }
 
-    pub fn mark_done(&mut self, url: &str) -> Result<bool> {
+    /// State transitions are fenced by the exact lease deadline and current
+    /// time. An expired worker cannot complete, retry, or fail a reclaimed job.
+    pub fn mark_done(&mut self, url: &str, expected_lease_until: i64, now: i64) -> Result<bool> {
         let changed = self.connection.execute(
             "UPDATE frontier SET state = 'done', lease_until = NULL, last_error = NULL
-             WHERE url = ?1 AND state = 'leased'",
-            params![url],
+             WHERE url = ?1 AND state = 'leased'
+               AND lease_until = ?2 AND lease_until > ?3",
+            params![url, expected_lease_until, now],
         )?;
         Ok(changed == 1)
     }
 
-    pub fn retry_at(&mut self, url: &str, next_fetch_at: i64, error: &str) -> Result<bool> {
+    pub fn retry_at(
+        &mut self,
+        url: &str,
+        expected_lease_until: i64,
+        now: i64,
+        next_fetch_at: i64,
+        error: &str,
+    ) -> Result<bool> {
         let bounded_error = error.chars().take(512).collect::<String>();
         let changed = self.connection.execute(
             "UPDATE frontier
-             SET state = 'queued', next_fetch_at = ?2, lease_until = NULL, last_error = ?3
-             WHERE url = ?1 AND state = 'leased'",
-            params![url, next_fetch_at, bounded_error],
+             SET state = 'queued', next_fetch_at = ?4, lease_until = NULL, last_error = ?5
+             WHERE url = ?1 AND state = 'leased'
+               AND lease_until = ?2 AND lease_until > ?3",
+            params![url, expected_lease_until, now, next_fetch_at, bounded_error],
         )?;
         Ok(changed == 1)
     }
 
-    pub fn mark_failed(&mut self, url: &str, error: &str) -> Result<bool> {
+    pub fn mark_failed(
+        &mut self,
+        url: &str,
+        expected_lease_until: i64,
+        now: i64,
+        error: &str,
+    ) -> Result<bool> {
         let bounded_error = error.chars().take(512).collect::<String>();
         let changed = self.connection.execute(
             "UPDATE frontier
-             SET state = 'failed', lease_until = NULL, last_error = ?2
-             WHERE url = ?1 AND state = 'leased'",
-            params![url, bounded_error],
+             SET state = 'failed', lease_until = NULL, last_error = ?4
+             WHERE url = ?1 AND state = 'leased'
+               AND lease_until = ?2 AND lease_until > ?3",
+            params![url, expected_lease_until, now, bounded_error],
         )?;
         Ok(changed == 1)
     }
@@ -450,7 +468,7 @@ mod tests {
         let recovered = frontier.claim_due(40, 30, 10).unwrap();
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].attempts, 2);
-        assert!(frontier.mark_done(&recovered[0].url).unwrap());
+        assert!(frontier.mark_done(&recovered[0].url, recovered[0].lease_until, 41).unwrap());
         assert_eq!(frontier.counts().unwrap(), (0, 0, 1, 0));
     }
 
@@ -536,18 +554,34 @@ mod tests {
         assert!(frontier.renew_lease(&job.url, job.lease_until, 11, 60).unwrap().is_none());
         assert!(frontier.renew_lease(&job.url, renewed, 71, 60).unwrap().is_none());
     }
+ 
+    #[test]
+    fn expired_worker_cannot_transition_a_reclaimed_lease() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://example.org/fenced", "example.org", 0, 1, 10).unwrap();
+
+        let old = frontier.claim_url("https://example.org/fenced", 1, 10).unwrap().unwrap();
+        let new = frontier.claim_url("https://example.org/fenced", 11, 30).unwrap().unwrap();
+
+        assert!(!frontier.mark_done(&old.url, old.lease_until, 12).unwrap());
+        assert!(!frontier.retry_at(&old.url, old.lease_until, 12, 100, "stale retry").unwrap());
+        assert!(!frontier.mark_failed(&old.url, old.lease_until, 12, "stale failure").unwrap());
+        assert!(frontier.mark_done(&new.url, new.lease_until, 13).unwrap());
+        assert_eq!(frontier.counts().unwrap(), (0, 0, 1, 0));
+    }
 
     #[test]
     fn retry_and_failure_only_transition_leased_jobs() {
         let dir = tempdir().unwrap();
         let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
         frontier.enqueue("https://example.org/a", "example.org", 0, 1, 10).unwrap();
-        assert!(!frontier.mark_done("https://example.org/a").unwrap());
+        assert!(!frontier.mark_done("https://example.org/a", 31, 2).unwrap());
         let job = frontier.claim_due(1, 30, 1).unwrap().pop().unwrap();
-        assert!(frontier.retry_at(&job.url, 500, "temporary").unwrap());
+        assert!(frontier.retry_at(&job.url, job.lease_until, 2, 500, "temporary").unwrap());
         assert_eq!(frontier.claim_due(499, 30, 1).unwrap().len(), 0);
         let job = frontier.claim_due(500, 30, 1).unwrap().pop().unwrap();
-        assert!(frontier.mark_failed(&job.url, "permanent").unwrap());
+        assert!(frontier.mark_failed(&job.url, job.lease_until, 501, "permanent").unwrap());
         assert_eq!(frontier.counts().unwrap(), (0, 0, 0, 1));
     }
 }
