@@ -31,7 +31,10 @@ pub async fn fetch_public(raw_url: &str) -> Result<FetchedResponse> {
 
     let host = current.host_str().ok_or_else(|| anyhow!("URL has no host"))?.to_owned();
     let port = current.port_or_known_default().ok_or_else(|| anyhow!("URL has no port"))?;
-    let pinned = crate::url_safety::resolve_public_addrs(&host, port).await
+    let pinned = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        crate::url_safety::resolve_public_addrs(&host, port),
+    ).await.map_err(|_| anyhow!("DNS resolution timed out for {host}"))?
         .with_context(|| format!("resolve public addresses for {host}"))?;
 
     let mut builder = Client::builder()
