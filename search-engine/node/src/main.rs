@@ -868,7 +868,7 @@ async fn main() -> Result<()> {
                 };
                 idle_seconds = 0;
                 processed += 1;
-                match crawler::crawl_one(&mut frontier, &job, &archive_path).await? {
+                match crawler::crawl_one(&mut frontier, &mut job, &archive_path).await? {
                     crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
                         archived += 1;
                         info!(%url, status_code, body_bytes, redirects, discovered_links, "crawl page archived");
