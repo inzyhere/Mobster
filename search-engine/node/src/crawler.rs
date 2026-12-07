@@ -106,12 +106,14 @@ async fn ensure_robots(
         return Ok(None);
     };
 
-    if response.status_code == 429
-        || (500..=599).contains(&response.status_code)
-        || response.body.len() > 512 * 1024
-    {
+    if response.status_code == 429 || (500..=599).contains(&response.status_code) {
+        let retry_at = now.saturating_add(retry_after_seconds(&response, 1));
+        frontier.retry_at(original_job_url, retry_at, "robots endpoint temporarily unavailable")?;
+        return Ok(None);
+    }
+    if response.body.len() > 512 * 1024 {
         let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-        frontier.retry_at(original_job_url, retry_at, "robots response requires retry")?;
+        frontier.retry_at(original_job_url, retry_at, "robots response exceeds 512 KiB")?;
         return Ok(None);
     }
 
@@ -176,6 +178,13 @@ fn enqueue_discovered_links(
     Ok(accepted)
 }
 
+fn retry_after_seconds(response: &FetchedResponse, attempts: u32) -> i64 {
+    header_value(response, "retry-after")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|seconds| seconds.clamp(1, 3_600) as i64)
+        .unwrap_or_else(|| retry_backoff(attempts))
+}
+
 fn retry_backoff(attempts: u32) -> i64 {
     let exponent = attempts.saturating_sub(1).min(5);
     30i64.saturating_mul(1i64 << exponent).min(900)
@@ -232,7 +241,7 @@ pub async fn crawl_one(
 
         if (response.status_code == 429) || (500..=599).contains(&response.status_code) {
             let now = unix_now();
-            let retry_at = now.saturating_add(retry_backoff(job.attempts));
+            let retry_at = now.saturating_add(retry_after_seconds(&response, job.attempts));
             frontier.retry_at(&job.url, retry_at, &format!("origin returned HTTP {}", response.status_code))?;
             return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
         }
@@ -299,6 +308,28 @@ mod tests {
         assert_eq!(polite_delay_ms(&policy), 2_500);
         assert_eq!(delay_seconds(2_500), 3);
         assert_eq!(delay_seconds(0), 0);
+    }
+
+    #[test]
+    fn numeric_retry_after_is_bounded_and_takes_precedence() {
+        let response = FetchedResponse {
+            final_url: "https://example.org/".into(),
+            status_code: 429,
+            status_line: "HTTP/1.1 429 Too Many Requests".into(),
+            headers: vec![("Retry-After".into(), "120".into())],
+            body: Vec::new(),
+        };
+        assert_eq!(retry_after_seconds(&response, 1), 120);
+        let excessive = FetchedResponse {
+            headers: vec![("Retry-After".into(), "999999".into())],
+            ..response.clone()
+        };
+        assert_eq!(retry_after_seconds(&excessive, 1), 3_600);
+        let invalid = FetchedResponse {
+            headers: vec![("Retry-After".into(), "tomorrow".into())],
+            ..response
+        };
+        assert_eq!(retry_after_seconds(&invalid, 2), 60);
     }
 
     #[test]
