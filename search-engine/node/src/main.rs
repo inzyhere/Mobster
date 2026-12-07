@@ -983,6 +983,49 @@ mod tests {
     }
 
     #[test]
+    fn latest_noindex_or_non_success_warc_response_removes_stale_search_entry() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("latest-response.warc.gz");
+        let data_dir = temp.path().join("data");
+        let url = "https://example.org/robots-change";
+
+        archive::append_response(
+            &archive_path, url, "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b"<title>Old result</title><body>stalequartztoken</body>",
+        ).unwrap();
+        archive::append_response(
+            &archive_path, url, "HTTP/1.1 200 OK",
+            &[
+                ("Content-Type".into(), "text/html; charset=utf-8".into()),
+                ("X-Robots-Tag".into(), "noindex".into()),
+            ],
+            b"<title>Private page</title><body>stalequartztoken</body>",
+        ).unwrap();
+
+        let (index, fields) = open_or_create_index(&data_dir).unwrap();
+        ingest_warc(&index, &fields, &archive_path).unwrap();
+        let reader = index.reader().unwrap();
+        let query = QueryParser::for_index(&index, vec![fields.title, fields.body])
+            .parse_query("stalequartztoken").unwrap();
+        assert!(reader.searcher().search(&query, &TopDocs::with_limit(10)).unwrap().is_empty());
+
+        archive::append_response(
+            &archive_path, url, "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b"<title>Restored result</title><body>stalequartztoken</body>",
+        ).unwrap();
+        archive::append_response(
+            &archive_path, url, "HTTP/1.1 404 Not Found",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b"<title>Not found</title>",
+        ).unwrap();
+        ingest_warc(&index, &fields, &archive_path).unwrap();
+        reader.reload().unwrap();
+        assert!(reader.searcher().search(&query, &TopDocs::with_limit(10)).unwrap().is_empty());
+    }
+
+    #[test]
     fn html_extraction_removes_non_content_and_decodes_entities() {
         let html = concat!(
             "<html><head><title>Tea &amp; Coffee &#x2605;</title>",
