@@ -496,7 +496,9 @@ object MobsterApi {
         val items = (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
             val url = item.optString("canonicalUrl")
-            if (!url.startsWith("https://www.youtube.com/watch?v=")) return@mapNotNull null
+            val provider = item.optString("providerId")
+            if (!url.startsWith("https://") ||
+                provider !in setOf("youtube", "internet_archive")) return@mapNotNull null
             MobsterGlobalVideo(
                 contentId = item.optString("contentId"),
                 providerId = item.optString("providerId"),
