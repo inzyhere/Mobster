@@ -100,6 +100,16 @@ If Mobster incorporates covered CloudStream code into a distributed derivative, 
 - Verify player handoff, download queueing, retries and failure fallback.
 - Record exact commit SHA and test evidence; do not claim untested device behavior.
 
+
+## Initial third-party repository audit (2026-12-08)
+
+See [`docs/PROVIDER_REPOSITORY_AUDIT.md`](PROVIDER_REPOSITORY_AUDIT.md) for the source-level findings. Key decisions:
+- CNCVerse and Adfree currently expose compiled CloudStream `.cs3` artifacts in their build branches, not readable provider source in their inspected default branches. Do not execute or import these binaries into Mobster.
+- Adfree appears to be a modified/repackaged CNCVerse catalogue, not a third independent provider ecosystem. Its README's no-ads claims remain unverified; its manifest still lists a `SubscriptionManager` plugin.
+- CSX has readable Kotlin provider modules and declares GPL-3.0-or-later, but is on hiatus. Its helpers sometimes follow redirects to resolve final media URLs; do not classify every HTTP redirect as an ad or block redirects globally.
+- No third-party provider implementation or binary has been copied or imported. No Mobster runtime behavior changed during this audit.
+- Next integration work must select a provider only after source provenance, license/dependency, and lawful-access review, then port it behind the existing `ProviderAdapter` contract with tests.
+
 ## Non-goals
 
 - No promise that every website or URL will work.
