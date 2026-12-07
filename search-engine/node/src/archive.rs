@@ -57,7 +57,7 @@ where
             return Err(anyhow!("archive changed or became invalid during replay"));
         }
 
-        let header_end = decoded.windows(4).position(|window| window == b"\\r\\n\\r\\n")
+        let header_end = decoded.windows(4).position(|window| window == b"\r\n\r\n")
             .ok_or_else(|| anyhow!("WARC header terminator missing"))?;
         let warc_header = std::str::from_utf8(&decoded[..header_end])
             .context("WARC header is not UTF-8")?;
@@ -72,11 +72,11 @@ where
             .context("invalid WARC content length")?;
         let block_start = header_end + 4;
         let block = &decoded[block_start..block_start + content_length];
-        let http_header_end = block.windows(4).position(|window| window == b"\\r\\n\\r\\n")
+        let http_header_end = block.windows(4).position(|window| window == b"\r\n\r\n")
             .ok_or_else(|| anyhow!("embedded HTTP header terminator missing"))?;
         let http_header = std::str::from_utf8(&block[..http_header_end])
             .context("embedded HTTP headers are not UTF-8")?;
-        let mut lines = http_header.split("\\r\\n");
+        let mut lines = http_header.split("\r\n");
         let status_line = lines.next().ok_or_else(|| anyhow!("HTTP status line missing"))?.to_owned();
         let mut headers = Vec::new();
         for line in lines {
