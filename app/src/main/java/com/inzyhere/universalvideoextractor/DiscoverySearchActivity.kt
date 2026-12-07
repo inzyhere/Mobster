@@ -344,8 +344,14 @@ private fun DiscoverySearchScreen(
             selectedTab = "Web"
             hasSearched = true
             focusManager.clearFocus()
-            status = "Web results"
             activePreviewUrl = null
+            // The in-app Rust index is not yet connected to a public, populated
+            // search service. Do not leave the Web tab as a fake empty state:
+            // hand the query to the built-in browser's real web search instead.
+            val webSearchUrl = "https://www.google.com/search?q=" + Uri.encode(clean)
+            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                putExtra(BrowserActivity.EXTRA_START_URL, webSearchUrl)
+            })
             return
         }
         val candidateAddress = if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
