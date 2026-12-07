@@ -290,10 +290,7 @@ pub fn append_response(
     http_message.extend_from_slice(status_line.as_bytes());
     http_message.extend_from_slice(b"\r\n");
     for (name, value) in headers {
-        if name.is_empty()
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || value.bytes().any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f)
-        {
+        if !valid_header_name(name) || !valid_header_value(value) {
             return Err(anyhow!("invalid HTTP header"));
         }
         http_message.extend_from_slice(name.as_bytes());
