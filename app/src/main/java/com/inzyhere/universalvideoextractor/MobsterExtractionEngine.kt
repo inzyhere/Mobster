@@ -709,23 +709,62 @@ internal object MobsterExtractionEngine {
             if (AdNavigationPolicy.isBlocked(page.toString())) {
                 return@withContext Attempt.Unsupported("Advertising or tracking destinations are not playable sources")
             }
-            val connection = runCatching { page.openConnection() as HttpURLConnection }.getOrNull()
-                ?: return@withContext Attempt.Unsupported()
+            var connection: HttpURLConnection? = null
             try {
-                connection.instanceFollowRedirects = true
-                connection.connectTimeout = 2_500
-                connection.readTimeout = 2_500
-                connection.requestMethod = "GET"
-                connection.setRequestProperty("User-Agent", request.headers["User-Agent"]
-                    ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-                connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,video/*,application/vnd.apple.mpegurl,application/dash+xml;q=0.9,*/*;q=0.5")
-                request.headers.forEach { (name, value) ->
-                    if (!name.equals("Host", true) && !name.equals("Content-Length", true)) {
-                        connection.setRequestProperty(name, value)
+                // Follow redirects manually so blocked ad/tracker hosts are never
+                // contacted as an automatic side effect of HttpURLConnection.
+                var currentPage = page
+                var redirectCount = 0
+                val status: Int
+                while (true) {
+                    val next = (currentPage.openConnection() as? HttpURLConnection)
+                        ?: return@withContext Attempt.Unsupported()
+                    connection = next
+                    next.instanceFollowRedirects = false
+                    next.connectTimeout = 2_500
+                    next.readTimeout = 2_500
+                    next.requestMethod = "GET"
+                    next.setRequestProperty("User-Agent", request.headers["User-Agent"]
+                        ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    next.setRequestProperty("Accept", "text/html,application/xhtml+xml,video/*,application/vnd.apple.mpegurl,application/dash+xml;q=0.9,*/*;q=0.5")
+                    request.headers.forEach { (name, value) ->
+                        if (!name.equals("Host", true) && !name.equals("Content-Length", true)) {
+                            next.setRequestProperty(name, value)
+                        }
                     }
-                }
 
-                val status = connection.responseCode
+                    val responseCode = next.responseCode
+                    if (responseCode !in 300..399) {
+                        status = responseCode
+                        break
+                    }
+                    val location = next.getHeaderField("Location")
+                        ?: return@withContext Attempt.Unsupported("Redirect response did not include a destination")
+                    if (redirectCount >= 5) {
+                        return@withContext Attempt.Failure(
+                            "public_page_redirect_limit", "Source exceeded the redirect limit", true
+                        )
+                    }
+                    val target = runCatching { URL(currentPage, location) }.getOrNull()
+                        ?: return@withContext Attempt.Unsupported("Source returned an invalid redirect destination")
+                    if (AdNavigationPolicy.isBlocked(target.toString())) {
+                        return@withContext Attempt.Unsupported(
+                            "Source attempted to redirect to an advertising or tracking destination"
+                        )
+                    }
+                    if (currentPage.protocol.equals("https", true) &&
+                        target.protocol.equals("http", true)) {
+                        return@withContext Attempt.Unsupported("Insecure HTTPS-to-HTTP redirect was blocked")
+                    }
+                    next.disconnect()
+                    connection = null
+                    currentPage = target
+                    redirectCount++
+                }
+                val responseConnection = connection
+                    ?: return@withContext Attempt.Unsupported()
+
+
                 if (status == 401 || status == 403) {
                     return@withContext Attempt.Failure(
                         "public_page_access_denied",
@@ -744,8 +783,8 @@ internal object MobsterExtractionEngine {
                     } else Attempt.Unsupported("No public media metadata on this page")
                 }
 
-                val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
-                val finalPageUrl = connection.url.toString()
+                val contentType = responseConnection.contentType.orEmpty().substringBefore(';').trim().lowercase()
+                val finalPageUrl = responseConnection.url.toString()
                 if (AdNavigationPolicy.isBlocked(finalPageUrl)) {
                     return@withContext Attempt.Unsupported("Source redirected to an advertising or tracking destination")
                 }
@@ -795,7 +834,7 @@ internal object MobsterExtractionEngine {
                     return@withContext Attempt.Unsupported("Page does not expose a supported public video MIME type")
                 }
 
-                val html = connection.inputStream.bufferedReader().use { reader ->
+                val html = responseConnection.inputStream.bufferedReader().use { reader ->
                     val output = StringBuilder()
                     val buffer = CharArray(8_192)
                     var total = 0
@@ -864,7 +903,7 @@ internal object MobsterExtractionEngine {
                     retryable = true
                 )
             } finally {
-                connection.disconnect()
+                connection?.disconnect()
             }
         }
     }
