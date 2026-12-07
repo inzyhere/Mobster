@@ -22,6 +22,12 @@ Success response:
 
 This endpoint reports process health only. It does not claim that the crawler, federation or index freshness is healthy.
 
+## Operational status
+
+GET /status
+
+Returns local operational counters, including the indexed document count, WARC archive size, last indexed WARC byte offset, and SQLite frontier counts (queued, leased, done, failed). It is intended for the local operator and does not reveal URLs, page contents, secrets, or peer credentials. A missing WARC archive is reported as null bytes; an unreadable/corrupt checkpoint or frontier returns 500 rather than silently reporting a false zero. Like the rest of this prototype API, the endpoint is loopback-only.
+
 ## Search
 
 GET /v1/search?q={query}&page={page}&limit={limit}&kind={kind}
