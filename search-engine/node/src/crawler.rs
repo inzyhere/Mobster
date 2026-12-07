@@ -1,0 +1,239 @@
+use anyhow::{Context, Result, anyhow};
+use std::{
+    collections::HashSet,
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use url::Url;
+
+use crate::{
+    archive,
+    fetch::{self, FetchedResponse},
+    frontier::{CrawlJob, Frontier},
+    robots::{RobotsDecision, RobotsPolicy},
+};
+
+const ROBOTS_CACHE_MAX_AGE_SECONDS: i64 = 86_400;
+const ROBOTS_RETRY_SECONDS: i64 = 60;
+const MAX_REDIRECTS: usize = 5;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CrawlOutcome {
+    Archived { url: String, status_code: u16, body_bytes: usize, redirects: usize },
+    Disallowed { url: String },
+    Deferred { url: String, retry_at: i64 },
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH)
+        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64
+}
+
+fn polite_delay_ms(policy: &RobotsPolicy) -> u64 {
+    policy.crawl_delay_ms().unwrap_or(1_000).max(1_000)
+}
+
+fn delay_seconds(delay_ms: u64) -> i64 {
+    delay_ms.saturating_add(999).saturating_div(1_000).min(i64::MAX as u64) as i64
+}
+
+fn schedule_origin(frontier: &mut Frontier, host: &str, now: i64, delay_ms: u64) -> Result<()> {
+    frontier.set_origin_schedule(
+        host,
+        now.saturating_add(delay_seconds(delay_ms)),
+        delay_ms,
+    )
+}
+
+/// Load and cache robots policy for one origin. If a robots request is needed,
+/// wait out the origin's minimum delay before allowing the page request.
+async fn ensure_robots(
+    frontier: &mut Frontier,
+    original_job_url: &str,
+    target: &Url,
+) -> Result<Option<RobotsPolicy>> {
+    let host = target.host_str().ok_or_else(|| anyhow!("target URL has no host"))?.to_ascii_lowercase();
+    let now = unix_now();
+
+    if let Some(cached) = frontier.cached_robots(&host, now, ROBOTS_CACHE_MAX_AGE_SECONDS)? {
+        if cached.status_code == 429 || (500..=599).contains(&cached.status_code) {
+            let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+            frontier.retry_at(original_job_url, retry_at, "robots endpoint temporarily unavailable")?;
+            return Ok(None);
+        }
+        let policy = RobotsPolicy::from_http(cached.status_code, &cached.body)
+            .context("parse cached robots policy")?;
+        return Ok(Some(policy));
+    }
+
+    let mut robots_url = target.clone();
+    robots_url.set_path("/robots.txt");
+    robots_url.set_query(None);
+    robots_url.set_fragment(None);
+
+    let response = match fetch::fetch_public(robots_url.as_str()).await {
+        Ok(response) => response,
+        Err(error) => {
+            let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+            frontier.retry_at(original_job_url, retry_at, &format!("robots fetch failed: {error}"))?;
+            return Ok(None);
+        }
+    };
+
+    if fetch::is_redirect_status(response.status_code)
+        || response.status_code == 429
+        || (500..=599).contains(&response.status_code)
+        || response.body.len() > 512 * 1024
+    {
+        let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+        frontier.retry_at(original_job_url, retry_at, "robots response requires retry");
+        return Ok(None);
+    }
+
+    let body = String::from_utf8_lossy(&response.body).into_owned();
+    let policy = match RobotsPolicy::from_http(response.status_code, &body) {
+        Ok(policy) => policy,
+        Err(error) => {
+            let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+            frontier.retry_at(original_job_url, retry_at, &format!("robots parse failed: {error}"))?;
+            return Ok(None);
+        }
+    };
+
+    frontier.cache_robots(&host, response.status_code, &body, now)?;
+    let delay_ms = polite_delay_ms(&policy);
+    schedule_origin(frontier, &host, now, delay_ms)?;
+    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+    Ok(Some(policy))
+}
+
+fn header_value<'a>(response: &'a FetchedResponse, name: &str) -> Option<&'a str> {
+    response.headers.iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+fn retry_backoff(attempts: u32) -> i64 {
+    let exponent = attempts.saturating_sub(1).min(5);
+    30i64.saturating_mul(1i64 << exponent).min(900)
+}
+
+/// Crawl one leased frontier item. Every redirect destination receives its
+/// own robots check and DNS-pinned request. Successful responses are written
+/// to WARC before the frontier lease is completed.
+pub async fn crawl_one(
+    frontier: &mut Frontier,
+    job: &CrawlJob,
+    archive_path: &Path,
+) -> Result<CrawlOutcome> {
+    let mut current = crate::url_safety::validate_crawl_url(&job.url)
+        .context("frontier job URL failed crawler safety policy")?;
+    let original_host = current.host_str().ok_or_else(|| anyhow!("job URL has no host"))?.to_ascii_lowercase();
+    if original_host != job.host.to_ascii_lowercase() {
+        frontier.mark_failed(&job.url, "frontier URL host does not match stored host")?;
+        return Err(anyhow!("frontier URL host mismatch"));
+    }
+
+    let mut visited = HashSet::new();
+    let mut redirects = 0usize;
+
+    loop {
+        if !visited.insert(current.as_str().to_owned()) {
+            frontier.mark_failed(&job.url, "redirect loop detected")?;
+            return Err(anyhow!("redirect loop detected"));
+        }
+
+        let Some(policy) = ensure_robots(frontier, &job.url, &current).await? else {
+            let retry_at = unix_now().saturating_add(ROBOTS_RETRY_SECONDS);
+            return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
+        };
+
+        if policy.decision(&current) == RobotsDecision::Disallow {
+            frontier.mark_done(&job.url)?;
+            return Ok(CrawlOutcome::Disallowed { url: current.to_string() });
+        }
+
+        let response = match fetch::fetch_public(current.as_str()).await {
+            Ok(response) => response,
+            Err(error) => {
+                let now = unix_now();
+                let retry_at = now.saturating_add(retry_backoff(job.attempts));
+                frontier.retry_at(&job.url, retry_at, &format!("HTTP fetch failed: {error}"))?;
+                return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
+            }
+        };
+
+        let host = current.host_str().unwrap_or_default().to_ascii_lowercase();
+        let delay_ms = polite_delay_ms(&policy);
+        schedule_origin(frontier, &host, unix_now(), delay_ms)?;
+
+        if (response.status_code == 429) || (500..=599).contains(&response.status_code) {
+            let now = unix_now();
+            let retry_at = now.saturating_add(retry_backoff(job.attempts));
+            frontier.retry_at(&job.url, retry_at, &format!("origin returned HTTP {}", response.status_code))?;
+            return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
+        }
+
+        if fetch::is_redirect_status(response.status_code) {
+            let Some(location) = header_value(&response, "location") else {
+                archive::append_response(
+                    archive_path, &response.final_url, &response.status_line,
+                    &response.headers, &response.body,
+                )?;
+                frontier.mark_done(&job.url)?;
+                return Ok(CrawlOutcome::Archived {
+                    url: response.final_url,
+                    status_code: response.status_code,
+                    body_bytes: response.body.len(),
+                    redirects,
+                });
+            };
+            archive::append_response(
+                archive_path, &response.final_url, &response.status_line,
+                &response.headers, &response.body,
+            )?;
+            if redirects >= MAX_REDIRECTS {
+                frontier.mark_failed(&job.url, "maximum redirect count exceeded")?;
+                return Err(anyhow!("maximum redirect count exceeded"));
+            }
+            let next = fetch::redirect_target(&current, location)
+                .context("validate crawler redirect target")?;
+            redirects += 1;
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            current = next;
+            continue;
+        }
+
+        archive::append_response(
+            archive_path, &response.final_url, &response.status_line,
+            &response.headers, &response.body,
+        )?;
+        frontier.mark_done(&job.url)?;
+        return Ok(CrawlOutcome::Archived {
+            url: response.final_url,
+            status_code: response.status_code,
+            body_bytes: response.body.len(),
+            redirects,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn politeness_delay_has_a_one_second_floor_and_rounds_up() {
+        let policy = RobotsPolicy::parse("User-agent: *\nCrawl-delay: 2.5").unwrap();
+        assert_eq!(polite_delay_ms(&policy), 2_500);
+        assert_eq!(delay_seconds(2_500), 3);
+        assert_eq!(delay_seconds(0), 0);
+    }
+
+    #[test]
+    fn retry_backoff_is_bounded() {
+        assert_eq!(retry_backoff(1), 30);
+        assert_eq!(retry_backoff(2), 60);
+        assert_eq!(retry_backoff(99), 900);
+    }
+}
