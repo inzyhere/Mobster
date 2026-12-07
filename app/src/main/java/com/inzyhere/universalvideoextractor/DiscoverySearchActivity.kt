@@ -1059,70 +1059,29 @@ private fun SearchResultCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth()) {
-            if (isPreviewing) {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clipToBounds()) {
-                    SearchInlinePreview(item = item, onDownload = onDownload)
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                if (item.thumbnail.isNotBlank()) {
+                    AsyncImage(model = item.thumbnail, contentDescription = item.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Surface(Modifier.align(Alignment.Center), shape = CircleShape, color = Color.Black.copy(alpha = 0.58f)) {
+                    Icon(Icons.Outlined.PlayArrow, "Play", Modifier.padding(10.dp).size(30.dp), tint = Color.White)
+                }
+                if (item.duration > 0) Surface(Modifier.align(Alignment.BottomEnd).padding(8.dp), color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(5.dp)) {
+                    Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 6.dp, vertical = 3.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+                if (item.isLive) Surface(Modifier.align(Alignment.TopStart).padding(8.dp), color = Color(0xFFD92D3A), shape = RoundedCornerShape(5.dp)) {
+                    Text("LIVE", Modifier.padding(horizontal = 7.dp, vertical = 3.dp), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                Box(Modifier.size(width = 132.dp, height = 88.dp).background(
-                    MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.control)
-                ).clip(RoundedCornerShape(MobsterCorners.control)).clickable(onClick = onPlay)) {
-                    if (item.thumbnail.isNotBlank()) {
-                        AsyncImage(model = item.thumbnail, contentDescription = item.title,
-                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        if (!isPreviewing) Surface(
-                            modifier = Modifier.align(Alignment.Center),
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.58f)
-                        ) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = "Preview",
-                                modifier = Modifier.padding(7.dp).size(22.dp), tint = Color.White)
-                        }
-                    } else {
-                        Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(34.dp))
-                    }
-                    if (item.duration > 0) {
-                        Surface(Modifier.align(Alignment.BottomEnd).padding(5.dp),
-                            color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(5.dp)) {
-                            Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
+            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                if (item.creatorAvatar.isNotBlank()) AsyncImage(model = item.creatorAvatar, contentDescription = "Creator", modifier = Modifier.size(40.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(buildList { add(item.uploader.ifBlank { item.platform }); if (item.viewCount > 0) add("${formatSearchCount(item.viewCount)} views"); add(item.platform) }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
-                Text(item.title, modifier = Modifier.clickable(onClick = onPlay),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (item.isLive) {
-                    Surface(
-                        shape = RoundedCornerShape(5.dp),
-                        color = Color(0xFFD92D3A)
-                    ) {
-                        Text(
-                            "LIVE",
-                            Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                Text(item.platform, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onPlay, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Play")
-                    }
-                    IconButton(onClick = onDownload, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
-                        Icon(Icons.Outlined.Download, contentDescription = "Download")
-                    }
-                }
-                }
+                IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download") }
             }
         }
     }
