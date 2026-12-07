@@ -139,6 +139,14 @@ private data class DiscoveryPlaylistResult(
 class DiscoverySearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // This is a full-screen destination, not a transparent overlay on MainActivity.
+        // Give the window an opaque theme background so the Home bottom bar cannot
+        // bleed through the gesture/navigation area behind the search screen.
+        val windowBackground = android.util.TypedValue()
+        if (theme.resolveAttribute(android.R.attr.colorBackground, windowBackground, true)) {
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(windowBackground.data))
+            window.navigationBarColor = windowBackground.data
+        }
         val initialQuery = intent.getStringExtra(EXTRA_QUERY).orEmpty()
         val initialTab = intent.getStringExtra(EXTRA_INITIAL_TAB).orEmpty()
         setContent {
