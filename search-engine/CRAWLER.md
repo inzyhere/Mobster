@@ -1,0 +1,90 @@
+# Crawler design and safety requirements
+
+**Status:** Design gate; not yet implemented.
+
+## Purpose
+
+The crawler supplies the node's own index. It must be polite, bounded, reproducible and safe to operate. It is not a general-purpose URL fetch proxy.
+
+## Required fetch pipeline
+
+1. Parse and normalize the URL. Accept only HTTP/HTTPS; reject credentials, fragments for identity, unsupported ports where policy requires, and malformed hosts.
+2. Resolve the hostname before connecting.
+3. Reject loopback, private, link-local, multicast, unspecified, reserved and metadata-service IP ranges. If any DNS answer is non-public, reject the hostname.
+4. Pin the validated DNS answers into the HTTP client's resolver for that request. Do not resolve a second time after validation.
+5. Disable automatic redirects. Follow redirects manually with a small fixed hop limit; repeat URL validation, DNS validation and pinning for every hop. Reject HTTPS-to-HTTP downgrade unless an explicit policy allows it.
+6. Fetch and cache robots.txt per origin. Fail closed on network errors, 5xx and 429; treat ordinary 4xx as no robots file, consistent with the selected policy. Bound robots.txt response size to 512 KiB.
+7. Parse rules for the exact crawler product token. Respect Allow/Disallow, Crawl-Delay, Sitemap, meta robots, X-Robots-Tag, and link rel=nofollow.
+8. Enforce one in-flight request per origin and a minimum delay. Honor Crawl-Delay and Retry-After; back off on 429/503. Persist next-eligible-fetch time so restarts do not reset politeness.
+9. Enforce connection and total timeouts, response byte caps, content-type allowlist, decompression limits, redirect caps, URL length caps, crawl depth caps, per-host URL caps, and a global concurrency semaphore.
+10. Extract title, description, canonical URL, language, body text and links without executing page JavaScript.
+11. Append the original HTTP response to a gzip-member WARC archive before indexing extracted fields. WARC is the source of truth; the Tantivy index is rebuildable.
+12. Persist fetch outcome and discovered links transactionally. Deduplicate canonical URLs and content hashes.
+13. Re-crawl with bounded freshness policies; do not crawl arbitrary query-parameter traps or calendar/pagination infinite spaces.
+
+## SSRF and DNS-rebinding protection
+
+Checking only literal IP addresses is insufficient. A hostname can resolve to a private address or change answers between validation and connection. The implementation must:
+
+- Resolve with the system resolver.
+- Require every returned address to pass the public-address policy.
+- Pin those exact addresses with reqwest ClientBuilder resolve_to_addrs.
+- Disable automatic redirects and repeat the entire validation process on every hop.
+- Reject userinfo in URLs and unusual ports by default.
+- Keep the crawler API separate from any public user-supplied URL fetch endpoint.
+
+Reference: https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html
+
+## Robots implementation
+
+Candidate parser: texting_robots 0.2. It exposes Robot::new(user_agent, bytes), allowed(url), delay, and sitemaps. It does not fetch or cache robots.txt; the crawler owns that behavior.
+
+The crate's documentation recommends:
+- 2xx: parse response.
+- ordinary 4xx: assume no restrictions.
+- 429: retry/back off.
+- 5xx: do not crawl until the server recovers.
+- always send a descriptive User-Agent.
+
+References:
+- https://docs.rs/texting_robots/latest/texting_robots/
+- https://docs.rs/texting_robots/latest/texting_robots/struct.Robot.html
+
+## HTML extraction
+
+Use a non-executing HTML parser. Do not run scripts or render arbitrary pages in a headless browser in the initial crawler. Extract only:
+- title
+- meta description
+- canonical link
+- language hints
+- visible text from main/body with size caps
+- same-host and permitted outbound links
+- meta robots and rel attributes
+
+JavaScript-rendered pages will be incomplete by design in the first version. Do not disguise that limitation.
+
+## Storage and recovery
+
+- Store raw HTTP response bytes in WARC gzip members.
+- Store fetch metadata, URL frontier, robots cache and host scheduling state in SQLite.
+- Store full-text search data in Tantivy.
+- WARC is authoritative. SQLite catalog and Tantivy index must be rebuildable from WARC.
+- Apply per-node disk quotas and stop crawling cleanly before exhausting the filesystem.
+- Shards must be immutable after sealing, checksummed, and transferred only from explicitly trusted peers.
+
+## Acceptance tests before crawling arbitrary public URLs
+
+- Robots disallow and allow precedence.
+- Robots unavailable, 404, 429 and 5xx behavior.
+- Cross-origin redirects and redirect loops.
+- DNS answers containing private IPs.
+- DNS rebinding simulation and pinned resolver behavior.
+- IPv4 and IPv6 private/reserved address coverage.
+- Content-length absent, oversized bodies, compressed bombs and slow streaming bodies.
+- HTML meta noindex/nofollow and X-Robots-Tag.
+- Duplicate URLs, canonical URLs and tracking parameters.
+- Per-origin concurrency and persisted crawl delay after restart.
+- Disk full, interrupted WARC write, partial gzip member, SQLite crash recovery and reindex-from-WARC.
+- Hostile HTML and malformed encodings.
+
+No broad crawler launch until these tests pass.
