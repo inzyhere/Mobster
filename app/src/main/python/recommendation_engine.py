@@ -1131,6 +1131,7 @@ def rank_candidates(videos, profile=None, surface="home"):
 
 def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exclude_url=""):
     """JSON bridge for Android player suggestions; uses the same local feed ranker."""
+    candidates = []
     try:
         candidates = json.loads(candidates_json) if isinstance(candidates_json, str) else candidates_json
         profile = json.loads(profile_json) if isinstance(profile_json, str) else profile_json
