@@ -254,7 +254,6 @@ fn make_snippet(body: &str, query: &str) -> String {
     if chars.len() <= 220 { return normalized; }
 
     let needle = query.split_whitespace().next().unwrap_or("").to_lowercase();
-    let lower = normalized.to_lowercase();
     // Search against each original UTF-8 boundary. Lowercasing can change
     // byte length for some Unicode characters, so a byte offset from the
     // lowercased copy must never be applied to the original string.
