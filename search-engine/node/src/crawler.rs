@@ -96,6 +96,31 @@ fn schedule_origin(frontier: &mut Frontier, host: &str, now: i64, delay_ms: u64)
     )
 }
 
+fn enqueue_robots_sitemaps(frontier: &mut Frontier, body: &str, depth: u32) -> Result<usize> {
+    const MAX_ROBOTS_SITEMAPS: usize = 20;
+    let now = unix_now();
+    let mut accepted = 0usize;
+    for line in body.lines().take(4_096) {
+        let Some((name, value)) = line.split_once(':') else { continue };
+        if !name.trim().eq_ignore_ascii_case("sitemap") { continue; }
+        let raw = value.trim();
+        if raw.is_empty() || raw.len() > 2_048 { continue; }
+        let Ok(parsed) = crate::url_safety::validate_crawl_url(raw) else { continue };
+        let Some(host) = parsed.host_str() else { continue };
+        if frontier.enqueue(
+            parsed.as_str(),
+            &host.to_ascii_lowercase(),
+            depth,
+            now,
+            1_000,
+        )? {
+            accepted += 1;
+            if accepted >= MAX_ROBOTS_SITEMAPS { break; }
+        }
+    }
+    Ok(accepted)
+}
+
 /// Load and cache robots policy for one origin. If a robots request is needed,
 /// wait out the origin's minimum delay before allowing the page request.
 async fn ensure_robots(
@@ -114,6 +139,7 @@ async fn ensure_robots(
         }
         let policy = RobotsPolicy::from_http(cached.status_code, &cached.body)
             .context("parse cached robots policy")?;
+        enqueue_robots_sitemaps(frontier, &cached.body, job.depth)?;
         return Ok(RobotsLoad::Ready(policy));
     }
 
@@ -190,6 +216,7 @@ async fn ensure_robots(
     };
 
     frontier.cache_robots(&host, response.status_code, &body, now)?;
+    enqueue_robots_sitemaps(frontier, &body, job.depth)?;
     let delay_ms = polite_delay_ms(&policy);
     schedule_origin(frontier, &host, now, delay_ms)?;
     wait_with_lease(frontier, job, delay_ms).await?;
@@ -420,6 +447,18 @@ pub async fn crawl_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn robots_sitemap_directives_are_extracted_without_accepting_unsafe_targets() {
+        let body = "User-agent: *\nDisallow: /private\nSitemap: https://example.org/sitemap.xml\nSitemap: file:///etc/passwd\n";
+        let urls = body.lines()
+            .filter_map(|line| line.split_once(':'))
+            .filter(|(name, _)| name.trim().eq_ignore_ascii_case("sitemap"))
+            .filter_map(|(_, value)| crate::url_safety::validate_crawl_url(value.trim()).ok())
+            .map(|url| url.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(urls, vec!["https://example.org/sitemap.xml"]);
+    }
 
     #[test]
     fn sitemap_and_rss_urls_are_extracted_with_bounds_and_validation() {
