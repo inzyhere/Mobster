@@ -6,8 +6,10 @@ import os
 
 import psycopg
 
+from mobster.auth_service import PasswordAuthService
 from mobster.firebase_identity import FirebaseIdentityVerifier, resolve_mobster_account_id
 from mobster.http_api import create_feed_app
+from mobster.passkey_service import PasskeyAuthService
 from mobster.migrations import apply_migrations
 from mobster.neon_object_storage import NeonObjectStorage
 from mobster.media_delivery import NeonMediaDeliveryAdapter
@@ -43,10 +45,26 @@ def connect_database():
     return psycopg.connect(DATABASE_URL, connect_timeout=10)
 
 
+# Mobster-owned sessions are checked first. Firebase ID tokens remain a
+# compatibility path while the Android client migrates to Mobster sessions.
+password_auth = PasswordAuthService()
 firebase_identity = FirebaseIdentityVerifier(_required_env("FIREBASE_PROJECT_ID"))
 
 
 def authenticate_bearer(token: str):
+    connection = connect_database()
+    try:
+        account_id = password_auth.authenticate_access_token(connection, token)
+        if account_id:
+            connection.commit()
+            return account_id
+        connection.rollback()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
     firebase_uid, display_name = firebase_identity.verify(token)
     connection = connect_database()
     try:
@@ -60,6 +78,28 @@ def authenticate_bearer(token: str):
         connection.close()
 
 
+def _optional_passkey_service():
+    rp_id = os.environ.get("MOBSTER_WEBAUTHN_RP_ID", "").strip()
+    rp_name = os.environ.get("MOBSTER_WEBAUTHN_RP_NAME", "").strip()
+    origins_raw = os.environ.get("MOBSTER_WEBAUTHN_ORIGINS", "").strip()
+    configured = (rp_id, rp_name, origins_raw)
+    if not any(configured):
+        return None
+    if not all(configured):
+        raise RuntimeError(
+            "Configure MOBSTER_WEBAUTHN_RP_ID, MOBSTER_WEBAUTHN_RP_NAME "
+            "and MOBSTER_WEBAUTHN_ORIGINS together"
+        )
+    try:
+        origins = json.loads(origins_raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("MOBSTER_WEBAUTHN_ORIGINS must be a JSON array") from exc
+    if not isinstance(origins, list) or not origins:
+        raise RuntimeError("MOBSTER_WEBAUTHN_ORIGINS must be a non-empty JSON array")
+    return PasskeyAuthService(rp_id=rp_id, rp_name=rp_name, expected_origins=origins)
+
+
+passkey_auth = _optional_passkey_service()
 upload_storage = NeonObjectStorage.from_environment()
 api = create_feed_app(
     connection_factory=connect_database,
@@ -67,6 +107,8 @@ api = create_feed_app(
     authenticate_bearer=authenticate_bearer,
     upload_storage=upload_storage,
     media_delivery=NeonMediaDeliveryAdapter(upload_storage) if upload_storage else None,
+    auth_service=password_auth,
+    passkey_service=passkey_auth,
 )
 
 
