@@ -142,22 +142,22 @@ fn read_bounded_line<R: BufRead>(
     let mut saw_bytes = false;
 
     loop {
-        let (consumed, found_newline, chunk) = {
+        let (consumed, found_newline, chunk, exceeds_limit) = {
             let available = reader.fill_buf()?;
             if available.is_empty() {
                 return if !saw_bytes { Ok(None) } else { Ok(Some(!oversized)) };
             }
-            let newline = available.iter().position(|byte| *byte == b'\n');
+            let newline = available.iter().position(|byte| *byte == b'\\n');
             let consumed = newline.map_or(available.len(), |position| position + 1);
             let remaining = max_bytes.saturating_sub(buffer.len());
             let retained = consumed.min(remaining);
             let chunk = available[..retained].to_vec();
-            (consumed, newline.is_some(), chunk)
+            (consumed, newline.is_some(), chunk, consumed > remaining)
         };
 
         saw_bytes = true;
         if !oversized {
-            if buffer.len().saturating_add(chunk.len()) > max_bytes {
+            if exceeds_limit {
                 oversized = true;
                 buffer.clear();
             } else {
