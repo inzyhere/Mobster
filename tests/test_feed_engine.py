@@ -61,6 +61,40 @@ class ExplicitSatisfactionSignalTests(unittest.TestCase):
         self.assertEqual(examples, [])
 
 
+class MultilingualAndPlayerRankingTests(unittest.TestCase):
+    def test_unicode_tokens_support_hindi_titles_and_queries(self):
+        self.assertEqual(
+            recommendation_engine._tokens("भारत क्रिकेट मैच"),
+            ["भारत", "क्रिकेट", "मैच"],
+        )
+        features = recommendation_engine._feature_vector(
+            {"title": "भारत क्रिकेट मैच"},
+            {"watched_titles": ["भारत क्रिकेट"], "searched_queries": []},
+            query="भारत क्रिकेट",
+        )
+        self.assertEqual(features["query_overlap"], 1.0)
+        self.assertGreater(features["history_overlap"], 0.0)
+
+    def test_player_json_ranker_uses_shared_engine_and_excludes_current_video(self):
+        candidates = [
+            {"url": "https://video.example/current", "title": "Science news", "uploader": "A", "platform": "youtube"},
+            {"url": "https://video.example/other", "title": "Science discovery", "uploader": "B", "platform": "internet_archive"},
+        ]
+        profile = {"active_query": "science", "watched_titles": ["Science discovery"]}
+        ranked = json.loads(recommendation_engine.rank_candidates_json(
+            json.dumps(candidates), json.dumps(profile), "home",
+            "https://video.example/current",
+        ))
+        self.assertEqual([item["url"] for item in ranked], ["https://video.example/other"])
+
+    def test_player_json_ranker_fails_open_for_malformed_profile(self):
+        candidates = [{"url": "https://video.example/one", "title": "One"}]
+        ranked = json.loads(recommendation_engine.rank_candidates_json(
+            json.dumps(candidates), "{broken", "home", ""
+        ))
+        self.assertEqual(ranked, candidates)
+
+
 class AdaptiveRankerTests(unittest.TestCase):
     def _profile(self):
         now = int(__import__("time").time() * 1000)
