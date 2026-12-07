@@ -79,7 +79,7 @@ Video results also include nullable `video_description`, `thumbnail_url`, `durat
 ## Deliberately absent
 
 - Authentication and public Internet exposure.
-- Crawler status, indexing freshness, and partial-network metadata.
+- Per-origin crawler telemetry, measured corpus freshness, and partial-network metadata.
 - Federation and peer selection.
 - Provider fallback.
 - Ads, sponsored results or analytics.
