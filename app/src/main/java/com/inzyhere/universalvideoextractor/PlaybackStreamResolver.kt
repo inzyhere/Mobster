@@ -96,7 +96,8 @@ internal object PlaybackStreamResolver {
                         providerPayload = payload
                     )
                 )
-            }
+            },
+            catalogStreamAdapter = StremioCatalogStreamAdapter(StremioManagedSourceRegistry)
         )
     }
 
