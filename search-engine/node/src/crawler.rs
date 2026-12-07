@@ -218,19 +218,22 @@ fn extract_xml_feed_urls(input: &str, base_url: &str) -> Vec<String> {
             let start = position + relative;
             let after_name = start + opening.len();
             let boundary = lower.as_bytes().get(after_name).copied();
-            if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+            if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
                 position = after_name;
                 continue;
             }
             let Some(open_end) = lower[start..].find('>').map(|offset| start + offset) else { break };
             let tag = &input[start..=open_end];
-            let raw_value = if tag_name == "link" {
-                crate::html_attribute(tag, "href").map(str::to_owned)
-            } else {
-                let content_start = open_end + 1;
+            let content_start = open_end + 1;
+            let element_text = || {
                 lower.get(content_start..)
                     .and_then(|tail| tail.find(&closing).map(|offset| content_start + offset))
                     .map(|content_end| input[content_start..content_end].to_owned())
+            };
+            let raw_value = if tag_name == "link" {
+                crate::html_attribute(tag, "href").map(str::to_owned).or_else(element_text)
+            } else {
+                element_text()
             };
             position = open_end + 1;
             let Some(raw_value) = raw_value else { continue };
