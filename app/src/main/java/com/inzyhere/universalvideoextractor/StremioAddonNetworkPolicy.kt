@@ -7,7 +7,7 @@ import java.net.URI
 import java.util.Locale
 
 /**
- * URL, DNS-answer and redirect policy for user-configured Stremio add-ons.
+ * URL, DNS-answer and redirect policy for Mobster-managed Stremio sources.
  *
  * DNS validation alone does not prevent rebinding. A transport must connect to a
  * validated address while retaining TLS SNI/hostname verification, then validate
