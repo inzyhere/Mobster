@@ -845,7 +845,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           const limit = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
           if (query.length < 2 || query.length > 80 ||
               !Number.isInteger(limit) || limit < 1 || limit > 30 ||
-              (cursor !== null && (!cursor || cursor.length > 256))) {
+              (cursor !== null && (!cursor || cursor.length > 500))) {
             return json(res, 400, { error: { code: "invalid_query", message: "Provide a 2–80 character query, a valid cursor and a limit from 1 to 30." } });
           }
           return json(res, 200, { data: await searchDiscoverableUsers({ uid: claims.uid, query, cursor, limit }) });
