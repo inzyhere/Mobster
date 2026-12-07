@@ -1490,8 +1490,8 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
         }
 
         if archived > 0 && archive_path.is_file() {
-            let indexed = ingest_warc(&index, &fields, &archive_path)?;
-            info!(processed, archived, indexed, "crawler batch indexed");
+            let indexed = ingest_warc_incremental(&index, &fields, &archive_path, data_dir)?;
+            info!(processed, archived, indexed, "new WARC records indexed");
             continue;
         }
 
@@ -1543,7 +1543,7 @@ async fn main() -> Result<()> {
             let input = args.get(1).ok_or_else(|| anyhow!("missing input WARC path"))?;
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
             let (index, fields) = open_or_create_index(&data_dir)?;
-            let count = ingest_warc(&index, &fields, Path::new(input))?;
+            let count = ingest_warc_and_checkpoint(&index, &fields, Path::new(input), &data_dir)?;
             info!(documents = count, "WARC replay committed");
         }
         "rebuild-index" => {
@@ -1551,6 +1551,7 @@ async fn main() -> Result<()> {
             let archive_path = args.get(2).map(PathBuf::from)
                 .unwrap_or_else(|| data_dir.join("crawl.warc.gz"));
             let (documents, backup) = rebuild_index_from_warc(&data_dir, &archive_path)?;
+            write_warc_checkpoint(&data_dir, fs::metadata(&archive_path)?.len())?;
             if let Some(path) = backup {
                 info!(documents, backup = %path.display(), "rebuilt index activated; previous index preserved");
             } else {
@@ -1581,7 +1582,7 @@ async fn main() -> Result<()> {
             let archive_path = data_dir.join("crawl.warc.gz");
             match crawler::crawl_one(&mut frontier, &mut job, &archive_path).await? {
                 crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
-                    let indexed = ingest_warc(&index, &fields, &archive_path)?;
+                    let indexed = ingest_warc_and_checkpoint(&index, &fields, &archive_path, &data_dir)?;
                     info!(%url, status_code, body_bytes, redirects, discovered_links, indexed, "crawl response archived and replayed into search index");
                 }
                 crawler::CrawlOutcome::NotModified { url } => {
@@ -1648,7 +1649,7 @@ async fn main() -> Result<()> {
                 }
             }
             let indexed = if archive_path.exists() {
-                ingest_warc(&index, &fields, &archive_path)?
+                ingest_warc_and_checkpoint(&index, &fields, &archive_path, &data_dir)?
             } else { 0 };
             info!(processed, archived, indexed, "bounded crawl run finished");
         }
