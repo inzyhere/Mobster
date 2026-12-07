@@ -28,6 +28,7 @@ enum RobotsLoad {
 pub enum CrawlOutcome {
     Archived { url: String, status_code: u16, body_bytes: usize, redirects: usize, discovered_links: usize },
     Disallowed { url: String },
+    NotModified { url: String },
     Deferred { url: String, retry_at: i64 },
 }
 
@@ -406,13 +407,7 @@ pub async fn crawl_one(
                 unix_now(),
             )?;
             complete_job(frontier, job)?;
-            return Ok(CrawlOutcome::Archived {
-                url: current.to_string(),
-                status_code: 304,
-                body_bytes: 0,
-                redirects,
-                discovered_links: 0,
-            });
+            return Ok(CrawlOutcome::NotModified { url: current.to_string() });
         }
 
         if response.status_code == 429 || (500..=599).contains(&response.status_code) {
