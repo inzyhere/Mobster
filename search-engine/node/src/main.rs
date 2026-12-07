@@ -188,8 +188,14 @@ async fn search(
 
     let page = params.page.min(MAX_PAGE);
     let limit = params.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
-    let permit = state.query_slots.clone().acquire_owned().await
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "search is shutting down".into()))?;
+    // Never let requests queue without a bound behind the blocking search pool.
+    // When all four workers are occupied, fail fast so overload cannot turn into
+    // an unbounded latency and memory problem.
+    let permit = state.query_slots.clone().try_acquire_owned()
+        .map_err(|_| (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "search capacity is temporarily exhausted; retry shortly".into(),
+        ))?;
     let worker_state = state.clone();
 
     let result = tokio::task::spawn_blocking(move || {
@@ -249,11 +255,15 @@ fn make_snippet(body: &str, query: &str) -> String {
 
     let needle = query.split_whitespace().next().unwrap_or("").to_lowercase();
     let lower = normalized.to_lowercase();
+    // Search against each original UTF-8 boundary. Lowercasing can change
+    // byte length for some Unicode characters, so a byte offset from the
+    // lowercased copy must never be applied to the original string.
     let match_char = if needle.is_empty() {
         0
     } else {
-        lower.find(&needle)
-            .map(|byte_index| lower[..byte_index].chars().count())
+        normalized.char_indices()
+            .find(|(byte_index, _)| normalized[*byte_index..].to_lowercase().starts_with(&needle))
+            .map(|(byte_index, _)| normalized[..byte_index].chars().count())
             .unwrap_or(0)
     };
     let start = match_char.saturating_sub(70);
@@ -386,6 +396,16 @@ mod tests {
     fn snippets_are_bounded() {
         let body = "word ".repeat(100);
         let snippet = make_snippet(&body, "word");
+        assert!(snippet.chars().count() <= 222);
+    }
+
+    #[test]
+    fn unicode_case_expansion_does_not_break_snippet_offsets() {
+        // The lowercase form of İ contains more bytes than the original
+        // character. Matching must still slice only at original UTF-8 boundaries.
+        let body = format!("{} target {}", "İ".repeat(120), "context ".repeat(20));
+        let snippet = make_snippet(&body, "target");
+        assert!(snippet.contains("target"));
         assert!(snippet.chars().count() <= 222);
     }
 
