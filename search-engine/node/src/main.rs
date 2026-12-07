@@ -121,15 +121,11 @@ fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
 }
 
 fn normalize_url(raw: &str) -> Result<(String, String)> {
-    let mut parsed = Url::parse(raw).context("invalid document URL")?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(anyhow!("only HTTP and HTTPS documents can be indexed"));
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(anyhow!("URLs containing credentials are rejected"));
-    }
-    parsed.set_fragment(None);
-    let host = parsed.host_str().ok_or_else(|| anyhow!("URL has no host"))?.to_ascii_lowercase();
+    let parsed = url_safety::validate_crawl_url(raw)
+        .context("document URL failed crawler safety validation")?;
+    let host = parsed.host_str()
+        .ok_or_else(|| anyhow!("URL has no host"))?
+        .to_ascii_lowercase();
     Ok((parsed.to_string(), host))
 }
 
@@ -347,6 +343,14 @@ mod tests {
     fn rejects_non_http_schemes_and_credentials() {
         assert!(normalize_url("file:///etc/passwd").is_err());
         assert!(normalize_url("https://user:pass@example.com/").is_err());
+    }
+
+    #[test]
+    fn rejects_private_hosts_and_nonstandard_ports_during_ingestion() {
+        assert!(normalize_url("http://127.0.0.1/private").is_err());
+        assert!(normalize_url("http://localhost/private").is_err());
+        assert!(normalize_url("https://example.org:8443/").is_err());
+        assert!(normalize_url("https://example.org/").is_ok());
     }
 
     #[test]
