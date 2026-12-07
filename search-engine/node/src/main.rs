@@ -1,4 +1,4 @@
-mod archive;
+pub mod archive;
 
 use anyhow::{Context, Result, anyhow};
 use axum::{
@@ -244,6 +244,13 @@ fn make_snippet(body: &str, query: &str) -> String {
     format!("{}{}{}", if safe_start > 0 { "…" } else { "" }, excerpt, if safe_end < normalized.len() { "…" } else { "" })
 }
 
+fn validate_bind(bind: SocketAddr) -> Result<()> {
+    if !bind.ip().is_loopback() {
+        return Err(anyhow!("public API binding is disabled until authentication, TLS, and abuse controls are implemented; use a loopback address"));
+    }
+    Ok(())
+}
+
 fn print_usage() {
     eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
@@ -275,6 +282,7 @@ async fn main() -> Result<()> {
             let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
             let bind: SocketAddr = args.get(2).map(String::as_str).unwrap_or("127.0.0.1:8787").parse()
                 .context("invalid bind address")?;
+            validate_bind(bind)?;
             let (index, fields) = open_or_create_index(&data_dir)?;
             let reader = index.reader().context("open index reader")?;
             let state = Arc::new(AppState { index, reader, fields, query_slots: Arc::new(Semaphore::new(4)) });
@@ -294,6 +302,12 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_api_bind_is_rejected() {
+        assert!(validate_bind("127.0.0.1:8787".parse().unwrap()).is_ok());
+        assert!(validate_bind("0.0.0.0:8787".parse().unwrap()).is_err());
+    }
 
     #[test]
     fn rejects_non_http_schemes_and_credentials() {
