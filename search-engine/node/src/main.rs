@@ -172,6 +172,12 @@ fn read_bounded_line<R: BufRead>(
 }
 
 
+fn truncate_utf8(input: &str, max_bytes: usize) -> &str {
+    let mut end = input.len().min(max_bytes);
+    while !input.is_char_boundary(end) { end -= 1; }
+    &input[..end]
+}
+
 fn html_to_text(input: &str) -> String {
     let mut output = String::with_capacity(input.len().min(MAX_BODY_BYTES));
     let mut inside_tag = false;
@@ -197,7 +203,7 @@ fn extract_html_title(input: &str) -> Option<String> {
     let close = lower[open_end..].find("</title")? + open_end;
     let title = html_to_text(&input[open_end..close]);
     let title = title.trim();
-    if title.is_empty() { None } else { Some(title.chars().take(200).collect()) }
+    if title.is_empty() { None } else { Some(truncate_utf8(title, MAX_TITLE_BYTES).to_owned()) }
 }
 
 fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
@@ -221,10 +227,17 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
                 return Ok(());
             }
         };
+        let content_encoding = response.headers.iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
+            .map(|(_, value)| value.trim().to_ascii_lowercase())
+            .unwrap_or_else(|| "identity".into());
+        if content_encoding != "identity" {
+            return Ok(());
+        }
         let raw = String::from_utf8_lossy(&response.body);
-        let is_html = content_type.starts_with("text/html") || raw.to_ascii_lowercase().contains("<html");
+        let is_html = content_type.starts_with("text/html");
         let body = if is_html { html_to_text(&raw) } else {
-            raw.chars().take(MAX_BODY_BYTES).collect::<String>()
+            truncate_utf8(&raw, MAX_BODY_BYTES).to_owned()
         };
         let title = if is_html { extract_html_title(&raw) }
             .unwrap_or_else(|| host.clone());
