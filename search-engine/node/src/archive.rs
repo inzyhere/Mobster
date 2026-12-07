@@ -541,6 +541,37 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_appends_preserve_every_complete_warc_member() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("concurrent.warc.gz");
+        let mut workers = Vec::new();
+
+        for worker in 0..6 {
+            let worker_path = path.clone();
+            workers.push(std::thread::spawn(move || {
+                for record in 0..5 {
+                    let target = format!("https://example.org/{worker}/{record}");
+                    append_response(
+                        &worker_path,
+                        &target,
+                        "HTTP/1.1 200 OK",
+                        &[("Content-Type".into(), "text/plain".into())],
+                        b"concurrent append",
+                    ).unwrap();
+                }
+            }));
+        }
+
+        for worker in workers {
+            worker.join().expect("append worker panicked");
+        }
+
+        let visited = for_each_response(&path, |_| Ok(())).unwrap();
+        assert_eq!(visited, 30);
+        assert_eq!(recover_archive(&path).unwrap().complete_members, 30);
+    }
+
+    #[test]
     fn rejects_non_http_targets_and_header_injection() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("bad.warc.gz");
