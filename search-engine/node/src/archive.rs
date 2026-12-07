@@ -147,7 +147,7 @@ pub fn recover_archive(archive_path: &Path) -> Result<RecoveryReport> {
                 Ok(_) => false,
                 Err(error) if matches!(
                     error.kind(),
-                    io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof
+                    std::io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof
                 ) => false,
                 Err(error) => return Err(error).context("read WARC archive member"),
             };
