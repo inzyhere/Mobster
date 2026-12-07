@@ -862,7 +862,7 @@ function createApiHandler({ verifyIdToken, verifyDeletionRetry, isAccountDeletio
           const cursor = req.query && typeof req.query.cursor === "string" ? req.query.cursor : null;
           const limit = req.query && req.query.limit !== undefined ? Number(req.query.limit) : 20;
           if (query.length > 200 || !Number.isInteger(limit) || limit < 1 || limit > 20 ||
-              (cursor !== null && (!cursor || cursor.length > 256))) {
+              (cursor !== null && (!cursor || cursor.length > 500))) {
             return json(res, 400, { error: { code: "invalid_query", message: "Provide a query of at most 200 characters, a valid cursor and a limit from 1 to 20." } });
           }
           const regionCode = req.query && typeof req.query.region === "string" ? req.query.region : undefined;
