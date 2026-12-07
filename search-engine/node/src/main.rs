@@ -384,9 +384,60 @@ fn html_attribute<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
 /// Detect video-bearing pages from metadata that is already present in
 /// the fetched HTML. This deliberately does not execute JavaScript or persist
 /// short-lived media URLs; playback resolves the source page on demand.
+fn jsonld_has_video_object(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Array(items) => items.iter().any(jsonld_has_video_object),
+        serde_json::Value::Object(object) => {
+            let is_video = object.get("@type").is_some_and(|kind| match kind {
+                serde_json::Value::String(value) => value.eq_ignore_ascii_case("VideoObject"),
+                serde_json::Value::Array(values) => values.iter().any(|value| {
+                    value.as_str().is_some_and(|kind| kind.eq_ignore_ascii_case("VideoObject"))
+                }),
+                _ => false,
+            });
+            let has_source = ["contentUrl", "embedUrl", "thumbnailUrl"]
+                .iter()
+                .any(|key| object.get(*key).is_some_and(|value| match value {
+                    serde_json::Value::String(text) => !text.trim().is_empty(),
+                    serde_json::Value::Array(items) => !items.is_empty(),
+                    _ => false,
+                }));
+            (is_video && has_source) || object.values().any(jsonld_has_video_object)
+        }
+        _ => false,
+    }
+}
+
+/// Parse actual JSON-LD script blocks instead of matching arbitrary page text.
+/// This avoids classifying pages whose visible text merely mentions
+/// "VideoObject" and "contentUrl" as video pages.
+fn html_has_jsonld_video_object(input: &str) -> bool {
+    let lower = input.to_ascii_lowercase();
+    let mut search_from = 0usize;
+    while let Some(relative) = lower.get(search_from..).and_then(|tail| tail.find("<script")) {
+        let start = search_from + relative;
+        let Some(open_end) = find_html_tag_end(input, start) else { break };
+        let tag = &input[start..=open_end];
+        search_from = open_end + 1;
+        let script_type = html_attribute(tag, "type").unwrap_or("").trim();
+        if !script_type.eq_ignore_ascii_case("application/ld+json") { continue; }
+        let Some(close_start) = find_raw_text_close(&lower, search_from, "script") else { break };
+        let Some(close_end) = find_html_tag_end(input, close_start) else { break };
+        let json = input[search_from..close_start].trim();
+        search_from = close_end + 1;
+        if json.len() > 256 * 1024 { continue; }
+        if serde_json::from_str::<serde_json::Value>(json)
+            .is_ok_and(|value| jsonld_has_video_object(&value))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn html_has_video_metadata(input: &str) -> bool {
     let lower = input.to_ascii_lowercase();
-    if lower.contains("videoobject") && lower.contains("contenturl") {
+    if html_has_jsonld_video_object(input) {
         return true;
     }
 
@@ -1066,6 +1117,24 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jsonld_video_detection_requires_a_real_video_object_with_source_metadata() {
+        let valid = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"A clip","thumbnailUrl":"https://cdn.example.org/thumb.jpg"}</script>"#;
+        assert!(html_has_video_metadata(valid));
+
+        let graph = r#"<script type="application/ld+json">{"@graph":[{"@type":"Article","name":"Story"},{"@type":"VideoObject","embedUrl":"https://example.org/embed/7"}]}</script>"#;
+        assert!(html_has_video_metadata(graph));
+
+        let misleading_text = r#"<p>VideoObject contentUrl are words in this article, not metadata.</p>"#;
+        assert!(!html_has_video_metadata(misleading_text));
+
+        let malformed = r#"<script type="application/ld+json">{"@type":"VideoObject","contentUrl": }</script>"#;
+        assert!(!html_has_video_metadata(malformed));
+
+        let unrelated_json = r#"<script type="application/json">{"@type":"VideoObject","contentUrl":"https://cdn.example.org/video.mp4"}</script>"#;
+        assert!(!html_has_video_metadata(unrelated_json));
+    }
 
     #[test]
     fn canonical_link_resolves_relative_urls_and_strips_tracking_parameters() {
