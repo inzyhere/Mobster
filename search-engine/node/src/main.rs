@@ -1888,6 +1888,36 @@ mod tests {
     }
 
     #[test]
+    fn incremental_warc_ingestion_indexes_only_records_after_checkpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let archive_path = data_dir.join("crawl.warc.gz");
+        archive::append_response(
+            &archive_path, "https://example.org/first", "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b"<title>First page</title><body>incrementalfirstmarker</body>",
+        ).unwrap();
+        let (index, fields) = open_or_create_index(&data_dir).unwrap();
+        assert_eq!(ingest_warc_incremental(&index, &fields, &archive_path, &data_dir).unwrap(), 1);
+
+        archive::append_response(
+            &archive_path, "https://example.org/second", "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b"<title>Second page</title><body>incrementalsecondmarker</body>",
+        ).unwrap();
+        assert_eq!(ingest_warc_incremental(&index, &fields, &archive_path, &data_dir).unwrap(), 1);
+        assert_eq!(ingest_warc_incremental(&index, &fields, &archive_path, &data_dir).unwrap(), 0);
+
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        assert_eq!(searcher.search(&parser.parse_query("incrementalfirstmarker").unwrap(), &TopDocs::with_limit(10)).unwrap().len(), 1);
+        assert_eq!(searcher.search(&parser.parse_query("incrementalsecondmarker").unwrap(), &TopDocs::with_limit(10)).unwrap().len(), 1);
+        assert_eq!(read_warc_checkpoint(&data_dir).unwrap(), fs::metadata(&archive_path).unwrap().len());
+    }
+
+    #[test]
     fn warc_replay_indexes_html_and_is_idempotent() {
         let temp = tempfile::tempdir().unwrap();
         let archive_path = temp.path().join("pages.warc.gz");
