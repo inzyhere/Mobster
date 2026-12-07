@@ -68,7 +68,7 @@ The API binds only to loopback. Public binding remains disabled until authentica
 
 ## Remaining limitations
 
-- The crawler is a bounded sequential CLI worker, not an always-on daemon. Sitemap/RSS/Atom ingestion is basic and bounded; there is no freshness-based recrawling, canonical URL processing, content-hash deduplication, Retry-After HTTP-date parsing, or crawler admin API.
+- The crawler is a bounded sequential CLI worker, not an always-on daemon. Discovered URLs have fragments and common analytics parameters removed while functional query parameters are preserved; this is conservative URL normalization, not publisher-declared canonical-link resolution. Sitemap/RSS/Atom ingestion is basic and bounded; there is no freshness-based recrawling, content-hash deduplication, Retry-After HTTP-date parsing, or crawler admin API.
 - HTML extraction is lightweight, not a standards-compliant HTML5 parser. Video classification only sees metadata exposed in fetched HTML; JavaScript-rendered pages, private/login-gated social content, DRM and full platform feeds are not discovered by this crawler.
 - Compressed HTTP entity bodies are rejected. There is no global worker concurrency semaphore or production crawl observability.
 - SQLite link enqueue and WARC append are not one atomic transaction. Full power-loss durability and directory-entry durability have not been established.
