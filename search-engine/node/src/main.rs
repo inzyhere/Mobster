@@ -437,10 +437,10 @@ pub fn extract_html_links(input: &str, base_url: &str) -> Vec<String> {
             continue;
         }
         let Some(end) = find_html_tag_end(&lower, start) else { break };
-        let tag = &lower[start..=end];
+        let tag = &input[start..=end];
         search_from = end + 1;
 
-        let rel = html_attribute(tag, "rel").unwrap_or("");
+        let rel = html_attribute(tag, "rel").unwrap_or("").to_ascii_lowercase();
         if rel.split_ascii_whitespace().any(|token| token == "nofollow") { continue; }
         let Some(href) = html_attribute(tag, "href") else { continue };
         if href.is_empty() { continue; }
