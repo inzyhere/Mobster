@@ -1,5 +1,7 @@
 # Mobster Search Engine — Architecture Decision Record
 
+**Current implementation checkpoint (2026-12-07):** The first Rust node source now contains a local Tantivy index, JSONL seed ingestion, a loopback-only HTTP search API, bounded blocking query workers, a gzip-member WARC response writer, and crawler URL/DNS safety primitives. These sources have not yet been compiled or executed in this environment. The crawler, WARC-to-index recovery, SQLite frontier, federation, and production qualification remain unimplemented. See [node README](node/README.md), [API contract](API.md), and [crawler safety design](CRAWLER.md).
+
 **Status:** Proposed; must pass feasibility gates before production integration  
 **Date:** 2026-12-07  
 **Scope:** Search infrastructure only. No changes to Mobster's Android search UI or existing backend in this phase.
