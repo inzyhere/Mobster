@@ -72,6 +72,7 @@ import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
@@ -350,6 +351,11 @@ private fun PlayerScreen(
     val context = LocalContext.current
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
     var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
+    var recommendationItems by remember(url) { mutableStateOf(upNext) }
+    var recommendationCursor by remember(url) { mutableStateOf<String?>(null) }
+    var recommendationsLoading by remember(url) { mutableStateOf(false) }
+    var recommendationsExhausted by remember(url) { mutableStateOf(false) }
+    val recommendationScrollState = rememberScrollState()
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
     var liked by remember(url) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
@@ -413,7 +419,61 @@ private fun PlayerScreen(
     }
 
     fun advanceQueue() {
-        if (autoplayNext) upNext.firstOrNull()?.let { launchQueuedVideo(it, upNext.drop(1)) }
+        if (autoplayNext) recommendationItems.firstOrNull()?.let {
+            launchQueuedVideo(it, recommendationItems.drop(1))
+        }
+    }
+
+    suspend fun loadMoreRecommendations() {
+        if (recommendationsLoading || recommendationsExhausted) return
+        val query = title.trim().take(200).ifBlank { uploader.trim().take(200) }
+        if (query.length < 2) {
+            recommendationsExhausted = true
+            return
+        }
+        recommendationsLoading = true
+        try {
+            val page = MobsterApi.discoverVideos(
+                query = query,
+                cursor = recommendationCursor,
+                limit = 20,
+                regionCode = "IN"
+            )
+            val knownUrls = recommendationItems.mapTo(mutableSetOf()) { it.url }
+            val additions = page.items.mapNotNull { video ->
+                if (video.canonicalUrl.isBlank() || video.title.isBlank()) return@mapNotNull null
+                PlayerQueueItem(
+                    url = video.canonicalUrl,
+                    title = video.title,
+                    thumbnail = video.thumbnailUrl,
+                    uploader = video.creatorName,
+                    platform = video.providerId
+                )
+            }.filter { it.url != url && knownUrls.add(it.url) }
+            recommendationItems = recommendationItems + additions
+            recommendationCursor = page.nextCursor
+            recommendationsExhausted = page.nextCursor.isNullOrBlank() || page.items.isEmpty()
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            android.util.Log.w("MobsterPlayer", "Recommendation page unavailable: ${error.javaClass.simpleName}")
+            recommendationsExhausted = true
+        } finally {
+            recommendationsLoading = false
+        }
+    }
+
+    LaunchedEffect(url, title) { loadMoreRecommendations() }
+    LaunchedEffect(
+        recommendationScrollState.value,
+        recommendationScrollState.maxValue,
+        recommendationItems.size,
+        recommendationsLoading,
+        recommendationsExhausted
+    ) {
+        val nearEnd = recommendationScrollState.maxValue > 0 &&
+            recommendationScrollState.value >= recommendationScrollState.maxValue - 600
+        if (nearEnd) loadMoreRecommendations()
     }
 
     fun toggleCreatorFollow() {
@@ -504,8 +564,8 @@ private fun PlayerScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (!fullscreen) {
                 Row(
                     Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
@@ -515,11 +575,6 @@ private fun PlayerScreen(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                    IconButton(onClick = { fullscreen = true }) {
-                        Icon(Icons.Outlined.Fullscreen, contentDescription = "Enter fullscreen")
                     }
                 }
             }
@@ -562,24 +617,6 @@ private fun PlayerScreen(
                     )
                 }
 
-                if (fullscreen && title.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
-                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .68f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            title,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            color = androidx.compose.ui.graphics.Color.White,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
                 // Pulse is mounted only for an eligible currently-live session opened in Mobster.
                 // Ordinary VOD and third-party playback never receive this layer.
                 if (!liveStreamId.isNullOrBlank() &&
@@ -598,7 +635,7 @@ private fun PlayerScreen(
             if (!fullscreen) {
                 Column(
                     Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
-                        .verticalScroll(rememberScrollState()).padding(MobsterSpacing.md),
+                        .verticalScroll(recommendationScrollState).padding(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -714,6 +751,9 @@ private fun PlayerScreen(
                             Icon(Icons.Outlined.Share, contentDescription = null)
                             Text("Share")
                         }
+                        IconButton(onClick = { showDownloadOptions = true }) {
+                            Icon(Icons.Outlined.Download, contentDescription = "Download video")
+                        }
                     }
                     if (description.isNotBlank()) {
                         Text(
@@ -737,14 +777,14 @@ private fun PlayerScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (upNext.isNotEmpty()) {
+                    if (recommendationItems.isNotEmpty() || recommendationsLoading) {
                         Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "Up next",
+                                    "Recommended videos",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -759,12 +799,12 @@ private fun PlayerScreen(
                                     }
                                 )
                             }
-                            upNext.take(5).forEachIndexed { index, item ->
+                            recommendationItems.forEachIndexed { index, item ->
                                 Surface(
-                                    onClick = { launchQueuedVideo(item, upNext.drop(index + 1)) },
+                                    onClick = { launchQueuedVideo(item, recommendationItems.drop(index + 1)) },
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(MobsterCorners.card),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                    color = MaterialTheme.colorScheme.background
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(MobsterSpacing.xs),
@@ -782,7 +822,7 @@ private fun PlayerScreen(
                                         } else {
                                             Box(
                                                 modifier = Modifier.size(width = 112.dp, height = 63.dp)
-                                                    .background(MaterialTheme.colorScheme.surface,
+                                                    .background(MaterialTheme.colorScheme.background,
                                                         RoundedCornerShape(MobsterCorners.control)),
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -802,18 +842,17 @@ private fun PlayerScreen(
                             }
                         }
                     }
+                            if (recommendationsLoading) {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(MobsterSpacing.sm))
-                    Button(
-                        onClick = { showDownloadOptions = true },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = RoundedCornerShape(MobsterCorners.card)
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null)
-                        Text("  Check download options")
-                    }
-                    OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                        Text("Close player")
-                    }
                 }
             }
         }
@@ -1060,6 +1099,16 @@ internal fun YouTubeCustomPlayer(
                           function mobsterReplay(){if(mobsterPlayer){mobsterPlayer.seekTo(0,true);mobsterPlayer.playVideo();}}
                           function mobsterSeek(seconds){if(mobsterPlayer)mobsterPlayer.seekTo(Math.max(0,seconds),true);}
                           function mobsterSeekRelative(delta){if(mobsterPlayer)mobsterPlayer.seekTo(Math.max(0,mobsterPlayer.getCurrentTime()+delta),true);}
+                          function mobsterSetQuality(level){
+                            if(!mobsterPlayer)return false;
+                            try{
+                              var available=mobsterPlayer.getAvailableQualityLevels()||[];
+                              if(level==='default'){mobsterPlayer.setPlaybackQuality('default');return true;}
+                              if(available.indexOf(level)<0)return false;
+                              mobsterPlayer.setPlaybackQuality(level);
+                              return true;
+                            }catch(e){return false;}
+                          }
                           function mobsterGetProgress(){
                             if(!mobsterPlayer)return JSON.stringify([0,0]);
                             return JSON.stringify([mobsterPlayer.getCurrentTime()||0,mobsterPlayer.getDuration()||0]);
@@ -1181,6 +1230,23 @@ internal fun YouTubeCustomPlayer(
             )
         }
 
+        if (isFullscreen && fullscreenControlsVisible && mediaTitle.isNotBlank()) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp),
+                color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .68f),
+                contentColor = androidx.compose.ui.graphics.Color.White,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    mediaTitle,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+        }
         if (fullscreenControlsVisible) {
         Row(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
@@ -1226,6 +1292,31 @@ internal fun YouTubeCustomPlayer(
                                 }
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text("Auto quality") },
+                            onClick = {
+                                playerMenuExpanded = false
+                                webView?.evaluateJavascript("mobsterSetQuality('default')", null)
+                            }
+                        )
+                        listOf(
+                            "1080p" to "hd1080",
+                            "720p" to "hd720",
+                            "480p" to "large",
+                            "360p" to "medium"
+                        ).forEach { (label, level) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    playerMenuExpanded = false
+                                    webView?.evaluateJavascript("mobsterSetQuality('$level')") { result ->
+                                        if (result?.trim() != "true") {
+                                            Toast.makeText(context, "$label quality is unavailable for this video.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            )
+                        }
                         if (isFullscreen) {
                             DropdownMenuItem(
                                 text = { Text("Download") },
@@ -1854,6 +1945,7 @@ fun ResolvedMediaPlayer(
         var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
         var subtitlesEnabled by remember(pageUrl) { mutableStateOf(false) }
         var playerMenuExpanded by remember(pageUrl) { mutableStateOf(false) }
+        var showQualityDialog by remember(pageUrl) { mutableStateOf(false) }
         DisposableEffect(player) {
             val trackListener = object : Player.Listener {
                 override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -1928,6 +2020,24 @@ fun ResolvedMediaPlayer(
                 }
             }
             Box(surfaceModifier) {
+
+                if (isFullscreen && fullscreenControlsVisible && mediaTitle.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .68f),
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            mediaTitle,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
                 if (isLiveStream) {
                     Surface(
@@ -2161,9 +2271,7 @@ fun ResolvedMediaPlayer(
                                     text = { Text("Video quality") },
                                     onClick = {
                                         playerMenuExpanded = false
-                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_VIDEO, "Video quality") {
-                                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-                                        }
+                                        showQualityDialog = true
                                     }
                                 )
                                 if (isFullscreen) {
@@ -2261,6 +2369,61 @@ fun ResolvedMediaPlayer(
                 modifier
             }
         )
+        if (showQualityDialog) {
+            AlertDialog(
+                onDismissRequest = { showQualityDialog = false },
+                title = { Text("Video quality") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf(
+                            "Auto" to 0,
+                            "1080p" to 1080,
+                            "720p" to 720,
+                            "480p" to 480,
+                            "360p" to 360
+                        ).forEach { (label, height) ->
+                            TextButton(
+                                onClick = {
+                                    showQualityDialog = false
+                                    val maxWidth = when (height) {
+                                        1080 -> 1920
+                                        720 -> 1280
+                                        480 -> 854
+                                        360 -> 640
+                                        else -> Int.MAX_VALUE
+                                    }
+                                    runCatching {
+                                        player.trackSelectionParameters =
+                                            player.trackSelectionParameters.buildUpon()
+                                                .setMaxVideoSize(maxWidth, if (height == 0) Int.MAX_VALUE else height)
+                                                .build()
+                                        val availableVideoTracks = player.currentTracks.groups
+                                            .filter { it.type == C.TRACK_TYPE_VIDEO && it.isSupported }
+                                            .sumOf { it.length }
+                                        if (availableVideoTracks <= 1) {
+                                            preferredMaxVideoHeight = height
+                                            resolveAttempt += 1
+                                        }
+                                        Toast.makeText(
+                                            context,
+                                            if (height == 0) "Using automatic quality." else "Applying up to $label…",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }.onFailure { error ->
+                                        android.util.Log.e("MobsterPlayer", "Quality change failed", error)
+                                        Toast.makeText(context, "Couldn't change video quality.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(label, modifier = Modifier.fillMaxWidth()) }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showQualityDialog = false }) { Text("Close") }
+                }
+            )
+        }
     }
 }
 }
