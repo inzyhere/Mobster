@@ -47,6 +47,8 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 - JSONL ingestion reuses the crawler URL policy, rejecting localhost, private literal IPs, credentials, unsafe schemes and non-standard ports.
 - Full page body is indexed but not stored twice in Tantivy; only a bounded preview is stored for result snippets.
 - Search queries execute on bounded blocking workers, not on the async request executor.
+- The API fails fast with HTTP 503 when all four search slots are occupied instead of allowing requests to build up in an unbounded wait queue.
+- Snippet matching uses original UTF-8 character boundaries so Unicode lowercase expansions cannot produce invalid string offsets.
 - JSONL ingestion skips records with empty/oversized titles, URLs over 2 KiB, descriptions over 4 KiB, or bodies over 1 MiB.
 - Duplicate normalized URLs within an ingestion batch resolve to the last record; re-ingestion replaces stale content.
 - Search rejects queries longer than 512 Unicode characters instead of silently truncating them.
