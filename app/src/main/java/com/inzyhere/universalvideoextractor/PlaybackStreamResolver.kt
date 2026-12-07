@@ -195,32 +195,33 @@ internal object PlaybackStreamResolver {
         maxVideoHeight: Int? = null,
         contentContext: CatalogContentContext? = null
     ): String = withContext(Dispatchers.IO) {
-        when (val route = MobsterPlaybackRouter.route(pageUrl)) {
-            MobsterPlaybackRouter.Route.Invalid ->
-                return@withContext JSONObject().put("ok", false)
-                    .put("error_code", "invalid_source_url")
-                    .put("error", "This source URL is not a supported public HTTP(S) address.").toString()
-            is MobsterPlaybackRouter.Route.OfficialPlayer ->
-                return@withContext JSONObject().put("ok", false)
-                    .put("error_code", "official_player_required")
-                    .put("error", "This provider requires its official embedded player.")
-                    .put("provider_id", route.providerId).toString()
-            is MobsterPlaybackRouter.Route.NativeMedia -> {
-                Log.d("MobsterPlaybackMetrics", "source_route=native delivery=${route.delivery}")
-                // A direct media URL is already a resolved playback capability.
-                // Sanitize headers here so every surface (Home, Shorts and Player)
-                // takes the same safe fast path without invoking an extractor.
-                val safeHeaders = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
-                return@withContext JSONObject()
-                    .put("ok", true)
-                    .put("url", pageUrl)
-                    .put("mime_type", route.mimeType.orEmpty())
-                    .put("http_headers", runCatching { JSONObject(safeHeaders) }.getOrDefault(JSONObject()))
-                    .toString()
+        // A catalogue identity must be resolved from its exact Stremio stream ID;
+        // never let a direct-media shortcut or provider router bypass that identity.
+        if (contentContext == null) {
+            when (val route = MobsterPlaybackRouter.route(pageUrl)) {
+                MobsterPlaybackRouter.Route.Invalid ->
+                    return@withContext JSONObject().put("ok", false)
+                        .put("error_code", "invalid_source_url")
+                        .put("error", "This source URL is not a supported public HTTP(S) address.").toString()
+                is MobsterPlaybackRouter.Route.OfficialPlayer ->
+                    return@withContext JSONObject().put("ok", false)
+                        .put("error_code", "official_player_required")
+                        .put("error", "This provider requires its official embedded player.")
+                        .put("provider_id", route.providerId).toString()
+                is MobsterPlaybackRouter.Route.NativeMedia -> {
+                    Log.d("MobsterPlaybackMetrics", "source_route=native delivery=${route.delivery}")
+                    val safeHeaders = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
+                    return@withContext JSONObject()
+                        .put("ok", true)
+                        .put("url", pageUrl)
+                        .put("mime_type", route.mimeType.orEmpty())
+                        .put("http_headers", runCatching { JSONObject(safeHeaders) }.getOrDefault(JSONObject()))
+                        .toString()
+                }
+                is MobsterPlaybackRouter.Route.ResolveProvider ->
+                    Log.d("MobsterPlaybackMetrics", "source_route=provider adapter=${route.providerId}")
+                MobsterPlaybackRouter.Route.WebPageFallback -> Unit
             }
-            is MobsterPlaybackRouter.Route.ResolveProvider ->
-                Log.d("MobsterPlaybackMetrics", "source_route=provider adapter=${route.providerId}")
-            MobsterPlaybackRouter.Route.WebPageFallback -> Unit
         }
         // Playback extraction is intentionally public-media-only. Strip browser
         // cookies and non-allowlisted headers before cache-keying or provider calls.
