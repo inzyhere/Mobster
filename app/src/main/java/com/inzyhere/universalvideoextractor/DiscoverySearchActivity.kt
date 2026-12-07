@@ -1066,35 +1066,40 @@ private fun SearchResultCard(
         shape = RoundedCornerShape(MobsterCorners.card),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm), horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-            Box(Modifier.size(width = 132.dp, height = 88.dp).background(
-                MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.control)
-            ).clip(RoundedCornerShape(MobsterCorners.control)).clickable(onClick = onPlay)) {
-                if (isPreviewing) {
+        Column(Modifier.fillMaxWidth()) {
+            if (isPreviewing) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clipToBounds()) {
                     SearchInlinePreview(item = item, onDownload = onDownload)
-                } else if (item.thumbnail.isNotBlank()) {
-                    AsyncImage(model = item.thumbnail, contentDescription = item.title,
-                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    Surface(
-                        modifier = Modifier.align(Alignment.Center),
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.58f)
-                    ) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Preview",
-                            modifier = Modifier.padding(7.dp).size(22.dp), tint = Color.White)
-                    }
-                } else {
-                    Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(34.dp))
-                }
-                if (!isPreviewing && item.duration > 0) {
-                    Surface(Modifier.align(Alignment.BottomEnd).padding(5.dp),
-                        color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(5.dp)) {
-                        Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                            color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    }
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
+            Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                Box(Modifier.size(width = 132.dp, height = 88.dp).background(
+                    MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.control)
+                ).clip(RoundedCornerShape(MobsterCorners.control)).clickable(onClick = onPlay)) {
+                    if (item.thumbnail.isNotBlank()) {
+                        AsyncImage(model = item.thumbnail, contentDescription = item.title,
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        if (!isPreviewing) Surface(
+                            modifier = Modifier.align(Alignment.Center),
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.58f)
+                        ) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = "Preview",
+                                modifier = Modifier.padding(7.dp).size(22.dp), tint = Color.White)
+                        }
+                    } else {
+                        Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(34.dp))
+                    }
+                    if (item.duration > 0) {
+                        Surface(Modifier.align(Alignment.BottomEnd).padding(5.dp),
+                            color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(5.dp)) {
+                            Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
                 Text(item.title, modifier = Modifier.clickable(onClick = onPlay),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1124,6 +1129,7 @@ private fun SearchResultCard(
                     IconButton(onClick = onDownload, modifier = Modifier.size(MobsterTouchTarget.minimum)) {
                         Icon(Icons.Outlined.Download, contentDescription = "Download")
                     }
+                }
                 }
             }
         }
