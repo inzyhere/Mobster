@@ -295,9 +295,22 @@ function createGlobalDiscoveryService({
         typeof adapter.isConfigured !== "function" || adapter.isConfigured()
       );
       if (!active.length) throw discoveryError("discovery_unavailable", "No supported video discovery provider is currently configured.", 503);
-      if (active.some(adapter => adapter.providerId === "youtube")) await consumeQuota(uid);
-      const perProviderLimit = Math.max(1, Math.ceil(request.limit / active.length));
-      const outcomes = await Promise.all(active.map(async adapter => {
+      let available = active;
+      if (active.some(adapter => adapter.providerId === "youtube")) {
+        try {
+          await consumeQuota(uid);
+        } catch (error) {
+          // YouTube's daily API quota is independent of the public Archive
+          // catalogue. Exhausting one provider must not hide the other.
+          if (error.code !== "discovery_quota_exhausted") throw error;
+          available = active.filter(adapter => adapter.providerId !== "youtube");
+        }
+      }
+      if (!available.length) {
+        throw discoveryError("discovery_quota_exhausted", "Today's YouTube search quota is exhausted and no other public catalogue is available.", 429);
+      }
+      const perProviderLimit = Math.max(1, Math.ceil(request.limit / available.length));
+      const outcomes = await Promise.all(available.map(async adapter => {
         try {
           const result = await adapter.search({
             ...request, cursor: cursors[adapter.providerId] || null, limit: perProviderLimit
