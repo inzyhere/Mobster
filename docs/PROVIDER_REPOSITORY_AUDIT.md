@@ -57,3 +57,16 @@ This is a source/provenance audit, not a security certification or a claim that 
 - No third-party provider implementation copied.
 - No Mobster runtime behavior changed by this audit.
 - Next: inspect the CSX provider modules and their dependency contracts in detail, select one legally reusable and permission-safe provider, then port it behind the existing Mobster adapter interface with tests.
+
+
+## Implementation update (2026-12-08)
+
+Commit `28be9f73e7743408a67c2831cb62c79854b8d883` adds a conservative `AdNavigationPolicy` to Mobster's existing `PublicPageMetadataAdapter`.
+
+- Known advertising/tracking destination hostnames are rejected at the initial public-page URL.
+- If the HTTP client follows a redirect to a known advertising/tracking hostname, the final destination is rejected.
+- Extracted HTML metadata candidates pointing to known advertising/tracking hostnames are skipped.
+- Ordinary redirects remain enabled because legitimate hosts use redirects to reach media/CDN URLs.
+- This is a narrow hostname denylist, not a universal ad blocker. It does not guarantee removal of ads embedded in media players or ads served from first-party domains.
+- No CloudStream `.cs3` binary has been imported and no third-party provider source has been copied.
+- This change has been committed but not compiled or device-tested in this session.
