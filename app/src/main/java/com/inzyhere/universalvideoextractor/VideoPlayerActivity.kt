@@ -912,7 +912,6 @@ internal fun YouTubeCustomPlayer(
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
     var muted by remember(videoId) { mutableStateOf(autoplayMuted) }
     var captionsEnabled by remember(videoId) { mutableStateOf(false) }
-    var playerMenuExpanded by remember(videoId) { mutableStateOf(false) }
     val controlsVisibility = rememberMobsterPlayerControlsVisibility(videoId, playing, isFullscreen)
     val fullscreenControlsVisible = controlsVisibility.visible
     var playbackFeedback by remember(videoId) { mutableStateOf("") }
@@ -1220,12 +1219,11 @@ internal fun YouTubeCustomPlayer(
             )
         }
 
-        if (fullscreenControlsVisible) {
-        Row(
-            Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = {
+        MobsterPlayerTopActions(
+            controlsVisible = fullscreenControlsVisible,
+            captionsEnabled = captionsEnabled,
+            showPlayerMenu = showPlayerMenu,
+            onToggleCaptions = {
                 revealFullscreenControls()
                 webView?.evaluateJavascript("mobsterToggleCaptions()") { value ->
                     val result = runCatching {
@@ -1237,71 +1235,54 @@ internal fun YouTubeCustomPlayer(
                         Toast.makeText(context, "Loading captions…", Toast.LENGTH_SHORT).show()
                     } else Toast.makeText(context, "Captions aren't available for this video.", Toast.LENGTH_SHORT).show()
                 }
-            }) {
-                Icon(
-                    Icons.Outlined.ClosedCaption,
-                    contentDescription = if (captionsEnabled) "Turn captions off" else "Turn captions on",
-                    tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(20.dp)
+            },
+            onOpenMenu = { revealFullscreenControls() },
+            modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
+            menuContent = { closeMenu ->
+                DropdownMenuItem(
+                    text = { Text(if (muted) "Unmute" else "Mute") },
+                    leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
+                    onClick = {
+                        closeMenu()
+                        webView?.evaluateJavascript("mobsterToggleMute()") { value ->
+                            muted = value.trim() == "true"
+                        }
+                    }
                 )
+                DropdownMenuItem(
+                    text = { Text("Auto quality") },
+                    onClick = {
+                        closeMenu()
+                        webView?.evaluateJavascript("mobsterSetQuality('default')", null)
+                    }
+                )
+                listOf(
+                    "1080p" to "hd1080",
+                    "720p" to "hd720",
+                    "480p" to "large",
+                    "360p" to "medium"
+                ).forEach { (label, level) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        onClick = {
+                            closeMenu()
+                            webView?.evaluateJavascript("mobsterSetQuality('$level')") { result ->
+                                if (result?.trim() != "true") {
+                                    Toast.makeText(context, "$label quality is unavailable for this video.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    )
+                }
+                if (isFullscreen) {
+                    DropdownMenuItem(
+                        text = { Text("Download") },
+                        leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                        onClick = { closeMenu(); onDownload() }
+                    )
+                }
             }
-            if (showPlayerMenu) {
-                Box {
-                    IconButton(onClick = { revealFullscreenControls(); playerMenuExpanded = true }) {
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
-                            tint = androidx.compose.ui.graphics.Color.White)
-                    }
-                    DropdownMenu(
-                        expanded = playerMenuExpanded,
-                        onDismissRequest = { playerMenuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(if (muted) "Unmute" else "Mute") },
-                            leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
-                            onClick = {
-                                playerMenuExpanded = false
-                                webView?.evaluateJavascript("mobsterToggleMute()") { value ->
-                                    muted = value.trim() == "true"
-                                }
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Auto quality") },
-                            onClick = {
-                                playerMenuExpanded = false
-                                webView?.evaluateJavascript("mobsterSetQuality('default')", null)
-                            }
-                        )
-                        listOf(
-                            "1080p" to "hd1080",
-                            "720p" to "hd720",
-                            "480p" to "large",
-                            "360p" to "medium"
-                        ).forEach { (label, level) ->
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                onClick = {
-                                    playerMenuExpanded = false
-                                    webView?.evaluateJavascript("mobsterSetQuality('$level')") { result ->
-                                        if (result?.trim() != "true") {
-                                            Toast.makeText(context, "$label quality is unavailable for this video.", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                        if (isFullscreen) {
-                            DropdownMenuItem(
-                                text = { Text("Download") },
-                                leadingIcon = { Icon(Icons.Outlined.Download, null) },
-                                onClick = { playerMenuExpanded = false; onDownload() }
-                            )
-                        }
-                    }
-                }
-                }
-        }
-        }
+        )
         MobsterPlayerChrome(
             mediaTitle = mediaTitle,
             isFullscreen = isFullscreen,
@@ -1872,7 +1853,6 @@ fun ResolvedMediaPlayer(
         }
         var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
         var subtitlesEnabled by remember(pageUrl) { mutableStateOf(false) }
-        var playerMenuExpanded by remember(pageUrl) { mutableStateOf(false) }
         var showQualityDialog by remember(pageUrl) { mutableStateOf(false) }
         DisposableEffect(player) {
             val trackListener = object : Player.Listener {
@@ -2077,12 +2057,11 @@ fun ResolvedMediaPlayer(
 
                 // Keep the two minimal controls and hairline seek track available
                 // over the poster as well as after the first decoded frame.
-                if (fullscreenControlsVisible) {
-                Row(
-                    Modifier.align(Alignment.TopEnd).padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = {
+                MobsterPlayerTopActions(
+                    controlsVisible = fullscreenControlsVisible,
+                    captionsEnabled = subtitlesEnabled,
+                    showPlayerMenu = showPlayerMenu,
+                    onToggleCaptions = {
                         revealFullscreenControls()
                         runCatching {
                             val hasTextTracks = player.currentTracks.groups.any { group ->
@@ -2100,63 +2079,46 @@ fun ResolvedMediaPlayer(
                             android.util.Log.e("MobsterPlayer", "Could not toggle subtitles type=${error.javaClass.simpleName}")
                             Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
                         }
-                    }) {
-                        Icon(
-                            Icons.Outlined.ClosedCaption,
-                            contentDescription = if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
-                            tint = if (subtitlesEnabled) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    if (showPlayerMenu) {
-                        Box {
-                            IconButton(onClick = { revealFullscreenControls(); playerMenuExpanded = true }) {
-                                Icon(Icons.Outlined.MoreVert, contentDescription = "More player actions",
-                                    tint = androidx.compose.ui.graphics.Color.White)
+                    },
+                    onOpenMenu = { revealFullscreenControls() },
+                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(MobsterSpacing.xs),
+                    menuContent = { closeMenu ->
+                        DropdownMenuItem(
+                            text = { Text(if (muted) "Unmute" else "Mute") },
+                            leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
+                            onClick = {
+                                closeMenu()
+                                muted = !muted
+                                player.volume = if (muted) 0f else 1f
                             }
-                            DropdownMenu(
-                                expanded = playerMenuExpanded,
-                                onDismissRequest = { playerMenuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(if (muted) "Unmute" else "Mute") },
-                                    leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
-                                    onClick = {
-                                        playerMenuExpanded = false
-                                        muted = !muted
-                                        player.volume = if (muted) 0f else 1f
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Choose subtitle track") },
-                                    leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
-                                    onClick = {
-                                        playerMenuExpanded = false
-                                        showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
-                                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Video quality") },
-                                    onClick = {
-                                        playerMenuExpanded = false
-                                        showQualityDialog = true
-                                    }
-                                )
-                                if (isFullscreen) {
-                                    DropdownMenuItem(
-                                        text = { Text("Download") },
-                                        leadingIcon = { Icon(Icons.Outlined.Download, null) },
-                                        onClick = { playerMenuExpanded = false; onDownload() }
-                                    )
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Choose subtitle track") },
+                            leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
+                            onClick = {
+                                closeMenu()
+                                showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                    Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
                                 }
                             }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Video quality") },
+                            onClick = {
+                                closeMenu()
+                                showQualityDialog = true
+                            }
+                        )
+                        if (isFullscreen) {
+                            DropdownMenuItem(
+                                text = { Text("Download") },
+                                leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                                onClick = { closeMenu(); onDownload() }
+                            )
                         }
-                        }
-                }
-                }
-                MobsterPlayerChrome(
+                    }
+                )
+        MobsterPlayerChrome(
                     mediaTitle = mediaTitle,
                     isFullscreen = isFullscreen,
                     controlsVisible = fullscreenControlsVisible,
