@@ -440,7 +440,6 @@ private fun PlayerScreen(
                                 .put("channel_id", item.channelId)
                                 .put("creator_id", item.channelId)
                                 .put("channel_url", item.channelUrl)
-                                .put("category", title)
                         )
                     }
                 }
