@@ -1,0 +1,29 @@
+[package]
+name = "mobster-search-node"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Standalone, zero-cost-first search node prototype for Mobster"
+
+[[bin]]
+name = "mobster-search"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["json", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tantivy = "0.26"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
