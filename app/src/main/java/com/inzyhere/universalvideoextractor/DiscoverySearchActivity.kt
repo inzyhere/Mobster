@@ -328,7 +328,7 @@ private fun DiscoverySearchScreen(
     }
 
 
-    fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false) {
+    fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false, attempt: Int = 0) {
         val clean = term.trim()
         if (clean.isBlank() || (append && loading)) return
         if (tab == "Web") {
@@ -540,8 +540,17 @@ private fun DiscoverySearchScreen(
                 }
             } catch (error: Exception) {
                 if (requestId == searchGeneration) {
-                    status = "Search failed. Check your connection and try again."
+                    status = if (results.isNotEmpty()) "${results.size} results · refreshing sources…" else "Search failed · retrying…"
                     android.util.Log.e("MobsterSearch", "Discovery search failed", error)
+                    if (attempt < 2) {
+                        scope.launch {
+                            delay(900L * (attempt + 1))
+                            while (loading && requestId == searchGeneration) delay(100)
+                            if (requestId == searchGeneration && query.trim() == clean && selectedTab == tab) {
+                                runSearch(clean, tab, append = append, attempt = attempt + 1)
+                            }
+                        }
+                    }
                 }
             } finally {
                 if (requestId == searchGeneration) loading = false
