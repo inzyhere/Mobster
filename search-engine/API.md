@@ -26,7 +26,7 @@ This endpoint reports process health only. It does not claim that the crawler, f
 
 GET /status
 
-Returns local operational counters, including the indexed document count, WARC archive size, last indexed WARC byte offset, and SQLite frontier counts (queued, leased, done, failed). It is intended for the local operator and does not reveal URLs, page contents, secrets, or peer credentials. A missing WARC archive is reported as null bytes; an unreadable/corrupt checkpoint or frontier returns 500 rather than silently reporting a false zero. Like the rest of this prototype API, the endpoint is loopback-only.
+Returns local operational counters, including the indexed document count, WARC archive size and modification time, last indexed WARC byte offset, estimated unindexed archive bytes, whether the checkpoint is ahead of the archive, and SQLite frontier counts (queued, leased, done, failed). The byte difference is an operational estimate, not a guarantee that all trailing bytes form complete WARC records. It is intended for the local operator and does not reveal URLs, page contents, secrets, or peer credentials. A missing WARC archive is reported as null bytes; an unreadable/corrupt checkpoint or frontier returns 500 rather than silently reporting a false zero. Like the rest of this prototype API, the endpoint is loopback-only.
 
 ## Search
 
