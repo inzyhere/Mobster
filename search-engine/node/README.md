@@ -1,6 +1,6 @@
-# Mobster Search Node — first executable milestone
+# Mobster Search Node — crawler and federation foundations
 
-This crate is the first isolated implementation milestone. It is a local full-text index and HTTP search API, not yet a crawler or a federated network.
+This crate contains a local Tantivy search API plus source-level foundations for a durable crawler frontier and trusted-peer result federation. The frontier is not yet connected to a network fetch worker, and peer rank fusion is not yet connected to network query fan-out. These additions remain uncompiled and unexecuted in the current environment.
 
 ## Requirements
 
@@ -68,10 +68,10 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 - A trusted-peer registry and reciprocal-rank fusion module are implemented in source. Peer configuration is operator-pinned and HTTPS-only; results are URL-validated, deduplicated and host-diversified without comparing raw scores across indexes. Network query fan-out, peer identity proof, authentication and signed shard transfer are not implemented yet.
 - A durable SQLite crawl frontier is implemented in source: deduplicated URL enqueue, global/per-host queue caps, depth limits, atomic leases, crash recovery of expired leases, retry/failure transitions, and persisted per-origin scheduling state. It is not yet connected to an HTTP fetcher, robots parser, WARC append, or Tantivy ingestion.
 - No network fetch loop yet. The frontier deliberately performs no network I/O; a crawler worker must validate and DNS-pin each request, enforce robots/noindex and redirects, apply origin delays, archive the response, then index it.
-- Network crawling and the SQLite frontier are not implemented. WARC replay is implemented in source but not compiled or executed; JSONL remains the deterministic seed-ingestion path. Full power-loss durability and directory-entry durability have not been established.
-- No federation or peer discovery yet.
+- WARC replay, the SQLite frontier, and federation utilities have not been compiled or executed. JSONL remains the deterministic seed-ingestion path. Full power-loss durability and directory-entry durability have not been established.
+- Peer discovery is intentionally absent: operators must configure trusted peers explicitly. The current registry does not prove remote node identity or authenticate requests; it is not safe to enable public federation yet.
 - No authentication, TLS termination, or public-network deployment.
 - No production performance or search-quality claims.
 - The index and source JSONL corpus are local finite storage; capacity is not unlimited.
 
-This milestone exists to make the indexing and query path executable and testable before adding crawling, durable WARC storage, or federation.
+This milestone is still a development prototype. Do not expose it publicly or integrate it into Mobster until the network fetcher, robots/noindex policy, DNS pinning, authenticated peer transport, recovery behavior, and all Rust tests have been executed and reviewed.
