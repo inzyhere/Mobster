@@ -326,6 +326,28 @@ impl Frontier {
         Ok(())
     }
 
+    /// Extend a live lease only if the caller still owns the exact lease
+    /// deadline it received. This is a fencing check against stale workers.
+    pub fn renew_lease(
+        &mut self,
+        url: &str,
+        expected_lease_until: i64,
+        now: i64,
+        lease_seconds: i64,
+    ) -> Result<Option<i64>> {
+        if lease_seconds <= 0 || lease_seconds > MAX_LEASE_SECONDS {
+            bail!("lease duration must be between 1 and {MAX_LEASE_SECONDS} seconds");
+        }
+        let next_lease_until = now.saturating_add(lease_seconds);
+        let changed = self.connection.execute(
+            "UPDATE frontier SET lease_until = ?3
+             WHERE url = ?1 AND state = 'leased'
+               AND lease_until = ?2 AND lease_until > ?4",
+            params![url, expected_lease_until, next_lease_until, now],
+        )?;
+        Ok((changed == 1).then_some(next_lease_until))
+    }
+
     pub fn mark_done(&mut self, url: &str) -> Result<bool> {
         let changed = self.connection.execute(
             "UPDATE frontier SET state = 'done', lease_until = NULL, last_error = NULL
@@ -501,6 +523,18 @@ mod tests {
         let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
         assert!(frontier.enqueue("https://example.org/a", "example.org", MAX_DEPTH + 1, 0, 10).is_err());
         assert!(frontier.claim_due(0, MAX_LEASE_SECONDS + 1, 10).is_err());
+    }
+
+    #[test]
+    fn lease_renewal_requires_the_exact_live_lease_deadline() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://example.org/a", "example.org", 0, 1, 10).unwrap();
+        let job = frontier.claim_url("https://example.org/a", 1, 30).unwrap().unwrap();
+        let renewed = frontier.renew_lease(&job.url, job.lease_until, 10, 60).unwrap().unwrap();
+        assert_eq!(renewed, 70);
+        assert!(frontier.renew_lease(&job.url, job.lease_until, 11, 60).unwrap().is_none());
+        assert!(frontier.renew_lease(&job.url, renewed, 71, 60).unwrap().is_none());
     }
 
     #[test]
