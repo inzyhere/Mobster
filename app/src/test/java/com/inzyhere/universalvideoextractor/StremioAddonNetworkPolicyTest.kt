@@ -29,6 +29,14 @@ class StremioAddonNetworkPolicyTest {
         assertFalse(StremioAddonNetworkPolicy.hasOnlyPublicAddresses(emptyList()))
     }
 
+    @Test fun rejectsIpv6SpecialPurposeAndDocumentationAnswers() {
+        assertTrue(StremioAddonNetworkPolicy.isPublicAddress(InetAddress.getByName("2606:4700:4700::1111")))
+        assertFalse(StremioAddonNetworkPolicy.isPublicAddress(InetAddress.getByName("2001:db8::1")))
+        assertFalse(StremioAddonNetworkPolicy.isPublicAddress(InetAddress.getByName("2001:20::1")))
+        assertFalse(StremioAddonNetworkPolicy.isPublicAddress(InetAddress.getByName("3fff::1")))
+        assertFalse(StremioAddonNetworkPolicy.isPublicAddress(InetAddress.getByName("fd00::1")))
+    }
+
     @Test fun redirectsAreResolvedAndRevalidated() {
         assertEquals("https://cdn.example.org/manifest.json",
             StremioAddonNetworkPolicy.resolveAllowedRedirect(
