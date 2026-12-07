@@ -1,0 +1,121 @@
+use anyhow::{Context, Result, anyhow};
+use flate2::{Compression, write::GzEncoder};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use url::Url;
+use uuid::Uuid;
+
+/// Append one complete WARC response record as its own gzip member.
+/// Multiple calls can append members to the same .warc.gz file.
+pub fn append_response(
+    archive_path: &Path,
+    target_url: &str,
+    status_line: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+) -> Result<()> {
+    let parsed = Url::parse(target_url).context("invalid WARC target URL")?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(anyhow!("WARC target must use HTTP or HTTPS"));
+    }
+    if status_line.contains('\r') || status_line.contains('\n') {
+        return Err(anyhow!("invalid HTTP status line"));
+    }
+
+    let mut http_message = Vec::with_capacity(body.len().saturating_add(512));
+    http_message.extend_from_slice(status_line.as_bytes());
+    http_message.extend_from_slice(b"\r\n");
+    for (name, value) in headers {
+        if name.is_empty()
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || value.contains('\r')
+            || value.contains('\n')
+        {
+            return Err(anyhow!("invalid HTTP header"));
+        }
+        http_message.extend_from_slice(name.as_bytes());
+        http_message.extend_from_slice(b": ");
+        http_message.extend_from_slice(value.as_bytes());
+        http_message.extend_from_slice(b"\r\n");
+    }
+    http_message.extend_from_slice(b"\r\n");
+    http_message.extend_from_slice(body);
+
+    let date = OffsetDateTime::now_utc().format(&Rfc3339)?;
+    let record_id = Uuid::new_v4();
+    let warc_header = format!(
+        "WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:uuid:{record_id}>\r\nWARC-Date: {date}\r\nWARC-Target-URI: {}\r\nWARC-Content-Type: application/http; msgtype=response\r\nContent-Length: {}\r\n\r\n",
+        parsed,
+        http_message.len()
+    );
+
+    if let Some(parent) = archive_path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("create WARC directory {}", parent.display()))?;
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(archive_path)
+        .with_context(|| format!("open WARC archive {}", archive_path.display()))?;
+    let mut encoder = GzEncoder::new(file, Compression::default());
+    encoder.write_all(warc_header.as_bytes())?;
+    encoder.write_all(&http_message)?;
+    encoder.write_all(b"\r\n\r\n")?;
+    encoder.finish().context("finish WARC gzip member")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::read::MultiGzDecoder;
+    use std::io::Read;
+
+    #[test]
+    fn appends_independent_warc_gzip_members() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("crawl.warc.gz");
+        append_response(
+            &path,
+            "https://example.org/",
+            "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html".into())],
+            b"<title>Example</title>",
+        ).unwrap();
+        append_response(
+            &path,
+            "https://example.org/about",
+            "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html".into())],
+            b"<title>About</title>",
+        ).unwrap();
+
+        let file = std::fs::File::open(path).unwrap();
+        let mut decoder = MultiGzDecoder::new(file);
+        let mut contents = String::new();
+        decoder.read_to_string(&mut contents).unwrap();
+        assert!(contents.contains("WARC/1.1"));
+        assert!(contents.contains("https://example.org/"));
+        assert!(contents.contains("https://example.org/about"));
+        assert!(contents.contains("<title>About</title>"));
+    }
+
+    #[test]
+    fn rejects_non_http_targets_and_header_injection() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("bad.warc.gz");
+        assert!(append_response(&path, "file:///etc/passwd", "HTTP/1.1 200 OK", &[], b"x").is_err());
+        assert!(append_response(
+            &path,
+            "https://example.org/",
+            "HTTP/1.1 200 OK",
+            &[("X-Test".into(), "ok\r\nInjected: yes".into())],
+            b"x",
+        ).is_err());
+    }
+}
