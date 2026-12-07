@@ -53,13 +53,14 @@ Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing me
 
 - 400: empty query, query longer than 512 Unicode characters, or query parser rejected the expression.
 - 500: index/search worker failure.
-- 503: search worker semaphore is closed during shutdown.
+- 503: all four search workers are occupied, the semaphore is closed during shutdown, or search capacity is otherwise unavailable. Requests do not wait in an unbounded queue; clients may retry shortly.
 
 ## Resource protection
 
 - Query length is bounded; oversized queries are rejected rather than silently truncated.
 - Page and result count are bounded.
 - At most four blocking search workers run concurrently in the prototype.
+- Requests fail fast with 503 when all four worker slots are occupied; they do not accumulate in an unbounded semaphore wait queue.
 - Tantivy operations run on Tokio blocking workers, not on the async executor.
 - The API is loopback-only.
 
