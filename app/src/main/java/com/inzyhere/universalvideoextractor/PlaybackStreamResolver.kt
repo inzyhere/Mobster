@@ -108,11 +108,13 @@ internal object PlaybackStreamResolver {
         pageUrl: String,
         headersJson: String,
         preferredVideoCodec: String? = null,
-        maxVideoHeight: Int? = null
+        maxVideoHeight: Int? = null,
+        contentContext: CatalogContentContext? = null
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest((pageUrl + "\u0000" + headersJson + "\u0000" +
-                preferredVideoCodec.orEmpty() + "\u0000" + (maxVideoHeight ?: 0)).toByteArray(Charsets.UTF_8))
+                preferredVideoCodec.orEmpty() + "\u0000" + (maxVideoHeight ?: 0) + "\u0000" +
+                contentContext?.toJsonString().orEmpty()).toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 
@@ -189,7 +191,8 @@ internal object PlaybackStreamResolver {
         headersJson: String,
         forceRefresh: Boolean = false,
         preferredVideoCodec: String? = null,
-        maxVideoHeight: Int? = null
+        maxVideoHeight: Int? = null,
+        contentContext: CatalogContentContext? = null
     ): String = withContext(Dispatchers.IO) {
         when (val route = MobsterPlaybackRouter.route(pageUrl)) {
             MobsterPlaybackRouter.Route.Invalid ->
@@ -221,7 +224,7 @@ internal object PlaybackStreamResolver {
         // Playback extraction is intentionally public-media-only. Strip browser
         // cookies and non-allowlisted headers before cache-keying or provider calls.
         val safeHeadersJson = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
-        val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec, maxVideoHeight)
+        val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec, maxVideoHeight, contentContext)
         val keyLockEntry = mutexFor(key)
         val keyMutex = keyLockEntry.mutex
         val wasInFlight = synchronized(lock) {
@@ -262,7 +265,12 @@ internal object PlaybackStreamResolver {
             }.getOrDefault(emptyMap())
             val payload = when (val result = extractionEngine.resolve(
                 MobsterExtractionEngine.Request(
-                    pageUrl, requestHeaders, forceRefresh, preferredVideoCodec, maxVideoHeight
+                    sourceUrl = pageUrl,
+                    headers = requestHeaders,
+                    forceRefresh = forceRefresh,
+                    preferredVideoCodec = preferredVideoCodec,
+                    maxVideoHeight = maxVideoHeight,
+                    contentContext = contentContext?.takeIf { it.isValid() }
                 )
             )) {
                 is MobsterExtractionEngine.Attempt.Success -> {
