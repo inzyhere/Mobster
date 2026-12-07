@@ -1,0 +1,76 @@
+# Mobster Search API contract
+
+**Version:** v1 prototype  
+**Status:** Local-node API only; not approved for public production exposure.
+
+## Transport
+
+The prototype serves HTTP on loopback only. Binding to a non-loopback address is rejected until authentication, TLS termination, rate limiting, abuse controls and operational monitoring exist.
+
+Default address: 127.0.0.1:8787
+
+## Health
+
+GET /healthz
+
+Success response:
+
+    {
+      "status": "ok",
+      "service": "mobster-search"
+    }
+
+This endpoint reports process health only. It does not claim that the crawler, federation or index freshness is healthy.
+
+## Search
+
+GET /v1/search?q={query}&page={page}&limit={limit}
+
+Parameters:
+- q: required UTF-8 query, maximum 512 Unicode characters.
+- page: optional zero-based page, default 0, capped at 100.
+- limit: optional result count, default 10, clamped to 1–20.
+
+Success response:
+
+    {
+      "query": "robots",
+      "page": 0,
+      "has_more": false,
+      "results": [
+        {
+          "title": "Robots Exclusion Protocol",
+          "url": "https://example.org/robots",
+          "domain": "example.org",
+          "snippet": "The Robots Exclusion Protocol..."
+        }
+      ]
+    }
+
+Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing metadata.
+
+## Errors
+
+- 400: empty query or query parser rejected the expression.
+- 500: index/search worker failure.
+- 503: search worker semaphore is closed during shutdown.
+
+## Resource protection
+
+- Query length is bounded.
+- Page and result count are bounded.
+- At most four blocking search workers run concurrently in the prototype.
+- Tantivy operations run on Tokio blocking workers, not on the async executor.
+- The API is loopback-only.
+
+## Deliberately absent
+
+- Authentication and public Internet exposure.
+- Crawler status, indexing freshness, and partial-network metadata.
+- Federation and peer selection.
+- Provider fallback.
+- Ads, sponsored results or analytics.
+- Search suggestions and autocomplete.
+- Any dependency from Mobster's existing backend or Android app.
+
+These are not forgotten features. They are excluded until the underlying engine is proven and each addition has a clear user benefit.
