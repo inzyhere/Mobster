@@ -397,6 +397,7 @@ class MobsterPlaybackService : MediaSessionService() {
             return
         }
         val pageUrl = json.optString("page_url")
+        val contentContext = CatalogContentContext.fromJson(json.optJSONObject("content_context"))
         if (pageUrl.startsWith("https://") || pageUrl.startsWith("http://")) {
             // CDN URLs are commonly signed and short-lived. Re-extract from the
             // original page after process death instead of blindly replaying them.
@@ -414,7 +415,8 @@ class MobsterPlaybackService : MediaSessionService() {
                         this@MobsterPlaybackService,
                         pageUrl,
                         JSONObject(resolverHeaders).toString(),
-                        forceRefresh = true
+                        forceRefresh = true,
+                        contentContext = contentContext
                     )
                     val fresh = JSONObject(raw)
                     require(fresh.optBoolean("ok")) {
@@ -424,6 +426,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     val source = createResolvedMediaSource(fresh)
                     val freshDescriptor = JSONObject()
                         .put("page_url", pageUrl)
+                        .put("content_context", contentContext?.toJson())
                         .put("stream_url", fresh.optString("url"))
                         .put("headers", fresh.optJSONObject("http_headers") ?: JSONObject())
                     if (fresh.optString("video_url").isNotBlank() && fresh.optString("audio_url").isNotBlank()) {
