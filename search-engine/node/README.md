@@ -21,6 +21,7 @@ cargo build --release
 ```sh
 cargo run -- init ./data
 cargo run -- ingest-jsonl ./fixtures/seed.jsonl ./data
+cargo run -- ingest-warc ./data/crawl.warc.gz ./data
 cargo run -- serve ./data 127.0.0.1:8787
 ```
 
@@ -41,6 +42,8 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 
 - Local Tantivy index and HTTP search API implemented in source.
 - JSONL seed-corpus ingestion implemented for deterministic development tests.
+- `ingest-warc <file.warc.gz> [data-dir]` replays recovered WARC response records into Tantivy; replay is bounded per gzip member and replaces prior records by normalized URL.
+- WARC replay currently indexes UTF-8 `text/html` and `text/plain` responses with identity content encoding. HTML tags are stripped and the title element is extracted; compressed HTTP entity bodies and richer metadata extraction are not yet supported.
 - Append-only gzip-member WARC response writer implemented with bounded member recovery, CRC/WARC-envelope validation, and tests in source.
 - WARC recovery retains the contiguous prefix of complete valid gzip members and truncates an incomplete/corrupt final tail; each completed append is followed by a file sync.
 - WARC writer rejects response bodies above 10 MiB, aggregate HTTP headers above 64 KiB, target URLs above 2 KiB, and status lines above 128 bytes.
