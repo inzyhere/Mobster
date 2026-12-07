@@ -22,11 +22,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,6 +50,58 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/**
+ * Shared caption and overflow-action row. Provider-specific menu items are
+ * supplied by the playback adapter, while placement and interaction stay common.
+ */
+@Composable
+internal fun MobsterPlayerTopActions(
+    controlsVisible: Boolean,
+    captionsEnabled: Boolean,
+    showPlayerMenu: Boolean,
+    onToggleCaptions: () -> Unit,
+    onOpenMenu: () -> Unit,
+    modifier: Modifier = Modifier,
+    menuContent: @Composable (closeMenu: () -> Unit) -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    if (controlsVisible) {
+        Row(
+            modifier,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onToggleCaptions) {
+                Icon(
+                    Icons.Outlined.ClosedCaption,
+                    contentDescription = if (captionsEnabled) "Turn captions off" else "Turn captions on",
+                    tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            if (showPlayerMenu) {
+                Box {
+                    IconButton(onClick = {
+                        onOpenMenu()
+                        menuExpanded = true
+                    }) {
+                        Icon(
+                            Icons.Outlined.MoreVert,
+                            contentDescription = "More player actions",
+                            tint = Color.White
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        menuContent { menuExpanded = false }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * One visibility timer and interaction-reset contract for every Mobster player.
