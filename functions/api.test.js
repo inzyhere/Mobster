@@ -44,7 +44,7 @@ test("global video discovery requires authentication and forwards bounded search
   const result = await invoke(handler, {
     path: "/v1/discover/videos",
     headers: { authorization: "Bearer valid-token" },
-    query: { q: "Indian railways", limit: "10", region: "IN", lang: "hi", cursor: "page_2" }
+    query: { q: "Indian railways", limit: "10", region: "IN", lang: "hi", cursor: "x".repeat(300) }
   });
   assert.equal(result.statusCode, 200);
   assert.equal(received.uid, "verified-viewer");
@@ -52,7 +52,7 @@ test("global video discovery requires authentication and forwards bounded search
   assert.equal(received.limit, 10);
   assert.equal(received.regionCode, "IN");
   assert.equal(received.language, "hi");
-  assert.equal(received.cursor, "page_2");
+  assert.equal(received.cursor.length, 300);
   assert.deepEqual(result.json.data.items, []);
 });
 
