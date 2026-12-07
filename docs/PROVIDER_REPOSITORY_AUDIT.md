@@ -208,3 +208,25 @@ Mobster decision:
 - The Apache-2.0 label on the Kitsu API documentation site must not be interpreted as an Apache licence for Kitsu's underlying catalogue data, artwork, or API service.
 - Therefore the Kitsu anime API is a technical candidate only, not yet approved for production use. Do not ship it until the service Terms of Service and any data/image attribution requirements can be reviewed through an accessible authoritative copy or confirmed directly with Kitsu.
 - CSX uses a Kitsu/Stremio-hosted catalogue endpoint; Mobster's possible direct integration with the first-party kitsu.io JSON:API would be a new implementation, not a port of CSX's Stremio proxy.
+
+### CineStream resolver review — dispatch, sessions, and first resolver batch (2026-12-08)
+
+A deeper line-by-line review of the opening portion of `CineStreamExtractors.kt`, together with the module's `Extractors.kt` and provider entry point, found the following:
+
+- `invokeAllSources` and `invokeAllAnimeSources` dispatch work through the configured CineStream provider order. Dynamic Stremio add-ons are separately converted into executable actions.
+- Stremio add-ons are user-configurable and are dispatched by declared type into stream, torrent, or subtitle handling. This is not a curated list of Mobster-approved public sources. A Mobster implementation must not inherit arbitrary add-on URL execution or treat a user-configured add-on as trusted.
+- The shared `cfGet`/`cfPost` helpers retry 403/503 responses using CloudStream's CloudflareKiller and saved/WebView cookies. This is access-challenge handling, not ordinary public API networking. Do not port it into Mobster.
+- The Showbox path reads a user-stored token and uses it in downstream requests. The inspected code also writes that token into debug logs. This is a sensitive-credential logging risk in the source project and is an explicit reason not to reuse this implementation.
+- The Showbox path resolves media through a separate account/token-dependent service flow. It is not a public catalogue API and is not suitable for a generic public-source adapter.
+- The inspected Akwam path performs title/year search, checks the returned IMDb identifier, then follows multiple site-specific download pages before producing a media link. This is a third-party site scraper/link chain, not a documented public media API. No content authorization or service permission was established.
+- The separate `Extractors.kt` contains CloudStream-specific host extractors and service-specific request/token logic (the inspected opening section includes a Gofile API account-token flow). These helpers are tightly coupled to CloudStream and individual host behavior; they are not drop-in Mobster adapters.
+
+#### Batch decision
+
+- Reject the dynamic Stremio torrent/subtitle execution bundle for the current Mobster provider integration. A future Stremio metadata or official embed integration would require a separately defined, constrained contract and source-by-source approval.
+- Reject Cloudflare challenge solving, WebView-cookie reuse, and account/token-dependent resolver flows.
+- Reject site-specific scrape-and-follow download chains absent clear authorization and a stable documented API contract.
+- Treat credential exposure in source logging as a security finding; Mobster must never log access tokens, cookies, authorization headers, or full credential-bearing request/response objects.
+- No code from this batch was copied. No Mobster runtime code was changed, compiled, or device-tested by this review.
+
+This is a bounded static review of the inspected source ranges, not an exhaustive audit of every resolver function or a runtime test.
