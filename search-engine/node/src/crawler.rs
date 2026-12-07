@@ -16,6 +16,7 @@ use crate::{
 const ROBOTS_CACHE_MAX_AGE_SECONDS: i64 = 86_400;
 const ROBOTS_RETRY_SECONDS: i64 = 60;
 const MAX_REDIRECTS: usize = 5;
+const LEASE_RENEWAL_SECONDS: i64 = 3_600;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrawlOutcome {
@@ -34,7 +35,30 @@ fn polite_delay_ms(policy: &RobotsPolicy) -> u64 {
 }
 
 fn delay_seconds(delay_ms: u64) -> i64 {
-    delay_ms.saturating_add(999) / 1_000.min(i64::MAX as u64) as i64
+    let seconds = delay_ms.saturating_add(999) / 1_000;
+    seconds.min(i64::MAX as u64) as i64
+}
+
+async fn wait_with_lease(frontier: &mut Frontier, job: &mut CrawlJob, delay_ms: u64) -> Result<()> {
+    let mut remaining = delay_seconds(delay_ms).max(0) as u64;
+    while remaining > 0 {
+        let chunk = remaining.min(30);
+        tokio::time::sleep(Duration::from_secs(chunk)).await;
+        remaining -= chunk;
+        if remaining > 0 {
+            let now = unix_now();
+            let Some(next_lease_until) = frontier.renew_lease(
+                &job.url,
+                job.lease_until,
+                now,
+                LEASE_RENEWAL_SECONDS,
+            )? else {
+                return Err(anyhow!("crawl lease was lost while waiting for origin politeness delay"));
+            };
+            job.lease_until = next_lease_until;
+        }
+    }
+    Ok(())
 }
 
 fn schedule_origin(frontier: &mut Frontier, host: &str, now: i64, delay_ms: u64) -> Result<()> {
@@ -81,7 +105,7 @@ async fn ensure_robots(
             Ok(response) => response,
             Err(error) => {
                 let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-                frontier.retry_at(original_job_url, retry_at, &format!("robots fetch failed: {error}"))?;
+                frontier.retry_at(&job.url, retry_at, &format!("robots fetch failed: {error}"))?;
                 return Ok(None);
             }
         };
@@ -102,18 +126,18 @@ async fn ensure_robots(
 
     let Some(response) = fetched else {
         let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-        frontier.retry_at(original_job_url, retry_at, "robots redirect chain failed")?;
+        frontier.retry_at(&job.url, retry_at, "robots redirect chain failed")?;
         return Ok(None);
     };
 
     if response.status_code == 429 || (500..=599).contains(&response.status_code) {
         let retry_at = now.saturating_add(retry_after_seconds(&response, 1));
-        frontier.retry_at(original_job_url, retry_at, "robots endpoint temporarily unavailable")?;
+        frontier.retry_at(&job.url, retry_at, "robots endpoint temporarily unavailable")?;
         return Ok(None);
     }
     if (200..=299).contains(&response.status_code) && response.body.len() > 512 * 1024 {
         let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-        frontier.retry_at(original_job_url, retry_at, "robots response exceeds 512 KiB")?;
+        frontier.retry_at(&job.url, retry_at, "robots response exceeds 512 KiB")?;
         return Ok(None);
     }
 
@@ -122,18 +146,19 @@ async fn ensure_robots(
             Ok(body) => body,
             Err(error) => {
                 let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-                frontier.retry_at(original_job_url, retry_at, &format!("robots.txt is not valid UTF-8: {error}"))?;
+                frontier.retry_at(&job.url, retry_at, &format!("robots.txt is not valid UTF-8: {error}"))?;
                 return Ok(None);
             }
         }
     } else {
         String::new()
     };
+
     let policy = match RobotsPolicy::from_http(response.status_code, &body) {
         Ok(policy) => policy,
         Err(error) => {
             let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-            frontier.retry_at(original_job_url, retry_at, &format!("robots parse failed: {error}"))?;
+            frontier.retry_at(&job.url, retry_at, &format!("robots parse failed: {error}"))?;
             return Ok(None);
         }
     };
@@ -175,7 +200,13 @@ fn enqueue_discovered_links(
     for link in links {
         let parsed = crate::url_safety::validate_crawl_url(&link)?;
         let Some(host) = parsed.host_str() else { continue };
-        if frontier.enqueue(parsed.as_str(), &host.to_ascii_lowercase(), depth.saturating_add(1), now, 1_000)? {
+        if frontier.enqueue(
+            parsed.as_str(),
+            &host.to_ascii_lowercase(),
+            depth.saturating_add(1),
+            now,
+            1_000,
+        )? {
             accepted += 1;
         }
     }
@@ -243,7 +274,7 @@ pub async fn crawl_one(
         let delay_ms = polite_delay_ms(&policy);
         schedule_origin(frontier, &host, unix_now(), delay_ms)?;
 
-        if (response.status_code == 429) || (500..=599).contains(&response.status_code) {
+        if response.status_code == 429 || (500..=599).contains(&response.status_code) {
             let now = unix_now();
             let retry_at = now.saturating_add(retry_after_seconds(&response, job.attempts));
             frontier.retry_at(&job.url, retry_at, &format!("origin returned HTTP {}", response.status_code))?;
