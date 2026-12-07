@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   createYouTubeDiscoveryAdapter,
+  createInternetArchiveDiscoveryAdapter,
   createGlobalDiscoveryService,
   normalizeSearchRequest,
   youtubeQuotaDayKey
@@ -232,4 +233,100 @@ test("missing provider credentials do not consume the shared search quota", asyn
     error => error.status === 503 && error.code === "discovery_unavailable"
   );
   assert.equal(documents.size, 0);
+});
+
+
+test("Internet Archive adapter returns safe public moving-image records and paginates", async () => {
+  let requested;
+  const adapter = createInternetArchiveDiscoveryAdapter({
+    fetchImpl: async url => {
+      requested = new URL(url);
+      return response({
+        response: {
+          numFound: 25,
+          docs: [{
+            identifier: "public-film_01",
+            title: "Public Film",
+            description: "A public domain film",
+            creator: ["Archive Creator"],
+            date: "1940"
+          }, {
+            identifier: "../unsafe",
+            title: "Unsafe identifier"
+          }]
+        }
+      });
+    }
+  });
+  const result = await adapter.search({ query: "public film", limit: 10 });
+  assert.equal(requested.hostname, "archive.org");
+  assert.match(requested.searchParams.get("q"), /mediatype:movies/);
+  assert.equal(requested.searchParams.get("rows"), "10");
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].providerId, "internet_archive");
+  assert.equal(result.items[0].canonicalUrl, "https://archive.org/details/public-film_01");
+  assert.equal(result.items[0].creatorName, "Archive Creator");
+  assert.equal(result.nextCursor, "2");
+});
+
+test("global discovery merges independent providers and carries provider-specific cursors", async () => {
+  const received = [];
+  const service = createGlobalDiscoveryService({
+    adapters: [
+      {
+        providerId: "youtube",
+        search: async input => {
+          received.push({ provider: "youtube", cursor: input.cursor, limit: input.limit });
+          return {
+            providerId: "youtube",
+            items: [{ contentId: "yt:1" }, { contentId: "yt:2" }],
+            nextCursor: "youtube-next"
+          };
+        }
+      },
+      {
+        providerId: "internet_archive",
+        search: async input => {
+          received.push({ provider: "internet_archive", cursor: input.cursor, limit: input.limit });
+          return {
+            providerId: "internet_archive",
+            items: [{ contentId: "ia:1" }, { contentId: "ia:2" }],
+            nextCursor: "2"
+          };
+        }
+      }
+    ]
+  });
+  const first = await service.search({ query: "public films", limit: 4 });
+  assert.deepEqual(first.items.map(item => item.contentId), ["yt:1", "ia:1", "yt:2", "ia:2"]);
+  assert.equal(first.providerId, "multi");
+  assert.ok(first.nextCursor.startsWith("g1."));
+  await service.search({ query: "public films", limit: 4, cursor: first.nextCursor });
+  assert.deepEqual(received.slice(2), [
+    { provider: "youtube", cursor: "youtube-next", limit: 2 },
+    { provider: "internet_archive", cursor: "2", limit: 2 }
+  ]);
+});
+
+test("Internet Archive results survive an unavailable YouTube provider", async () => {
+  const service = createGlobalDiscoveryService({
+    adapters: [
+      {
+        providerId: "youtube",
+        search: async () => { throw Object.assign(new Error("offline"), { code: "provider_search_failed" }); }
+      },
+      {
+        providerId: "internet_archive",
+        search: async () => ({
+          providerId: "internet_archive",
+          items: [{ contentId: "ia:available" }],
+          nextCursor: null
+        })
+      }
+    ]
+  });
+  const result = await service.search({ query: "public films", limit: 10 });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].contentId, "ia:available");
+  assert.deepEqual(result.providerErrors, [{ providerId: "youtube", code: "provider_search_failed" }]);
 });
