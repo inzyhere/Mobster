@@ -111,19 +111,23 @@ async fn ensure_robots(
         frontier.retry_at(original_job_url, retry_at, "robots endpoint temporarily unavailable")?;
         return Ok(None);
     }
-    if response.body.len() > 512 * 1024 {
+    if (200..=299).contains(&response.status_code) && response.body.len() > 512 * 1024 {
         let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
         frontier.retry_at(original_job_url, retry_at, "robots response exceeds 512 KiB")?;
         return Ok(None);
     }
 
-    let body = match String::from_utf8(response.body.clone()) {
-        Ok(body) => body,
-        Err(error) => {
-            let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
-            frontier.retry_at(original_job_url, retry_at, &format!("robots.txt is not valid UTF-8: {error}"))?;
-            return Ok(None);
+    let body = if (200..=299).contains(&response.status_code) {
+        match String::from_utf8(response.body.clone()) {
+            Ok(body) => body,
+            Err(error) => {
+                let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+                frontier.retry_at(original_job_url, retry_at, &format!("robots.txt is not valid UTF-8: {error}"))?;
+                return Ok(None);
+            }
         }
+    } else {
+        String::new()
     };
     let policy = match RobotsPolicy::from_http(response.status_code, &body) {
         Ok(policy) => policy,
