@@ -24,6 +24,12 @@ internal class StremioCatalogRepository(
     private val source: StremioCatalogSource,
     private val transport: StremioAddonManifestTransport = StremioAddonManifestTransport()
 ) {
+    suspend fun manifest(): StremioAddonManifest = withContext(Dispatchers.IO) {
+        transport.fetchAndParse(source.manifestUrl)
+            .takeIf { it.canResolveCatalogueContent() }
+            ?: throw IllegalStateException("Managed source does not support catalogue metadata")
+    }
+
     suspend fun catalog(
         type: String,
         catalogId: String,
