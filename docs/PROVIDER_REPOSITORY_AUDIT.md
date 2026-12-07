@@ -203,3 +203,8 @@ Mobster decision:
 - Cinemeta is gated on explicit confirmation of permitted third-party endpoint use and data/image attribution.
 - Simkl is gated on Simkl's approval for the intended Mobster use or a deliberate Simkl login/sync product integration.
 - No metadata adapter has been implemented yet. This section records a source/terms review only; it is not a runtime availability test or legal opinion.
+### Kitsu terms verification caveat
+- The linked Kitsu Terms of Service page currently renders a JavaScript-only shell in the available review, so its substantive clauses could not be verified in this audit.
+- The Apache-2.0 label on the Kitsu API documentation site must not be interpreted as an Apache licence for Kitsu's underlying catalogue data, artwork, or API service.
+- Therefore the Kitsu anime API is a technical candidate only, not yet approved for production use. Do not ship it until the service Terms of Service and any data/image attribution requirements can be reviewed through an accessible authoritative copy or confirmed directly with Kitsu.
+- CSX uses a Kitsu/Stremio-hosted catalogue endpoint; Mobster's possible direct integration with the first-party kitsu.io JSON:API would be a new implementation, not a port of CSX's Stremio proxy.
