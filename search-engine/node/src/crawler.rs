@@ -87,7 +87,13 @@ async fn ensure_robots(
         };
         if fetch::is_redirect_status(response.status_code) {
             let Some(location) = header_value(&response, "location") else { break };
-            robots_url = fetch::redirect_target(&robots_url, location)?;
+            robots_url = match fetch::redirect_target(&robots_url, location) {
+                Ok(next) => next,
+                Err(error) => {
+                    frontier.mark_failed(original_job_url, &format!("unsafe robots redirect: {error}"))?;
+                    return Err(error);
+                }
+            };
             continue;
         }
         fetched = Some(response);
@@ -109,7 +115,14 @@ async fn ensure_robots(
         return Ok(None);
     }
 
-    let body = String::from_utf8_lossy(&response.body).into_owned();
+    let body = match String::from_utf8(response.body.clone()) {
+        Ok(body) => body,
+        Err(error) => {
+            let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+            frontier.retry_at(original_job_url, retry_at, &format!("robots.txt is not valid UTF-8: {error}"))?;
+            return Ok(None);
+        }
+    };
     let policy = match RobotsPolicy::from_http(response.status_code, &body) {
         Ok(policy) => policy,
         Err(error) => {
@@ -247,8 +260,13 @@ pub async fn crawl_one(
                 frontier.mark_failed(&job.url, "maximum redirect count exceeded")?;
                 return Err(anyhow!("maximum redirect count exceeded"));
             }
-            let next = fetch::redirect_target(&current, location)
-                .context("validate crawler redirect target")?;
+            let next = match fetch::redirect_target(&current, location) {
+                Ok(next) => next,
+                Err(error) => {
+                    frontier.mark_failed(&job.url, &format!("unsafe redirect target: {error}"))?;
+                    return Err(error).context("validate crawler redirect target");
+                }
+            };
             redirects += 1;
             tokio::time::sleep(Duration::from_secs(delay_seconds(delay_ms) as u64)).await;
             current = next;
