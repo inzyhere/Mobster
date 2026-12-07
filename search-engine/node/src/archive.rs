@@ -288,6 +288,38 @@ mod tests {
     }
 
     #[test]
+    fn replay_parses_warc_and_embedded_http_crlf_framing() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("replay.warc.gz");
+        append_response(
+            &path,
+            "https://example.org/replay",
+            "HTTP/1.1 200 OK",
+            &[
+                ("Content-Type".into(), "text/plain; charset=utf-8".into()),
+                ("X-Check".into(), "header-value".into()),
+            ],
+            b"replay-body",
+        ).unwrap();
+
+        let mut records = Vec::new();
+        let visited = for_each_response(&path, |response| {
+            records.push(response);
+            Ok(())
+        }).unwrap();
+
+        assert_eq!(visited, 1);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].target_url, "https://example.org/replay");
+        assert_eq!(records[0].status_line, "HTTP/1.1 200 OK");
+        assert!(records[0].headers.iter().any(|(name, value)|
+            name == "Content-Type" && value == "text/plain; charset=utf-8"));
+        assert!(records[0].headers.iter().any(|(name, value)|
+            name == "X-Check" && value == "header-value"));
+        assert_eq!(records[0].body, b"replay-body");
+    }
+
+    #[test]
     fn recovery_preserves_complete_members_and_truncates_incomplete_tail() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("recover.warc.gz");
