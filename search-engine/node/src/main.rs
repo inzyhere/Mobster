@@ -1081,7 +1081,7 @@ mod tests {
             <a href="/AboutUs">About</a>
             <a rel="nofollow" href="/skip">Skip</a>
             <a href="http://127.0.0.1/private">Private</a>
-            <a href="https://example.org/about#section">Duplicate</a>
+            <a href="https://example.org/AboutUs#section">Duplicate</a>
             <a href="mailto:hello@example.org">Mail</a>
         "#;
         let links = extract_html_links(html, "https://example.org/start");
