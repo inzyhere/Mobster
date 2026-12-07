@@ -392,12 +392,12 @@ mod tests {
         {
             let mut frontier = Frontier::open(&path).unwrap();
             frontier.cache_robots("example.org", 200, "User-agent: *\\nDisallow: /private", 100).unwrap();
-            assert_eq!(frontier.cached_robots("example.org", 150, 100).unwrap().as_deref(), Some(&CachedRobots { status_code: 200, body: "User-agent: *\\nDisallow: /private".into() }));
+            assert_eq!(frontier.cached_robots("example.org", 150, 100).unwrap(), Some(CachedRobots { status_code: 200, body: "User-agent: *\\nDisallow: /private".into() }));
             assert!(frontier.cached_robots("example.org", 250, 100).unwrap().is_none());
             assert!(frontier.cache_robots("example.org", 200, &"x".repeat(512 * 1024 + 1), 100).is_err());
         }
         let reopened = Frontier::open(&path).unwrap();
-        assert_eq!(reopened.cached_robots("example.org", 150, 100).unwrap().as_deref(), Some("User-agent: *\\nDisallow: /private"));
+        assert_eq!(reopened.cached_robots("example.org", 150, 100).unwrap(), Some(CachedRobots { status_code: 200, body: "User-agent: *\\nDisallow: /private".into() }));
     }
 
     #[test]
