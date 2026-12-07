@@ -569,7 +569,20 @@ fn extract_open_graph_video_metadata(input: &str) -> VideoMetadata {
     metadata
 }
 
+fn resolve_metadata_url(value: String, page_url: Option<&str>) -> Option<String> {
+    if let Some(page_url) = page_url {
+        let base = url_safety::validate_crawl_url(page_url).ok()?;
+        let joined = base.join(value.trim()).ok()?;
+        return safe_metadata_url(Some(joined.to_string()));
+    }
+    safe_metadata_url(Some(value))
+}
+
 fn extract_html_video_metadata(input: &str) -> Vec<VideoMetadata> {
+    extract_html_video_metadata_for_page(input, None)
+}
+
+fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> Vec<VideoMetadata> {
     let page_metadata = extract_open_graph_video_metadata(input);
     let lower = input.to_ascii_lowercase();
     let mut videos = Vec::new();
@@ -631,7 +644,7 @@ fn extract_html_video_metadata(input: &str) -> Vec<VideoMetadata> {
         else { continue };
         let mut metadata = page_metadata.clone();
         if metadata.thumbnail_url.is_none() {
-            metadata.thumbnail_url = safe_metadata_url(Some(poster));
+            metadata.thumbnail_url = resolve_metadata_url(poster, page_url);
         }
         poster_videos.push(metadata);
     }
@@ -923,7 +936,7 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             .unwrap_or_else(|| indexed_host.clone());
         let title = title.trim();
         let content_type = if is_html && html_has_video_metadata(&raw) { "video" } else { "web" };
-        let video_metadata = if is_html && content_type == "video" { extract_html_video_metadata(&raw) } else { vec![VideoMetadata::default()] };
+        let video_metadata = if is_html && content_type == "video" { extract_html_video_metadata_for_page(&raw, Some(&indexed_url)) } else { vec![VideoMetadata::default()] };
         if (body.is_empty() && content_type != "video") || video_metadata.is_empty() { return Ok(()); }
 
         for metadata in video_metadata {
@@ -1626,6 +1639,27 @@ mod tests {
         assert_eq!(videos[0].title.as_deref(), None);
         assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/poster.jpg"));
         assert!(!format!("{:?}", videos).contains("temporary-stream"));
+    }
+
+    #[test]
+    fn native_video_relative_poster_is_resolved_against_source_page() {
+        let html = r#"<video src="https://media.example.org/clip.mp4" poster="/images/poster.jpg"></video>"#;
+        let videos = extract_html_video_metadata_for_page(html, Some("https://example.org/watch/clip"));
+        assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://example.org/images/poster.jpg"));
+    }
+
+    #[test]
+    fn native_video_protocol_relative_poster_uses_source_page_scheme() {
+        let html = r#"<video src="https://media.example.org/clip.mp4" poster="//cdn.example.org/poster.jpg"></video>"#;
+        let videos = extract_html_video_metadata_for_page(html, Some("https://example.org/watch/clip"));
+        assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/poster.jpg"));
+    }
+
+    #[test]
+    fn native_video_poster_resolution_rejects_private_ip_targets() {
+        let html = r#"<video src="https://media.example.org/clip.mp4" poster="http://127.0.0.1/internal.jpg"></video>"#;
+        let videos = extract_html_video_metadata_for_page(html, Some("https://example.org/watch/clip"));
+        assert_eq!(videos[0].thumbnail_url, None);
     }
 
     #[test]
