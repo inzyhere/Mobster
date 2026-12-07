@@ -336,11 +336,8 @@ private fun DiscoverySearchScreen(
             selectedTab = "Web"
             hasSearched = true
             focusManager.clearFocus()
-            status = "Google search results open in Mobster Browser"
-            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-                putExtra(BrowserActivity.EXTRA_START_URL,
-                    "https://www.google.com/search?q=${Uri.encode(clean)}")
-            })
+            status = "Web results"
+            activePreviewUrl = null
             return
         }
         val candidateAddress = if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
@@ -758,27 +755,24 @@ private fun DiscoverySearchScreen(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (selectedTab == "Web") {
-                Surface(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(MobsterSpacing.md)
-                        .clickable {
-                            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-                                putExtra(BrowserActivity.EXTRA_START_URL,
-                                    "https://www.google.com/search?q=${Uri.encode(query)}")
-                            })
+                val webSearchUrl = "https://www.google.com/search?q=${Uri.encode(query)}"
+                key(webSearchUrl) {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        factory = { viewContext ->
+                            android.webkit.WebView(viewContext).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.loadsImagesAutomatically = true
+                                webViewClient = android.webkit.WebViewClient()
+                                webChromeClient = android.webkit.WebChromeClient()
+                                loadUrl(webSearchUrl)
+                            }
                         },
-                    shape = RoundedCornerShape(MobsterCorners.card),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Column(Modifier.padding(MobsterSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.Search, null, Modifier.size(36.dp),
-                            tint = MaterialTheme.colorScheme.primary)
-                        Text("Google search results", style = MaterialTheme.typography.titleMedium)
-                        Text("Open web results in Mobster Browser",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                        update = { webView ->
+                            if (webView.url != webSearchUrl) webView.loadUrl(webSearchUrl)
+                        }
+                    )
                 }
             } else if (selectedTab == "Shorts") {
                 val visibleShorts = results.filter {
@@ -885,10 +879,7 @@ private fun DiscoverySearchScreen(
                     ) { item ->
                         SearchResultCard(
                             item = item,
-                            isPreviewing = activePreviewUrl == item.url,
-                            onPlay = {
-                                activePreviewUrl = if (activePreviewUrl == item.url) null else item.url
-                            },
+                            onPlay = { openMedia(item) },
                             onDownload = { downloadMedia(item) }
                         )
                     }
