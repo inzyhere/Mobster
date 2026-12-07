@@ -381,4 +381,33 @@ mod tests {
         assert!(MAX_DESCRIPTION_BYTES < 8_192);
         assert!(MAX_BODY_BYTES <= 1_048_576);
     }
+
+    #[test]
+    fn reingesting_a_url_replaces_its_previous_document() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("one.jsonl");
+        let (index, fields) = open_or_create_index(temp.path()).unwrap();
+
+        std::fs::write(
+            &input,
+            r#"{"url":"https://example.org/item","title":"Old searchable title","body":"obsolete token"}"#,
+        ).unwrap();
+        assert_eq!(ingest_jsonl(&index, &fields, &input).unwrap(), 1);
+
+        std::fs::write(
+            &input,
+            r#"{"url":"https://example.org/item","title":"New searchable title","body":"current token"}"#,
+        ).unwrap();
+        assert_eq!(ingest_jsonl(&index, &fields, &input).unwrap(), 1);
+
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        let old_query = parser.parse_query("obsolete").unwrap();
+        let new_query = parser.parse_query("current").unwrap();
+        let old_hits = searcher.search(&old_query, &TopDocs::with_limit(10)).unwrap();
+        let new_hits = searcher.search(&new_query, &TopDocs::with_limit(10)).unwrap();
+        assert!(old_hits.is_empty());
+        assert_eq!(new_hits.len(), 1);
+    }
 }
