@@ -379,7 +379,12 @@ pub async fn crawl_one(
             return Ok(CrawlOutcome::Disallowed { url: current.to_string() });
         }
 
-        let response = match fetch::fetch_public(current.as_str()).await {
+        let validators = frontier.page_validators(current.as_str())?;
+        let response = match fetch::fetch_public_conditional(
+            current.as_str(),
+            validators.as_ref().and_then(|saved| saved.etag.as_deref()),
+            validators.as_ref().and_then(|saved| saved.last_modified.as_deref()),
+        ).await {
             Ok(response) => response,
             Err(error) => {
                 let now = unix_now();
@@ -392,6 +397,23 @@ pub async fn crawl_one(
         let host = current.host_str().unwrap_or_default().to_ascii_lowercase();
         let delay_ms = polite_delay_ms(&policy);
         schedule_origin(frontier, &host, unix_now(), delay_ms)?;
+
+        if response.status_code == 304 {
+            frontier.set_page_validators(
+                current.as_str(),
+                header_value(&response, "etag"),
+                header_value(&response, "last-modified"),
+                unix_now(),
+            )?;
+            complete_job(frontier, job)?;
+            return Ok(CrawlOutcome::Archived {
+                url: current.to_string(),
+                status_code: 304,
+                body_bytes: 0,
+                redirects,
+                discovered_links: 0,
+            });
+        }
 
         if response.status_code == 429 || (500..=599).contains(&response.status_code) {
             let now = unix_now();
@@ -440,6 +462,14 @@ pub async fn crawl_one(
             archive_path, &response.final_url, &response.status_line,
             &response.headers, &response.body,
         )?;
+        if (200..=299).contains(&response.status_code) {
+            frontier.set_page_validators(
+                &response.final_url,
+                header_value(&response, "etag"),
+                header_value(&response, "last-modified"),
+                unix_now(),
+            )?;
+        }
         let discovered_links = enqueue_discovered_links(frontier, &response, job.depth)?;
         complete_job(frontier, job)?;
         return Ok(CrawlOutcome::Archived {
