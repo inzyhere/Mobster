@@ -210,7 +210,7 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             .map(|(_, value)| value.to_ascii_lowercase())
             .unwrap_or_default();
         if !(content_type.starts_with("text/html") || content_type.starts_with("text/plain")
-            || content_type.is_empty()) {
+            ) {
             return Ok(());
         }
 
@@ -422,7 +422,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
 }
 
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -505,6 +505,33 @@ mod tests {
         let (url, host) = normalize_url("https://Example.COM/path#section").unwrap();
         assert_eq!(url, "https://example.com/path");
         assert_eq!(host, "example.com");
+    }
+
+    #[test]
+    fn warc_replay_indexes_html_and_is_idempotent() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("pages.warc.gz");
+        let data_dir = temp.path().join("data");
+        archive::append_response(
+            &archive_path,
+            "https://example.org/searchable",
+            "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b"<html><head><title>WARC Replay Example</title></head><body>quartzneedle discovery content</body></html>",
+        ).unwrap();
+
+        let (index, fields) = open_or_create_index(&data_dir).unwrap();
+        assert_eq!(ingest_warc(&index, &fields, &archive_path).unwrap(), 1);
+        assert_eq!(ingest_warc(&index, &fields, &archive_path).unwrap(), 1);
+
+        let reader = index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
+        let query = parser.parse_query("quartzneedle").unwrap();
+        let hits = searcher.search(&query, &TopDocs::with_limit(10)).unwrap();
+        assert_eq!(hits.len(), 1);
+        let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
+        assert_eq!(doc.get_first(fields.title).and_then(|v| v.as_str()), Some("WARC Replay Example"));
     }
 
     #[test]
