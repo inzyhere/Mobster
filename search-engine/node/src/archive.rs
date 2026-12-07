@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow};
 use flate2::{Compression, write::GzEncoder};
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Read, Seek, Write},
     path::Path,
 };
@@ -14,6 +14,26 @@ const MAX_TARGET_URL_BYTES: usize = 2_048;
 const MAX_STATUS_LINE_BYTES: usize = 128;
 
 const MAX_WARC_MEMBER_BYTES: usize = MAX_RESPONSE_BODY_BYTES + MAX_HTTP_HEADER_BYTES + 16 * 1024;
+
+
+/// Acquire a stable sidecar lock. Locking the archive inode itself is unsafe here:
+/// recovery truncates and append may replace file contents while other handles exist.
+fn lock_archive(archive_path: &Path) -> Result<File> {
+    use fs2::FileExt;
+
+    if let Some(parent) = archive_path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("create WARC directory {}", parent.display()))?;
+    }
+    let mut lock_name = archive_path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = Path::new(&lock_name);
+    let file = OpenOptions::new().create(true).read(true).write(true).open(lock_path)
+        .with_context(|| format!("open WARC lock file {}", lock_path.display()))?;
+    file.lock_exclusive()
+        .with_context(|| format!("lock WARC archive {}", archive_path.display()))?;
+    Ok(file)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecoveryReport {
@@ -38,7 +58,8 @@ where
 {
     use flate2::bufread::GzDecoder;
 
-    recover_archive(archive_path)?;
+    let _lock = lock_archive(archive_path)?;
+    recover_archive_locked(archive_path)?;
     let file = OpenOptions::new().read(true).open(archive_path)
         .with_context(|| format!("open WARC archive {} for replay", archive_path.display()))?;
     let mut reader = BufReader::new(file);
@@ -177,6 +198,11 @@ fn validate_warc_member(bytes: &[u8]) -> bool {
 
 /// Retain only complete, CRC-valid gzip members with a valid WARC response envelope.
 pub fn recover_archive(archive_path: &Path) -> Result<RecoveryReport> {
+    let _lock = lock_archive(archive_path)?;
+    recover_archive_locked(archive_path)
+}
+
+fn recover_archive_locked(archive_path: &Path) -> Result<RecoveryReport> {
     use flate2::bufread::GzDecoder;
 
     if let Some(parent) = archive_path.parent() {
@@ -290,8 +316,9 @@ pub fn append_response(
         fs::create_dir_all(parent)
             .with_context(|| format!("create WARC directory {}", parent.display()))?;
     }
-    // Repair an interrupted prior append before extending the archive.
-    recover_archive(archive_path)?;
+    // A stable sidecar lock serializes recovery and append across processes.
+    let _lock = lock_archive(archive_path)?;
+    recover_archive_locked(archive_path)?;
 
     let file = OpenOptions::new()
         .create(true)
