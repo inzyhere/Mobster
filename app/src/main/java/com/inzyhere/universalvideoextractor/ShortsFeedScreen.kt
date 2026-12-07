@@ -169,6 +169,8 @@ internal fun ShortsFeedScreen(
     // Prevent the pager threshold and the delayed empty-page retry from
     // requesting the same next page at the same time.
     var retryScheduled by remember { mutableStateOf(false) }
+    // Keep the next Shorts batch ready before the viewer reaches the end.
+    var initialPagePrefetchStarted by remember { mutableStateOf(false) }
     var autoScroll by remember {
         mutableStateOf(mobsterAccountPreferences(context, "mobster_shorts")
             .getBoolean("auto_scroll", false))
@@ -196,7 +198,10 @@ internal fun ShortsFeedScreen(
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
-        if (!append) consecutiveEmptyPages = 0
+        if (!append) {
+            consecutiveEmptyPages = 0
+            initialPagePrefetchStarted = false
+        }
         var retryPage: Int? = null
         // Claim the single in-flight slot before the first suspension (cache IO).
         // Previously two callers could both pass the loading check while reading
@@ -437,6 +442,15 @@ internal fun ShortsFeedScreen(
         scope.launch { runCatching { pager.scrollToPage(0) } }
         load(freshPage, false)
     }
+    LaunchedEffect(videos.size, page, loading, hasMore, retryScheduled, initialVideos) {
+        if (initialVideos.isNotEmpty() || loading || retryScheduled || !hasMore || videos.isEmpty()) {
+            return@LaunchedEffect
+        }
+        if (!initialPagePrefetchStarted) {
+            initialPagePrefetchStarted = true
+            load(page + 1, true)
+        }
+    }
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, retryScheduled) {
         val current = videos.getOrNull(pager.currentPage)
         if (current != null && lastPage != pager.currentPage) {
@@ -450,7 +464,8 @@ internal fun ShortsFeedScreen(
                 surface = "shorts", position = pager.currentPage, thumbnail = current.thumbnail)
             lastPage = pager.currentPage
         }
-        if (videos.isNotEmpty() && pager.currentPage >= videos.size - 4 &&
+        val prefetchBuffer = maxOf(8, playbackTuning.preloadDepth + 4)
+        if (videos.isNotEmpty() && pager.currentPage >= videos.size - prefetchBuffer &&
             hasMore && !loading && !retryScheduled) {
             load(page + 1, true)
         }
