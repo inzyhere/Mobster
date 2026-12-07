@@ -424,6 +424,55 @@ private fun PlayerScreen(
         }
     }
 
+    suspend fun rankPlayerRecommendations(items: List<PlayerQueueItem>): List<PlayerQueueItem> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ensureVidzapPython(context)
+                val candidates = JSONArray().apply {
+                    items.forEach { item ->
+                        put(
+                            JSONObject()
+                                .put("url", item.url)
+                                .put("title", item.title)
+                                .put("uploader", item.uploader)
+                                .put("platform", item.platform)
+                                .put("thumbnail", item.thumbnail)
+                                .put("channel_id", item.channelId)
+                                .put("creator_id", item.channelId)
+                                .put("channel_url", item.channelUrl)
+                                .put("category", title)
+                        )
+                    }
+                }
+                val profile = FeedEngagement.profile(context).put("active_query", title)
+                val rankedJson = Python.getInstance().getModule("recommendation_engine")
+                    .callAttr(
+                        "rank_candidates_json",
+                        candidates.toString(),
+                        profile.toString(),
+                        recommendationSurface,
+                        url
+                    ).toString()
+                val ranked = JSONArray(rankedJson)
+                (0 until ranked.length()).mapNotNull { index ->
+                    val item = ranked.optJSONObject(index) ?: return@mapNotNull null
+                    val candidateUrl = item.optString("url").takeIf(::isValidPlayerUrl)
+                        ?: return@mapNotNull null
+                    PlayerQueueItem(
+                        url = candidateUrl,
+                        title = item.optString("title", "Video").ifBlank { "Video" }.take(300),
+                        thumbnail = item.optString("thumbnail").take(2048),
+                        uploader = item.optString("uploader").take(160),
+                        platform = item.optString("platform").take(80),
+                        channelId = item.optString("channel_id").ifBlank { item.optString("creator_id") }.take(128),
+                        channelUrl = item.optString("channel_url").take(2048)
+                    )
+                }
+            }.onFailure {
+                android.util.Log.w("MobsterPlayer", "Local recommendation ranking unavailable; keeping provider order", it)
+            }.getOrDefault(items.filter { it.url != url })
+        }
+
     suspend fun loadMoreRecommendations() {
         if (recommendationsLoading || recommendationsExhausted) return
         val query = title.trim().take(200).ifBlank { uploader.trim().take(200) }
@@ -450,7 +499,7 @@ private fun PlayerScreen(
                     platform = video.providerId
                 )
             }.filter { it.url != url && knownUrls.add(it.url) }
-            recommendationItems = recommendationItems + additions
+            recommendationItems = rankPlayerRecommendations(recommendationItems + additions)
             recommendationCursor = page.nextCursor
             recommendationsExhausted = page.nextCursor.isNullOrBlank() || page.items.isEmpty()
         } catch (error: kotlinx.coroutines.CancellationException) {
@@ -580,7 +629,7 @@ private fun PlayerScreen(
 
             // A single stable player instance serves compact and fullscreen layouts.
             Box(
-                modifier = if (fullscreen) Modifier.fillMaxSize()
+                modifier = if (fullscreen) Modifier.fillMaxWidth().weight(0.62f)
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             ) {
                 if (youtubeId != null) {
@@ -628,6 +677,92 @@ private fun PlayerScreen(
                         providerStreamId = liveProviderStreamId.orEmpty(),
                         modifier = Modifier.fillMaxSize()
                     )
+                }
+            }
+
+            if (fullscreen) {
+                Column(
+                    Modifier.weight(0.38f).fillMaxWidth()
+                        .verticalScroll(recommendationScrollState)
+                        .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Recommended videos",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text("Autoplay", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Switch(
+                            checked = autoplayNext,
+                            onCheckedChange = {
+                                autoplayNext = it
+                                playerPreferences.edit().putBoolean("autoplay_next", it).apply()
+                            }
+                        )
+                    }
+                    recommendationItems.take(12).forEachIndexed { index, item ->
+                        Surface(
+                            onClick = { launchQueuedVideo(item, recommendationItems.drop(index + 1)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(MobsterCorners.card),
+                            color = MaterialTheme.colorScheme.background
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(MobsterSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                            ) {
+                                if (item.thumbnail.startsWith("https://") || item.thumbnail.startsWith("http://")) {
+                                    AsyncImage(
+                                        model = item.thumbnail,
+                                        contentDescription = item.title,
+                                        modifier = Modifier.size(width = 112.dp, height = 63.dp)
+                                            .clip(RoundedCornerShape(MobsterCorners.control)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier.size(width = 112.dp, height = 63.dp)
+                                            .background(MaterialTheme.colorScheme.background,
+                                                RoundedCornerShape(MobsterCorners.control)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Outlined.PlayArrow, contentDescription = null)
+                                    }
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(item.title, style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(item.uploader.ifBlank { item.platform },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                    if (recommendationsLoading || recommendationItems.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            if (recommendationsLoading) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp), strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text(
+                                    "Suggestions aren't available right now.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
