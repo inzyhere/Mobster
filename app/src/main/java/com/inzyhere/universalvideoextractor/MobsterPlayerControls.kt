@@ -135,7 +135,7 @@ internal fun rememberMobsterPlayerControlsVisibility(
 ): MobsterPlayerControlsVisibilityState {
     val state = remember(playerKey, initiallyVisible) { MobsterPlayerControlsVisibilityState(initiallyVisible) }
     LaunchedEffect(isFullscreen) {
-        state.reveal()
+        if (initiallyVisible || isFullscreen) state.reveal()
     }
     LaunchedEffect(isPlaying) {
         if (!isPlaying) state.reveal()
