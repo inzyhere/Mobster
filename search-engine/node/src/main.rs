@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod frontier;
+pub mod federation;
 pub mod url_safety;
 
 use anyhow::{Context, Result, anyhow};
