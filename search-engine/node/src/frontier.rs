@@ -412,7 +412,7 @@ fn validate_key(url: &str, host: &str, depth: u32) -> Result<()> {
     let parsed = crate::url_safety::validate_crawl_url(url)
         .context("frontier URL failed crawler safety validation")?;
     let parsed_host = parsed.host_str().ok_or_else(|| anyhow!("frontier URL has no host"))?;
-    if parsed.as_str() != url || !parsed_host.eq_ignore_ascii_case(host) {
+    if parsed.as_str() != url || parsed_host != host {
         return Err(anyhow!("frontier URL and host must be canonical and consistent"));
     }
     if depth > MAX_DEPTH {
