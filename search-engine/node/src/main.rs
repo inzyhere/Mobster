@@ -69,6 +69,7 @@ struct AppState {
     index: Index,
     reader: IndexReader,
     fields: Fields,
+    data_dir: PathBuf,
     query_slots: Arc<Semaphore>,
 }
 
@@ -1230,6 +1231,37 @@ async fn health() -> impl IntoResponse {
     (StatusCode::OK, Json(serde_json::json!({"status":"ok","service":"mobster-search"})))
 }
 
+async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let data_dir = state.data_dir.clone();
+    let index_documents = state.reader.searcher().num_docs();
+    let details = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
+        let frontier_path = data_dir.join("frontier.sqlite");
+        let (queued, leased, done, failed) = if frontier_path.exists() {
+            frontier::Frontier::open(&frontier_path)?.counts()?
+        } else {
+            (0, 0, 0, 0)
+        };
+        let archive_path = data_dir.join("crawl.warc.gz");
+        let archive_bytes = fs::metadata(&archive_path).map(|metadata| metadata.len()).unwrap_or(0);
+        let checkpoint_offset = read_warc_checkpoint(&data_dir).unwrap_or(0);
+        Ok(serde_json::json!({
+            "crawler_frontier": {
+                "queued": queued,
+                "leased": leased,
+                "done": done,
+                "failed": failed
+            },
+            "index": {
+                "documents": index_documents,
+                "archive_bytes": archive_bytes,
+                "indexed_archive_offset": checkpoint_offset
+            }
+        }))
+    }).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("status worker failed: {error}")))?
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(details))
+}
+
 async fn search(
     State(state): State<Arc<AppState>>,
     Query(params): Query<SearchParams>,
@@ -1665,9 +1697,10 @@ async fn main() -> Result<()> {
             validate_bind(bind)?;
             let (index, fields) = open_or_create_index(&data_dir)?;
             let reader = index.reader().context("open index reader")?;
-            let state = Arc::new(AppState { index, reader, fields, query_slots: Arc::new(Semaphore::new(4)) });
+            let state = Arc::new(AppState { index, reader, fields, data_dir: data_dir.clone(), query_slots: Arc::new(Semaphore::new(4)) });
             let app = Router::new()
                 .route("/healthz", get(health))
+                .route("/status", get(status))
                 .route("/v1/search", get(search))
                 .with_state(state);
             let listener = TcpListener::bind(bind).await.context("bind search API")?;
