@@ -614,7 +614,10 @@ mod tests {
         builder.add_text_field("incompatible_field", TEXT | STORED);
         Index::create_in_dir(&index_dir, builder.build()).unwrap();
 
-        let error = open_or_create_index(temp.path()).unwrap_err();
+        let error = match open_or_create_index(temp.path()) {
+            Ok(_) => panic!("incompatible index schema must be rejected"),
+            Err(error) => error,
+        };
         assert!(error.to_string().contains("schema does not match"));
     }
 
