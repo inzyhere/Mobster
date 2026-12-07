@@ -196,6 +196,48 @@ impl Frontier {
         Ok(jobs)
     }
 
+    /// Lease one specific due URL without accidentally taking unrelated
+    /// jobs from the frontier (used by the single-seed CLI command).
+    pub fn claim_url(&mut self, url: &str, now: i64, lease_seconds: i64) -> Result<Option<CrawlJob>> {
+        if lease_seconds <= 0 || lease_seconds > MAX_LEASE_SECONDS {
+            bail!("lease duration must be between 1 and {MAX_LEASE_SECONDS} seconds");
+        }
+        let lease_until = now.saturating_add(lease_seconds);
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let selected: Option<(String, u32, u32)> = tx.query_row(
+            "SELECT f.host, f.depth, f.attempts
+             FROM frontier f
+             LEFT JOIN origin_schedule o ON o.host = f.host
+             WHERE f.url = ?1
+               AND ((f.state = 'queued' AND f.next_fetch_at <= ?2)
+                 OR (f.state = 'leased' AND f.lease_until <= ?2))
+               AND COALESCE(o.next_allowed_at, 0) <= ?2",
+            params![url, now],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).optional()?;
+        let Some((host, depth, attempts)) = selected else {
+            tx.commit()?;
+            return Ok(None);
+        };
+        let changed = tx.execute(
+            "UPDATE frontier SET state = 'leased', lease_until = ?2, attempts = attempts + 1
+             WHERE url = ?1 AND (
+                 (state = 'queued' AND next_fetch_at <= ?3)
+                 OR (state = 'leased' AND lease_until <= ?3)
+             )",
+            params![url, lease_until, now],
+        )?;
+        tx.commit()?;
+        if changed != 1 { return Ok(None); }
+        Ok(Some(CrawlJob {
+            url: url.to_owned(),
+            host,
+            depth,
+            attempts: attempts.saturating_add(1),
+            lease_until,
+        }))
+    }
+
     /// Persist a bounded robots.txt response so restarts do not silently
     /// forget a site's crawl policy. Parsing and fail-closed decisions belong
     /// to the crawler worker.
@@ -225,7 +267,7 @@ impl Frontier {
             bail!("robots cache age must not be negative");
         }
         let cached: Option<(String, u16, i64)> = self.connection.query_row(
-            "SELECT robots_body, robots_status, robots_fetched_at
+            "SELECT robots_body, COALESCE(robots_status, 200), robots_fetched_at
              FROM origin_schedule
              WHERE host = ?1 AND robots_body IS NOT NULL AND robots_fetched_at IS NOT NULL",
             params![host],
@@ -368,6 +410,17 @@ mod tests {
         assert_eq!(recovered[0].attempts, 2);
         assert!(frontier.mark_done(&recovered[0].url).unwrap());
         assert_eq!(frontier.counts().unwrap(), (0, 0, 1, 0));
+    }
+
+    #[test]
+    fn claim_url_does_not_lease_an_unrelated_frontier_item() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://example.org/first", "example.org", 0, 1, 10).unwrap();
+        frontier.enqueue("https://example.org/second", "example.org", 0, 1, 10).unwrap();
+        let claimed = frontier.claim_url("https://example.org/second", 1, 30).unwrap().unwrap();
+        assert_eq!(claimed.url, "https://example.org/second");
+        assert_eq!(frontier.counts().unwrap(), (1, 1, 0, 0));
     }
 
     #[test]
