@@ -41,6 +41,7 @@ struct Fields {
     url: Field,
     host: Field,
     body: Field,
+    snippet: Field,
     fetched_at: Field,
 }
 
@@ -57,6 +58,8 @@ struct IngestDocument {
     title: String,
     #[serde(default)]
     body: String,
+    #[serde(default)]
+    description: String,
     #[serde(default)]
     fetched_at: u64,
 }
@@ -91,11 +94,12 @@ fn schema_and_fields() -> (Schema, Fields) {
     let title = builder.add_text_field("title", TEXT | STORED);
     let url = builder.add_text_field("url", STRING | STORED);
     let host = builder.add_text_field("host", STRING | STORED);
-    let body = builder.add_text_field("body", TEXT | STORED);
+    let body = builder.add_text_field("body", TEXT);
+    let snippet = builder.add_text_field("snippet", TEXT | STORED);
     let fetched_at = builder.add_u64_field("fetched_at", STORED);
     (
         builder.build(),
-        Fields { title, url, host, body, fetched_at },
+        Fields { title, url, host, body, snippet, fetched_at },
     )
 }
 
@@ -152,6 +156,9 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         record.add_text(fields.url, &normalized_url);
         record.add_text(fields.host, &host);
         record.add_text(fields.body, &doc.body);
+        let preview_source = if doc.description.trim().is_empty() { &doc.body } else { &doc.description };
+        let preview = preview_source.chars().take(600).collect::<String>();
+        record.add_text(fields.snippet, &preview);
         record.add_u64(fields.fetched_at, doc.fetched_at);
         writer.add_document(record).context("add document to index")?;
         accepted += 1;
@@ -217,8 +224,8 @@ fn search_sync(
         let title = doc.get_first(state.fields.title).and_then(|v| v.as_str()).unwrap_or("").to_owned();
         let url = doc.get_first(state.fields.url).and_then(|v| v.as_str()).unwrap_or("").to_owned();
         let domain = doc.get_first(state.fields.host).and_then(|v| v.as_str()).unwrap_or("").to_owned();
-        let body = doc.get_first(state.fields.body).and_then(|v| v.as_str()).unwrap_or("");
-        let snippet = make_snippet(body, &query);
+        let preview = doc.get_first(state.fields.snippet).and_then(|v| v.as_str()).unwrap_or("");
+        let snippet = make_snippet(preview, &query);
         results.push(SearchHit { title, url, domain, snippet });
     }
 
