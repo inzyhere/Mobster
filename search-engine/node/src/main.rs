@@ -974,6 +974,9 @@ async fn main() -> Result<()> {
                     let indexed = ingest_warc(&index, &fields, &archive_path)?;
                     info!(%url, status_code, body_bytes, redirects, discovered_links, indexed, "crawl response archived and replayed into search index");
                 }
+                crawler::CrawlOutcome::NotModified { url } => {
+                    info!(%url, "page unchanged; conditional recrawl completed without downloading content");
+                }
                 crawler::CrawlOutcome::Disallowed { url } => {
                     info!(%url, "robots policy disallowed this URL");
                 }
@@ -1022,6 +1025,9 @@ async fn main() -> Result<()> {
                     crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
                         archived += 1;
                         info!(%url, status_code, body_bytes, redirects, discovered_links, "crawl page archived");
+                    }
+                    crawler::CrawlOutcome::NotModified { url } => {
+                        info!(%url, "page unchanged; conditional recrawl completed without downloading content");
                     }
                     crawler::CrawlOutcome::Disallowed { url } => {
                         info!(%url, "robots policy disallowed this URL");
