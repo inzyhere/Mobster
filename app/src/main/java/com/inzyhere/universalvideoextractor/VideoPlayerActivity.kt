@@ -707,7 +707,7 @@ private fun PlayerScreen(
                             }
                         )
                     }
-                    recommendationItems.take(12).forEachIndexed { index, item ->
+                    recommendationItems.forEachIndexed { index, item ->
                         Surface(
                             onClick = { launchQueuedVideo(item, recommendationItems.drop(index + 1)) },
                             modifier = Modifier.fillMaxWidth(),
