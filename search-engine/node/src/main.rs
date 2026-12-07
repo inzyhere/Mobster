@@ -179,31 +179,94 @@ fn truncate_utf8(input: &str, max_bytes: usize) -> &str {
 }
 
 fn html_to_text(input: &str) -> String {
+    let lower = input.to_ascii_lowercase();
     let mut output = String::with_capacity(input.len().min(MAX_BODY_BYTES));
-    let mut inside_tag = false;
-    for ch in input.chars() {
-        match ch {
-            '<' => inside_tag = true,
-            '>' => {
-                inside_tag = false;
+    let mut position = 0usize;
+
+    while position < input.len() && output.len() < MAX_BODY_BYTES {
+        let remaining = &input[position..];
+        if remaining.starts_with("<!--") {
+            if let Some(end) = remaining.find("-->") {
+                position += end + 3;
+            } else {
+                break;
+            }
+            continue;
+        }
+
+        if remaining.starts_with('<') {
+            let Some(tag_end_rel) = remaining.find('>') else { break };
+            let tag_end = position + tag_end_rel;
+            let tag_source = &input[position + 1..tag_end];
+            let tag = tag_source.trim_start_matches('/').trim_start();
+            let tag_name = tag.split(|ch: char| ch.is_ascii_whitespace() || ch == '/' || ch == '>')
+                .next().unwrap_or("").to_ascii_lowercase();
+            position = tag_end + 1;
+
+            if tag_source.trim_start().starts_with('/') {
+                output.push(' ');
+                continue;
+            }
+            if tag_name == "script" || tag_name == "style" || tag_name == "noscript" {
+                let closing = format!("</{tag_name}");
+                if let Some(close_at) = lower[position..].find(&closing) {
+                    if let Some(close_end) = input[position + close_at..].find('>') {
+                        position += close_at + close_end + 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+                output.push(' ');
+            } else {
                 output.push(' ');
             }
-            _ if !inside_tag => output.push(ch),
-            _ => {}
+            continue;
         }
-        if output.len() >= MAX_BODY_BYTES { break; }
+
+        let Some(ch) = remaining.chars().next() else { break };
+        output.push(ch);
+        position += ch.len_utf8();
     }
-    output.split_whitespace().collect::<Vec<_>>().join(" ")
+
+    let decoded = html_escape::decode_html_entities(&output);
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn extract_html_title(input: &str) -> Option<String> {
     let lower = input.to_ascii_lowercase();
-    let start = lower.find("<title")?;
-    let open_end = lower[start..].find('>')? + start + 1;
-    let close = lower[open_end..].find("</title")? + open_end;
-    let title = html_to_text(&input[open_end..close]);
-    let title = title.trim();
-    if title.is_empty() { None } else { Some(truncate_utf8(title, MAX_TITLE_BYTES).to_owned()) }
+    let mut search_from = 0usize;
+    while let Some(relative) = lower[search_from..].find("<title") {
+        let start = search_from + relative;
+        let after_name = start + "<title".len();
+        let boundary = lower.as_bytes().get(after_name).copied();
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
+            search_from = after_name;
+            continue;
+        }
+        let open_end = lower[after_name..].find('>')? + after_name + 1;
+        let close = lower[open_end..].find("</title")? + open_end;
+        let title = html_to_text(&input[open_end..close]);
+        let title = title.trim();
+        if title.is_empty() { return None; }
+        return Some(truncate_utf8(title, MAX_TITLE_BYTES).to_owned());
+    }
+    None
+}
+
+fn decode_response_text(content_type: &str, bytes: &[u8]) -> Option<String> {
+    let charset = content_type.split(';').skip(1)
+        .filter_map(|part| part.trim().split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("charset"))
+        .map(|(_, value)| value.trim().trim_matches(['"', '\'']));
+    let encoding = match charset {
+        Some(label) => encoding_rs::Encoding::for_label(label.as_bytes())?,
+        None => encoding_rs::UTF_8,
+    };
+    let (decoded, had_errors) = encoding.decode_without_bom_handling(bytes);
+    if had_errors { return None; }
+    Some(decoded.into_owned())
 }
 
 fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
@@ -217,6 +280,12 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             .unwrap_or_default();
         if !(content_type.starts_with("text/html") || content_type.starts_with("text/plain")
             ) {
+            return Ok(());
+        }
+
+        let status_code = response.status_line.split_whitespace().nth(1)
+            .and_then(|value| value.parse::<u16>().ok());
+        if !matches!(status_code, Some(200..=299)) {
             return Ok(());
         }
 
@@ -234,7 +303,10 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         if content_encoding != "identity" {
             return Ok(());
         }
-        let raw = String::from_utf8_lossy(&response.body);
+        let Some(raw) = decode_response_text(&content_type, &response.body) else {
+            warn!(url = %response.target_url, "skipping response with unsupported charset or invalid text encoding");
+            return Ok(());
+        };
         let is_html = content_type.starts_with("text/html");
         let body = if is_html { html_to_text(&raw) } else {
             truncate_utf8(&raw, MAX_BODY_BYTES).to_owned()
