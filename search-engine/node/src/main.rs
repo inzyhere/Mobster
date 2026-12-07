@@ -20,7 +20,7 @@ use tantivy::{
     Index, IndexReader, IndexWriter, TantivyDocument,
     collector::{Count, TopDocs},
     query::QueryParser,
-    schema::{Field, Schema, STORED, TEXT, STRING, Value},
+    schema::{Field, Schema, STORED, TEXT, STRING, Term, Value},
 };
 use tokio::net::TcpListener;
 use tracing::{info, warn};
@@ -142,6 +142,7 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         };
         if !seen.insert(normalized_url.clone()) { continue; }
 
+        writer.delete_term(Term::from_field_text(fields.url, &normalized_url));
         let mut record = TantivyDocument::default();
         record.add_text(fields.title, &doc.title);
         record.add_text(fields.url, &normalized_url);
