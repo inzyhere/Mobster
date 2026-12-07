@@ -24,12 +24,13 @@ This endpoint reports process health only. It does not claim that the crawler, f
 
 ## Search
 
-GET /v1/search?q={query}&page={page}&limit={limit}
+GET /v1/search?q={query}&page={page}&limit={limit}&kind={kind}
 
 Parameters:
 - q: required UTF-8 query, maximum 512 Unicode characters.
 - page: optional zero-based page, default 0, capped at 100.
 - limit: optional result count, default 10, clamped to 1–20.
+- kind: optional `video` or `web` filter. Omit it to search all indexed pages.
 
 Success response:
 
@@ -47,11 +48,11 @@ Success response:
       ]
     }
 
-Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing metadata.
+Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing metadata. `kind=video` returns pages classified from public video metadata during WARC replay; it does not guarantee that the page's media is still playable.
 
 ## Errors
 
-- 400: empty query, query longer than 512 Unicode characters, or query parser rejected the expression.
+- 400: empty query, query longer than 512 Unicode characters, unsupported `kind`, or query parser rejected the expression.
 - 500: index/search worker failure.
 - 503: all four search workers are occupied, the semaphore is closed during shutdown, or search capacity is otherwise unavailable. Requests do not wait in an unbounded queue; clients may retry shortly.
 
@@ -75,3 +76,6 @@ Only indexed HTTP/HTTPS URLs are returned. The server does not invent missing me
 - Any dependency from Mobster's existing backend or Android app.
 
 These are not forgotten features. They are excluded until the underlying engine is proven and each addition has a clear user benefit.
+
+
+The `content_type` schema addition makes older Tantivy indexes incompatible with this node version. Rebuild/re-ingest an older prototype index rather than deleting it automatically; the node deliberately refuses incompatible indexes.
