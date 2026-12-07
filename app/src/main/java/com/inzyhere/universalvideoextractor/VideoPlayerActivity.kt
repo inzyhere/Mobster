@@ -1486,6 +1486,7 @@ fun ResolvedMediaPlayer(
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
+    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson) { mutableStateOf<Long?>(null) }
     var resolvedIsLive by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
     var retryDelayMs by remember(pageUrl, requestHeadersJson) { mutableStateOf(0L) }
     var httpHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
@@ -1741,6 +1742,10 @@ fun ResolvedMediaPlayer(
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
                     playbackBuffering = false
+                    pendingQualitySeekPositionMs?.let { savedPosition ->
+                        player.seekTo(savedPosition.coerceAtLeast(0L))
+                        pendingQualitySeekPositionMs = null
+                    }
                     val now = SystemClock.elapsedRealtime()
                     val host = runCatching { Uri.parse(pageUrl).host.orEmpty() }.getOrDefault("unknown")
                     android.util.Log.i(
@@ -2397,6 +2402,7 @@ fun ResolvedMediaPlayer(
                                             .filter { it.type == C.TRACK_TYPE_VIDEO && it.isSupported }
                                             .sumOf { it.length }
                                         if (availableVideoTracks <= 1) {
+                                            pendingQualitySeekPositionMs = player.currentPosition.coerceAtLeast(0L)
                                             preferredMaxVideoHeight = height
                                             resolveAttempt += 1
                                         }
