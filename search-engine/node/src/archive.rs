@@ -2,7 +2,7 @@ use anyhow::{Context, Result, anyhow};
 use flate2::{Compression, write::GzEncoder};
 use std::{
     fs::{self, OpenOptions},
-    io::Write,
+    io::{BufRead, BufReader, Read, Seek, Write},
     path::Path,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -12,6 +12,84 @@ const MAX_RESPONSE_BODY_BYTES: usize = 10 * 1024 * 1024;
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 const MAX_TARGET_URL_BYTES: usize = 2_048;
 const MAX_STATUS_LINE_BYTES: usize = 128;
+
+const MAX_WARC_MEMBER_BYTES: usize = MAX_RESPONSE_BODY_BYTES + MAX_HTTP_HEADER_BYTES + 16 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryReport {
+    pub complete_members: u64,
+    pub valid_bytes: u64,
+    pub truncated_bytes: u64,
+}
+
+fn validate_warc_member(bytes: &[u8]) -> bool {
+    let Some(header_end) = bytes.windows(4).position(|window| window == b"\\r\\n\\r\\n") else {
+        return false;
+    };
+    let header = &bytes[..header_end];
+    if !header.starts_with(b"WARC/1.1\\r\\n") {
+        return false;
+    }
+    let Ok(header_text) = std::str::from_utf8(header) else {
+        return false;
+    };
+    let mut content_length = None;
+    let mut response_record = false;
+    for line in header_text.split("\\r\\n").skip(1) {
+        if let Some(value) = line.strip_prefix("Content-Length: ") {
+            if content_length.is_some() { return false; }
+            content_length = value.parse::<usize>().ok();
+        }
+        if line == "WARC-Type: response" { response_record = true; }
+    }
+    let Some(content_length) = content_length else { return false; };
+    let block_start = header_end + 4;
+    block_start.checked_add(content_length)
+        .and_then(|end| end.checked_add(4))
+        .is_some_and(|end| end == bytes.len()
+            && response_record
+            && bytes[end - 4..] == *b"\\r\\n\\r\\n")
+}
+
+/// Retain only complete, CRC-valid gzip members with a valid WARC response envelope.
+pub fn recover_archive(archive_path: &Path) -> Result<RecoveryReport> {
+    use flate2::bufread::GzDecoder;
+
+    if let Some(parent) = archive_path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("create WARC directory {}", parent.display()))?;
+    }
+    let file = OpenOptions::new().create(true).read(true).write(true).open(archive_path)
+        .with_context(|| format!("open WARC archive {} for recovery", archive_path.display()))?;
+    let original_len = file.metadata()?.len();
+    let mut reader = BufReader::new(file);
+    let mut complete_members = 0u64;
+    let mut valid_bytes = 0u64;
+
+    loop {
+        if reader.fill_buf()?.is_empty() { break; }
+        let mut decoded = Vec::new();
+        let member_valid;
+        {
+            let decoder = GzDecoder::new(&mut reader);
+            let mut bounded = decoder.take((MAX_WARC_MEMBER_BYTES + 1) as u64);
+            member_valid = match bounded.read_to_end(&mut decoded) {
+                Ok(_) if decoded.len() <= MAX_WARC_MEMBER_BYTES => validate_warc_member(&decoded),
+                _ => false,
+            };
+        }
+        if !member_valid { break; }
+        complete_members = complete_members.saturating_add(1);
+        valid_bytes = reader.stream_position()?;
+    }
+
+    let truncated_bytes = original_len.saturating_sub(valid_bytes);
+    if truncated_bytes > 0 {
+        reader.get_ref().set_len(valid_bytes).context("truncate invalid WARC tail")?;
+        reader.get_ref().sync_all().context("sync recovered WARC archive")?;
+    }
+    Ok(RecoveryReport { complete_members, valid_bytes, truncated_bytes })
+}
 
 /// Append one complete WARC response record as its own gzip member.
 /// Multiple calls can append members to the same .warc.gz file.
@@ -83,6 +161,9 @@ pub fn append_response(
         fs::create_dir_all(parent)
             .with_context(|| format!("create WARC directory {}", parent.display()))?;
     }
+    // Repair an interrupted prior append before extending the archive.
+    recover_archive(archive_path)?;
+
     let file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -91,8 +172,9 @@ pub fn append_response(
     let mut encoder = GzEncoder::new(file, Compression::default());
     encoder.write_all(warc_header.as_bytes())?;
     encoder.write_all(&http_message)?;
-    encoder.write_all(b"\r\n\r\n")?;
-    encoder.finish().context("finish WARC gzip member")?;
+    encoder.write_all(b"\\r\\n\\r\\n")?;
+    let file = encoder.finish().context("finish WARC gzip member")?;
+    file.sync_all().context("sync completed WARC gzip member")?;
     Ok(())
 }
 
@@ -129,6 +211,59 @@ mod tests {
         assert!(contents.contains("https://example.org/"));
         assert!(contents.contains("https://example.org/about"));
         assert!(contents.contains("<title>About</title>"));
+    }
+
+    #[test]
+    fn recovery_preserves_complete_members_and_truncates_incomplete_tail() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("recover.warc.gz");
+        append_response(&path, "https://example.org/one", "HTTP/1.1 200 OK", &[], b"one").unwrap();
+        append_response(&path, "https://example.org/two", "HTTP/1.1 200 OK", &[], b"two").unwrap();
+        let valid_len = std::fs::metadata(&path).unwrap().len();
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(b"\\x1f\\x8b\\x08\\0partial-member").unwrap();
+        file.sync_all().unwrap();
+
+        let report = recover_archive(&path).unwrap();
+        assert_eq!(report.complete_members, 2);
+        assert_eq!(report.valid_bytes, valid_len);
+        assert_eq!(report.truncated_bytes, 19);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), valid_len);
+        let again = recover_archive(&path).unwrap();
+        assert_eq!(again.truncated_bytes, 0);
+        assert_eq!(again.complete_members, 2);
+    }
+
+    #[test]
+    fn recovery_discards_corrupt_member_but_keeps_valid_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("corrupt.warc.gz");
+        append_response(&path, "https://example.org/good", "HTTP/1.1 200 OK", &[], b"good").unwrap();
+        let valid_len = std::fs::metadata(&path).unwrap().len();
+        append_response(&path, "https://example.org/bad", "HTTP/1.1 200 OK", &[], b"bad").unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        *bytes.last_mut().unwrap() ^= 0xff;
+        std::fs::write(&path, bytes).unwrap();
+
+        let report = recover_archive(&path).unwrap();
+        assert_eq!(report.complete_members, 1);
+        assert_eq!(report.valid_bytes, valid_len);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), valid_len);
+    }
+
+    #[test]
+    fn recovery_truncates_non_gzip_tail() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("junk.warc.gz");
+        append_response(&path, "https://example.org/good", "HTTP/1.1 200 OK", &[], b"good").unwrap();
+        let valid_len = std::fs::metadata(&path).unwrap().len();
+        OpenOptions::new().append(true).open(&path).unwrap()
+            .write_all(b"not-a-gzip-member").unwrap();
+
+        let report = recover_archive(&path).unwrap();
+        assert_eq!(report.complete_members, 1);
+        assert_eq!(report.valid_bytes, valid_len);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), valid_len);
     }
 
     #[test]
