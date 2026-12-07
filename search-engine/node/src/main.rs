@@ -15,6 +15,7 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File},
@@ -54,6 +55,7 @@ struct Fields {
     body: Field,
     snippet: Field,
     content_type: Field,
+    content_hash: Field,
     fetched_at: Field,
 }
 
@@ -114,10 +116,11 @@ fn schema_and_fields() -> (Schema, Fields) {
     let body = builder.add_text_field("body", TEXT);
     let snippet = builder.add_text_field("snippet", TEXT | STORED);
     let content_type = builder.add_text_field("content_type", STRING | STORED);
+    let content_hash = builder.add_text_field("content_hash", STRING | STORED);
     let fetched_at = builder.add_u64_field("fetched_at", STORED);
     (
         builder.build(),
-        Fields { title, url, host, body, snippet, content_type, fetched_at },
+        Fields { title, url, host, body, snippet, content_type, content_hash, fetched_at },
     )
 }
 
@@ -138,6 +141,18 @@ fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
         Index::create_in_dir(&index_dir, schema).context("create Tantivy index")?
     };
     Ok((index, fields))
+}
+
+
+/// Stable SHA-256 fingerprint of the searchable representation. Exact
+/// normalized duplicates collapse; near-duplicates intentionally remain.
+fn content_fingerprint(title: &str, body: &str, content_type: &str) -> String {
+    let mut digest = Sha256::new();
+    for part in [title.trim(), content_type, body] {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
 }
 
 fn normalize_url(raw: &str) -> Result<(String, String)> {
@@ -625,6 +640,9 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         record.add_text(fields.body, &body);
         record.add_text(fields.snippet, &body.chars().take(600).collect::<String>());
         record.add_text(fields.content_type, content_type);
+        let fingerprint = content_fingerprint(title, &body, content_type);
+        writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
+        record.add_text(fields.content_hash, &fingerprint);
         record.add_u64(fields.fetched_at, 0);
         writer.add_document(record).context("add replayed WARC document to index")?;
         accepted += 1;
@@ -705,10 +723,11 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             fields.snippet,
             truncate_utf8(&searchable_text, MAX_SNIPPET_SOURCE_BYTES),
         );
-        record.add_text(
-            fields.content_type,
-            if doc.content_type.is_empty() { "web" } else { &doc.content_type },
-        );
+        let content_type = if doc.content_type.is_empty() { "web" } else { &doc.content_type };
+        record.add_text(fields.content_type, content_type);
+        let fingerprint = content_fingerprint(&doc.title, &searchable_text, content_type);
+        writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
+        record.add_text(fields.content_hash, &fingerprint);
         record.add_u64(fields.fetched_at, doc.fetched_at);
         writer.add_document(record).context("add document to index")?;
         accepted += 1;
