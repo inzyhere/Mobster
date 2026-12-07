@@ -59,7 +59,7 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 ## Current limitations
 
 - No network crawler yet.
-- WARC response writer exists, but crawl ingestion and index recovery from WARC are not yet connected; JSONL remains the current index ingestion path.
+- WARC response writer exists, but crawl ingestion and index recovery from WARC are not yet connected; JSONL remains the current index ingestion path. Crash-tail recovery and power-loss durability have not been implemented or verified.
 - No federation or peer discovery yet.
 - No authentication, TLS termination, or public-network deployment.
 - No production performance or search-quality claims.
