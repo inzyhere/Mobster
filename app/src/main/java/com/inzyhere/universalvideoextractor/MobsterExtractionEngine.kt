@@ -924,7 +924,8 @@ internal object MobsterExtractionEngine {
         val registry: ProviderRegistry,
         maxConcurrentExtractions: Int = 3,
         private val adapterTimeoutMs: Long = 12_000L,
-        private val adapterQueueTimeoutMs: Long = 3_000L
+        private val adapterQueueTimeoutMs: Long = 3_000L,
+        private val catalogStreamAdapter: ProviderAdapter? = null
     ) {
         private val permits = Semaphore(maxConcurrentExtractions.coerceAtLeast(1))
         private val providerFailures = ConcurrentHashMap<String, FailureState>()
@@ -935,6 +936,35 @@ internal object MobsterExtractionEngine {
         }
 
         suspend fun resolve(request: Request): Attempt {
+            if (request.contentContext != null) {
+                if (!request.contentContext.isValid()) {
+                    return Attempt.Failure(
+                        "invalid_catalog_context",
+                        "Catalogue playback identity is invalid"
+                    )
+                }
+                val adapter = catalogStreamAdapter
+                    ?: return Attempt.Failure(
+                        "catalog_source_unavailable",
+                        "Catalogue playback is not configured for this source",
+                        retryable = true
+                    )
+                return when (val result = executeAdapter(adapter, request)) {
+                    is Attempt.Success -> if (result.descriptor.isPlayable()) result else
+                        Attempt.Failure(
+                            "invalid_catalog_descriptor",
+                            "Catalogue source returned an invalid playback descriptor",
+                            retryable = true
+                        )
+                    is Attempt.Failure -> result
+                    is Attempt.Unsupported -> Attempt.Failure(
+                        "catalog_source_unavailable",
+                        result.reason,
+                        retryable = true
+                    )
+                }
+            }
+
             val uri = parsePublicUri(request.sourceUrl)
                 ?: return Attempt.Failure(
                     "invalid_url",
