@@ -23,11 +23,11 @@ pub struct RecoveryReport {
 }
 
 fn validate_warc_member(bytes: &[u8]) -> bool {
-    let Some(header_end) = bytes.windows(4).position(|window| window == b"\\r\\n\\r\\n") else {
+    let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
         return false;
     };
     let header = &bytes[..header_end];
-    if !header.starts_with(b"WARC/1.1\\r\\n") {
+    if !header.starts_with(b"WARC/1.1\r\n") {
         return false;
     }
     let Ok(header_text) = std::str::from_utf8(header) else {
@@ -35,7 +35,7 @@ fn validate_warc_member(bytes: &[u8]) -> bool {
     };
     let mut content_length = None;
     let mut response_record = false;
-    for line in header_text.split("\\r\\n").skip(1) {
+    for line in header_text.split("\r\n").skip(1) {
         if let Some(value) = line.strip_prefix("Content-Length: ") {
             if content_length.is_some() { return false; }
             content_length = value.parse::<usize>().ok();
@@ -48,7 +48,7 @@ fn validate_warc_member(bytes: &[u8]) -> bool {
         .and_then(|end| end.checked_add(4))
         .is_some_and(|end| end == bytes.len()
             && response_record
-            && bytes[end - 4..] == *b"\\r\\n\\r\\n")
+            && bytes[end - 4..] == *b"\r\n\r\n")
 }
 
 /// Retain only complete, CRC-valid gzip members with a valid WARC response envelope.
@@ -172,7 +172,7 @@ pub fn append_response(
     let mut encoder = GzEncoder::new(file, Compression::default());
     encoder.write_all(warc_header.as_bytes())?;
     encoder.write_all(&http_message)?;
-    encoder.write_all(b"\\r\\n\\r\\n")?;
+    encoder.write_all(b"\r\n\r\n")?;
     let file = encoder.finish().context("finish WARC gzip member")?;
     file.sync_all().context("sync completed WARC gzip member")?;
     Ok(())
@@ -221,7 +221,7 @@ mod tests {
         append_response(&path, "https://example.org/two", "HTTP/1.1 200 OK", &[], b"two").unwrap();
         let valid_len = std::fs::metadata(&path).unwrap().len();
         let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-        file.write_all(b"\\x1f\\x8b\\x08\\0partial-member").unwrap();
+        file.write_all(b"\x1f\\x8b\\x08\0partial-member").unwrap();
         file.sync_all().unwrap();
 
         let report = recover_archive(&path).unwrap();
