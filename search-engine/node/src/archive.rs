@@ -439,16 +439,16 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("malformed-http.warc.gz");
-        let block = b"HTTP/1.1 200 OK\\r\\nBad Header: value\\r\\n\\r\\nbody";
+        let block = b"HTTP/1.1 200 OK\r\nBad Header: value\r\n\r\nbody";
         let record = format!(
-            "WARC/1.1\\r\\nWARC-Type: response\\r\\nWARC-Target-URI: https://example.org/\\r\\nContent-Length: {}\\r\\n\\r\\n",
+            "WARC/1.1\r\nWARC-Type: response\r\nWARC-Target-URI: https://example.org/\r\nContent-Length: {}\r\n\r\n",
             block.len()
         );
         let file = OpenOptions::new().create(true).append(true).open(&path).unwrap();
         let mut encoder = GzEncoder::new(file, Compression::default());
         encoder.write_all(record.as_bytes()).unwrap();
         encoder.write_all(block).unwrap();
-        encoder.write_all(b"\\r\\n\\r\\n").unwrap();
+        encoder.write_all(b"\r\n\r\n").unwrap();
         encoder.finish().unwrap().sync_all().unwrap();
 
         let report = recover_archive(&path).unwrap();
@@ -462,16 +462,16 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("duplicate-warc-fields.warc.gz");
-        let block = b"HTTP/1.1 200 OK\\r\\n\\r\\nbody";
+        let block = b"HTTP/1.1 200 OK\r\n\r\nbody";
         let record = format!(
-            "WARC/1.1\\r\\nWARC-Type: response\\r\\nWARC-Target-URI: https://example.org/\\r\\nWARC-Target-URI: https://attacker.example/\\r\\nContent-Length: {}\\r\\nContent-Length: {}\\r\\n\\r\\n",
+            "WARC/1.1\r\nWARC-Type: response\r\nWARC-Target-URI: https://example.org/\r\nWARC-Target-URI: https://attacker.example/\r\nContent-Length: {}\r\nContent-Length: {}\r\n\r\n",
             block.len(), block.len()
         );
         let file = OpenOptions::new().create(true).append(true).open(&path).unwrap();
         let mut encoder = GzEncoder::new(file, Compression::default());
         encoder.write_all(record.as_bytes()).unwrap();
         encoder.write_all(block).unwrap();
-        encoder.write_all(b"\\r\\n\\r\\n").unwrap();
+        encoder.write_all(b"\r\n\r\n").unwrap();
         encoder.finish().unwrap().sync_all().unwrap();
 
         let report = recover_archive(&path).unwrap();
