@@ -19,8 +19,9 @@ import javax.net.ssl.SSLSocketFactory
 /**
  * Minimal HTTPS/1.1 manifest client with address pinning and manual redirects.
  *
- * No cookies, authorization headers, proxy credentials or app browser state are sent.
- * Only identity content encoding is accepted; body size is capped after transfer decoding.
+ * Only app-managed source URLs should reach this transport. No cookies, authorization headers,
+ * proxy credentials or app browser state are sent. Only identity content encoding is accepted;
+ * response size is capped.
  */
 internal class StremioAddonManifestTransport(
     private val connectTimeoutMs: Int = 8_000,
