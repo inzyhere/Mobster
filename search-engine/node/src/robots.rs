@@ -1,0 +1,240 @@
+use anyhow::{Result, bail};
+use url::Url;
+
+const MAX_ROBOTS_BYTES: usize = 512 * 1024;
+const PRODUCT_TOKEN: &str = "mobsterbot";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Rule {
+    allow: bool,
+    pattern: String,
+    specificity: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Group {
+    agents: Vec<String>,
+    rules: Vec<Rule>,
+    crawl_delay_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RobotsDecision {
+    Allow,
+    Disallow,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RobotsPolicy {
+    rules: Vec<Rule>,
+    crawl_delay_ms: Option<u64>,
+    deny_all: bool,
+}
+
+impl RobotsPolicy {
+    /// Parse a bounded robots.txt document for the MobsterBot product token.
+    /// This implements user-agent groups, Allow/Disallow precedence, '*' and
+    /// terminal '$' matching. Unknown directives are ignored.
+    pub fn parse(body: &str) -> Result<Self> {
+        if body.len() > MAX_ROBOTS_BYTES || body.contains('\0') {
+            bail!("robots.txt is oversized or contains NUL");
+        }
+
+        let mut groups = Vec::<Group>::new();
+        let mut current = Group::default();
+
+        for raw_line in body.lines() {
+            let line = raw_line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                if !current.agents.is_empty() && (!current.rules.is_empty() || current.crawl_delay_ms.is_some()) {
+                    groups.push(current);
+                    current = Group::default();
+                }
+                continue;
+            }
+
+            let Some((name, value)) = line.split_once(':') else { continue };
+            let name = name.trim().to_ascii_lowercase();
+            let value = value.trim();
+            if name == "user-agent" {
+                if !current.agents.is_empty() && (!current.rules.is_empty() || current.crawl_delay_ms.is_some()) {
+                    groups.push(current);
+                    current = Group::default();
+                }
+                if !value.is_empty() {
+                    current.agents.push(value.to_ascii_lowercase());
+                }
+            } else if name == "allow" || name == "disallow" {
+                if value.is_empty() { continue; }
+                let specificity = value.chars().filter(|ch| *ch != '*').count();
+                current.rules.push(Rule {
+                    allow: name == "allow",
+                    pattern: value.to_owned(),
+                    specificity,
+                });
+            } else if name == "crawl-delay" {
+                if let Ok(seconds) = value.parse::<f64>() {
+                    if seconds.is_finite() && seconds >= 0.0 && seconds <= 86_400.0 {
+                        current.crawl_delay_ms = Some((seconds * 1_000.0).round() as u64);
+                    }
+                }
+            }
+        }
+        if !current.agents.is_empty() {
+            groups.push(current);
+        }
+
+        let mut best_specificity = None::<usize>;
+        for group in &groups {
+            for agent in &group.agents {
+                if agent == "*" {
+                    best_specificity = Some(best_specificity.unwrap_or(0));
+                } else if PRODUCT_TOKEN.contains(agent.as_str()) || agent.contains(PRODUCT_TOKEN) {
+                    let specificity = agent.len();
+                    best_specificity = Some(best_specificity.map_or(specificity, |best| best.max(specificity)));
+                }
+            }
+        }
+
+        let Some(best) = best_specificity else { return Ok(Self::default()) };
+        let mut policy = Self::default();
+        for group in groups {
+            let matches = group.agents.iter().any(|agent| {
+                if best == 0 { agent == "*" }
+                else { agent != "*" && (PRODUCT_TOKEN.contains(agent.as_str()) || agent.contains(PRODUCT_TOKEN)) && agent.len() == best }
+            });
+            if matches {
+                policy.rules.extend(group.rules);
+                if let Some(delay) = group.crawl_delay_ms {
+                    policy.crawl_delay_ms = Some(policy.crawl_delay_ms.map_or(delay, |old| old.max(delay)));
+                }
+            }
+        }
+        Ok(policy)
+    }
+
+    /// Apply conservative status handling: unavailable robots (404) permits
+    /// crawling, explicit authorization denial and server failures do not.
+    pub fn from_http(status: u16, body: &str) -> Result<Self> {
+        match status {
+            200..=299 => Self::parse(body),
+            404 => Ok(Self::default()),
+            401 | 403 => Ok(Self { deny_all: true, ..Self::default() }),
+            429 | 500..=599 => Ok(Self { deny_all: true, ..Self::default() }),
+            _ => Ok(Self { deny_all: true, ..Self::default() }),
+        }
+    }
+
+    pub fn decision(&self, target: &Url) -> RobotsDecision {
+        if self.deny_all { return RobotsDecision::Disallow; }
+        let mut path = target.path().to_owned();
+        if let Some(query) = target.query() {
+            path.push('?');
+            path.push_str(query);
+        }
+
+        let mut winner: Option<&Rule> = None;
+        for rule in &self.rules {
+            if robots_pattern_matches(&rule.pattern, &path) {
+                let replace = winner.is_none_or(|current| {
+                    rule.specificity > current.specificity
+                        || (rule.specificity == current.specificity && rule.allow && !current.allow)
+                });
+                if replace { winner = Some(rule); }
+            }
+        }
+        match winner {
+            Some(rule) if !rule.allow => RobotsDecision::Disallow,
+            _ => RobotsDecision::Allow,
+        }
+    }
+
+    pub fn crawl_delay_ms(&self) -> Option<u64> {
+        self.crawl_delay_ms
+    }
+}
+
+fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
+    let (pattern, anchored) = pattern.strip_suffix('$')
+        .map_or((pattern, false), |value| (value, true));
+    wildcard_prefix_match(pattern.as_bytes(), path.as_bytes(), anchored)
+}
+
+fn wildcard_prefix_match(pattern: &[u8], path: &[u8], anchored: bool) -> bool {
+    // Small dynamic-programming matcher; robots.txt patterns are bounded to
+    // 512 KiB and path input to a URL-sized string by the caller.
+    let mut previous = vec![false; path.len() + 1];
+    previous[0] = true;
+    for token in pattern {
+        let mut next = vec![false; path.len() + 1];
+        if *token == b'*' {
+            next[0] = previous[0];
+            for index in 1..=path.len() {
+                next[index] = previous[index] || next[index - 1];
+            }
+        } else {
+            for index in 1..=path.len() {
+                next[index] = previous[index - 1] && path[index - 1] == *token;
+            }
+        }
+        previous = next;
+    }
+    if anchored { previous[path.len()] }
+    else { previous.iter().any(|matched| *matched) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(path: &str) -> Url {
+        Url::parse(&format!("https://example.org{path}")).unwrap()
+    }
+
+    #[test]
+    fn parses_agent_groups_and_uses_most_specific_match() {
+        let policy = RobotsPolicy::parse(
+            "User-agent: *\nDisallow: /private\n\nUser-agent: MobsterBot\nAllow: /private/public\nDisallow: /private\n"
+        ).unwrap();
+        assert_eq!(policy.decision(&url("/private/secret")), RobotsDecision::Disallow);
+        assert_eq!(policy.decision(&url("/private/public")), RobotsDecision::Allow);
+        assert_eq!(policy.decision(&url("/open")), RobotsDecision::Allow);
+    }
+
+    #[test]
+    fn allow_wins_equal_length_tie_and_longer_rule_wins() {
+        let policy = RobotsPolicy::parse(
+            "User-agent: *\nDisallow: /docs\nAllow: /docs/public\nDisallow: /docs/public/private"
+        ).unwrap();
+        assert_eq!(policy.decision(&url("/docs/private")), RobotsDecision::Disallow);
+        assert_eq!(policy.decision(&url("/docs/public/page")), RobotsDecision::Allow);
+        assert_eq!(policy.decision(&url("/docs/public/private")), RobotsDecision::Disallow);
+    }
+
+    #[test]
+    fn wildcard_end_anchor_and_query_are_considered() {
+        let policy = RobotsPolicy::parse(
+            "User-agent: *\nDisallow: /search?*secret=1$\nDisallow: /files/*.zip$"
+        ).unwrap();
+        assert_eq!(policy.decision(&url("/search?q=secret=1")), RobotsDecision::Disallow);
+        assert_eq!(policy.decision(&url("/search?q=secret=10")), RobotsDecision::Allow);
+        assert_eq!(policy.decision(&url("/files/a/b.zip")), RobotsDecision::Disallow);
+    }
+
+    #[test]
+    fn status_handling_fails_closed_on_auth_and_server_errors() {
+        assert_eq!(RobotsPolicy::from_http(404, "").unwrap().decision(&url("/any")), RobotsDecision::Allow);
+        assert_eq!(RobotsPolicy::from_http(403, "").unwrap().decision(&url("/any")), RobotsDecision::Disallow);
+        assert_eq!(RobotsPolicy::from_http(503, "").unwrap().decision(&url("/any")), RobotsDecision::Disallow);
+        assert_eq!(RobotsPolicy::from_http(429, "").unwrap().decision(&url("/any")), RobotsDecision::Disallow);
+    }
+
+    #[test]
+    fn crawl_delay_is_bounded_and_selected() {
+        let policy = RobotsPolicy::parse(
+            "User-agent: *\nCrawl-delay: 2.5\nDisallow: /x"
+        ).unwrap();
+        assert_eq!(policy.crawl_delay_ms(), Some(2_500));
+        assert!(RobotsPolicy::parse(&format!("User-agent: *\n{}", "x".repeat(MAX_ROBOTS_BYTES + 1))).is_err());
+    }
+}
