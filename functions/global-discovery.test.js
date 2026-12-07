@@ -302,6 +302,14 @@ test("global discovery merges independent providers and carries provider-specifi
   assert.equal(first.providerId, "multi");
   assert.ok(first.nextCursor.startsWith("g1."));
   await service.search({ query: "public films", limit: 4, cursor: first.nextCursor });
+  await assert.rejects(
+    service.search({ query: "different search", limit: 4, cursor: first.nextCursor }),
+    error => error.code === "invalid_discovery_cursor"
+  );
+  await assert.rejects(
+    service.search({ query: "public films", limit: 4, regionCode: "IN", cursor: first.nextCursor }),
+    error => error.code === "invalid_discovery_cursor"
+  );
   assert.deepEqual(received.slice(2), [
     { provider: "youtube", cursor: "youtube-next", limit: 2 },
     { provider: "internet_archive", cursor: "2", limit: 2 }
