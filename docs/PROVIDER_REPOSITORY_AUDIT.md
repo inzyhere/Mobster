@@ -230,3 +230,29 @@ A deeper line-by-line review of the opening portion of `CineStreamExtractors.kt`
 - No code from this batch was copied. No Mobster runtime code was changed, compiled, or device-tested by this review.
 
 This is a bounded static review of the inspected source ranges, not an exhaustive audit of every resolver function or a runtime test.
+
+
+### CineStream resolver review — second resolver batch (2026-12-08)
+
+The next inspected range of `CineStreamExtractors.kt` covers Levidia, Castle, Rtally, configurable Stremio stream lookups, Videasy, Hexa, and Vidlink.
+
+- **Levidia:** performs site-specific title/year/episode scraping, reads a PHP session cookie and a page-derived challenge value, then follows embed redirects into host extractors. This is a session/challenge-dependent scraper, not a documented public API.
+- **Castle:** calls a third-party film service's private-looking app endpoints, fetches a security key, sends a hard-coded package/channel/client profile and an APK signing-key value, then requests video URLs and subtitles. The reviewed code does not establish that Mobster is an authorized client of this service or that the media is licensed for this use. Do not reproduce its app-identity/signature emulation or private endpoint flow.
+- **Rtally:** scrapes a title-derived page and extracts source URLs for several third-party file-hosting/player services, then delegates to host extractors. This is an aggregator/link-scraping chain, not a public video API.
+- **Stremio stream lookup:** accepts configured add-on URLs, requests stream manifests by IMDb/episode identifiers, and returns arbitrary URLs plus add-on-supplied headers/subtitles. Add-on configuration is not evidence of source authorization. Do not import arbitrary add-on execution into the general Mobster provider registry.
+- **Videasy:** calls a player service, obtains a seed, requests encoded source payloads from multiple named backends, and sends those payloads to a separate decryption service. This is a third-party player/resolver chain, not a documented public media API.
+- **Hexa:** generates a request key, obtains a capability token from a separate service, calls a third-party endpoint, and sends encrypted response data to a decryption service. The source logs token and response payload data. This is not an appropriate public adapter contract; do not port token/decryption orchestration or credential-bearing logs.
+- **Vidlink:** obtains encoded data through a separate decryption endpoint and uses it to call a player API for episode stream URLs. This is another coupled third-party resolver chain, not a general public API.
+
+#### Batch decision
+
+None of these implementations qualifies for Mobster integration on the evidence reviewed. The recurring patterns are site scraping, private/player endpoints, app-identity emulation, arbitrary add-on URL execution, third-party host extraction, and remote token/decryption services. The presence of a returned HLS/MP4 URL does not establish permission to access or redistribute the underlying content.
+
+Do not port:
+- session/challenge scraping or embed redirect chains;
+- private app/player endpoints or app-signature emulation;
+- arbitrary Stremio add-on URL execution as a trusted provider;
+- third-party host extractors and source aggregators;
+- remote token/decryption workflows or their credential logging.
+
+No resolver code was copied. No Mobster runtime code was changed, compiled, or device-tested. This remains a bounded static review of the inspected source range, not an exhaustive audit of the remaining resolver functions.
