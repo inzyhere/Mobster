@@ -1741,12 +1741,12 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # abandoned for this batch and can compete again on the next page.
     deadline = time.monotonic() + (
         4.2 if surface == "music" else
-        (5.8 if surface == "home" else (4.8 if surface == "shorts" else (3.0 if surface == "search" else 3.0)))
+        (2.8 if surface == "home" else (2.6 if surface == "shorts" else (3.0 if surface == "search" else 3.0)))
     )
     # Music search gets a slightly longer aggregation window so SoundCloud can
     # contribute alongside faster sources without delaying the first results
     # by the full provider timeout.
-    aggregation_window = 0.75 if surface == "music" else (4.5 if surface == "home" else (3.2 if surface == "shorts" else 0.9))
+    aggregation_window = 0.75 if surface == "music" else (1.35 if surface == "home" else (1.25 if surface == "shorts" else 0.9))
     first_result_at = None
     try:
         # Once the first source responds, allow a short aggregation window for
