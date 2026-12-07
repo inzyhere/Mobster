@@ -1,6 +1,6 @@
 # Mobster Search Node — local crawler and federation foundations
 
-This crate contains a local Tantivy search API, a bounded robots-aware network crawler, and trusted-peer result-ranking utilities. The crawler can seed a URL, discover bounded HTML links, archive responses in WARC and replay them into the local index. Federation currently stops at trusted-peer configuration and rank fusion; live peer query transport is not implemented.
+This crate contains a local Tantivy search API, a bounded robots-aware network crawler, and trusted-peer result-ranking utilities. The crawler can seed a URL, discover bounded HTML links and public sitemap/RSS/Atom entries, archive responses in WARC and replay them into a local index. The index distinguishes video-bearing pages from ordinary web pages using public HTML metadata; it stores the source page URL, not expiring media stream URLs. Federation currently stops at trusted-peer configuration and rank fusion; live peer query transport is not implemented.
 
 ## Requirements
 
@@ -33,22 +33,23 @@ cargo run -- ingest-warc ./data/crawl.warc.gz ./data
 cargo run -- serve ./data 127.0.0.1:8787
 ```
 
-`crawl-run` accepts a maximum of 1 to 1,000 pages. It waits up to 60 seconds for delayed queue work, then exits. Re-run it to continue processing the persistent frontier.
+`crawl-run` accepts a maximum of 1 to 1,000 pages. It waits up to 60 seconds for delayed queue work, then exits. Re-run it to continue processing the persistent frontier. A seed site's `robots.txt` Sitemap directives are added to the frontier; sitemap indexes and RSS/Atom feeds can enqueue further public page URLs.
 
 ## Seed corpus format
 
 JSONL ingestion remains available for deterministic development:
 
 ```json
-{"url":"https://example.org/","title":"Example domain","description":"Short page summary (optional and searchable).","body":"Full page text for search.","fetched_at":1796601600}
+{"url":"https://example.org/watch/one","title":"Example video page","description":"Video description.","body":"Searchable page text.","content_type":"video","fetched_at":1796601600}
 ```
 
-The optional `description` is indexed alongside `body`, so description-only records remain searchable. It is also preferred as the result snippet; when absent, the body supplies the preview.
+The optional `description` is indexed alongside `body`, so description-only records remain searchable. `content_type` accepts `web` or `video` and defaults to `web`. WARC replay classifies pages as `video` when public Open Graph/Twitter video metadata, a video/source element, a recognized embed iframe, or VideoObject content metadata is present. This is metadata-based discovery, not proof that playback works. Signed media URLs are not persisted; playback must resolve the source page on demand.
 
 ## Search API
 
 - `GET /healthz`
 - `GET /v1/search?q=example&page=0&limit=10`
+- `GET /v1/search?q=travel&kind=video` (video-bearing pages only)
 
 The API binds only to loopback. Public binding remains disabled until authentication, TLS termination and abuse controls exist.
 
@@ -67,9 +68,12 @@ The API binds only to loopback. Public binding remains disabled until authentica
 
 ## Remaining limitations
 
-- The crawler is a bounded sequential CLI worker, not an always-on daemon. It has no sitemap ingestion, freshness-based recrawling, canonical URL processing, content-hash deduplication, Retry-After HTTP-date parsing, or crawler admin API.
-- HTML extraction is lightweight, not a standards-compliant HTML5 parser. Meta descriptions, canonical URLs, language hints, browser-grade parsing and JavaScript rendering are not implemented.
+- The crawler is a bounded sequential CLI worker, not an always-on daemon. Sitemap/RSS/Atom ingestion is basic and bounded; there is no freshness-based recrawling, canonical URL processing, content-hash deduplication, Retry-After HTTP-date parsing, or crawler admin API.
+- HTML extraction is lightweight, not a standards-compliant HTML5 parser. Video classification only sees metadata exposed in fetched HTML; JavaScript-rendered pages, private/login-gated social content, DRM and full platform feeds are not discovered by this crawler.
 - Compressed HTTP entity bodies are rejected. There is no global worker concurrency semaphore or production crawl observability.
 - SQLite link enqueue and WARC append are not one atomic transaction. Full power-loss durability and directory-entry durability have not been established.
 - Federation includes an operator-pinned HTTPS peer registry and reciprocal-rank fusion only. Network query fan-out, peer identity proof, request authentication, signed shard transfer and peer discovery are not implemented.
 - The Rust source has not been compiled or tested in this environment. No live crawl has been verified. Run `cargo test` and `cargo build --release` in a Rust 1.85+ environment, then exercise the crawler against a controlled test site before integrating it into Mobster.
+
+
+**Important:** This is still an isolated, loopback-only search-node prototype. It is not connected to Mobster's Android feed, does not provide a public global index, and has not been compiled or live-tested. A global index needs independently operated, always-on nodes with real storage and bandwidth; the zero-cost requirement does not make those resources appear automatically.
