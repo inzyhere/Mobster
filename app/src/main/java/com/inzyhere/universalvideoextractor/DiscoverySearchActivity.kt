@@ -225,8 +225,11 @@ private fun DiscoverySearchScreen(
     fun openMedia(item: DiscoverySearchResult) {
         FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
         if (selectedTab == "Shorts") {
+            val shortResults = results.filter {
+                selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
+            }
             val session = JSONArray().apply {
-                results.forEach { result ->
+                shortResults.forEach { result ->
                     put(JSONObject().put("url", result.url).put("title", result.title)
                         .put("thumbnail", result.thumbnail).put("uploader", result.uploader)
                         .put("platform", result.platform).put("duration", result.duration)
@@ -235,7 +238,7 @@ private fun DiscoverySearchScreen(
                         .put("creator_avatar", result.creatorAvatar).put("like_count", result.likeCount))
                 }
             }
-            val startIndex = results.indexOfFirst { it.url == item.url }.coerceAtLeast(0)
+            val startIndex = shortResults.indexOfFirst { it.url == item.url }.coerceAtLeast(0)
             context.startActivity(Intent(context, ShortsSearchPlayerActivity::class.java).apply {
                 putExtra(ShortsSearchPlayerActivity.EXTRA_ITEMS, session.toString())
                 putExtra(ShortsSearchPlayerActivity.EXTRA_INITIAL_INDEX, startIndex)
@@ -747,6 +750,9 @@ private fun DiscoverySearchScreen(
                     }
                 }
             } else if (selectedTab == "Shorts") {
+                val visibleShorts = results.filter {
+                    selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -760,7 +766,7 @@ private fun DiscoverySearchScreen(
                         gridItems(List(6) { it }) { Box(Modifier.fillMaxWidth().height(270.dp).background(
                             MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card))) }
                     }
-                    gridItems(results, key = { it.url }) { item ->
+                    gridItems(visibleShorts, key = { it.url }) { item ->
                         ShortsSearchGridCard(item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
                     }
                     item {
