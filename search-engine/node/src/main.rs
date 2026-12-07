@@ -300,7 +300,7 @@ fn extract_html_title(input: &str) -> Option<String> {
     None
 }
 
-fn decode_response_text(content_type: &str, bytes: &[u8]) -> Option<String> {
+pub fn decode_response_text(content_type: &str, bytes: &[u8]) -> Option<String> {
     let charset = content_type.split(';').skip(1)
         .filter_map(|part| part.trim().split_once('='))
         .find(|(name, _)| name.trim().eq_ignore_ascii_case("charset"))
@@ -316,7 +316,10 @@ fn decode_response_text(content_type: &str, bytes: &[u8]) -> Option<String> {
 
 fn html_attribute<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
     let bytes = tag.as_bytes();
-    let mut position = 5usize; // after "<meta"
+    let mut position = 1usize;
+    while position < bytes.len() && !bytes[position].is_ascii_whitespace() && bytes[position] != b'>' {
+        position += 1;
+    }
     while position < bytes.len() {
         while position < bytes.len() && (bytes[position].is_ascii_whitespace() || bytes[position] == b'/') {
             position += 1;
@@ -380,6 +383,75 @@ fn html_has_noindex(input: &str) -> bool {
         search_from = end + 1;
     }
     false
+}
+
+fn html_has_nofollow(input: &str) -> bool {
+    let lower = input.to_ascii_lowercase();
+    let mut search_from = 0usize;
+    while let Some(relative) = lower[search_from..].find("<meta") {
+        let start = search_from + relative;
+        let boundary = lower.as_bytes().get(start + 5).copied();
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
+            search_from = start + 5;
+            continue;
+        }
+        let Some(end) = find_html_tag_end(&lower, start) else { break };
+        let tag = &lower[start..=end];
+        let name = html_attribute(tag, "name").unwrap_or("");
+        if name == "robots" || name == "mobsterbot" {
+            let content = html_attribute(tag, "content").unwrap_or("");
+            if content.split(|ch: char| ch == ',' || ch.is_ascii_whitespace())
+                .any(|directive| directive == "nofollow" || directive == "none")
+            {
+                return true;
+            }
+        }
+        search_from = end + 1;
+    }
+    false
+}
+
+pub fn header_has_nofollow(headers: &[(String, String)]) -> bool {
+    headers.iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("x-robots-tag"))
+        .any(|(_, value)| value.split(|ch: char| ch == ',' || ch == ':' || ch.is_ascii_whitespace())
+            .any(|directive| directive.eq_ignore_ascii_case("nofollow") || directive.eq_ignore_ascii_case("none")))
+}
+
+pub fn extract_html_links(input: &str, base_url: &str) -> Vec<String> {
+    const MAX_LINKS_PER_PAGE: usize = 1_000;
+    let Ok(base) = url_safety::validate_crawl_url(base_url) else { return Vec::new() };
+    if html_has_nofollow(input) { return Vec::new(); }
+
+    let lower = input.to_ascii_lowercase();
+    let mut links = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut search_from = 0usize;
+
+    while links.len() < MAX_LINKS_PER_PAGE {
+        let Some(relative) = lower[search_from..].find("<a") else { break };
+        let start = search_from + relative;
+        let boundary = lower.as_bytes().get(start + 2).copied();
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
+            search_from = start + 2;
+            continue;
+        }
+        let Some(end) = find_html_tag_end(&lower, start) else { break };
+        let tag = &lower[start..=end];
+        search_from = end + 1;
+
+        let rel = html_attribute(tag, "rel").unwrap_or("");
+        if rel.split_ascii_whitespace().any(|token| token == "nofollow") { continue; }
+        let Some(href) = html_attribute(tag, "href") else { continue };
+        if href.is_empty() { continue; }
+
+        let Ok(joined) = base.join(href) else { continue };
+        let Ok(normalized) = url_safety::validate_crawl_url(joined.as_str()) else { continue };
+        if normalized.as_str().len() <= MAX_URL_BYTES && seen.insert(normalized.as_str().to_owned()) {
+            links.push(normalized.to_string());
+        }
+    }
+    links
 }
 
 fn header_has_noindex(headers: &[(String, String)]) -> bool {
@@ -866,6 +938,24 @@ mod tests {
             Some("A < B")
         );
         assert_eq!(extract_html_title("<html><body>no title</body></html>"), None);
+    }
+
+    #[test]
+    fn html_link_extraction_resolves_safe_links_and_honors_nofollow() {
+        let html = r#"
+            <a href="/about">About</a>
+            <a rel="nofollow" href="/skip">Skip</a>
+            <a href="http://127.0.0.1/private">Private</a>
+            <a href="https://example.org/about#section">Duplicate</a>
+            <a href="mailto:hello@example.org">Mail</a>
+        "#;
+        let links = extract_html_links(html, "https://example.org/start");
+        assert_eq!(links, vec!["https://example.org/about"]);
+        assert!(extract_html_links(
+            r#"<meta name="robots" content="nofollow"><a href="/blocked">x</a>"#,
+            "https://example.org/"
+        ).is_empty());
+        assert!(header_has_nofollow(&[("X-Robots-Tag".into(), "nofollow".into())]));
     }
 
     #[test]
