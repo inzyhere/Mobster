@@ -1,6 +1,5 @@
 package com.inzyhere.universalvideoextractor
 
-import android.net.Uri
 import org.json.JSONObject
 
 /**
@@ -19,13 +18,7 @@ internal data class CatalogContentContext(
     val episode: Int? = null
 ) {
     fun isValid(): Boolean {
-        val manifest = runCatching { Uri.parse(addonManifestUrl) }.getOrNull() ?: return false
-        if (!manifest.scheme.equals("https", true) ||
-            manifest.host.isNullOrBlank() ||
-            manifest.userInfo != null ||
-            manifest.fragment != null
-        ) return false
-        if (addonManifestUrl.length > 2048) return false
+        if (!StremioAddonManifest.isAllowedManifestUrl(addonManifestUrl)) return false
         if (!Regex("[A-Za-z0-9._:-]{1,256}").matches(metaId)) return false
         if (!Regex("[A-Za-z0-9._:-]{1,256}").matches(streamVideoId)) return false
         return when (contentType) {
