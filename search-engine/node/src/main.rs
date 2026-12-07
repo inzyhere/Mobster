@@ -39,6 +39,7 @@ const MAX_QUERY_CHARS: usize = 512;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_TITLE_BYTES: usize = 512;
 const MAX_DESCRIPTION_BYTES: usize = 4_096;
+const MAX_VIDEO_OBJECTS_PER_PAGE: usize = 20;
 const MAX_BODY_BYTES: usize = 1_048_576;
 const MAX_SNIPPET_SOURCE_BYTES: usize = 8 * 1_024;
 // Allows worst-case JSON escaping overhead while preventing unbounded line allocation.
@@ -474,23 +475,40 @@ fn jsonld_string(value: &serde_json::Value) -> Option<String> {
     }
 }
 
-fn find_jsonld_video(value: &serde_json::Value) -> Option<&serde_json::Map<String, serde_json::Value>> {
+fn is_jsonld_video_object(object: &serde_json::Map<String, serde_json::Value>) -> bool {
+    object.get("@type").is_some_and(|kind| match kind {
+        serde_json::Value::String(value) => value.rsplit(['/', '#']).next().is_some_and(|tail| tail.eq_ignore_ascii_case("VideoObject")),
+        serde_json::Value::Array(values) => values.iter().any(|value| value.as_str().is_some_and(|text| text.rsplit(['/', '#']).next().is_some_and(|tail| tail.eq_ignore_ascii_case("VideoObject")))),
+        _ => false,
+    })
+}
+
+fn jsonld_has_video_source(object: &serde_json::Map<String, serde_json::Value>) -> bool {
+    ["contentUrl", "embedUrl"].iter().any(|key| object.get(*key).is_some_and(|value| match value {
+        serde_json::Value::String(text) => !text.trim().is_empty(),
+        serde_json::Value::Array(items) => items.iter().any(|item| item.as_str().is_some_and(|text| !text.trim().is_empty())),
+        _ => false,
+    }))
+}
+
+fn collect_jsonld_videos<'a>(value: &'a serde_json::Value, output: &mut Vec<&'a serde_json::Map<String, serde_json::Value>>) {
+    if output.len() >= MAX_VIDEO_OBJECTS_PER_PAGE { return; }
     match value {
-        serde_json::Value::Array(items) => items.iter().find_map(find_jsonld_video),
+        serde_json::Value::Array(items) => for item in items {
+            collect_jsonld_videos(item, output);
+            if output.len() >= MAX_VIDEO_OBJECTS_PER_PAGE { break; }
+        },
         serde_json::Value::Object(object) => {
-            let is_video = object.get("@type").is_some_and(|kind| match kind {
-                serde_json::Value::String(value) => value.rsplit(['/', '#']).next()
-                    .is_some_and(|tail| tail.eq_ignore_ascii_case("VideoObject")),
-                serde_json::Value::Array(values) => values.iter().any(|value| {
-                    value.as_str().is_some_and(|text| text.rsplit(['/', '#']).next()
-                        .is_some_and(|tail| tail.eq_ignore_ascii_case("VideoObject")))
-                }),
-                _ => false,
-            });
-            if is_video { return Some(object); }
-            object.values().find_map(find_jsonld_video)
-        }
-        _ => None,
+            if is_jsonld_video_object(object) && jsonld_has_video_source(object) {
+                output.push(object);
+                if output.len() >= MAX_VIDEO_OBJECTS_PER_PAGE { return; }
+            }
+            for child in object.values() {
+                collect_jsonld_videos(child, output);
+                if output.len() >= MAX_VIDEO_OBJECTS_PER_PAGE { break; }
+            }
+        },
+        _ => {}
     }
 }
 
@@ -501,71 +519,57 @@ fn safe_metadata_url(value: Option<String>) -> Option<String> {
     Some(parsed.to_string())
 }
 
-fn extract_html_video_metadata(input: &str) -> VideoMetadata {
+fn extract_html_video_metadata(input: &str) -> Vec<VideoMetadata> {
     let lower = input.to_ascii_lowercase();
-    let mut metadata = VideoMetadata::default();
+    let mut videos = Vec::new();
     let mut search_from = 0usize;
     while let Some(relative) = lower.get(search_from..).and_then(|tail| tail.find("<script")) {
         let start = search_from + relative;
         let Some(open_end) = find_html_tag_end(input, start) else { break };
         let tag = &input[start..=open_end];
         search_from = open_end + 1;
-        if !html_attribute(tag, "type").unwrap_or("").trim().eq_ignore_ascii_case("application/ld+json") {
-            continue;
-        }
+        if !html_attribute(tag, "type").unwrap_or("").trim().eq_ignore_ascii_case("application/ld+json") { continue; }
         let Some(close_start) = find_raw_text_close(&lower, search_from, "script") else { break };
         let Some(close_end) = find_html_tag_end(input, close_start) else { break };
         let json = input[search_from..close_start].trim();
         search_from = close_end + 1;
         if json.len() > 256 * 1024 { continue; }
         let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else { continue };
-        let Some(video) = find_jsonld_video(&value) else { continue };
-        metadata.title = video.get("name").and_then(jsonld_string)
-            .or_else(|| video.get("headline").and_then(jsonld_string))
-            .map(|text| truncate_utf8(&text, MAX_TITLE_BYTES).to_owned());
-        metadata.description = video.get("description").and_then(jsonld_string)
-            .map(|text| truncate_utf8(&text, MAX_DESCRIPTION_BYTES).to_owned());
-        metadata.thumbnail_url = video.get("thumbnailUrl").and_then(jsonld_string)
-            .or_else(|| video.get("thumbnail").and_then(jsonld_string))
-            .and_then(|value| safe_metadata_url(Some(value)));
-        metadata.duration = video.get("duration").and_then(jsonld_string)
-            .map(|text| truncate_utf8(&text, 128).to_owned());
-        metadata.published_at = video.get("uploadDate").and_then(jsonld_string)
-            .or_else(|| video.get("datePublished").and_then(jsonld_string))
-            .map(|text| truncate_utf8(&text, 128).to_owned());
-        return metadata;
+        let mut found = Vec::new();
+        collect_jsonld_videos(&value, &mut found);
+        for video in found {
+            videos.push(VideoMetadata {
+                title: video.get("name").and_then(jsonld_string).or_else(|| video.get("headline").and_then(jsonld_string)).map(|text| truncate_utf8(&text, MAX_TITLE_BYTES).to_owned()),
+                description: video.get("description").and_then(jsonld_string).map(|text| truncate_utf8(&text, MAX_DESCRIPTION_BYTES).to_owned()),
+                thumbnail_url: video.get("thumbnailUrl").and_then(jsonld_string).or_else(|| video.get("thumbnail").and_then(jsonld_string)).and_then(|value| safe_metadata_url(Some(value))),
+                duration: video.get("duration").and_then(jsonld_string).map(|text| truncate_utf8(&text, 128).to_owned()),
+                published_at: video.get("uploadDate").and_then(jsonld_string).or_else(|| video.get("datePublished").and_then(jsonld_string)).map(|text| truncate_utf8(&text, 128).to_owned()),
+            });
+            if videos.len() >= MAX_VIDEO_OBJECTS_PER_PAGE { break; }
+        }
+        if videos.len() >= MAX_VIDEO_OBJECTS_PER_PAGE { break; }
     }
+    if !videos.is_empty() { return videos; }
 
+    let mut metadata = VideoMetadata::default();
     let mut position = 0usize;
     while let Some(relative) = lower.get(position..).and_then(|tail| tail.find("<meta")) {
         let start = position + relative;
         let Some(end) = find_html_tag_end(input, start) else { break };
         let tag = &input[start..=end];
         position = end + 1;
-        let key = html_attribute(tag, "property").or_else(|| html_attribute(tag, "name"))
-            .unwrap_or("").trim().to_ascii_lowercase();
-        let value = html_attribute(tag, "content").map(html_escape::decode_html_entities)
-            .map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+        let key = html_attribute(tag, "property").or_else(|| html_attribute(tag, "name")).unwrap_or("").trim().to_ascii_lowercase();
+        let value = html_attribute(tag, "content").map(html_escape::decode_html_entities).map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
         match key.as_str() {
-            "og:title" | "twitter:title" if metadata.title.is_none() => {
-                metadata.title = value.map(|text| truncate_utf8(&text, MAX_TITLE_BYTES).to_owned());
-            }
-            "og:description" | "twitter:description" if metadata.description.is_none() => {
-                metadata.description = value.map(|text| truncate_utf8(&text, MAX_DESCRIPTION_BYTES).to_owned());
-            }
-            "og:image" | "og:image:url" | "twitter:image" if metadata.thumbnail_url.is_none() => {
-                metadata.thumbnail_url = safe_metadata_url(value);
-            }
-            "video:duration" if metadata.duration.is_none() => {
-                metadata.duration = value.map(|text| truncate_utf8(&text, 128).to_owned());
-            }
-            "article:published_time" | "og:video:release_date" if metadata.published_at.is_none() => {
-                metadata.published_at = value.map(|text| truncate_utf8(&text, 128).to_owned());
-            }
+            "og:title" | "twitter:title" if metadata.title.is_none() => metadata.title = value.map(|text| truncate_utf8(&text, MAX_TITLE_BYTES).to_owned()),
+            "og:description" | "twitter:description" if metadata.description.is_none() => metadata.description = value.map(|text| truncate_utf8(&text, MAX_DESCRIPTION_BYTES).to_owned()),
+            "og:image" | "og:image:url" | "twitter:image" if metadata.thumbnail_url.is_none() => metadata.thumbnail_url = safe_metadata_url(value),
+            "video:duration" if metadata.duration.is_none() => metadata.duration = value.map(|text| truncate_utf8(&text, 128).to_owned()),
+            "article:published_time" | "og:video:release_date" if metadata.published_at.is_none() => metadata.published_at = value.map(|text| truncate_utf8(&text, 128).to_owned()),
             _ => {}
         }
     }
-    metadata
+    vec![metadata]
 }
 
 fn html_has_video_metadata(input: &str) -> bool {
@@ -854,29 +858,39 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
             .unwrap_or_else(|| indexed_host.clone());
         let title = title.trim();
         let content_type = if is_html && html_has_video_metadata(&raw) { "video" } else { "web" };
-        let video_metadata = if is_html && content_type == "video" { extract_html_video_metadata(&raw) } else { VideoMetadata::default() };
-        let indexed_title = video_metadata.title.as_deref().unwrap_or(title).trim();
-        if indexed_title.is_empty() || indexed_title.len() > MAX_TITLE_BYTES || (body.is_empty() && content_type != "video") {
-            return Ok(());
-        }
+        let video_metadata = if is_html && content_type == "video" { extract_html_video_metadata(&raw) } else { vec![VideoMetadata::default()] };
+        if (body.is_empty() && content_type != "video") || video_metadata.is_empty() { return Ok(()); }
 
-        let mut record = TantivyDocument::default();
-        record.add_text(fields.title, indexed_title);
-        record.add_text(fields.url, &indexed_url);
-        record.add_text(fields.host, &indexed_host);
-        record.add_text(fields.body, &body);
-        record.add_text(fields.snippet, &body.chars().take(600).collect::<String>());
-        record.add_text(fields.content_type, content_type);
-        if let Some(value) = video_metadata.description.as_deref() { record.add_text(fields.video_description, value); }
-        if let Some(value) = video_metadata.thumbnail_url.as_deref() { record.add_text(fields.thumbnail_url, value); }
-        if let Some(value) = video_metadata.duration.as_deref() { record.add_text(fields.duration, value); }
-        if let Some(value) = video_metadata.published_at.as_deref() { record.add_text(fields.published_at, value); }
-        let fingerprint = content_fingerprint(indexed_title, &body, content_type);
-        writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
-        record.add_text(fields.content_hash, &fingerprint);
-        record.add_u64(fields.fetched_at, 0);
-        writer.add_document(record).context("add replayed WARC document to index")?;
-        accepted += 1;
+        for metadata in video_metadata {
+            let indexed_title = metadata.title.as_deref().unwrap_or(title).trim();
+            if indexed_title.is_empty() || indexed_title.len() > MAX_TITLE_BYTES { continue; }
+            let mut searchable_text = String::with_capacity(body.len().saturating_add(metadata.description.as_deref().unwrap_or("").len()).min(MAX_BODY_BYTES));
+            if let Some(description) = metadata.description.as_deref() {
+                searchable_text.push_str(truncate_utf8(description, MAX_BODY_BYTES));
+                if !body.is_empty() && searchable_text.len() < MAX_BODY_BYTES { searchable_text.push(' '); }
+            }
+            if searchable_text.len() < MAX_BODY_BYTES {
+                let remaining = MAX_BODY_BYTES.saturating_sub(searchable_text.len());
+                searchable_text.push_str(truncate_utf8(&body, remaining));
+            }
+            let mut record = TantivyDocument::default();
+            record.add_text(fields.title, indexed_title);
+            record.add_text(fields.url, &indexed_url);
+            record.add_text(fields.host, &indexed_host);
+            record.add_text(fields.body, &searchable_text);
+            record.add_text(fields.snippet, &searchable_text.chars().take(600).collect::<String>());
+            record.add_text(fields.content_type, content_type);
+            if let Some(value) = metadata.description.as_deref() { record.add_text(fields.video_description, value); }
+            if let Some(value) = metadata.thumbnail_url.as_deref() { record.add_text(fields.thumbnail_url, value); }
+            if let Some(value) = metadata.duration.as_deref() { record.add_text(fields.duration, value); }
+            if let Some(value) = metadata.published_at.as_deref() { record.add_text(fields.published_at, value); }
+            let fingerprint = content_fingerprint(indexed_title, &searchable_text, content_type);
+            writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
+            record.add_text(fields.content_hash, &fingerprint);
+            record.add_u64(fields.fetched_at, 0);
+            writer.add_document(record).context("add replayed WARC video document to index")?;
+            accepted += 1;
+        }
         Ok(())
     })?;
 
@@ -1265,22 +1279,36 @@ mod tests {
     fn extracts_video_metadata_from_jsonld_and_open_graph_without_media_urls() {
         let jsonld = r#"<script type="application/ld+json">{"@type":"VideoObject","name":"Sample","description":"A useful description","thumbnailUrl":"https://cdn.example.org/thumb.jpg","contentUrl":"https://temporary.example.org/signed.mp4?token=secret","duration":"PT2M5S","uploadDate":"2026-11-20"}</script>"#;
         let metadata = extract_html_video_metadata(jsonld);
-        assert_eq!(metadata.title.as_deref(), Some("Sample"));
-        assert_eq!(metadata.description.as_deref(), Some("A useful description"));
-        assert_eq!(metadata.thumbnail_url.as_deref(), Some("https://cdn.example.org/thumb.jpg"));
-        assert_eq!(metadata.duration.as_deref(), Some("PT2M5S"));
-        assert_eq!(metadata.published_at.as_deref(), Some("2026-11-20"));
+        assert_eq!(metadata.len(), 1);
+        assert_eq!(metadata[0].title.as_deref(), Some("Sample"));
+        assert_eq!(metadata[0].description.as_deref(), Some("A useful description"));
+        assert_eq!(metadata[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/thumb.jpg"));
+        assert_eq!(metadata[0].duration.as_deref(), Some("PT2M5S"));
+        assert_eq!(metadata[0].published_at.as_deref(), Some("2026-11-20"));
         assert!(!format!("{metadata:?}").contains("signed.mp4"));
 
         let open_graph = r#"<meta property="og:description" content="OG description"><meta property="og:image" content="https://cdn.example.org/poster.jpg"><meta property="video:duration" content="125"><meta property="article:published_time" content="2026-11-20T10:00:00Z">"#;
         let fallback = extract_html_video_metadata(open_graph);
-        assert_eq!(fallback.title, None);
-        assert_eq!(fallback.description.as_deref(), Some("OG description"));
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].title, None);
+        assert_eq!(fallback[0].description.as_deref(), Some("OG description"));
         let with_og_title = r#"<meta property="og:title" content="Social video title">"#;
-        assert_eq!(extract_html_video_metadata(with_og_title).title.as_deref(), Some("Social video title"));
-        assert_eq!(fallback.thumbnail_url.as_deref(), Some("https://cdn.example.org/poster.jpg"));
-        assert_eq!(fallback.duration.as_deref(), Some("125"));
-        assert_eq!(fallback.published_at.as_deref(), Some("2026-11-20T10:00:00Z"));
+        assert_eq!(extract_html_video_metadata(with_og_title)[0].title.as_deref(), Some("Social video title"));
+        assert_eq!(fallback[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/poster.jpg"));
+        assert_eq!(fallback[0].duration.as_deref(), Some("125"));
+        assert_eq!(fallback[0].published_at.as_deref(), Some("2026-11-20T10:00:00Z"));
+    }
+
+    #[test]
+    fn extracts_multiple_distinct_videos_from_one_jsonld_graph() {
+        let html = r#"<script type="application/ld+json">{"@graph":[
+            {"@type":"VideoObject","name":"First clip","description":"First description","contentUrl":"https://media.example.org/first.mp4"},
+            {"@type":"VideoObject","name":"Second clip","description":"Second description","embedUrl":"https://example.org/embed/second"}
+        ]}</script>"#;
+        let videos = extract_html_video_metadata(html);
+        assert_eq!(videos.len(), 2);
+        assert_eq!(videos[0].title.as_deref(), Some("First clip"));
+        assert_eq!(videos[1].title.as_deref(), Some("Second clip"));
     }
 
     #[test]
