@@ -713,7 +713,7 @@ fn extract_xml_element_text(input: &str, tag_name: &str) -> Option<String> {
     let closing = format!("</{tag_name}>");
     let start = lower.find(&opening)?;
     let open_end = start + opening.len();
-    if !matches!(lower.as_bytes().get(open_end), Some(b'>') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+    if !matches!(lower.as_bytes().get(open_end), Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
         return None;
     }
     let content_start = lower[open_end..].find('>')? + open_end + 1;
@@ -781,7 +781,7 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
         let Some(relative) = lower.get(poster_search_from..).and_then(|tail| tail.find("<video")) else { break };
         let start = poster_search_from + relative;
         let boundary = lower.as_bytes().get(start + "<video".len()).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
             poster_search_from = start + "<video".len();
             continue;
         }
@@ -869,7 +869,7 @@ fn extract_html_canonical_url(input: &str, page_url: &str) -> Option<String> {
     while let Some(relative) = lower.get(search_from..)?.find("<link") {
         let start = search_from + relative;
         let boundary = lower.as_bytes().get(start + 5).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
             search_from = start + 5;
             continue;
         }
