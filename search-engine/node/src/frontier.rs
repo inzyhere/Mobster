@@ -25,6 +25,12 @@ pub struct CachedRobots {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageValidators {
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginSchedule {
     pub host: String,
     pub next_allowed_at: i64,
@@ -73,6 +79,12 @@ impl Frontier {
                  robots_body TEXT,
                  robots_status INTEGER,
                  robots_fetched_at INTEGER
+             );
+             CREATE TABLE IF NOT EXISTS page_validators (
+                 url TEXT PRIMARY KEY NOT NULL,
+                 etag TEXT,
+                 last_modified TEXT,
+                 updated_at INTEGER NOT NULL
              );"
         ).context("initialize crawl frontier schema")?;
         let has_robots_status = {
@@ -307,6 +319,41 @@ impl Frontier {
         }))
     }
 
+    /// Validators from the last successful representation of a page.
+    pub fn page_validators(&self, url: &str) -> Result<Option<PageValidators>> {
+        self.connection.query_row(
+            "SELECT etag, last_modified FROM page_validators WHERE url = ?1",
+            params![url],
+            |row| Ok(PageValidators { etag: row.get(0)?, last_modified: row.get(1)? }),
+        ).optional().map_err(Into::into)
+    }
+
+    /// Store bounded HTTP validators; missing values preserve prior validators.
+    pub fn set_page_validators(
+        &mut self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+        updated_at: i64,
+    ) -> Result<()> {
+        if url.is_empty() || url.len() > 2_048
+            || etag.is_some_and(|value| value.len() > 4_096)
+            || last_modified.is_some_and(|value| value.len() > 256)
+        {
+            bail!("invalid page validator values");
+        }
+        self.connection.execute(
+            "INSERT INTO page_validators(url, etag, last_modified, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(url) DO UPDATE SET
+                 etag = COALESCE(excluded.etag, page_validators.etag),
+                 last_modified = COALESCE(excluded.last_modified, page_validators.last_modified),
+                 updated_at = excluded.updated_at",
+            params![url, etag.filter(|v| !v.is_empty()), last_modified.filter(|v| !v.is_empty()), updated_at],
+        )?;
+        Ok(())
+    }
+
     pub fn origin_schedule(&self, host: &str) -> Result<Option<OriginSchedule>> {
         self.connection.query_row(
             "SELECT host, next_allowed_at, crawl_delay_ms
@@ -495,6 +542,22 @@ fn validate_key(url: &str, host: &str, depth: u32) -> Result<()> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn page_validators_survive_frontier_restart_and_update_independently() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("frontier.sqlite");
+        {
+            let mut frontier = Frontier::open(&path).unwrap();
+            frontier.set_page_validators("https://example.org/a", Some("\"v1\""), Some("Wed, 21 Oct 2015 07:28:00 GMT"), 10).unwrap();
+        }
+        let mut frontier = Frontier::open(&path).unwrap();
+        let saved = frontier.page_validators("https://example.org/a").unwrap().unwrap();
+        assert_eq!(saved.etag.as_deref(), Some("\"v1\""));
+        assert_eq!(saved.last_modified.as_deref(), Some("Wed, 21 Oct 2015 07:28:00 GMT"));
+        frontier.set_page_validators("https://example.org/a", Some("\"v2\""), None, 20).unwrap();
+        assert_eq!(frontier.page_validators("https://example.org/a").unwrap().unwrap().last_modified.as_deref(), Some("Wed, 21 Oct 2015 07:28:00 GMT"));
+    }
 
     #[test]
     fn stale_completed_pages_are_requeued_with_a_limit() {
