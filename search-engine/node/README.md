@@ -42,7 +42,9 @@ Only HTTP and HTTPS URLs are accepted during ingestion. Search query length, pag
 - Local Tantivy index and HTTP search API implemented in source.
 - JSONL seed-corpus ingestion implemented for deterministic development tests.
 - Append-only gzip-member WARC response writer implemented with tests.
-- WARC writer rejects response bodies above 10 MiB and aggregate HTTP headers above 64 KiB.
+- WARC writer rejects response bodies above 10 MiB, aggregate HTTP headers above 64 KiB, target URLs above 2 KiB, and status lines above 128 bytes.
+- WARC targets reuse the crawler URL safety policy, rejecting private/local/special destinations as well as unsafe schemes, credentials, and non-standard ports.
+- WARC status lines must use HTTP/1.0 or HTTP/1.1 with a three-digit status code; malformed/control-byte status lines are rejected.
 - Crawler URL validation rejects local/private/special IPs, unsafe schemes, credentials and non-standard ports; DNS resolution helper rejects mixed public/private answers.
 - JSONL ingestion reuses the crawler URL policy, rejecting localhost, private literal IPs, credentials, unsafe schemes and non-standard ports.
 - Full page body is indexed but not stored twice in Tantivy; only a bounded preview is stored for result snippets.
