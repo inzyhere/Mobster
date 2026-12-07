@@ -531,18 +531,25 @@ fn make_snippet(body: &str, query: &str) -> String {
     let chars = normalized.chars().collect::<Vec<_>>();
     if chars.len() <= 220 { return normalized; }
 
-    let needle = query.split_whitespace().next().unwrap_or("").to_lowercase();
+    // A result may match any term in a multi-term query. Anchor the excerpt
+    // at the earliest matching term rather than assuming the first query token
+    // is the one that caused this document to match.
+    let needles = query
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|term| !term.is_empty())
+        .filter(|term| !matches!(term.to_ascii_lowercase().as_str(), "and" | "or" | "not"))
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>();
     // Search against each original UTF-8 boundary. Lowercasing can change
     // byte length for some Unicode characters, so a byte offset from the
     // lowercased copy must never be applied to the original string.
-    let match_char = if needle.is_empty() {
-        0
-    } else {
-        normalized.char_indices()
-            .find(|(byte_index, _)| normalized[*byte_index..].to_lowercase().starts_with(&needle))
-            .map(|(byte_index, _)| normalized[..byte_index].chars().count())
-            .unwrap_or(0)
-    };
+    let match_char = normalized.char_indices()
+        .find(|(byte_index, _)| {
+            let suffix = normalized[*byte_index..].to_lowercase();
+            needles.iter().any(|needle| suffix.starts_with(needle))
+        })
+        .map(|(byte_index, _)| normalized[..byte_index].chars().count())
+        .unwrap_or(0);
     let start = match_char.saturating_sub(70);
     let excerpt = chars.iter().skip(start).take(220).collect::<String>();
     let has_prefix = start > 0;
@@ -791,6 +798,14 @@ mod tests {
         let body = "word ".repeat(100);
         let snippet = make_snippet(&body, "word");
         assert!(snippet.chars().count() <= 222);
+    }
+
+    #[test]
+    fn snippets_anchor_on_any_matching_query_term() {
+        let body = format!("{} matching bar term {}", "unrelated ".repeat(40), "context ".repeat(20));
+        let snippet = make_snippet(&body, "missing OR bar");
+        assert!(snippet.contains("bar"));
+        assert!(!snippet.starts_with("unrelated unrelated"));
     }
 
     #[test]
