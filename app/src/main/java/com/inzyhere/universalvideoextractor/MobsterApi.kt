@@ -1209,9 +1209,39 @@ object MobsterApi {
             val body = JSONObject().put("username", username).put("password", password)
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
+            val contentType = connection.contentType.orEmpty()
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val envelope = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            val raw = stream?.bufferedReader()?.use { reader ->
+                val result = StringBuilder()
+                val buffer = CharArray(4096)
+                while (result.length < 64 * 1024) {
+                    val count = reader.read(buffer, 0, minOf(buffer.size, 64 * 1024 - result.length))
+                    if (count <= 0) break
+                    result.append(buffer, 0, count)
+                }
+                result.toString()
+            }.orEmpty()
+            val trimmed = raw.trimStart()
+            val looksLikeJson = contentType.contains("json", ignoreCase = true) ||
+                trimmed.startsWith("{") || trimmed.startsWith("[")
+            if (!looksLikeJson) {
+                val responseKind = when {
+                    trimmed.startsWith("<") -> "HTML"
+                    contentType.isNotBlank() -> contentType
+                    else -> "non-JSON"
+                }
+                val location = connection.getHeaderField("Location")
+                    ?.takeIf { it.startsWith("https://") }
+                    ?.let { " Redirected to $it." }.orEmpty()
+                throw IllegalStateException(
+                    "Mobster username sign-in endpoint returned $responseKind (HTTP $status)." +
+                        " The Firebase function may be missing, undeployed, or routing this path incorrectly." +
+                        location
+                )
+            }
+            val envelope = runCatching { JSONObject(trimmed) }.getOrElse {
+                throw IllegalStateException("Mobster username sign-in endpoint returned malformed JSON (HTTP $status).")
+            }
             if (status !in 200..299) {
                 val error = envelope.optJSONObject("error")
                 throw IllegalStateException(error?.optString("message")?.takeIf(String::isNotBlank)
