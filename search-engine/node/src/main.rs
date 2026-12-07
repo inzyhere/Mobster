@@ -1307,6 +1307,47 @@ fn validate_query(raw: &str) -> Result<String, String> {
     Ok(raw.to_owned())
 }
 
+fn seed_frontier_from_file(frontier: &mut frontier::Frontier, input: &Path) -> Result<usize> {
+    const MAX_SEED_LINES: usize = 10_000;
+    const PER_HOST_SEED_LIMIT: u32 = 1_000;
+    let file = File::open(input).with_context(|| format!("open seed list {}", input.display()))?;
+    let mut reader = BufReader::new(file);
+    let mut buffer = Vec::with_capacity(512);
+    let mut accepted = 0usize;
+    let mut line_number = 0usize;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+
+    while let Some(within_limit) = read_bounded_line(&mut reader, &mut buffer, MAX_URL_BYTES)? {
+        line_number += 1;
+        if line_number > MAX_SEED_LINES {
+            warn!(max_lines = MAX_SEED_LINES, "seed file line limit reached; remaining entries ignored");
+            break;
+        }
+        if !within_limit {
+            warn!(line = line_number, "oversized seed URL ignored");
+            continue;
+        }
+        let Ok(raw) = std::str::from_utf8(&buffer) else {
+            warn!(line = line_number, "non-UTF-8 seed URL ignored");
+            continue;
+        };
+        let raw = raw.trim();
+        if raw.is_empty() || raw.starts_with('#') { continue; }
+        let (url, host) = match normalize_url(raw) {
+            Ok(value) => value,
+            Err(error) => {
+                warn!(line = line_number, %error, "unsafe or invalid seed URL ignored");
+                continue;
+            }
+        };
+        if frontier.enqueue(&url, &host, 0, now, PER_HOST_SEED_LIMIT)? {
+            accepted += 1;
+        }
+    }
+    Ok(accepted)
+}
+
 async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
     let (index, fields) = open_or_create_index(data_dir)?;
     let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
@@ -1390,7 +1431,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  seed-file <file.txt> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -1432,6 +1473,13 @@ async fn main() -> Result<()> {
             } else {
                 info!(documents, "rebuilt index activated");
             }
+        }
+        "seed-file" => {
+            let input = args.get(1).ok_or_else(|| anyhow!("missing seed file path"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
+            let accepted = seed_frontier_from_file(&mut frontier, Path::new(input))?;
+            info!(accepted, "safe public URL seeds queued");
         }
         "crawl-once" => {
             let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
@@ -1667,6 +1715,20 @@ mod tests {
         let (url, host) = normalize_url("https://Example.COM/path#section").unwrap();
         assert_eq!(url, "https://example.com/path");
         assert_eq!(host, "example.com");
+    }
+
+    #[test]
+    fn seed_file_queues_only_unique_safe_public_urls() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("seeds.txt");
+        fs::write(
+            &input,
+            "# public crawl seeds\nhttps://example.org/videos\nhttps://example.org/videos\nhttp://127.0.0.1/private\nnot-a-url\nhttps://another.example/feed\n",
+        ).unwrap();
+        let mut frontier = frontier::Frontier::open(&temp.path().join("frontier.sqlite")).unwrap();
+        assert_eq!(seed_frontier_from_file(&mut frontier, &input).unwrap(), 2);
+        let (queued, _, _, _) = frontier.counts().unwrap();
+        assert_eq!(queued, 2);
     }
 
     #[test]
