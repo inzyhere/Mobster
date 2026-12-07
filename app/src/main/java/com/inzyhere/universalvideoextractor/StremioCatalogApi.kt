@@ -186,19 +186,8 @@ internal object StremioCatalogApi {
     private fun safeImageUrl(raw: String): String? =
         raw.takeIf { it.isNotBlank() && it.length <= 2_048 && isSafeHttpsResource(it) }
 
-    private fun isSafeHttpsResource(raw: String): Boolean {
-        if (raw.isBlank() || raw.length > 2_048) return false
-        val uri = runCatching { URI(raw) }.getOrNull() ?: return false
-        return uri.scheme.equals("https", true) &&
-            uri.userInfo == null && uri.fragment == null &&
-            uri.port in listOf(-1, 443) &&
-            uri.host?.let { host ->
-                host.contains('.') && !host.contains(':') &&
-                    !host.matches(Regex("\\d{1,3}(?:\\.\\d{1,3}){3}")) &&
-                    !host.equals("localhost", true) && !host.endsWith(".local", true) &&
-                    !host.endsWith(".internal", true)
-            } == true
-    }
+    private fun isSafeHttpsResource(raw: String): Boolean =
+        StremioAddonNetworkPolicy.isAllowedHttpsUrl(raw)
 
     private fun requireContentType(type: String) {
         require(type == "movie" || type == "series") { "Unsupported catalogue content type" }
