@@ -172,6 +172,25 @@ mod tests {
     }
 
     #[test]
+    fn discovery_urls_strip_tracking_and_fragments_but_preserve_functional_queries() {
+        let url = canonicalize_discovery_url(
+            "https://EXAMPLE.org/watch?id=42&utm_source=newsletter&FBCLID=abc&lang=en#comments"
+        ).unwrap();
+        assert_eq!(url.as_str(), "https://example.org/watch?id=42&lang=en");
+        let signed = canonicalize_discovery_url(
+            "https://example.org/watch?token=abc%2Fdef&expires=123"
+        ).unwrap();
+        assert_eq!(signed.query(), Some("token=abc%2Fdef&expires=123"));
+    }
+
+    #[test]
+    fn discovery_url_normalization_keeps_distinct_content_queries() {
+        let first = canonicalize_discovery_url("https://example.org/search?q=cats&utm_medium=social").unwrap();
+        let second = canonicalize_discovery_url("https://example.org/search?q=dogs").unwrap();
+        assert_ne!(first, second);
+    }
+
+    #[test]
     fn validates_crawl_url_policy() {
         assert!(validate_crawl_url("https://example.org/path#fragment").is_ok());
         assert!(validate_crawl_url("file:///etc/passwd").is_err());
