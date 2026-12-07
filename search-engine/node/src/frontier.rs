@@ -1,0 +1,339 @@
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use std::path::Path;
+
+const MAX_FRONTIER_ITEMS: i64 = 1_000_000;
+const MAX_URL_BYTES: usize = 2_048;
+const MAX_HOST_BYTES: usize = 253;
+const MAX_DEPTH: u32 = 32;
+const MAX_LEASE_SECONDS: i64 = 3_600;
+const MAX_CLAIM_BATCH: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrawlJob {
+    pub url: String,
+    pub host: String,
+    pub depth: u32,
+    pub attempts: u32,
+    pub lease_until: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginSchedule {
+    pub host: String,
+    pub next_allowed_at: i64,
+    pub crawl_delay_ms: u64,
+}
+
+/// Durable, bounded crawl frontier. This module does not perform network I/O:
+/// callers must validate URLs and enforce robots/DNS policy before fetching.
+pub struct Frontier {
+    connection: Connection,
+}
+
+impl Frontier {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create frontier directory {}", parent.display()))?;
+        }
+        let connection = Connection::open(path)
+            .with_context(|| format!("open crawl frontier {}", path.display()))?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        connection.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;
+             PRAGMA foreign_keys = ON;
+             CREATE TABLE IF NOT EXISTS frontier (
+                 url TEXT PRIMARY KEY NOT NULL,
+                 host TEXT NOT NULL,
+                 depth INTEGER NOT NULL CHECK(depth >= 0 AND depth <= 32),
+                 state TEXT NOT NULL CHECK(state IN ('queued', 'leased', 'done', 'failed')),
+                 next_fetch_at INTEGER NOT NULL,
+                 lease_until INTEGER,
+                 attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+                 discovered_at INTEGER NOT NULL,
+                 last_error TEXT
+             );
+             CREATE INDEX IF NOT EXISTS frontier_due_idx
+                 ON frontier(state, next_fetch_at, lease_until);
+             CREATE INDEX IF NOT EXISTS frontier_host_idx
+                 ON frontier(host, state);
+             CREATE TABLE IF NOT EXISTS origin_schedule (
+                 host TEXT PRIMARY KEY NOT NULL,
+                 next_allowed_at INTEGER NOT NULL DEFAULT 0,
+                 crawl_delay_ms INTEGER NOT NULL DEFAULT 1000 CHECK(crawl_delay_ms >= 0),
+                 robots_body TEXT,
+                 robots_fetched_at INTEGER
+             );"
+        ).context("initialize crawl frontier schema")?;
+        Ok(Self { connection })
+    }
+
+    /// Insert a URL once. Duplicate discoveries never reset completed work or
+    /// a currently leased job. Global and per-host caps bound disk growth.
+    pub fn enqueue(
+        &mut self,
+        url: &str,
+        host: &str,
+        depth: u32,
+        now: i64,
+        per_host_limit: u32,
+    ) -> Result<bool> {
+        validate_key(url, host, depth)?;
+        if per_host_limit == 0 {
+            return Ok(false);
+        }
+
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let total: i64 = tx.query_row("SELECT COUNT(*) FROM frontier", [], |row| row.get(0))?;
+        if total >= MAX_FRONTIER_ITEMS {
+            return Ok(false);
+        }
+        let existing: Option<String> = tx.query_row(
+            "SELECT state FROM frontier WHERE url = ?1",
+            params![url],
+            |row| row.get(0),
+        ).optional()?;
+        if existing.is_some() {
+            tx.commit()?;
+            return Ok(false);
+        }
+        let host_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM frontier WHERE host = ?1",
+            params![host],
+            |row| row.get(0),
+        )?;
+        if host_count >= i64::from(per_host_limit) {
+            tx.commit()?;
+            return Ok(false);
+        }
+
+        tx.execute(
+            "INSERT INTO frontier(url, host, depth, state, next_fetch_at, discovered_at)
+             VALUES (?1, ?2, ?3, 'queued', ?4, ?4)",
+            params![url, host, i64::from(depth), now],
+        )?;
+        tx.execute(
+            "INSERT INTO origin_schedule(host, next_allowed_at, crawl_delay_ms)
+             VALUES (?1, 0, 1000) ON CONFLICT(host) DO NOTHING",
+            params![host],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Atomically lease due URLs. Expired leases are recoverable after a crash.
+    pub fn claim_due(&mut self, now: i64, lease_seconds: i64, limit: usize) -> Result<Vec<CrawlJob>> {
+        if lease_seconds <= 0 || lease_seconds > MAX_LEASE_SECONDS {
+            bail!("lease duration must be between 1 and {MAX_LEASE_SECONDS} seconds");
+        }
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit = limit.min(MAX_CLAIM_BATCH);
+        let lease_until = now.saturating_add(lease_seconds);
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let mut statement = tx.prepare(
+            "SELECT f.url, f.host, f.depth, f.attempts
+             FROM frontier f
+             LEFT JOIN origin_schedule o ON o.host = f.host
+             WHERE ((f.state = 'queued' AND f.next_fetch_at <= ?1)
+                 OR (f.state = 'leased' AND f.lease_until <= ?1))
+               AND COALESCE(o.next_allowed_at, 0) <= ?1
+             ORDER BY f.depth ASC, f.next_fetch_at ASC, f.discovered_at ASC
+             LIMIT ?2"
+        )?;
+        let selected = statement.query_map(params![now, limit as i64], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, u32>(2)?,
+                row.get::<_, u32>(3)?,
+            ))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(statement);
+
+        let mut jobs = Vec::with_capacity(selected.len());
+        for (url, host, depth, attempts) in selected {
+            let changed = tx.execute(
+                "UPDATE frontier
+                 SET state = 'leased', lease_until = ?2, attempts = attempts + 1
+                 WHERE url = ?1 AND (
+                     (state = 'queued' AND next_fetch_at <= ?3)
+                     OR (state = 'leased' AND lease_until <= ?3)
+                 )",
+                params![url, lease_until, now],
+            )?;
+            if changed == 1 {
+                jobs.push(CrawlJob {
+                    url,
+                    host,
+                    depth,
+                    attempts: attempts.saturating_add(1),
+                    lease_until,
+                });
+            }
+        }
+        tx.commit()?;
+        Ok(jobs)
+    }
+
+    pub fn set_origin_schedule(
+        &mut self,
+        host: &str,
+        next_allowed_at: i64,
+        crawl_delay_ms: u64,
+    ) -> Result<()> {
+        if host.is_empty() || host.len() > MAX_HOST_BYTES || crawl_delay_ms > 86_400_000 {
+            bail!("invalid origin schedule");
+        }
+        self.connection.execute(
+            "INSERT INTO origin_schedule(host, next_allowed_at, crawl_delay_ms)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(host) DO UPDATE SET
+                 next_allowed_at = MAX(origin_schedule.next_allowed_at, excluded.next_allowed_at),
+                 crawl_delay_ms = excluded.crawl_delay_ms",
+            params![host, next_allowed_at, crawl_delay_ms as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_done(&mut self, url: &str) -> Result<bool> {
+        let changed = self.connection.execute(
+            "UPDATE frontier SET state = 'done', lease_until = NULL, last_error = NULL
+             WHERE url = ?1 AND state = 'leased'",
+            params![url],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn retry_at(&mut self, url: &str, next_fetch_at: i64, error: &str) -> Result<bool> {
+        let bounded_error = error.chars().take(512).collect::<String>();
+        let changed = self.connection.execute(
+            "UPDATE frontier
+             SET state = 'queued', next_fetch_at = ?2, lease_until = NULL, last_error = ?3
+             WHERE url = ?1 AND state = 'leased'",
+            params![url, next_fetch_at, bounded_error],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn mark_failed(&mut self, url: &str, error: &str) -> Result<bool> {
+        let bounded_error = error.chars().take(512).collect::<String>();
+        let changed = self.connection.execute(
+            "UPDATE frontier
+             SET state = 'failed', lease_until = NULL, last_error = ?2
+             WHERE url = ?1 AND state = 'leased'",
+            params![url, bounded_error],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn counts(&self) -> Result<(u64, u64, u64, u64)> {
+        let mut statement = self.connection.prepare(
+            "SELECT
+                SUM(CASE WHEN state = 'queued' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN state = 'leased' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END)
+             FROM frontier"
+        )?;
+        let counts = statement.query_row([], |row| {
+            Ok((
+                row.get::<_, Option<u64>>(0)?.unwrap_or(0),
+                row.get::<_, Option<u64>>(1)?.unwrap_or(0),
+                row.get::<_, Option<u64>>(2)?.unwrap_or(0),
+                row.get::<_, Option<u64>>(3)?.unwrap_or(0),
+            ))
+        })?;
+        Ok(counts)
+    }
+}
+
+fn validate_key(url: &str, host: &str, depth: u32) -> Result<()> {
+    if url.is_empty() || url.len() > MAX_URL_BYTES || url.bytes().any(|b| b.is_ascii_control()) {
+        return Err(anyhow!("invalid or oversized frontier URL"));
+    }
+    if host.is_empty() || host.len() > MAX_HOST_BYTES
+        || host.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return Err(anyhow!("invalid frontier host"));
+    }
+    if depth > MAX_DEPTH {
+        return Err(anyhow!("crawl depth exceeds {MAX_DEPTH}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn enqueue_is_deduplicated_and_respects_host_cap() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        assert!(frontier.enqueue("https://example.org/a", "example.org", 0, 10, 2).unwrap());
+        assert!(!frontier.enqueue("https://example.org/a", "example.org", 0, 11, 2).unwrap());
+        assert!(frontier.enqueue("https://example.org/b", "example.org", 1, 12, 2).unwrap());
+        assert!(!frontier.enqueue("https://example.org/c", "example.org", 1, 13, 2).unwrap());
+        assert_eq!(frontier.counts().unwrap(), (2, 0, 0, 0));
+    }
+
+    #[test]
+    fn leases_are_atomic_and_expired_leases_are_recovered() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://example.org/a", "example.org", 0, 10, 10).unwrap();
+
+        let first = frontier.claim_due(10, 30, 10).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(frontier.claim_due(20, 30, 10).unwrap().len(), 0);
+
+        let recovered = frontier.claim_due(40, 30, 10).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].attempts, 2);
+        assert!(frontier.mark_done(&recovered[0].url).unwrap());
+        assert_eq!(frontier.counts().unwrap(), (0, 0, 1, 0));
+    }
+
+    #[test]
+    fn origin_schedule_delays_due_jobs_and_survives_reopen() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("frontier.sqlite");
+        {
+            let mut frontier = Frontier::open(&path).unwrap();
+            frontier.enqueue("https://example.org/a", "example.org", 0, 1, 10).unwrap();
+            frontier.set_origin_schedule("example.org", 100, 5_000).unwrap();
+            assert!(frontier.claim_due(99, 30, 10).unwrap().is_empty());
+        }
+        let mut reopened = Frontier::open(&path).unwrap();
+        assert!(reopened.claim_due(99, 30, 10).unwrap().is_empty());
+        assert_eq!(reopened.claim_due(100, 30, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn invalid_depth_and_lease_are_rejected() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        assert!(frontier.enqueue("https://example.org/a", "example.org", MAX_DEPTH + 1, 0, 10).is_err());
+        assert!(frontier.claim_due(0, MAX_LEASE_SECONDS + 1, 10).is_err());
+    }
+
+    #[test]
+    fn retry_and_failure_only_transition_leased_jobs() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://example.org/a", "example.org", 0, 1, 10).unwrap();
+        assert!(!frontier.mark_done("https://example.org/a").unwrap());
+        let job = frontier.claim_due(1, 30, 1).unwrap().pop().unwrap();
+        assert!(frontier.retry_at(&job.url, 500, "temporary").unwrap());
+        assert_eq!(frontier.claim_due(499, 30, 1).unwrap().len(), 0);
+        let job = frontier.claim_due(500, 30, 1).unwrap().pop().unwrap();
+        assert!(frontier.mark_failed(&job.url, "permanent").unwrap());
+        assert_eq!(frontier.counts().unwrap(), (0, 0, 0, 1));
+    }
+}
