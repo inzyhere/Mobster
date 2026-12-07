@@ -822,21 +822,16 @@ private fun ShortVideoPage(
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            IconButton(
+            MobsterPlayerCenterButton(
+                isPlaying = !manuallyPaused,
                 onClick = {
                     manuallyPaused = !manuallyPaused
                     playbackControlVisible = true
                 },
-                modifier = Modifier.size(64.dp)
-                    .background(Color.Black.copy(alpha = .38f), RoundedCornerShape(50))
-            ) {
-                Icon(
-                    imageVector = if (manuallyPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                    contentDescription = if (manuallyPaused) "Play" else "Pause",
-                    tint = Color.White,
-                    modifier = Modifier.size(38.dp)
-                )
-            }
+                buttonSize = 64.dp,
+                iconSize = 38.dp,
+                backgroundAlpha = .38f
+            )
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl)) {
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
