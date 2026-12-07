@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::{
     Client, StatusCode,
-    header::{ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, USER_AGENT},
+    header::{ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH, LOCATION},
 };
 use std::{collections::HashSet, net::IpAddr, time::Duration};
 use url::Url;
@@ -16,6 +16,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Debug, Clone)]
 pub struct FetchedResponse {
     pub final_url: String,
+    pub status_code: u16,
     pub status_line: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
@@ -125,9 +126,9 @@ pub async fn fetch_public(raw_url: &str) -> Result<FetchedResponse> {
         }
 
         // Content-Type is retained in headers for the WARC/indexing stage.
-        let _content_type = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case(CONTENT_TYPE.as_str()));
         return Ok(FetchedResponse {
             final_url: current.to_string(),
+            status_code: status.as_u16(),
             status_line,
             headers,
             body,
