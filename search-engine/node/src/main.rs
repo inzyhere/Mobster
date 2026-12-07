@@ -641,6 +641,7 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
     // when the page has no JSON-LD or Open Graph video metadata. Keep the
     // poster only; never persist the media src from <video> or <source>.
     let mut poster_videos = Vec::new();
+    let mut seen_poster_urls: Vec<String> = Vec::new();
     let mut poster_search_from = 0usize;
     while poster_videos.len() < MAX_VIDEO_OBJECTS_PER_PAGE {
         let Some(relative) = lower.get(poster_search_from..).and_then(|tail| tail.find("<video")) else { break };
@@ -658,11 +659,18 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
         else { continue };
+        // Do not emit duplicate native-video records for repeated poster
+        // URLs. Keep distinct posters: they may represent separate clips.
+        let Some(poster_url) = resolve_metadata_url(poster, page_url) else { continue };
+        if seen_poster_urls.iter().any(|seen| seen == &poster_url) {
+            continue;
+        }
+        seen_poster_urls.push(poster_url.clone());
+
         let mut metadata = page_metadata.clone();
         // A poster attached directly to this <video> is more specific than
         // a page-wide social preview image, so prefer it when it is safe.
-        metadata.thumbnail_url = resolve_metadata_url(poster, page_url)
-            .or(metadata.thumbnail_url);
+        metadata.thumbnail_url = Some(poster_url);
         poster_videos.push(metadata);
     }
     if !poster_videos.is_empty() { return poster_videos; }
@@ -1681,6 +1689,31 @@ mod tests {
         assert_eq!(videos[0].title.as_deref(), None);
         assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/poster.jpg"));
         assert!(!format!("{:?}", videos).contains("temporary-stream"));
+    }
+
+    #[test]
+    fn repeated_native_video_posters_are_deduplicated() {
+        let html = r#"
+            <video poster="https://cdn.example.org/shared-poster.jpg"></video>
+            <video poster="https://cdn.example.org/shared-poster.jpg"></video>
+            <video poster="https://cdn.example.org/second-poster.jpg"></video>
+        "#;
+        let videos = extract_html_video_metadata(html);
+        assert_eq!(videos.len(), 2);
+        assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/shared-poster.jpg"));
+        assert_eq!(videos[1].thumbnail_url.as_deref(), Some("https://cdn.example.org/second-poster.jpg"));
+    }
+
+    #[test]
+    fn unsafe_native_video_poster_does_not_create_duplicate_fallback_records() {
+        let html = r#"
+            <meta property="og:image" content="https://cdn.example.org/site-share.jpg">
+            <video poster="http://127.0.0.1/private.jpg"></video>
+            <video poster="javascript:alert(1)"></video>
+        "#;
+        let videos = extract_html_video_metadata(html);
+        assert_eq!(videos.len(), 1);
+        assert_eq!(videos[0].thumbnail_url.as_deref(), Some("https://cdn.example.org/site-share.jpg"));
     }
 
     #[test]
