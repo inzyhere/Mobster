@@ -450,14 +450,20 @@ pub fn extract_html_links(input: &str, base_url: &str) -> Vec<String> {
                 let open_boundary = lower.as_bytes().get(after_name).copied();
                 if matches!(open_boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
                     if let Some(open_end) = find_html_tag_end(&lower, open_start) {
-                        if let Some(close_start) = find_raw_text_close(&lower, open_end + 1, tag_name) {
-                            if close_start >= start {
+                        match find_raw_text_close(&lower, open_end + 1, tag_name) {
+                            Some(close_start) if close_start >= start => {
                                 if let Some(close_end) = find_html_tag_end(&lower, close_start) {
                                     search_from = close_end + 1;
                                     skipped_raw_text = true;
                                     break;
                                 }
                             }
+                            None => {
+                                search_from = lower.len();
+                                skipped_raw_text = true;
+                                break;
+                            }
+                            _ => {}
                         }
                     }
                 }
