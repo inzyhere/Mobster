@@ -1,100 +1,50 @@
 # Crawler design and safety requirements
 
-**Status:** A bounded single-node crawler is implemented in source and exposed through `crawl-once` and `crawl-run`. It has not been compiled or exercised against a live test site. Several production-grade crawler capabilities remain out of scope.
-
+**Status:** A bounded single-node crawler is implemented in source and exposed through `crawl-once` and `crawl-run`. It has not been compiled or exercised against a live test site. Production qualification remains incomplete.
 
 ## Implemented source behavior
 
-- `crawl-once <url> [data-dir]` queues and processes the specified URL. `crawl-run <seed-url> <max-pages:1-1000> [data-dir]` processes a bounded queue, discovers HTML anchor links and waits up to 60 seconds for delayed jobs.
-- Each request uses a fresh no-proxy HTTP/1 client with Rustls, DNS resolution timeout, pinned public IP addresses, bounded connect/request timeouts, a 64 KiB response-header cap and a 10 MiB body cap. Compressed entity bodies are rejected for now.
-- Redirects are manual and limited to five hops. Every destination gets its own URL validation, DNS pinning and robots decision. HTTPS-to-HTTP downgrade is blocked.
-- The robots parser supports product-token groups, Allow/Disallow, longest-match precedence, wildcard and end-anchor patterns, and a bounded Crawl-delay. It is a pragmatic subset, not a claim of full RFC 9309 conformance.
-- HTML anchor discovery is limited to 1,000 links per page; unsafe schemes/private IPs, duplicate URLs, `rel=nofollow`, robots nofollow and URLs beyond depth 32 are excluded. `X-Robots-Tag` and HTML `noindex` are honored during index replay.
-- WARC responses are appended before the frontier job is marked complete. WARC replay indexes only successful text/html and text/plain identity-encoded responses.
+- `crawl-once <url> [data-dir]` queues and processes the specified URL.
+- `crawl-run <seed-url> <max-pages:1-1000> [data-dir]` processes a bounded queue, discovers HTML anchor links and waits up to 60 seconds for delayed work.
+- SQLite persists normalized URL frontier state, leases, retries, per-origin scheduling and robots responses. The global frontier is capped at one million records; active per-host queue size is capped by the worker; crawl depth is capped at 32.
+- Only one active lease per origin is issued. Default politeness delay is at least one second. Robots Crawl-delay is bounded and persisted.
+- Every HTTP request resolves DNS once, rejects the entire hostname if any answer is non-public, and pins the accepted addresses into a no-proxy reqwest client. DNS, connect and total request timeouts are bounded.
+- Automatic redirects are disabled. Up to five redirects are followed manually; every destination is revalidated, DNS-pinned and checked against its own robots policy. HTTPS-to-HTTP downgrade is blocked.
+- HTTP response headers are capped at 64 KiB and bodies at 10 MiB. Hop-by-hop and cookie headers are stripped before WARC storage. Compressed entity bodies are rejected.
+- Robots responses are cached for 24 hours. The bounded parser supports MobsterBot product-token groups, Allow/Disallow, longest-match precedence, wildcard and terminal-anchor patterns, and Crawl-delay. It is a practical subset, not a claim of full RFC 9309 conformance.
+- Robots 404 means no policy file. 401/403 and unexpected statuses deny crawling. Network/parse errors, 429 and 5xx defer work. Numeric Retry-After values are honored up to one hour; HTTP-date values are not parsed.
+- HTML anchor discovery is capped at 1,000 links per page. Unsafe schemes/private IPs, duplicate normalized URLs, rel=nofollow, robots nofollow and URLs beyond depth 32 are excluded.
+- X-Robots-Tag and HTML robots/MobsterBot noindex directives are honored during index replay. Noindex pages remain in WARC but are not added to Tantivy.
+- HTTP responses are appended to the locked WARC archive before the frontier job is marked complete. WARC replay indexes successful text/html and text/plain identity-encoded responses.
 
-## Purpose
+## Required fetch safety
 
-The crawler supplies the node's own index. It must be polite, bounded, reproducible and safe to operate. It is not a general-purpose URL fetch proxy.
+1. Accept only HTTP and HTTPS; reject credentials, fragments for identity, unusual ports and malformed hosts.
+2. Resolve hostnames before connecting; reject loopback, private, link-local, multicast, unspecified, reserved and metadata-service addresses.
+3. Reject a hostname if any DNS answer is non-public. Pin the accepted addresses in the HTTP client's resolver; do not perform a second resolution after validation.
+4. Disable proxy environment settings and automatic redirects. Repeat URL validation, DNS validation and pinning for every redirect.
+5. Check robots policy for the original URL and every redirect destination before fetching page content.
+6. Keep the crawler worker separate from any public user-supplied URL-fetch endpoint.
 
-## Required fetch pipeline
+## Remaining limitations
 
-1. Parse and normalize the URL. Accept only HTTP/HTTPS; reject credentials, fragments for identity, unsupported ports where policy requires, and malformed hosts.
-2. Resolve the hostname before connecting.
-3. Reject loopback, private, link-local, multicast, unspecified, reserved and metadata-service IP ranges. If any DNS answer is non-public, reject the hostname.
-4. Pin the validated DNS answers into the HTTP client's resolver for that request. Do not resolve a second time after validation.
-5. Disable automatic redirects. Follow redirects manually with a small fixed hop limit; repeat URL validation, DNS validation and pinning for every hop. Reject HTTPS-to-HTTP downgrade unless an explicit policy allows it.
-6. Fetch and cache robots.txt per origin. Follow only bounded, revalidated redirects. Fail closed and defer on network errors, 5xx and 429. A 404 means no policy file; 401/403 and other unexpected statuses deny crawling. Bound robots.txt response size to 512 KiB.
-7. Parse rules for the MobsterBot product token. The implemented subset respects Allow/Disallow, longest-match precedence, wildcard and terminal-anchor patterns, and Crawl-delay. Sitemap directives are not implemented. Index replay honors HTML meta robots and X-Robots-Tag noindex; link discovery honors nofollow.
-8. Enforce one active lease per origin and a minimum one-second delay. Persist next-eligible-fetch time so restarts do not reset politeness. Exponential backoff is used for failures; Retry-After parsing is not yet implemented.
-9. Enforce DNS/connect/request timeouts, response header/body caps, identity-only content encoding, redirect caps, URL length caps, crawl depth caps, per-host active queue caps, and a global frontier cap. A global worker concurrency semaphore is not yet implemented; `crawl-run` is sequential.
-10. Extract basic anchor links without executing JavaScript. Title and body extraction occur during WARC replay. Meta description, canonical URL, language hints and browser-grade HTML parsing are not implemented.
-11. Append each HTTP response to a gzip-member WARC archive before marking the frontier job complete. WARC replay rebuilds the local Tantivy index from supported responses.
-12. SQLite persists frontier state and discovered links, but WARC append and SQLite link enqueue are not one atomic transaction. Duplicate URL identity is normalized URL, not content hash.
-13. Automatic freshness-based recrawling and query-parameter/calendar trap detection are not implemented.
+- The worker is sequential and CLI-driven, not an always-on daemon. There is no global worker semaphore, crawler admin API or production crawl observability.
+- Sitemap ingestion, freshness-based recrawling, canonical URL processing, content-hash deduplication, Retry-After HTTP-date parsing and query-parameter/calendar trap detection are not implemented.
+- The HTML parser is lightweight, not a standards-compliant HTML5 parser. It extracts basic anchor links and visible text; meta descriptions, canonical URLs, language hints and JavaScript-rendered content are not supported.
+- Compressed response bodies are rejected. There is no browser-grade decompression or content pipeline.
+- WARC append and SQLite link enqueue are not one atomic transaction. Recovery behavior under process crashes is source-tested only; full power-loss and directory-entry durability are not established.
+- The crawler and Rust test suite have not been compiled or executed in this environment.
 
-## SSRF and DNS-rebinding protection
+## Acceptance tests before arbitrary public crawling
 
-Checking only literal IP addresses is insufficient. A hostname can resolve to a private address or change answers between validation and connection. The implementation must:
-
-- Resolve with the system resolver.
-- Require every returned address to pass the public-address policy.
-- Pin those exact addresses with reqwest ClientBuilder resolve_to_addrs.
-- Disable automatic redirects and repeat the entire validation process on every hop.
-- Reject userinfo in URLs and unusual ports by default.
-- Keep the crawler API separate from any public user-supplied URL fetch endpoint.
-
-Reference: https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html
-
-## Robots implementation
-
-The current source uses a small in-house bounded parser for the MobsterBot product token. It supports common group and path directives but is not a complete RFC 9309 implementation; percent-encoding edge cases and some parser semantics require further qualification.
-
-The crawler currently applies a conservative policy:
-- 2xx: parse response.
-- 404: treat as no robots file.
-- 401/403 and unexpected 4xx: deny crawling.
-- 429/5xx and network/parse errors: defer and retry.
-- always send the descriptive `MobsterBot/0.1` User-Agent.
-
-References:
-- https://docs.rs/texting_robots/latest/texting_robots/
-- https://docs.rs/texting_robots/latest/texting_robots/struct.Robot.html
-
-## HTML extraction
-
-Use a non-executing HTML parser. Do not run scripts or render arbitrary pages in a headless browser in the initial crawler. Extract only:
-- title
-- meta description
-- canonical link
-- language hints
-- visible text from main/body with size caps
-- same-host and permitted outbound links
-- meta robots and rel attributes
-
-JavaScript-rendered pages will be incomplete by design in the first version. Do not disguise that limitation.
-
-## Storage and recovery
-
-- Store raw HTTP response bytes in WARC gzip members.
-- Store fetch metadata, URL frontier, robots cache and host scheduling state in SQLite.
-- Store full-text search data in Tantivy.
-- WARC is authoritative. SQLite catalog and Tantivy index must be rebuildable from WARC.
-- Apply per-node disk quotas and stop crawling cleanly before exhausting the filesystem.
-- Shards must be immutable after sealing, checksummed, and transferred only from explicitly trusted peers.
-
-## Acceptance tests before crawling arbitrary public URLs
-
-- Robots disallow and allow precedence.
-- Robots unavailable, 404, 429 and 5xx behavior.
-- Cross-origin redirects and redirect loops.
-- DNS answers containing private IPs.
-- DNS rebinding simulation and pinned resolver behavior.
+- Robots allow/disallow groups, longest-match precedence, wildcard/end-anchor behavior, malformed and oversized files, 404, 401/403, 429 and 5xx.
+- Cross-origin redirects, redirect loops, downgrade attempts and robots checks on each destination.
+- DNS answers containing private IPs, DNS rebinding simulation and pinned resolver behavior.
 - IPv4 and IPv6 private/reserved address coverage.
-- Content-length absent, oversized bodies, compressed bombs and slow streaming bodies.
-- HTML meta noindex/nofollow and X-Robots-Tag.
-- Duplicate URLs, canonical URLs and tracking parameters.
+- Missing/oversized Content-Length, chunked responses, oversized bodies, compressed responses and slow streams.
+- HTML noindex/nofollow and X-Robots-Tag.
+- Duplicate URLs, URL normalization, link extraction from hostile/malformed HTML.
 - Per-origin concurrency and persisted crawl delay after restart.
-- Disk full, interrupted WARC write, partial gzip member, SQLite crash recovery and reindex-from-WARC.
-- Hostile HTML and malformed encodings.
+- Disk full, interrupted WARC append, partial gzip member, SQLite crash recovery and reindex-from-WARC.
 
-No broad crawler launch until these tests pass.
+Do not launch a broad crawler until these tests pass in a real Rust build and controlled integration environment.
