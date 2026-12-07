@@ -9,6 +9,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use url::Url;
 use uuid::Uuid;
 
+const MAX_RESPONSE_BODY_BYTES: usize = 10 * 1024 * 1024;
+const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+
 /// Append one complete WARC response record as its own gzip member.
 /// Multiple calls can append members to the same .warc.gz file.
 pub fn append_response(
@@ -18,6 +21,16 @@ pub fn append_response(
     headers: &[(String, String)],
     body: &[u8],
 ) -> Result<()> {
+    if body.len() > MAX_RESPONSE_BODY_BYTES {
+        return Err(anyhow!("WARC response body exceeds the 10 MiB archive limit"));
+    }
+    let header_bytes = headers.iter().fold(0usize, |total, (name, value)| {
+        total.saturating_add(name.len()).saturating_add(value.len()).saturating_add(4)
+    });
+    if header_bytes > MAX_HTTP_HEADER_BYTES {
+        return Err(anyhow!("WARC HTTP headers exceed the 64 KiB archive limit"));
+    }
+
     let parsed = Url::parse(target_url).context("invalid WARC target URL")?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(anyhow!("WARC target must use HTTP or HTTPS"));
@@ -103,6 +116,25 @@ mod tests {
         assert!(contents.contains("https://example.org/"));
         assert!(contents.contains("https://example.org/about"));
         assert!(contents.contains("<title>About</title>"));
+    }
+
+    #[test]
+    fn rejects_oversized_response_and_headers() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("oversized.warc.gz");
+        let huge_body = vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1];
+        assert!(append_response(
+            &path, "https://example.org/", "HTTP/1.1 200 OK", &[], &huge_body
+        ).is_err());
+
+        let huge_value = "x".repeat(MAX_HTTP_HEADER_BYTES + 1);
+        assert!(append_response(
+            &path,
+            "https://example.org/",
+            "HTTP/1.1 200 OK",
+            &[( "X-Large".into(), huge_value )],
+            b"small",
+        ).is_err());
     }
 
     #[test]
