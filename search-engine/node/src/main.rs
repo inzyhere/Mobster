@@ -1,0 +1,294 @@
+use anyhow::{Context, Result, anyhow};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+    routing::get,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    env,
+    fs::{self, File},
+    io::{BufRead, BufReader},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tantivy::{
+    Index, IndexReader, IndexWriter, TantivyDocument,
+    collector::{Count, TopDocs},
+    query::QueryParser,
+    schema::{Field, Schema, STORED, TEXT, STRING, Value},
+};
+use tokio::net::TcpListener;
+use tracing::{info, warn};
+use url::Url;
+
+const DEFAULT_DATA_DIR: &str = "./mobster-search-data";
+const MAX_QUERY_CHARS: usize = 512;
+const MAX_PAGE: usize = 100;
+const DEFAULT_PAGE_SIZE: usize = 10;
+const MAX_PAGE_SIZE: usize = 20;
+
+#[derive(Clone)]
+struct Fields {
+    title: Field,
+    url: Field,
+    host: Field,
+    body: Field,
+    fetched_at: Field,
+}
+
+#[derive(Clone)]
+struct AppState {
+    index: Index,
+    reader: IndexReader,
+    fields: Fields,
+}
+
+#[derive(Debug, Deserialize)]
+struct IngestDocument {
+    url: String,
+    title: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    fetched_at: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchParams {
+    q: String,
+    #[serde(default)]
+    page: usize,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+struct SearchResponse {
+    query: String,
+    page: usize,
+    has_more: bool,
+    results: Vec<SearchHit>,
+}
+
+#[derive(Debug, Serialize)]
+struct SearchHit {
+    title: String,
+    url: String,
+    domain: String,
+    snippet: String,
+}
+
+fn schema_and_fields() -> (Schema, Fields) {
+    let mut builder = Schema::builder();
+    let title = builder.add_text_field("title", TEXT | STORED);
+    let url = builder.add_text_field("url", STRING | STORED);
+    let host = builder.add_text_field("host", STRING | STORED);
+    let body = builder.add_text_field("body", TEXT | STORED);
+    let fetched_at = builder.add_u64_field("fetched_at", STORED);
+    (
+        builder.build(),
+        Fields { title, url, host, body, fetched_at },
+    )
+}
+
+fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
+    let index_dir = data_dir.join("index");
+    fs::create_dir_all(&index_dir)
+        .with_context(|| format!("create index directory {}", index_dir.display()))?;
+    let (schema, fields) = schema_and_fields();
+    let index = if index_dir.join("meta.json").exists() {
+        Index::open_in_dir(&index_dir).context("open existing Tantivy index")?
+    } else {
+        Index::create_in_dir(&index_dir, schema).context("create Tantivy index")?
+    };
+    Ok((index, fields))
+}
+
+fn normalize_url(raw: &str) -> Result<(String, String)> {
+    let mut parsed = Url::parse(raw).context("invalid document URL")?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(anyhow!("only HTTP and HTTPS documents can be indexed"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(anyhow!("URLs containing credentials are rejected"));
+    }
+    parsed.set_fragment(None);
+    let host = parsed.host_str().ok_or_else(|| anyhow!("URL has no host"))?.to_ascii_lowercase();
+    Ok((parsed.to_string(), host))
+}
+
+fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
+    let file = File::open(input).with_context(|| format!("open {}", input.display()))?;
+    let reader = BufReader::new(file);
+    let mut writer: IndexWriter = index.writer(50_000_000).context("open index writer")?;
+    let mut seen = HashSet::new();
+    let mut accepted = 0usize;
+
+    for (line_no, line) in reader.lines().enumerate() {
+        let line = line.with_context(|| format!("read line {}", line_no + 1))?;
+        if line.trim().is_empty() { continue; }
+        let doc: IngestDocument = serde_json::from_str(&line)
+            .with_context(|| format!("parse JSON on line {}", line_no + 1))?;
+        let (normalized_url, host) = match normalize_url(&doc.url) {
+            Ok(value) => value,
+            Err(error) => {
+                warn!(line = line_no + 1, %error, "skipping invalid document URL");
+                continue;
+            }
+        };
+        if !seen.insert(normalized_url.clone()) { continue; }
+
+        let mut record = TantivyDocument::default();
+        record.add_text(fields.title, &doc.title);
+        record.add_text(fields.url, &normalized_url);
+        record.add_text(fields.host, &host);
+        record.add_text(fields.body, &doc.body);
+        record.add_u64(fields.fetched_at, doc.fetched_at);
+        writer.add_document(record).context("add document to index")?;
+        accepted += 1;
+    }
+
+    writer.commit().context("commit index batch")?;
+    Ok(accepted)
+}
+
+async fn health() -> impl IntoResponse {
+    (StatusCode::OK, Json(serde_json::json!({"status":"ok","service":"mobster-search"})))
+}
+
+async fn search(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<SearchParams>,
+) -> Result<Json<SearchResponse>, (StatusCode, String)> {
+    let query: String = params.q.chars().take(MAX_QUERY_CHARS).collect();
+    if query.trim().is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "query must not be empty".into()));
+    }
+
+    let page = params.page.min(MAX_PAGE);
+    let limit = params.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+    let searcher = state.reader.searcher();
+    let mut parser = QueryParser::for_index(
+        &state.index,
+        vec![state.fields.title, state.fields.body],
+    );
+    parser.set_field_boost(state.fields.title, 2.0);
+    let parsed = parser.parse_query(&query)
+        .map_err(|error| (StatusCode::BAD_REQUEST, format!("invalid query: {error}")))?;
+
+    let count = searcher.search(&parsed, &Count)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let offset = page.saturating_mul(limit);
+    let docs = searcher.search(&parsed, &TopDocs::with_limit(limit).and_offset(offset))
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+
+    let mut results = Vec::with_capacity(docs.len());
+    for (_score, address) in docs {
+        let doc: TantivyDocument = searcher.doc(address)
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        let title = doc.get_first(state.fields.title).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        let url = doc.get_first(state.fields.url).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        let domain = doc.get_first(state.fields.host).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        let body = doc.get_first(state.fields.body).and_then(|v| v.as_str()).unwrap_or("");
+        let snippet = make_snippet(body, &query);
+        results.push(SearchHit { title, url, domain, snippet });
+    }
+
+    Ok(Json(SearchResponse {
+        query,
+        page,
+        has_more: offset.saturating_add(results.len()) < count,
+        results,
+    }))
+}
+
+fn make_snippet(body: &str, query: &str) -> String {
+    let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.chars().count() <= 220 { return normalized; }
+    let needle = query.split_whitespace().next().unwrap_or("").to_lowercase();
+    let lower = normalized.to_lowercase();
+    let start = if needle.is_empty() { 0 } else { lower.find(&needle).unwrap_or(0) };
+    let start = start.saturating_sub(70);
+    let end = (start + 220).min(normalized.len());
+    let safe_end = normalized.char_indices().map(|(i, _)| i).take_while(|i| *i <= end).last().unwrap_or(0);
+    let safe_start = normalized.char_indices().map(|(i, _)| i).find(|i| *i >= start).unwrap_or(0);
+    let excerpt = &normalized[safe_start..safe_end];
+    format!("{}{}{}", if safe_start > 0 { "…" } else { "" }, excerpt, if safe_end < normalized.len() { "…" } else { "" })
+}
+
+fn print_usage() {
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_target(false)
+        .init();
+
+    let args: Vec<String> = env::args().skip(1).collect();
+    let command = args.first().map(String::as_str).unwrap_or("help");
+
+    match command {
+        "init" => {
+            let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let (index, _) = open_or_create_index(&data_dir)?;
+            info!(path = %data_dir.display(), docs = index.searchable_segment_ids().len(), "search index initialized");
+        }
+        "ingest-jsonl" => {
+            let input = args.get(1).ok_or_else(|| anyhow!("missing input JSONL path"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let (index, fields) = open_or_create_index(&data_dir)?;
+            let count = ingest_jsonl(&index, &fields, Path::new(input))?;
+            info!(documents = count, "ingestion committed");
+        }
+        "serve" => {
+            let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let bind: SocketAddr = args.get(2).map(String::as_str).unwrap_or("127.0.0.1:8787").parse()
+                .context("invalid bind address")?;
+            let (index, fields) = open_or_create_index(&data_dir)?;
+            let reader = index.reader().context("open index reader")?;
+            let state = Arc::new(AppState { index, reader, fields });
+            let app = Router::new()
+                .route("/healthz", get(health))
+                .route("/v1/search", get(search))
+                .with_state(state);
+            let listener = TcpListener::bind(bind).await.context("bind search API")?;
+            info!(%bind, "Mobster Search API listening");
+            axum::serve(listener, app).await.context("serve search API")?;
+        }
+        _ => print_usage(),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_http_schemes_and_credentials() {
+        assert!(normalize_url("file:///etc/passwd").is_err());
+        assert!(normalize_url("https://user:pass@example.com/").is_err());
+    }
+
+    #[test]
+    fn strips_fragments_and_normalizes_host() {
+        let (url, host) = normalize_url("https://Example.COM/path#section").unwrap();
+        assert_eq!(url, "https://example.com/path");
+        assert_eq!(host, "example.com");
+    }
+
+    #[test]
+    fn snippets_are_bounded() {
+        let body = "word ".repeat(100);
+        let snippet = make_snippet(&body, "word");
+        assert!(snippet.chars().count() <= 222);
+    }
+}
