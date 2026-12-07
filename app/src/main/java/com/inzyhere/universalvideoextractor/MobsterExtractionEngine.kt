@@ -715,7 +715,7 @@ internal object MobsterExtractionEngine {
                 // contacted as an automatic side effect of HttpURLConnection.
                 var currentPage = page
                 var redirectCount = 0
-                val status: Int
+                var status = -1
                 while (true) {
                     val next = (currentPage.openConnection() as? HttpURLConnection)
                         ?: return@withContext Attempt.Unsupported()
