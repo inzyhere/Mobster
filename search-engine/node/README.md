@@ -55,7 +55,7 @@ The optional `description` is indexed alongside `body`, so description-only reco
 ## Search API
 
 - `GET /healthz`
-- `GET /status` (local index, archive and frontier counters)
+- `GET /status` (local index/frontier counters, archive modification time, estimated unindexed archive bytes and checkpoint consistency)
 - `GET /v1/search?q=example&page=0&limit=10`
 - `GET /v1/search?q=travel&kind=video` (video-bearing pages only)
 
