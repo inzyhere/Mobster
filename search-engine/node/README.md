@@ -55,7 +55,7 @@ The API binds only to loopback. Public binding remains disabled until authentica
 
 ## Implemented crawler behavior
 
-- Durable SQLite frontier with URL deduplication, a global one-million-record cap, per-host active-queue caps, depth limit 32, atomic leases, expired-lease recovery, retries and failure states.
+- Durable SQLite frontier with URL deduplication, a global one-million-record cap, per-host active-queue caps, depth limit 32, atomic leases, expired-lease recovery, retries and failure states. Successful-fetch timestamps are persisted and used by the seven-day recrawl schedule.
 - One active lease per origin. Default delay is at least one second; supported robots Crawl-delay values are persisted across restarts.
 - Each HTTP request resolves DNS once, rejects any non-public answer, pins the accepted addresses into a no-proxy Rustls HTTP/1 client, and applies bounded DNS, connect, request, header and body limits.
 - Redirects are manual and limited to five hops. Every destination is revalidated, DNS-pinned and checked against that origin's robots policy. HTTPS-to-HTTP downgrade is blocked.
@@ -69,7 +69,7 @@ The API binds only to loopback. Public binding remains disabled until authentica
 ## Remaining limitations
 
 - The index schema includes a SHA-256 content fingerprint. Existing indexes created before this field was added are intentionally rejected as schema-incompatible; create a fresh index and replay the WARC/JSONL corpus to rebuild it.
-- The crawler is a bounded sequential CLI worker, not an always-on daemon. Discovered URLs have fragments and common analytics parameters removed while functional query parameters are preserved. During WARC replay, a safe publisher-declared HTML `rel=canonical` URL is resolved against the fetched page and used as the indexed URL; malformed or unsafe declarations fall back to the fetched URL. This does not verify that the canonical target exists or choose the best source when publishers disagree. Sitemap/RSS/Atom ingestion is basic and bounded; there is no freshness-based recrawling, content-hash deduplication, Retry-After HTTP-date parsing, or crawler admin API.
+- The crawler is a bounded sequential CLI worker, not an always-on daemon. Discovered URLs have fragments and common analytics parameters removed while functional query parameters are preserved. During WARC replay, a safe publisher-declared HTML `rel=canonical` URL is resolved against the fetched page and used as the indexed URL; malformed or unsafe declarations fall back to the fetched URL. This does not verify that the canonical target exists or choose the best source when publishers disagree. Sitemap/RSS/Atom ingestion is basic and bounded. `crawl-run` requeues successfully completed pages after seven days, capped by that invocation's `max-pages`; this is a fixed interval, not adaptive freshness scheduling. Retry-After HTTP-date parsing and a crawler admin API are not implemented.
 - HTML extraction is lightweight, not a standards-compliant HTML5 parser. Video classification only sees metadata exposed in fetched HTML; JavaScript-rendered pages, private/login-gated social content, DRM and full platform feeds are not discovered by this crawler.
 - Compressed HTTP entity bodies are rejected. There is no global worker concurrency semaphore or production crawl observability.
 - SQLite link enqueue and WARC append are not one atomic transaction. Full power-loss durability and directory-entry durability have not been established.
