@@ -782,9 +782,9 @@ async fn main() -> Result<()> {
             };
             let archive_path = data_dir.join("crawl.warc.gz");
             match crawler::crawl_one(&mut frontier, &job, &archive_path).await? {
-                crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects } => {
+                crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
                     let indexed = ingest_warc(&index, &fields, &archive_path)?;
-                    info!(%url, status_code, body_bytes, redirects, indexed, "crawl response archived and replayed into search index");
+                    info!(%url, status_code, body_bytes, redirects, discovered_links, indexed, "crawl response archived and replayed into search index");
                 }
                 crawler::CrawlOutcome::Disallowed { url } => {
                     info!(%url, "robots policy disallowed this URL");
