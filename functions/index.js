@@ -17,7 +17,7 @@ const { listNotifications, markNotificationRead, deleteNotification } = require(
 const { registerDevice, unregisterDevice, getNotificationPreferences, updateNotificationPreferences } = require("./notification-settings");
 const { deliverNotificationPush } = require("./push-delivery");
 const { searchDiscoverableUsers } = require("./discovery");
-const { createYouTubeDiscoveryAdapter, createGlobalDiscoveryService } = require("./global-discovery");
+const { createYouTubeDiscoveryAdapter, createInternetArchiveDiscoveryAdapter, createGlobalDiscoveryService } = require("./global-discovery");
 const { createPulseService } = require("./pulse");
 const { createLiveStreamVerifier } = require("./live-stream-verification");
 const { createYouTubeLiveStatusAdapter } = require("./youtube-live-status");
@@ -39,7 +39,10 @@ const bucket = getStorage().bucket();
 const verifiedEmailAuth = createVerifiedEmailAuthService({ db, auth: getAuth(), emailDigestKey: () => contactEmailHmacKey.value() });
 const globalDiscovery = createGlobalDiscoveryService({
   db,
-  adapters: [createYouTubeDiscoveryAdapter({ apiKey: () => youtubeDataApiKey.value() })]
+  adapters: [
+    createYouTubeDiscoveryAdapter({ apiKey: () => youtubeDataApiKey.value() }),
+    createInternetArchiveDiscoveryAdapter()
+  ]
 });
 const liveStreamVerifier = createLiveStreamVerifier({
   adapters: {
