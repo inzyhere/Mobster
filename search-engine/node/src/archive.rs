@@ -75,7 +75,12 @@ pub fn recover_archive(archive_path: &Path) -> Result<RecoveryReport> {
             let mut bounded = decoder.take((MAX_WARC_MEMBER_BYTES + 1) as u64);
             member_valid = match bounded.read_to_end(&mut decoded) {
                 Ok(_) if decoded.len() <= MAX_WARC_MEMBER_BYTES => validate_warc_member(&decoded),
-                _ => false,
+                Ok(_) => false,
+                Err(error) if matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof
+                ) => false,
+                Err(error) => return Err(error).context("read WARC archive member"),
             };
         }
         if !member_valid { break; }
@@ -220,14 +225,15 @@ mod tests {
         append_response(&path, "https://example.org/one", "HTTP/1.1 200 OK", &[], b"one").unwrap();
         append_response(&path, "https://example.org/two", "HTTP/1.1 200 OK", &[], b"two").unwrap();
         let valid_len = std::fs::metadata(&path).unwrap().len();
+        let damaged_tail = b"\x1f\x8b\x08\0partial-member";
         let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-        file.write_all(b"\x1f\\x8b\\x08\0partial-member").unwrap();
+        file.write_all(damaged_tail).unwrap();
         file.sync_all().unwrap();
 
         let report = recover_archive(&path).unwrap();
         assert_eq!(report.complete_members, 2);
         assert_eq!(report.valid_bytes, valid_len);
-        assert_eq!(report.truncated_bytes, 19);
+        assert_eq!(report.truncated_bytes, damaged_tail.len() as u64);
         assert_eq!(std::fs::metadata(&path).unwrap().len(), valid_len);
         let again = recover_archive(&path).unwrap();
         assert_eq!(again.truncated_bytes, 0);
