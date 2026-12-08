@@ -48,6 +48,22 @@ class BrowserAdFilterTest {
     }
 
     @Test
+    fun recognizesExistingMediaRequestPatterns() {
+        assertTrue(BrowserRequestFilter.isMediaCandidate(
+            "r1---sn.googlevideo.com", "/videoplayback", "itag=18"
+        ))
+        assertTrue(BrowserRequestFilter.isMediaCandidate(
+            "cdn.example.org", "/videos/clip.m3u8", ""
+        ))
+        assertTrue(BrowserRequestFilter.isMediaCandidate(
+            "cdn.example.org", "/stream", "mime=video%2Fmp4"
+        ))
+        assertFalse(BrowserRequestFilter.isMediaCandidate(
+            "example.com", "/article", ""
+        ))
+    }
+
+    @Test
     fun doesNotBlockNormalOrMediaHosts() {
         assertFalse(BrowserRequestFilter.shouldBlock(false, "https", "example.com"))
         assertFalse(BrowserRequestFilter.shouldBlock(false, "https", "r1---sn.googlevideo.com"))
