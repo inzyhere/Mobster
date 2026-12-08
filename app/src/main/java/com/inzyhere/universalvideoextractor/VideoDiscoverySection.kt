@@ -1030,8 +1030,9 @@ fun VideoDiscoverySection(
                 Icon(Icons.Outlined.Search, contentDescription = "Search")
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            feedCategories.forEach { category ->
+        if (initialFeedQuery.isBlank()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                feedCategories.forEach { category ->
                 Surface(
                     onClick = {
                         if (category == "Movies & Series") {
@@ -1058,8 +1059,10 @@ fun VideoDiscoverySection(
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else MaterialTheme.colorScheme.onSurface)
                 }
+                }
             }
         }
+    }
     LazyColumn(
         modifier = Modifier.weight(1f).fillMaxWidth(),
         state = listState,
