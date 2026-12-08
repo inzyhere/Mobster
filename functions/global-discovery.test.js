@@ -4,6 +4,7 @@ const {
   createYouTubeDiscoveryAdapter,
   createInternetArchiveDiscoveryAdapter,
   createPeerTubeDiscoveryAdapter,
+  createWikimediaCommonsDiscoveryAdapter,
   createGlobalDiscoveryService,
   normalizeSearchRequest,
   youtubeQuotaDayKey
@@ -469,5 +470,146 @@ test("global discovery keeps PeerTube results when YouTube is unavailable", asyn
   const result = await service.search({ query: "public videos", limit: 10 });
   assert.deepEqual(result.providerIds, ["peertube"]);
   assert.deepEqual(result.items.map(item => item.contentId), ["peertube:available"]);
+  assert.deepEqual(result.providerErrors, [{ providerId: "youtube", code: "provider_search_failed" }]);
+});
+
+
+test("Wikimedia Commons adapter resolves public videos and enforces reusable licences", async () => {
+  const requested = [];
+  const adapter = createWikimediaCommonsDiscoveryAdapter({
+    fetchImpl: async url => {
+      const parsed = new URL(url);
+      requested.push(parsed);
+      if (parsed.searchParams.get("list") === "search") {
+        return response({
+          continue: { sroffset: 20, continue: "-||" },
+          query: { search: [
+            { pageid: 101, title: "File:Open film.mp4", timestamp: "2026-01-01T00:00:00Z" },
+            { pageid: 102, title: "File:Noncommercial film.mp4", timestamp: "2026-01-02T00:00:00Z" },
+            { pageid: 103, title: "File:Unknown licence.mp4", timestamp: "2026-01-03T00:00:00Z" },
+            { pageid: 104, title: "File:Unsafe media.mp4", timestamp: "2026-01-04T00:00:00Z" }
+          ] }
+        });
+      }
+      return response({
+        query: { pages: [
+          {
+            pageid: 101,
+            title: "File:Open film.mp4",
+            videoinfo: [{
+              mime: "video/webm",
+              mediatype: "VIDEO",
+              duration: 125,
+              extmetadata: {
+                LicenseShortName: { value: "CC BY-SA 4.0" },
+                LicenseUrl: { value: "https://creativecommons.org/licenses/by-sa/4.0/" },
+                Artist: { value: "Open Creator" },
+                ObjectName: { value: "Open Film" },
+                ImageDescription: { value: "A reusable film" }
+              },
+              derivatives: [
+                { src: "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a1/Open.webm/Open.webm.720p.vp9.webm", type: "video/webm", height: 720, width: 1280, bandwidth: 800000, transcodekey: "vp9" },
+                { src: "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a1/Open.webm/Open.webm.720p.h264.mp4", type: "video/mp4", height: 720, width: 1280, bandwidth: 700000, transcodekey: "h264" }
+              ],
+              thumburls: [{ thumburl: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Open.jpg" }]
+            }]
+          },
+          {
+            pageid: 102,
+            title: "File:Noncommercial film.mp4",
+            videoinfo: [{
+              mime: "video/mp4", mediatype: "VIDEO",
+              extmetadata: {
+                LicenseShortName: { value: "CC BY-NC 4.0" },
+                LicenseUrl: { value: "https://creativecommons.org/licenses/by-nc/4.0/" }
+              },
+              url: "https://upload.wikimedia.org/wikipedia/commons/a/a1/nc.mp4"
+            }]
+          },
+          {
+            pageid: 103,
+            title: "File:Unknown licence.mp4",
+            videoinfo: [{
+              mime: "video/mp4", mediatype: "VIDEO",
+              extmetadata: { LicenseShortName: { value: "Unknown" } },
+              url: "https://upload.wikimedia.org/wikipedia/commons/a/a1/unknown.mp4"
+            }]
+          },
+          {
+            pageid: 104,
+            title: "File:Unsafe media.mp4",
+            videoinfo: [{
+              mime: "video/mp4", mediatype: "VIDEO",
+              extmetadata: {
+                LicenseShortName: { value: "Public domain" },
+                LicenseUrl: { value: "" }
+              },
+              url: "https://evil.example/unsafe.mp4"
+            }]
+          }
+        ] }
+      });
+    }
+  });
+  const result = await adapter.search({ query: "open film", limit: 8 });
+  assert.equal(requested.length, 2);
+  assert.equal(requested[0].hostname, "commons.wikimedia.org");
+  assert.equal(requested[0].searchParams.get("srnamespace"), "6");
+  assert.equal(requested[1].searchParams.get("prop"), "videoinfo");
+  assert.equal(result.items.length, 1);
+  const item = result.items[0];
+  assert.equal(item.providerId, "wikimedia_commons");
+  assert.equal(item.providerContentId, "101");
+  assert.equal(item.title, "Open Film");
+  assert.equal(item.creatorName, "Open Creator");
+  assert.equal(item.canonicalUrl, "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a1/Open.webm/Open.webm.720p.h264.mp4");
+  assert.equal(item.sourceUrl, "https://commons.wikimedia.org/wiki/File%3AOpen_film.mp4");
+  assert.equal(item.license, "CC BY-SA 4.0");
+  assert.equal(item.licenseUrl, "https://creativecommons.org/licenses/by-sa/4.0/");
+  assert.equal(item.durationSeconds, 125);
+  assert.equal(result.nextCursor, "20");
+});
+
+test("Wikimedia Commons adapter rejects invalid cursors, unsupported licences and unsafe media hosts", async () => {
+  const adapter = createWikimediaCommonsDiscoveryAdapter({
+    fetchImpl: async () => response({ query: { search: [] } })
+  });
+  await assert.rejects(
+    adapter.search({ query: "public film", cursor: "-1" }),
+    error => error.code === "invalid_discovery_cursor"
+  );
+  const result = await adapter.search({ query: "public film", cursor: "20" });
+  assert.deepEqual(result.items, []);
+  assert.equal(result.nextCursor, null);
+
+  const unavailable = createWikimediaCommonsDiscoveryAdapter({
+    fetchImpl: async () => response({}, false, 503)
+  });
+  await assert.rejects(
+    unavailable.search({ query: "public film" }),
+    error => error.code === "provider_search_failed" && error.status === 502
+  );
+});
+
+test("global discovery keeps Wikimedia Commons results when other providers fail", async () => {
+  const service = createGlobalDiscoveryService({
+    adapters: [
+      {
+        providerId: "youtube",
+        search: async () => { throw Object.assign(new Error("offline"), { code: "provider_search_failed" }); }
+      },
+      {
+        providerId: "wikimedia_commons",
+        search: async () => ({
+          providerId: "wikimedia_commons",
+          items: [{ contentId: "wikimedia_commons:open" }],
+          nextCursor: null
+        })
+      }
+    ]
+  });
+  const result = await service.search({ query: "public films", limit: 10 });
+  assert.deepEqual(result.providerIds, ["wikimedia_commons"]);
+  assert.deepEqual(result.items.map(item => item.contentId), ["wikimedia_commons:open"]);
   assert.deepEqual(result.providerErrors, [{ providerId: "youtube", code: "provider_search_failed" }]);
 });
