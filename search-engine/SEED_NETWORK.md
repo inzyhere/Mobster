@@ -72,7 +72,7 @@ No production seed directory, verified public peer endpoint or contributor node 
 
 ## Implementation status and remaining order
 1. Implemented in source: Ed25519 node identity persistence, signed advertisements, local candidate/trusted/unavailable/revoked registry, signed challenge-response, bounded signed search messages, challenge-before-query transport, trusted-peer fan-out and RRF fusion.
-2. Implemented in source: local CLI trust controls (`peer-import`, `peer-list`, `peer-approve`, `peer-revoke`), identity-based inbound request limits, and fail-closed unavailable-peer circuit breaking. Still required: IP/network-level limits, end-to-end multi-node tests for DNS rebinding/redirects/timeouts/partial outages, and independent compilation/test verification.
+2. Added handler-level two-node integration coverage for signed advertisement registration, explicit approval, signed challenge-response, signed search response and replay rejection. This does not yet exercise the public HTTPS/DNS-pinned transport. Implemented in source: local CLI trust controls (`peer-import`, `peer-list`, `peer-approve`, `peer-revoke`), identity-based inbound request limits, and fail-closed unavailable-peer circuit breaking. Still required: IP/network-level limits, end-to-end multi-node tests for DNS rebinding/redirects/timeouts/partial outages, and independent compilation/test verification.
 3. Still required before public binding: operational TLS deployment, abuse controls, rate budgets, observability, operator opt-in and review of the complete public attack surface.
 4. Optional later work: independent signed-advertisement directory service and client. No central directory is required for manually exchanged advertisements.
 

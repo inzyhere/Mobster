@@ -2055,6 +2055,91 @@ mod tests {
     use super::*;
 
 
+
+    fn test_app_state(data_dir: &Path) -> Arc<AppState> {
+        let (index, fields) = open_or_create_index(data_dir).unwrap();
+        let reader = index.reader().unwrap();
+        let identity = identity::NodeIdentity::load_or_create(data_dir).unwrap();
+        Arc::new(AppState {
+            index,
+            reader,
+            fields,
+            data_dir: data_dir.to_path_buf(),
+            query_slots: Arc::new(Semaphore::new(4)),
+            node_identity: Arc::new(identity),
+            peer_challenge_slots: Arc::new(Semaphore::new(8)),
+            peer_search_slots: Arc::new(Semaphore::new(4)),
+            peer_registry: Arc::new(tokio::sync::Mutex::new(
+                peer_registry::PeerRegistryStore::open(&data_dir.join("peers.sqlite")).unwrap()
+            )),
+            peer_search_nonces: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            peer_request_rates: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        })
+    }
+
+    #[tokio::test]
+    async fn two_node_signed_challenge_search_approval_and_replay_flow() {
+        let requester_dir = tempfile::tempdir().unwrap();
+        let responder_dir = tempfile::tempdir().unwrap();
+        let requester = test_app_state(requester_dir.path());
+        let responder = test_app_state(responder_dir.path());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap().as_secs() as i64;
+
+        let advertisement = advertisement::SignedAdvertisement::create(
+            &responder.node_identity,
+            "https://node-b.example.org",
+            now,
+            now + 3_600,
+            vec!["v1".into()],
+            vec!["search".into()],
+            Some("test responder".into()),
+        ).unwrap();
+
+        {
+            let mut registry = requester.peer_registry.lock().await;
+            registry.register_candidate(&advertisement, now).unwrap();
+            assert!(registry.trusted_peers(now).unwrap().is_empty());
+            registry.approve(&advertisement.payload.node_id, now).unwrap();
+            let trusted = registry.trusted_peers(now).unwrap();
+            assert_eq!(trusted.len(), 1);
+            assert_eq!(trusted[0].public_key, responder.node_identity.public_key_hex());
+        }
+
+        let challenge = peer_auth::ChallengeRequest::create(&requester.node_identity, now).unwrap();
+        let challenge_response = peer_challenge(
+            State(responder.clone()),
+            Json(challenge.clone()),
+        ).await.unwrap().0;
+        challenge_response.verify(
+            &challenge,
+            &responder.node_identity.node_id(),
+            &responder.node_identity.public_key_hex(),
+            now,
+        ).unwrap();
+
+        let request = peer_search::SignedSearchRequest::create(
+            &requester.node_identity,
+            &responder.node_identity.node_id(),
+            "mobster",
+            5,
+            now,
+        ).unwrap();
+        let response = peer_search_handler(
+            State(responder.clone()),
+            Json(request.clone()),
+        ).await.unwrap().0;
+        response.verify(
+            &request,
+            &responder.node_identity.node_id(),
+            &responder.node_identity.public_key_hex(),
+            now,
+        ).unwrap();
+
+        let replay = peer_search_handler(State(responder), Json(request)).await;
+        assert!(matches!(replay, Err((StatusCode::UNAUTHORIZED, _))));
+    }
+
     #[test]
     fn peer_rate_limits_are_per_identity_bounded_and_windowed() {
         let mut rates = std::collections::HashMap::new();
