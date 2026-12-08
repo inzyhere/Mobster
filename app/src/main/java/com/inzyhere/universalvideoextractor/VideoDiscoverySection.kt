@@ -1631,7 +1631,7 @@ private fun FeedVideoCard(
                                     Icon(
                                         if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                         contentDescription = if (liked) "Unlike" else "Like",
-                                        tint = if (liked) Color(0xFFFF315D) else Color.White
+                                        tint = if (liked) MobsterPalette.BrandRed else Color.White
                                     )
                                 }
                             }
@@ -1712,7 +1712,7 @@ private fun FeedVideoCard(
                         Surface(
                             modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                             shape = RoundedCornerShape(6.dp),
-                            color = if (video.isLive) Color(0xFFD32F2F) else Color.Black.copy(alpha = 0.78f)
+                            color = if (video.isLive) MobsterPalette.BrandRed else Color.Black.copy(alpha = 0.78f)
                         ) {
                             Text(
                                 streamBadge,

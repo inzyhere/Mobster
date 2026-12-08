@@ -476,14 +476,14 @@ internal fun ShortsFeedScreen(
         }
     }
 
-    Box(modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (videos.isEmpty() && loading) {
             Column(Modifier.fillMaxSize().padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                 repeat(2) {
-                    Box(Modifier.fillMaxWidth().weight(1f).background(Color.DarkGray, RoundedCornerShape(MobsterCorners.card))) {
+                    Box(Modifier.fillMaxWidth().weight(1f).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card))) {
                         Column(Modifier.align(Alignment.BottomStart).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.fillMaxWidth(.72f).height(13.dp).background(Color.Gray, RoundedCornerShape(8.dp)))
-                            Box(Modifier.fillMaxWidth(.42f).height(10.dp).background(Color.Gray, RoundedCornerShape(8.dp)))
+                            Box(Modifier.fillMaxWidth(.72f).height(13.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .16f), RoundedCornerShape(8.dp)))
+                            Box(Modifier.fillMaxWidth(.42f).height(10.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .16f), RoundedCornerShape(8.dp)))
                         }
                     }
                 }
@@ -808,7 +808,7 @@ private fun ShortVideoPage(
             Icon(
                 imageVector = Icons.Filled.Favorite,
                 contentDescription = "Liked",
-                tint = Color(0xFFFF315D).copy(alpha = likeBurstAlpha),
+                tint = MobsterPalette.BrandRed.copy(alpha = likeBurstAlpha),
                 modifier = Modifier.align(Alignment.Center).size(112.dp).graphicsLayer {
                     scaleX = likeBurstScale
                     scaleY = likeBurstScale
@@ -930,7 +930,7 @@ private fun ShortVideoPage(
                     Icons.Outlined.ClosedCaption,
                     if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
                     selected = subtitlesEnabled,
-                    selectedColor = Color(0xFFFFD166)
+                    selectedColor = MobsterPalette.BrandRed
                 ) {
                     val player = playbackCoordinator.player
                     val hasTextTracks = runCatching {
@@ -959,7 +959,7 @@ private fun ShortVideoPage(
             }
             ShortActionButton(
                 if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                "Like", liked, Color(0xFFFF315D)
+                "Like", liked, MobsterPalette.BrandRed
             ) {
                 liked = !liked
                 if (liked) disliked = false
@@ -1124,7 +1124,7 @@ private fun ShortActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     selected: Boolean = false,
-    selectedColor: Color = Color.White,
+    selectedColor: Color = MobsterPalette.BrandRed,
     onClick: () -> Unit
 ) {
     val tint by animateColorAsState(
