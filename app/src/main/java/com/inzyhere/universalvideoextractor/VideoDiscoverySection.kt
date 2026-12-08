@@ -11,6 +11,9 @@ import java.net.URL
 import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -254,6 +257,26 @@ fun VideoDiscoverySection(
     var hasMore by remember { mutableStateOf(true) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
+    var discoveryHeaderVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        var previousIndex = 0
+        var previousOffset = 0
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }.distinctUntilChanged().collect { (index, offset) ->
+            val movingDown = index > previousIndex ||
+                (index == previousIndex && offset > previousOffset + 2)
+            val movingUp = index < previousIndex ||
+                (index == previousIndex && offset < previousOffset - 2)
+            when {
+                index == 0 && offset == 0 -> discoveryHeaderVisible = true
+                movingDown -> discoveryHeaderVisible = false
+                movingUp -> discoveryHeaderVisible = true
+            }
+            previousIndex = index
+            previousOffset = offset
+        }
+    }
     var message by remember { mutableStateOf("Loading your feed…") }
     val feedCategories = remember { homeFeedCategories() }
     // LazyColumn has a variable number of non-video rows (empty-state text,
@@ -1007,61 +1030,79 @@ fun VideoDiscoverySection(
     )
     Box(modifier.fillMaxSize().pullRefresh(pullRefreshState)) {
     Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically
+        AnimatedVisibility(
+            visible = discoveryHeaderVisible,
+            enter = fadeIn(),
+            exit = fadeOut()
         ) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
-                }
-            }
-            Text(
-                "Mobster",
-                modifier = Modifier.padding(start = MobsterSpacing.sm).weight(1f),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            IconButton(onClick = onOpenNotifications) {
-                Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
-            }
-            IconButton(onClick = onSearch) {
-                Icon(Icons.Outlined.Search, contentDescription = "Search")
-            }
-        }
-        if (initialFeedQuery.isBlank()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                feedCategories.forEach { category ->
-                Surface(
-                    onClick = {
-                        if (category == "Movies & Series") {
-                            onOpenMovies()
-                            return@Surface
-                        }
-                        val term = if (category == "For You") "" else "$category videos"
-                        query = term
-                        feedQuery = term
-                        if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)
-                        page = 0; hasMore = true
-                        scope.launch { load(term, 0, false) }
-                    },
-                    shape = RoundedCornerShape(MobsterCorners.control),
-                    color = if ((category == "For You" && feedQuery.isBlank()) ||
-                        (category != "For You" && feedQuery == "$category videos")) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else MaterialTheme.colorScheme.surfaceVariant
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(category, Modifier.heightIn(min = MobsterTouchTarget.minimum).padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if ((category == "For You" && feedQuery.isBlank()) ||
-                            (category != "For You" && feedQuery == "$category videos")) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else MaterialTheme.colorScheme.onSurface)
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+                        }
+                    }
+                    Text(
+                        "Mobster",
+                        modifier = Modifier.padding(start = MobsterSpacing.sm).weight(1f),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(onClick = onOpenNotifications) {
+                        Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
+                    }
+                    IconButton(onClick = onSearch) {
+                        Icon(Icons.Outlined.Search, contentDescription = "Search")
+                    }
                 }
+                if (initialFeedQuery.isBlank()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        feedCategories.forEach { category ->
+                            Surface(
+                                onClick = {
+                                    if (category == "Movies & Series") {
+                                        onOpenMovies()
+                                        return@Surface
+                                    }
+                                    val term = if (category == "For You") "" else "$category videos"
+                                    query = term
+                                    feedQuery = term
+                                    if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)
+                                    page = 0
+                                    hasMore = true
+                                    scope.launch { load(term, 0, false) }
+                                },
+                                shape = RoundedCornerShape(MobsterCorners.control),
+                                color = if ((category == "For You" && feedQuery.isBlank()) ||
+                                    (category != "For You" && feedQuery == "$category videos")) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    category,
+                                    Modifier.heightIn(min = MobsterTouchTarget.minimum)
+                                        .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if ((category == "For You" && feedQuery.isBlank()) ||
+                                        (category != "For You" && feedQuery == "$category videos")) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
+    LazyColumn(
     LazyColumn(
         modifier = Modifier.weight(1f).fillMaxWidth(),
         state = listState,
