@@ -765,6 +765,74 @@ function mergeProviderResults(successful, limit) {
   return [...merged.values()];
 }
 
+function canonicalContentId(canonicalUrl) {
+  return createHash("sha256").update(canonicalUrl).digest("hex");
+}
+
+function safeIndexText(value, maxLength) {
+  return typeof value === "string" ? value.slice(0, maxLength) : "";
+}
+
+async function persistCanonicalResults(db, items, clock = () => Date.now()) {
+  if (!db || typeof db.batch !== "function" || !Array.isArray(items) || !items.length) {
+    return { status: "disabled", indexedCount: 0 };
+  }
+  const batch = db.batch();
+  let indexedCount = 0;
+  for (const item of items) {
+    const canonicalUrl = canonicalDiscoveryUrl(item?.canonicalUrl);
+    if (!canonicalUrl) continue;
+    const contentId = canonicalContentId(canonicalUrl);
+    const contentRef = db.collection("globalDiscoveryContent").doc(contentId);
+    const now = new Date(clock());
+    const content = {
+      canonicalUrl,
+      title: safeIndexText(item.title, 300),
+      description: safeIndexText(item.description, 1_000),
+      creatorName: safeIndexText(item.creatorName, 160),
+      creatorId: safeIndexText(item.creatorId, 128),
+      thumbnailUrl: safeIndexText(item.thumbnailUrl, 2_048),
+      publishedAt: typeof item.publishedAt === "string" ? item.publishedAt.slice(0, 64) : null,
+      contentType: ["video", "live", "short"].includes(item.contentType) ? item.contentType : "video",
+      liveState: ["none", "live", "upcoming"].includes(item.liveState) ? item.liveState : "none",
+      availabilityState: ["available", "unavailable", "unknown"].includes(item.availabilityState)
+        ? item.availabilityState : "unknown",
+      durationSeconds: Number.isFinite(item.durationSeconds) && item.durationSeconds >= 0
+        ? Math.floor(item.durationSeconds) : null,
+      mimeType: safeIndexText(item.mimeType, 100),
+      width: Number.isInteger(item.width) && item.width > 0 ? Math.min(item.width, 100_000) : null,
+      height: Number.isInteger(item.height) && item.height > 0 ? Math.min(item.height, 100_000) : null,
+      updatedAt: now
+    };
+    batch.set(contentRef, { ...content, createdAt: now }, { merge: true });
+
+    const sourceRecords = Array.isArray(item.sourceRecords) ? item.sourceRecords : [];
+    for (const source of sourceRecords) {
+      const providerId = typeof source?.providerId === "string" &&
+        /^[a-z0-9_]{2,32}$/.test(source.providerId) ? source.providerId : "";
+      if (!providerId) continue;
+      const providerContentId = safeIndexText(source.providerContentId, 320);
+      const sourceUrl = canonicalDiscoveryUrl(source.sourceUrl);
+      const sourceKey = createHash("sha256")
+        .update(providerId + "\n" + (providerContentId || sourceUrl || canonicalUrl))
+        .digest("hex");
+      const sourceRef = contentRef.collection("sources").doc(sourceKey);
+      batch.set(sourceRef, {
+        providerId,
+        providerContentId: providerContentId || null,
+        sourceUrl: sourceUrl || null,
+        license: safeIndexText(source.license, 120) || null,
+        licenseUrl: safeIndexText(source.licenseUrl, 2_048) || null,
+        updatedAt: now
+      }, { merge: true });
+    }
+    indexedCount += 1;
+  }
+  if (!indexedCount) return { status: "skipped", indexedCount: 0 };
+  await batch.commit();
+  return { status: "stored", indexedCount };
+}
+
 function createGlobalDiscoveryService({
   adapters = [], db = null, clock = () => Date.now(),
   globalDailyLimit = GLOBAL_DAILY_SEARCH_BUDGET,
@@ -909,6 +977,16 @@ function createGlobalDiscoveryService({
         else if (hasSuccessfulMore && outcome.skipped) nextCursors[outcome.providerId] = "!";
       }
       const items = mergeProviderResults(successful, request.limit);
+      let indexing = { status: "disabled", indexedCount: 0 };
+      if (db) {
+        try {
+          indexing = await persistCanonicalResults(db, items, clock);
+        } catch (_) {
+          // Search remains useful during an indexing outage; the next search
+          // can retry the canonical upsert without losing provider results.
+          indexing = { status: "unavailable", indexedCount: 0 };
+        }
+      }
       return {
         providerId: successful.length === 1 ? successful[0].providerId : "multi",
         providerIds: successful.map(item => item.providerId),
@@ -917,7 +995,8 @@ function createGlobalDiscoveryService({
         providerErrors: outcomes.filter(item => item.error).map(item => ({
           providerId: item.providerId, code: item.error.code || "provider_search_failed"
         })),
-        sources: Array.from(registry.values()).map(sourceStatus)
+        sources: Array.from(registry.values()).map(sourceStatus),
+        indexing
       };
     }
   };
