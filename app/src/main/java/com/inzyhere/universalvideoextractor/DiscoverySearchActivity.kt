@@ -727,35 +727,6 @@ private fun DiscoverySearchScreen(
             }
         }
 
-        if (!hasSearched && query.isBlank()) {
-            Box(
-                modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = MobsterSpacing.md),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
-                ) {
-                    Icon(
-                        Icons.Outlined.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
-                    )
-                    Text(
-                        "Search anything you love",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "Explore videos, music, creators and live streams",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
         if (hasSearched) {
             AnimatedVisibility(
                 visible = searchChromeVisible,
