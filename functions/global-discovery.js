@@ -828,6 +828,8 @@ async function retrieveCanonicalCandidates(db, query, limit = 20) {
         contentId: "index:" + item.id,
         canonicalUrl: canonicalDiscoveryUrl(item.canonicalUrl),
         sourceUrl: sourceRecords.find(source => source.sourceUrl)?.sourceUrl || item.canonicalUrl,
+        license: sourceRecords.find(source => source.license)?.license || null,
+        licenseUrl: sourceRecords.find(source => source.licenseUrl)?.licenseUrl || null,
         title: safeIndexText(item.title, 300),
         description: safeIndexText(item.description, 1_000),
         creatorName: safeIndexText(item.creatorName, 160),
