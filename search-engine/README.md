@@ -22,6 +22,16 @@ Each node owns its crawler, durable document archive, local full-text index, ran
 
 The source includes a local crawler, WARC archive, Tantivy index and loopback API. It also includes a continuous single-worker crawler command and safe index rebuild from WARC. Peer federation is implemented in source for signed challenge-response, signed search requests/responses, DNS-pinned HTTPS transport, explicitly trusted peers, bounded fan-out and reciprocal-rank fusion. It is not publicly reachable: the node rejects non-loopback binding, no live peer or seed directory is configured, and shard replication is not implemented. The Android Web tab has a native client scaffold, but no public HTTPS endpoint is configured. Source implementation is not proof of compilation, test execution, production readiness or global coverage.
 
+## Local node CLI
+
+- `init [data-dir]` creates the local index and persistent node identity.
+- `peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]` prints a signed public advertisement (default TTL: seven days).
+- `peer-import <advertisement.json> [data-dir]` imports an advertisement as an untrusted candidate.
+- `peer-approve <node-id> [data-dir]` explicitly approves a candidate for federation.
+- `peer-list [data-dir]` and `peer-revoke <node-id> [data-dir]` inspect and revoke trust.
+
+The peer-advertise command does not make a node publicly reachable. The service still binds to loopback only; a public HTTPS endpoint and independent operational/security review are prerequisites.
+
 ## Read next
 
 - [Architecture and feasibility gates](ARCHITECTURE.md)

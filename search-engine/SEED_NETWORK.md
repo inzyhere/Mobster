@@ -13,6 +13,15 @@ Anyone may operate a Mobster search node and request admission. Permissionless m
 
 There is no mandatory central directory. Operators may exchange signed advertisements out of band or configure multiple directory URLs. Directory failure must not disable already configured peers.
 
+## Operator CLI
+
+- `init [data-dir]` creates the local index and persistent node identity.
+- `peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]` signs a public HTTPS node advertisement and prints JSON to stdout. Default lifetime is seven days; maximum is 30 days.
+- `peer-import <advertisement.json> [data-dir]` imports a signed advertisement as an untrusted candidate.
+- `peer-approve <node-id> [data-dir]` explicitly approves a candidate; `peer-list` and `peer-revoke` inspect and revoke trust.
+
+The advertisement contains only public identity material. Never share `node-ed25519.key`. Exporting an advertisement does not make a node publicly reachable: the service remains loopback-only until public exposure is separately reviewed and enabled.
+
 ## Cryptographic node identity
 - Generate an Ed25519 keypair locally on first node initialization.
 - Node ID is lowercase hex SHA-256 of the 32-byte Ed25519 public key.

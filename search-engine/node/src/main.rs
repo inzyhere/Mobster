@@ -1827,7 +1827,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  seed-file <file.txt> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  seed-file <file.txt> [data-dir]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -1871,6 +1871,29 @@ async fn main() -> Result<()> {
             } else {
                 info!(documents, "rebuilt index activated");
             }
+        }
+        "peer-advertise" => {
+            let base_url = args.get(1).ok_or_else(|| anyhow!("missing public HTTPS peer base URL"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let operator_label = args.get(3).filter(|label| !label.trim().is_empty()).cloned();
+            let ttl_seconds = args.get(4).map(String::as_str).unwrap_or("604800")
+                .parse::<i64>().context("ttl-seconds must be a positive integer")?;
+            if !(60..=30 * 24 * 60 * 60).contains(&ttl_seconds) {
+                return Err(anyhow!("ttl-seconds must be between 60 and 2592000"));
+            }
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+            let identity = identity::NodeIdentity::load_or_create(&data_dir)?;
+            let advertisement = advertisement::SignedAdvertisement::create(
+                &identity,
+                base_url,
+                now,
+                now.saturating_add(ttl_seconds),
+                vec!["v1".into()],
+                vec!["web-search".into()],
+                operator_label,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&advertisement)?);
         }
         "peer-import" => {
             let input = args.get(1).ok_or_else(|| anyhow!("missing signed advertisement JSON path"))?;
