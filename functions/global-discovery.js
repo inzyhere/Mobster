@@ -796,7 +796,9 @@ function createGlobalDiscoveryService({
       providerId: adapter.providerId,
       configured,
       status: !configured ? "unconfigured" :
-        state.consecutiveFailures >= 2 ? "degraded" : "available",
+        state.consecutiveFailures >= 2 ? "degraded" :
+          state.failureCount > 0 && state.successCount === 0 ? "unstable" :
+            state.successCount === 0 ? "unknown" : "available",
       capabilities: { ...(adapter.capabilities || { search: true, pagination: false, video: true }) },
       successCount: state.successCount,
       failureCount: state.failureCount,
