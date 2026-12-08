@@ -2,6 +2,7 @@ pub mod archive;
 pub mod frontier;
 pub mod federation;
 pub mod identity;
+pub mod advertisement;
 pub mod fetch;
 pub mod robots;
 pub mod crawler;
