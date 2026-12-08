@@ -1435,6 +1435,7 @@ async fn search(
             StatusCode::SERVICE_UNAVAILABLE,
             "search capacity is temporarily exhausted; retry shortly".into(),
         ))?;
+    let federation_query = query.clone();
     let worker_state = state.clone();
 
     let kind = params.kind.as_deref().map(str::trim).filter(|value| !value.is_empty());
@@ -1472,7 +1473,7 @@ async fn search(
         let mut tasks = tokio::task::JoinSet::new();
         for peer in trusted_peers.iter().take(8).cloned() {
             let identity = state.node_identity.clone();
-            let query = query.clone();
+            let query = federation_query.clone();
             let peer_id = peer.node_id.clone();
             let peer_limit = limit.min(MAX_PAGE_SIZE) as u8;
             tasks.spawn(async move {
