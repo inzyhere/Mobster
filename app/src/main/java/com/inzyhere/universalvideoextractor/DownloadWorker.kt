@@ -435,34 +435,71 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private fun postCompletionNotification(title: String, mediaUri: android.net.Uri) {
-        // Never reuse the foreground notification ID: WorkManager removes its
-        // foreground notification when this worker returns Result.success().
+        // WorkManager removes its foreground progress notification when the
+        // worker returns success, so the terminal state uses a non-ongoing
+        // notification ID. Only this completed notification remains visible.
         val completedId = notificationId xor Int.MIN_VALUE
-        val openIntent = Intent(applicationContext, LocalVideoPlayerActivity::class.java).apply {
-            putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, mediaUri.toString())
-            putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, title)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val mimeType = applicationContext.contentResolver.getType(mediaUri)
+            ?: when (mediaUri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()) {
+                "mp4", "m4v" -> "video/mp4"
+                "mkv" -> "video/x-matroska"
+                "webm" -> "video/webm"
+                "mp3" -> "audio/mpeg"
+                "m4a", "aac" -> "audio/mp4"
+                else -> "video/*"
+            }
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(mediaUri, mimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            setData(mediaUri)
+            clipData = android.content.ClipData.newRawUri(title, mediaUri)
+        }
+        val chooserIntent = Intent.createChooser(viewIntent, "Open video with").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val openPendingIntent = PendingIntent.getActivity(
-            applicationContext, notificationId xor 0x20000000, openIntent,
+            applicationContext, notificationId xor 0x20000000, chooserIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         )
-        val completed = NotificationCompat.Builder(applicationContext, completedChannelId)
+        val thumbnail = runCatching {
+            android.media.MediaMetadataRetriever().let { retriever ->
+                try {
+                    retriever.setDataSource(applicationContext, mediaUri)
+                    retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally {
+                    retriever.release()
+                }
+            }
+        }.getOrNull()
+        val completedBuilder = NotificationCompat.Builder(applicationContext, completedChannelId)
             .setContentIntent(openPendingIntent)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle(title)
-            .setContentText("Download completed and saved")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("Your download is ready in the Mobster download folder."))
+            .setContentTitle(title.ifBlank { "Download completed" })
+            .setContentText("Saved · Tap Open video to choose an app")
+            .setLargeIcon(thumbnail)
             .setAutoCancel(true)
             .setOngoing(false)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
             .setProgress(0, 0, false)
-            .build()
+            .addAction(
+                android.R.drawable.ic_media_play,
+                "Open video",
+                openPendingIntent
+            )
+        if (thumbnail != null) {
+            completedBuilder.setStyle(
+                NotificationCompat.BigPictureStyle()
+                    .bigPicture(thumbnail)
+                    .setSummaryText("Download completed · Open video with another app")
+            )
+        } else {
+            completedBuilder.setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("Download completed. Tap Open video to choose an installed media app.")
+            )
+        }
         applicationContext.getSystemService(NotificationManager::class.java)
-            .notify(completedId, completed)
+            .notify(completedId, completedBuilder.build())
     }
 
     private fun postFailureNotification(title: String, reason: String) {
