@@ -82,6 +82,7 @@ internal fun StremioCatalogueScreen(
     var archiveItems by remember { mutableStateOf(emptyList<InternetArchiveMovieDiscovery.Item>()) }
     var archiveLoading by remember { mutableStateOf(false) }
     var archiveError by remember { mutableStateOf<String?>(null) }
+    var archiveDownload by remember { mutableStateOf<InternetArchiveMovieDiscovery.Item?>(null) }
 
     BackHandler(enabled = selectedItem != null) {
         selectedItem = null
@@ -423,13 +424,18 @@ internal fun StremioCatalogueScreen(
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                         }
-                                        TextButton(onClick = {
-                                            onPlayArchive(
-                                                archiveItem.pageUrl,
-                                                archiveItem.title,
-                                                archiveItem.thumbnailUrl
-                                            )
-                                        }) { Text("Play") }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            TextButton(onClick = {
+                                                onPlayArchive(
+                                                    archiveItem.pageUrl,
+                                                    archiveItem.title,
+                                                    archiveItem.thumbnailUrl
+                                                )
+                                            }) { Text("Play") }
+                                            TextButton(onClick = { archiveDownload = archiveItem }) {
+                                                Text("Download")
+                                            }
+                                        }
                                     }
                                 }
                                 if (!archiveLoading && archiveItems.isEmpty() && archiveError == null) {
@@ -491,6 +497,15 @@ internal fun StremioCatalogueScreen(
                 else -> CatalogueEmpty()
             }
         }
+    }
+
+    archiveDownload?.let { item ->
+        DownloadOptionsSheet(
+            url = item.pageUrl,
+            mediaTitle = item.title,
+            thumbnailUrl = item.thumbnailUrl,
+            onDismiss = { archiveDownload = null }
+        )
     }
 }
 
