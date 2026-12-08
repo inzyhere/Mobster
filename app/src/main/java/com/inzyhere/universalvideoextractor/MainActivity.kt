@@ -620,7 +620,18 @@ private fun ExtractorScreen(
                 )
             }
             11 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                StremioCatalogueScreen(onBack = { activeTab = 0 })
+                StremioCatalogueScreen(
+                    onBack = { activeTab = 0 },
+                    onPlayArchive = { pageUrl, title, thumbnail ->
+                        context.startActivity(android.content.Intent(context, VideoPlayerActivity::class.java).apply {
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, pageUrl)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, thumbnail)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Internet Archive")
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, "Internet Archive")
+                        })
+                    }
+                )
             }
         }
         if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
