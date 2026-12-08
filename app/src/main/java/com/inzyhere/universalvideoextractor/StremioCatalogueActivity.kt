@@ -14,7 +14,16 @@ class StremioCatalogueActivity : ComponentActivity() {
                 StremioCatalogueScreen(
                     onBack = { finish() },
                     initialType = intent.getStringExtra(EXTRA_CONTENT_TYPE).orEmpty(),
-                    initialQuery = intent.getStringExtra(EXTRA_QUERY).orEmpty()
+                    initialQuery = intent.getStringExtra(EXTRA_QUERY).orEmpty(),
+                    onPlayArchive = { pageUrl, title, thumbnail ->
+                        startActivity(Intent(this, VideoPlayerActivity::class.java).apply {
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, pageUrl)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, thumbnail)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Internet Archive")
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, "Internet Archive")
+                        })
+                    }
                 )
             }
         }
