@@ -158,6 +158,162 @@ fn unix_now() -> i64 {
 mod tests {
     use super::*;
 
+
+    #[tokio::test]
+    async fn pinned_tls_transport_completes_signed_challenge_and_search() {
+        let requester_dir = tempfile::tempdir().unwrap();
+        let responder_dir = tempfile::tempdir().unwrap();
+        let requester = crate::identity::NodeIdentity::load_or_create(requester_dir.path()).unwrap();
+        let responder = crate::identity::NodeIdentity::load_or_create(responder_dir.path()).unwrap();
+        let expected_node_id = responder.node_id();
+        let expected_public_key = responder.public_key_hex();
+        let (address, root_pem, server) = start_test_tls_peer(responder).await;
+        let client = test_tls_client(address, &root_pem);
+        let base_url = format!("https://seed.test:{}", address.port());
+        let peer = crate::federation::TrustedPeer {
+            node_id: expected_node_id,
+            public_key: expected_public_key,
+            base_url: base_url.clone(),
+        };
+        let endpoint = Url::parse(&base_url).unwrap();
+
+        let response = query_peer_with_client(
+            &client, endpoint, &peer, &requester, "mobster transport test", 5,
+        ).await.unwrap();
+
+        assert_eq!(response.payload.responder_node_id, peer.node_id);
+        assert_eq!(response.payload.requester_node_id, requester.node_id());
+        assert!(response.payload.results.is_empty());
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pinned_tls_transport_rejects_untrusted_certificate() {
+        let requester_dir = tempfile::tempdir().unwrap();
+        let responder_dir = tempfile::tempdir().unwrap();
+        let wrong_ca = rcgen::generate_simple_self_signed(vec!["seed.test".to_owned()]).unwrap();
+        let wrong_ca_pem = wrong_ca.cert.pem();
+        let requester = crate::identity::NodeIdentity::load_or_create(requester_dir.path()).unwrap();
+        let responder = crate::identity::NodeIdentity::load_or_create(responder_dir.path()).unwrap();
+        let (address, _real_root_pem, server) = start_test_tls_peer(responder.clone()).await;
+        let client = test_tls_client(address, &wrong_ca_pem);
+        let base_url = format!("https://seed.test:{}", address.port());
+        let peer = crate::federation::TrustedPeer {
+            node_id: responder.node_id(),
+            public_key: responder.public_key_hex(),
+            base_url: base_url.clone(),
+        };
+
+        let result = query_peer_with_client(
+            &client, Url::parse(&base_url).unwrap(), &peer, &requester, "must fail TLS", 3,
+        ).await;
+
+        assert!(result.is_err(), "an untrusted TLS certificate must be rejected");
+        server.await.unwrap();
+    }
+
+    fn test_tls_client(address: SocketAddr, root_pem: &str) -> Client {
+        let root = reqwest::Certificate::from_pem(root_pem.as_bytes()).unwrap();
+        Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(4))
+            .add_root_certificate(root)
+            .resolve_to_addrs("seed.test", &[address])
+            .build()
+            .unwrap()
+    }
+
+    async fn start_test_tls_peer(
+        responder: crate::identity::NodeIdentity,
+    ) -> (SocketAddr, String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_rustls::{TlsAcceptor, rustls};
+
+        let certified = rcgen::generate_simple_self_signed(vec!["seed.test".to_owned()]).unwrap();
+        let root_pem = certified.cert.pem();
+        let private_key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+            rustls::pki_types::PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der()),
+        );
+        let server_config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![certified.cert.der().clone()], private_key)
+            .unwrap();
+        let acceptor = TlsAcceptor::from(std::sync::Arc::new(server_config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            // Each response closes its connection so the tiny test server can
+            // handle the challenge and search requests independently.
+            for _ in 0..2 {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut tls = match acceptor.accept(tcp).await {
+                    Ok(stream) => stream,
+                    Err(_) => return, // expected in the untrusted-certificate test
+                };
+
+                let mut headers = Vec::new();
+                loop {
+                    let mut byte = [0u8; 1];
+                    if tls.read_exact(&mut byte).await.is_err() { return; }
+                    headers.push(byte[0]);
+                    assert!(headers.len() <= 16 * 1024, "test request headers exceeded limit");
+                    if headers.ends_with(b"\r\n\r\n") { break; }
+                }
+                let header_text = std::str::from_utf8(&headers).unwrap();
+                let request_line = header_text.lines().next().unwrap();
+                let path = request_line.split_whitespace().nth(1).unwrap();
+                let content_length = header_text.lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().unwrap())
+                    }).unwrap_or(0);
+                assert!(content_length <= 64 * 1024);
+                let mut body = vec![0u8; content_length];
+                tls.read_exact(&mut body).await.unwrap();
+                let now = unix_now();
+
+                let response_body = match path {
+                    "/v1/peer/challenge" => {
+                        let request: crate::peer_auth::ChallengeRequest =
+                            serde_json::from_slice(&body).unwrap();
+                        serde_json::to_vec(
+                            &crate::peer_auth::ChallengeResponse::create(&responder, &request, now).unwrap()
+                        ).unwrap()
+                    }
+                    "/v1/peer/search" => {
+                        let request: crate::peer_search::SignedSearchRequest =
+                            serde_json::from_slice(&body).unwrap();
+                        serde_json::to_vec(
+                            &crate::peer_search::SignedSearchResponse::create(&responder, &request, Vec::new(), now).unwrap()
+                        ).unwrap()
+                    }
+                    other => panic!("unexpected peer endpoint: {other}"),
+                };
+                let response_headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    response_body.len()
+                );
+                tls.write_all(response_headers.as_bytes()).await.unwrap();
+                tls.write_all(&response_body).await.unwrap();
+                tls.shutdown().await.unwrap();
+            }
+        });
+
+        (address, root_pem, server)
+    }
+
+    #[test]
+    fn search_signature_domains_are_nul_terminated_and_distinct() {
+        assert!(REQUEST_DOMAIN.ends_with(&[0]));
+        assert!(RESPONSE_DOMAIN.ends_with(&[0]));
+        assert_ne!(REQUEST_DOMAIN, RESPONSE_DOMAIN);
+    }
+
     #[test]
     fn peer_endpoint_requires_https_dns_hostname_and_standard_port() {
         for endpoint in [
