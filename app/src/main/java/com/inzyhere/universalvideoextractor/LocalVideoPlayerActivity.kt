@@ -1,35 +1,29 @@
 package com.inzyhere.universalvideoextractor
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.os.IBinder
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Replay10
-import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,213 +35,92 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 
 @UnstableApi
 class LocalVideoPlayerActivity : ComponentActivity() {
+    private val playbackBinder = mutableStateOf<MobsterPlaybackService.LocalBinder?>(null)
+    private var serviceBound = false
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = service as? MobsterPlaybackService.LocalBinder ?: return
+            val uri = activeMediaUri ?: return
+            binder.playLocalMedia(
+                uri = uri,
+                title = activeMediaTitle,
+                playbackKey = "local-media:${uri.toString().hashCode()}",
+                audioOnly = contentResolver.getType(uri)?.startsWith("audio/", true) == true
+            )
+            playbackBinder.value = binder
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            playbackBinder.value = null
+        }
+    }
+
+    private var activeMediaUri: Uri? = null
+    private var activeMediaTitle: String = "Downloaded media"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val mediaUri = intent.getStringExtra(EXTRA_MEDIA_URI)?.let(Uri::parse)
-        val title = intent.getStringExtra(EXTRA_MEDIA_TITLE).orEmpty().ifBlank { "Downloaded video" }
-        if (mediaUri == null || !mediaUri.scheme.equals("content", true) &&
-            !mediaUri.scheme.equals("file", true)
+        activeMediaUri = intent.getStringExtra(EXTRA_MEDIA_URI)?.let(Uri::parse)
+        activeMediaTitle = intent.getStringExtra(EXTRA_MEDIA_TITLE)
+            .orEmpty().ifBlank { "Downloaded media" }
+        val mediaUri = activeMediaUri
+        if (mediaUri == null || (!mediaUri.scheme.equals("content", true) &&
+                !mediaUri.scheme.equals("file", true))
         ) {
             finish()
             return
         }
+
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            )
+
         setContent {
             MobsterAppTheme {
-                val context = LocalContext.current
-                val lifecycleOwner = LocalLifecycleOwner.current
-                val player = remember(mediaUri) {
-                    ExoPlayer.Builder(context).build().apply {
-                        setMediaItem(MediaItem.fromUri(mediaUri))
-                        playWhenReady = true
-                        prepare()
+                val binder by playbackBinder
+                if (binder == null) {
+                    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.CircularProgressIndicator(color = Color.White)
                     }
-                }
-                var isPlaying by remember(player) { mutableStateOf(player.isPlaying) }
-                var positionMs by remember(player) { mutableLongStateOf(0L) }
-                var durationMs by remember(player) { mutableLongStateOf(0L) }
-                var controlsVisible by remember(player) { mutableStateOf(true) }
-                var controlsRevision by remember(player) { mutableIntStateOf(0) }
-                var isSeeking by remember(player) { mutableStateOf(false) }
-                var seekDraft by remember(player) { mutableStateOf(0f) }
-
-                DisposableEffect(player, lifecycleOwner) {
-                    val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_STOP) {
-                            // Downloaded media must not keep playing after the app is backgrounded.
-                            player.pause()
-                            isPlaying = false
-                        }
-                    }
-                    lifecycleOwner.lifecycle.addObserver(observer)
-                    onDispose {
-                        lifecycleOwner.lifecycle.removeObserver(observer)
-                        player.release()
-                    }
-                }
-
-                LaunchedEffect(player) {
-                    while (true) {
-                        isPlaying = player.isPlaying
-                        durationMs = player.duration.takeIf { it > 0L } ?: 0L
-                        if (!isSeeking) {
-                            positionMs = player.currentPosition.coerceAtLeast(0L)
-                            seekDraft = if (durationMs > 0L) {
-                                (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-                            } else 0f
-                        }
-                        delay(350L)
-                    }
-                }
-
-                LaunchedEffect(controlsRevision, controlsVisible, isPlaying, isSeeking) {
-                    if (controlsVisible && isPlaying && !isSeeking) {
-                        delay(2_800L)
-                        controlsVisible = false
-                    }
-                }
-
-                Surface(Modifier.fillMaxSize(), color = Color.Black) {
-                    Box(Modifier.fillMaxSize()) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { viewContext ->
-                                PlayerView(viewContext).apply {
-                                    useController = false
-                                    setShutterBackgroundColor(android.graphics.Color.BLACK)
-                                    setOnClickListener {
-                                        controlsVisible = !controlsVisible
-                                        controlsRevision++
-                                    }
-                                    this.player = player
-                                }
-                            },
-                            update = {
-                                it.player = player
-                                it.setOnClickListener {
-                                    controlsVisible = !controlsVisible
-                                    controlsRevision++
-                                }
-                            }
-                        )
-
-                        if (controlsVisible) {
-                            Row(
-                                Modifier.align(Alignment.TopStart)
-                                    .fillMaxWidth()
-                                    .background(Color.Black.copy(alpha = .30f))
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(onClick = { finish() }) {
-                                    Icon(Icons.Outlined.ArrowBack, contentDescription = "Back",
-                                        tint = Color.White)
-                                }
-                                Text(
-                                    title,
-                                    modifier = Modifier.weight(1f),
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1
-                                )
-                            }
-
-                            Row(
-                                Modifier.align(Alignment.Center),
-                                horizontalArrangement = Arrangement.spacedBy(28.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
-                                        controlsRevision++
-                                    },
-                                    modifier = Modifier.size(52.dp)
-                                        .background(Color.Black.copy(alpha = .42f), CircleShape)
-                                ) {
-                                    Icon(Icons.Outlined.Replay10, contentDescription = "Back 10 seconds",
-                                        tint = Color.White, modifier = Modifier.size(28.dp))
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (player.isPlaying) player.pause() else player.play()
-                                        isPlaying = player.isPlaying
-                                        controlsVisible = true
-                                        controlsRevision++
-                                    },
-                                    modifier = Modifier.size(68.dp)
-                                        .background(Color.Black.copy(alpha = .56f), CircleShape)
-                                ) {
-                                    Icon(
-                                        if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                        contentDescription = if (isPlaying) "Pause" else "Play",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(40.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        val end = durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
-                                        player.seekTo((player.currentPosition + 10_000L).coerceAtMost(end))
-                                        controlsRevision++
-                                    },
-                                    modifier = Modifier.size(52.dp)
-                                        .background(Color.Black.copy(alpha = .42f), CircleShape)
-                                ) {
-                                    Icon(Icons.Outlined.Forward10, contentDescription = "Forward 10 seconds",
-                                        tint = Color.White, modifier = Modifier.size(28.dp))
-                                }
-                            }
-
-                            Column(
-                                Modifier.align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color.Black.copy(alpha = .38f))
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                            ) {
-                                Slider(
-                                    value = seekDraft,
-                                    onValueChange = {
-                                        isSeeking = true
-                                        seekDraft = it
-                                        controlsRevision++
-                                    },
-                                    onValueChangeFinished = {
-                                        if (durationMs > 0L) {
-                                            val target = (seekDraft * durationMs).toLong()
-                                            player.seekTo(target)
-                                            positionMs = target
-                                        }
-                                        isSeeking = false
-                                    },
-                                    enabled = durationMs > 0L
-                                )
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(formatPlaybackTime(if (isSeeking && durationMs > 0L)
-                                        (seekDraft * durationMs).toLong() else positionMs),
-                                        color = Color.White, style = MaterialTheme.typography.labelSmall)
-                                    Text(formatPlaybackTime(durationMs), color = Color.White,
-                                        style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
+                } else {
+                    LocalPersistentMediaSurface(
+                        binder = binder!!,
+                        title = activeMediaTitle,
+                        onBack = { finish() }
+                    )
                 }
             }
         }
+
+        val serviceIntent = Intent(this, MobsterPlaybackService::class.java)
+            .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND)
+        // Starting before binding lets the same service/player outlive this
+        // Activity. The Activity owns only a view attachment, never the player.
+        startService(serviceIntent)
+        serviceBound = bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+    }
+
+    override fun onDestroy() {
+        if (serviceBound) runCatching { unbindService(serviceConnection) }
+        serviceBound = false
+        super.onDestroy()
     }
 
     companion object {
@@ -256,15 +129,102 @@ class LocalVideoPlayerActivity : ComponentActivity() {
     }
 }
 
-private fun formatPlaybackTime(milliseconds: Long): String {
-    if (milliseconds <= 0L) return "0:00"
-    val totalSeconds = milliseconds / 1_000L
-    val hours = totalSeconds / 3_600L
-    val minutes = (totalSeconds % 3_600L) / 60L
-    val seconds = totalSeconds % 60L
-    return if (hours > 0L) {
-        "%d:%02d:%02d".format(hours, minutes, seconds)
-    } else {
-        "%d:%02d".format(minutes, seconds)
+@androidx.compose.runtime.Composable
+@UnstableApi
+private fun LocalPersistentMediaSurface(
+    binder: MobsterPlaybackService.LocalBinder,
+    title: String,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val player = binder.player
+    var isPlaying by remember(player) { mutableStateOf(player.isPlaying) }
+    var controlsVisible by remember(player) { mutableStateOf(true) }
+    var controlsRevision by remember(player) { mutableStateOf(0) }
+    var positionMs by remember(player) { mutableLongStateOf(player.currentPosition.coerceAtLeast(0L)) }
+    var durationMs by remember(player) { mutableLongStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
+
+    LaunchedEffect(player) {
+        while (true) {
+            isPlaying = player.isPlaying
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            durationMs = player.duration.takeIf { it > 0L } ?: 0L
+            delay(250L)
+        }
+    }
+
+    LaunchedEffect(controlsRevision, controlsVisible, isPlaying) {
+        if (controlsVisible && isPlaying) {
+            delay(3_000L)
+            controlsVisible = false
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    setKeepContentOnPlayerReset(true)
+                    player = this@LocalPersistentMediaSurface.player
+                }
+            },
+            update = { view ->
+                view.player = player
+                view.useController = false
+            }
+        )
+
+        Box(
+            Modifier.fillMaxSize().pointerInput(player) {
+                detectTapGestures(onTap = {
+                    controlsVisible = true
+                    controlsRevision++
+                })
+            }
+        )
+
+        if (controlsVisible) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+            ) {
+                Icon(Icons.Outlined.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            Text(
+                title,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 60.dp, top = 24.dp, end = 60.dp),
+                color = Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1
+            )
+        }
+
+        MobsterPlayerChrome(
+            mediaTitle = title,
+            isFullscreen = true,
+            controlsVisible = controlsVisible,
+            isPlaying = isPlaying,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            showFullscreenButton = false,
+            onPlayPause = {
+                if (player.isPlaying) player.pause() else player.play()
+                isPlaying = player.isPlaying
+                controlsVisible = true
+                controlsRevision++
+            },
+            onToggleFullscreen = {},
+            onSeek = { target ->
+                player.seekTo(target.coerceAtLeast(0L))
+                positionMs = target.coerceAtLeast(0L)
+                controlsVisible = true
+                controlsRevision++
+            },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
