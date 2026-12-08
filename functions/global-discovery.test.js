@@ -882,6 +882,7 @@ test("global discovery persists one canonical record with separate provider sour
   assert.equal(contentWrites.length, 1);
   assert.equal(sourceWrites.length, 2);
   assert.equal(contentWrites[0].value.canonicalUrl, "https://video.example/watch/123");
+  assert.deepEqual(contentWrites[0].value.searchTokens, ["public", "film"]);
   assert.equal(sourceWrites.map(write => write.value.providerId).sort().join(","), "peertube,youtube");
   assert.equal(sourceWrites.find(write => write.value.providerId === "peertube").value.license, "CC BY");
 });
@@ -905,4 +906,99 @@ test("global discovery returns search results when canonical indexing fails", as
   const result = await service.search({ query: "public film", limit: 10 });
   assert.equal(result.items.length, 1);
   assert.deepEqual(result.indexing, { status: "unavailable", indexedCount: 0 });
+});
+
+
+test("global discovery retrieves ranked cached candidates with a strict query bound", async () => {
+  let whereField;
+  let whereOperator;
+  let whereTokens;
+  let candidateLimit;
+  const indexedDocs = [
+    {
+      id: "less-relevant",
+      data: () => ({
+        canonicalUrl: "https://archive.example/film-2",
+        title: "Film about public transport",
+        description: "A documentary",
+        searchTokens: ["film", "public", "transport"],
+        contentType: "video"
+      })
+    },
+    {
+      id: "exact",
+      data: () => ({
+        canonicalUrl: "https://archive.example/public-film",
+        title: "Public Film",
+        description: "A documentary",
+        searchTokens: ["public", "film", "documentary"],
+        contentType: "video"
+      })
+    }
+  ];
+  const db = {
+    collection(name) {
+      assert.equal(name, "globalDiscoveryContent");
+      return {
+        where(field, operator, tokens) {
+          whereField = field;
+          whereOperator = operator;
+          whereTokens = tokens;
+          return {
+            limit(value) {
+              candidateLimit = value;
+              return {
+                async get() { return { docs: indexedDocs }; }
+              };
+            }
+          };
+        },
+        doc() {
+          return {
+            collection(name) {
+              assert.equal(name, "sources");
+              return {
+                limit(value) {
+                  assert.equal(value, 8);
+                  return { async get() { return { docs: [] }; } };
+                }
+              };
+            }
+          };
+        }
+      };
+    }
+  };
+  const service = createGlobalDiscoveryService({ db, adapters: [] });
+  const result = await service.search({ query: "public film", limit: 10 });
+  assert.equal(whereField, "searchTokens");
+  assert.equal(whereOperator, "array-contains-any");
+  assert.deepEqual(whereTokens, ["public", "film"]);
+  assert.equal(candidateLimit, 80);
+  assert.equal(result.providerId, "index");
+  assert.deepEqual(result.items.map(item => item.title), ["Public Film", "Film about public transport"]);
+  assert.equal(result.index.returnedCount, 2);
+});
+
+test("global discovery does not re-query the canonical index on continuation pages", async () => {
+  let indexQueries = 0;
+  const db = {
+    collection() {
+      return {
+        where() {
+          indexQueries += 1;
+          return { limit() { return { async get() { return { docs: [] }; } }; } };
+        }
+      };
+    }
+  };
+  const service = createGlobalDiscoveryService({
+    db,
+    adapters: [{
+      providerId: "archive_test",
+      search: async () => ({ items: [], nextCursor: null })
+    }]
+  });
+  await service.search({ query: "public film", cursor: "opaque-cursor", limit: 10 });
+  assert.equal(indexQueries, 0);
 });
