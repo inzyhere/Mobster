@@ -1,5 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +68,12 @@ internal fun StremioCatalogueScreen(
     var loadingItems by remember { mutableStateOf(false) }
     var loadingMetadata by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = selectedItem != null) {
+        selectedItem = null
+        metadata = null
+        error = null
+    }
 
     LaunchedEffect(Unit) {
         loadingCatalogues = true
