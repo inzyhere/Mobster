@@ -176,7 +176,7 @@ mod tests {
         let identity = NodeIdentity::load_or_create(dir.path()).unwrap();
         let key_path = NodeIdentity::key_path(dir.path());
         fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(NodeIdentity::load(&key_path).unwrap_err().to_string().contains("permissions are too broad"));
+        assert!(NodeIdentity::load(&key_path).err().expect("permissive key must be rejected").to_string().contains("permissions are too broad"));
         // Restore the fixture's key before the temporary directory is removed.
         fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(NodeIdentity::load(&key_path).unwrap().node_id(), identity.node_id());
@@ -189,7 +189,7 @@ mod tests {
         let identity = NodeIdentity::load_or_create(dir.path()).unwrap();
         let link = dir.path().join("linked-key");
         std::os::unix::fs::symlink(NodeIdentity::key_path(dir.path()), &link).unwrap();
-        assert!(NodeIdentity::load(&link).unwrap_err().to_string().contains("regular file"));
+        assert!(NodeIdentity::load(&link).err().expect("symlink key must be rejected").to_string().contains("regular file"));
         assert!(NodeIdentity::load(&NodeIdentity::key_path(dir.path())).is_ok());
     }
 
