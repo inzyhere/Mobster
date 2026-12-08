@@ -171,3 +171,8 @@ HTML sitemap discovery: successful, crawlable HTML pages may declare up to 20 sa
 ### Host-diverse frontier scheduling
 
 A bounded frontier claim selects only the highest-priority due URL for each host before applying the global batch limit. This prevents a large backlog from one domain from occupying the candidate window and hiding due work from other domains. Existing per-host active-lease exclusion, origin crawl-delay scheduling, URL safety and robots checks remain authoritative.
+
+
+### Crawl retry-aware priority
+
+Within the due frontier, URLs with fewer prior lease attempts are selected first, then by crawl depth, due time and discovery time. This keeps repeatedly retried or previously crawled URLs from monopolizing work ahead of fresh discoveries, while preserving breadth-first expansion among equally attempted URLs. Host-diverse selection and origin politeness constraints are applied independently and remain in force.

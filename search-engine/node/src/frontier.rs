@@ -167,6 +167,8 @@ impl Frontier {
 
     /// Atomically lease due URLs, choosing at most one queue head per host so a
     /// single busy domain cannot crowd other domains out of a bounded claim batch.
+    /// Lower-attempt fresh work precedes repeatedly retried URLs; depth remains
+    /// the next priority so new discovery still expands breadth-first.
     /// Expired leases are recoverable after a crash.
     pub fn claim_due(&mut self, now: i64, lease_seconds: i64, limit: usize) -> Result<Vec<CrawlJob>> {
         if lease_seconds <= 0 || lease_seconds > MAX_LEASE_SECONDS {
@@ -197,10 +199,10 @@ impl Frontier {
                    WHERE candidate.host = f.host
                      AND ((candidate.state = 'queued' AND candidate.next_fetch_at <= ?1)
                        OR (candidate.state = 'leased' AND candidate.lease_until <= ?1))
-                   ORDER BY candidate.depth ASC, candidate.next_fetch_at ASC, candidate.discovered_at ASC
+                   ORDER BY candidate.attempts ASC, candidate.depth ASC, candidate.next_fetch_at ASC, candidate.discovered_at ASC
                    LIMIT 1
                )
-             ORDER BY f.depth ASC, f.next_fetch_at ASC, f.discovered_at ASC
+             ORDER BY f.attempts ASC, f.depth ASC, f.next_fetch_at ASC, f.discovered_at ASC
              LIMIT ?2"
         )?;
         let selected = statement.query_map(params![now, limit as i64], |row| {
