@@ -38,7 +38,11 @@ A valid signature proves control of a key, not honesty, safety, index quality or
 ## Query protocol
 - Only trusted peers receive queries.
 - HTTPS plus signed challenge-response proves endpoint control of the pinned node key; TLS alone is not node identity.
-- Requests include nonce, timestamp, request ID, bounded query parameters and short expiry.
+- The current challenge endpoint is `POST /v1/peer/challenge`. The requester sends its node ID, public key, fresh 32-byte random nonce, timestamp and Ed25519 signature. The responder returns its node ID, public key, the exact nonce, response timestamp and Ed25519 signature.
+- Challenge signatures use domain-separated v1 payloads. Both timestamps are limited to a 120-second clock-skew window; the responder signature binds the requester identity, both timestamps and nonce. The caller must compare responder ID and public key against its locally pinned values.
+- The challenge endpoint has a 4 KiB request-body cap and an eight-request in-process concurrency ceiling. It does not enable public binding: the search node remains loopback-only until broader TLS, abuse and operational controls are complete.
+- Outbound peer transport resolves the hostname, rejects the entire result set if any DNS answer is non-public, pins the accepted addresses into the HTTP client, disables redirects and ambient proxies, and applies connection/total timeouts. This prevents a second DNS lookup from silently changing the destination.
+- Requests include nonce, timestamp, bounded query parameters and short expiry.
 - Responses sign request ID/nonce, node ID, timestamp and bounded result payload.
 - Reject replayed, stale, oversized, malformed or incorrectly signed responses.
 - Apply hard per-peer deadlines, bounded parallel fan-out, total response-byte and result-count limits.
