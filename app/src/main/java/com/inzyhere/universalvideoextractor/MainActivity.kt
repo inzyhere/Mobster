@@ -528,15 +528,6 @@ private fun ExtractorScreen(
         }
     }
 
-    var menuExpanded by remember { mutableStateOf(false) }
-    val shortcuts = listOf(
-        Triple("YouTube", "https://www.youtube.com", Icons.Outlined.SmartDisplay),
-        Triple("Instagram", "https://www.instagram.com", Icons.Outlined.PhotoCamera),
-        Triple("Facebook", "https://m.facebook.com", Icons.Outlined.Public),
-        Triple("X", "https://x.com", Icons.Outlined.AlternateEmail),
-        Triple("Vimeo", "https://vimeo.com", Icons.Outlined.OndemandVideo),
-        Triple("Dailymotion", "https://www.dailymotion.com", Icons.Outlined.VideoLibrary)
-    )
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
