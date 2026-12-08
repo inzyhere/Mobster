@@ -75,7 +75,7 @@ class BrowserActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        val startUrl = intent.getStringExtra(EXTRA_START_URL).orEmpty().ifBlank { "https://www.google.com" }
+        val startUrl = intent.getStringExtra(EXTRA_START_URL).orEmpty().ifBlank { "https://duckduckgo.com" }
         setContent {
             MobsterAppTheme {
                 MobsterBrowser(startUrl = startUrl, onDownload = { mediaUrl, headersJson ->
@@ -173,7 +173,7 @@ private fun MobsterBrowser(
         val target = when {
             value.startsWith("https://") || value.startsWith("http://") -> value
             value.contains(".") && !value.contains(" ") -> "https://$value"
-            else -> "https://www.google.com/search?q=" + Uri.encode(value)
+            else -> "https://html.duckduckgo.com/html/?q=" + Uri.encode(value)
         }
         address.value = target
         webViewState.value?.loadUrl(target)

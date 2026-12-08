@@ -733,7 +733,12 @@ private fun PlayerScreen(
                 modifier = if (fullscreen) Modifier.fillMaxSize()
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             ) {
-                if (youtubeId != null && recommendationSurface != "music") {
+                if (youtubeId != null) {
+                    // YouTube playback always stays in its official embedded
+                    // player, including on the Music surface. Sending YouTube
+                    // music results through native extraction returned
+                    // official_player_required instead of starting playback.
+                    //
                     // Use YouTube's official embedded player for playback. The
                     // yt-dlp resolver remains the download/metadata path, but a
                     // PO-token or anti-bot challenge must not prevent ordinary

@@ -407,6 +407,49 @@ private fun DiscoverySearchScreen(
         loading = true
         status = if (append) "Loading more results…" else "Searching across platforms…"
 
+        // Playlist discovery has an independent deadline. The video-search
+        // first-paint window used to cancel slower YouTube playlist parsing.
+        if (tab in setOf("All", "Videos", "Playlists", "Music")) {
+            val playlistPage = if (append) page + 1 else 0
+            scope.launch {
+                val playlistPayload = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ensureVidzapPython(context)
+                        Python.getInstance().getModule("feed_bridge")
+                            .callAttr("search_playlists", clean, 8, playlistPage).toString()
+                    }.getOrNull()
+                }
+                if (requestId == searchGeneration && query.trim() == clean && selectedTab == tab &&
+                    !playlistPayload.isNullOrBlank()
+                ) {
+                    runCatching {
+                        val payload = JSONObject(playlistPayload)
+                        val array = payload.optJSONArray("playlists") ?: JSONArray()
+                        val discovered = buildList {
+                            for (index in 0 until array.length()) {
+                                val item = array.optJSONObject(index) ?: continue
+                                val url = item.optString("url")
+                                if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+                                add(DiscoveryPlaylistResult(
+                                    item.optString("id", url),
+                                    item.optString("title", "Playlist"),
+                                    url,
+                                    item.optString("thumbnail"),
+                                    item.optString("uploader"),
+                                    item.optInt("playlist_count"),
+                                    item.optString("platform", "YouTube")
+                                ))
+                            }
+                        }
+                        playlists = (playlists + discovered).distinctBy { it.url }
+                        if (discovered.isNotEmpty() && results.isEmpty()) status = "Playlists found"
+                    }.onFailure {
+                        android.util.Log.w("MobsterSearch", "Playlist results could not be parsed", it)
+                    }
+                }
+            }
+        }
+
         // The authenticated global provider is supplemental: local discovery
         // continues independently and remains usable if the server or its
         // provider quota is unavailable.
@@ -521,7 +564,7 @@ private fun DiscoverySearchScreen(
                             ))
                         }
                     }
-                    playlists = (if (append) playlists + foundPlaylists else foundPlaylists).distinctBy { it.url }
+                    playlists = (playlists + foundPlaylists).distinctBy { it.url }
                     val array = json.optJSONArray("videos") ?: JSONArray()
                     val found = buildList {
                         for (index in 0 until array.length()) {
@@ -786,7 +829,7 @@ private fun DiscoverySearchScreen(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (selectedTab == "Web") {
-                val webSearchUrl = "https://www.google.com/search?q=${Uri.encode(query)}"
+                val webSearchUrl = "https://html.duckduckgo.com/html/?q=${Uri.encode(query)}"
                 key(webSearchUrl) {
                     androidx.compose.ui.viewinterop.AndroidView(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -864,7 +907,7 @@ private fun DiscoverySearchScreen(
                         }
                     }
                     items(
-                        if (selectedTab == "Playlists" || selectedTab == "All") playlists.filter {
+                        if (selectedTab == "Playlists" || selectedTab == "All" || selectedTab == "Music") playlists.filter {
                             selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
                         } else emptyList(),
                         key = { "playlist:${it.url}" }
@@ -1180,7 +1223,7 @@ private fun fetchDiscoverySuggestions(query: String): List<String> {
     return try {
         val encodedQuery = Uri.encode(query.trim().take(160))
         connection = URL(
-            "https://suggestqueries.google.com/complete/search?client=firefox&q=$encodedQuery"
+            "https://ac.duckduckgo.com/ac/?q=$encodedQuery&type=list"
         ).openConnection() as? HttpURLConnection ?: return emptyList()
         connection.connectTimeout = 2500
         connection.readTimeout = 2500
@@ -1189,10 +1232,9 @@ private fun fetchDiscoverySuggestions(query: String): List<String> {
         if (connection.responseCode !in 200..299) return emptyList()
 
         val root = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
-        val values = root.optJSONArray(1) ?: return emptyList()
         buildList {
-            for (index in 0 until values.length()) {
-                val value = values.optString(index).trim()
+            for (index in 0 until root.length()) {
+                val value = root.optJSONObject(index)?.optString("phrase").orEmpty().trim()
                 if (value.isNotBlank()) add(value)
             }
         }.distinct().take(7)

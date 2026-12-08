@@ -22,6 +22,29 @@ import train_vidmate_ranker
 import ytdlp_bridge
 
 
+class MusicAndPlaylistDiscoveryTests(unittest.TestCase):
+    def test_home_registry_includes_audio_first_providers_without_duplicate_youtube(self):
+        labels = [label for _prefix, label, _domain in feed_bridge.HOME_PLATFORM_SEARCHES]
+        self.assertIn("YouTube", labels)
+        self.assertIn("SoundCloud", labels)
+        self.assertIn("Bandcamp", labels)
+        self.assertEqual(labels.count("YouTube"), 1)
+
+    def test_playlist_search_uses_independent_pagination(self):
+        expected = [{"url": "https://www.youtube.com/playlist?list=PL123", "title": "Songs"}]
+        with patch.object(feed_bridge, "_fetch_youtube_playlists", return_value=expected) as fetch:
+            payload = json.loads(feed_bridge.search_playlists("indian songs", 8, 2))
+        fetch.assert_called_once_with("indian songs", 8, 16)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["playlists"], expected)
+
+    def test_empty_playlist_query_does_not_contact_provider(self):
+        with patch.object(feed_bridge, "_fetch_youtube_playlists") as fetch:
+            payload = json.loads(feed_bridge.search_playlists("", 8, 0))
+        fetch.assert_not_called()
+        self.assertEqual(payload["playlists"], [])
+
+
 class ExplicitSatisfactionSignalTests(unittest.TestCase):
     def _events(self, *kinds):
         now = int(__import__("time").time() * 1000)

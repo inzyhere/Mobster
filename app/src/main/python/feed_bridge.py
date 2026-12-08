@@ -64,6 +64,12 @@ MUSIC_PLATFORM_SEARCHES = [
     ("websearch", "Bandcamp", "bandcamp.com"),
 ]
 
+# Home is a mixed media feed: keep the full video catalogue and add audio-first
+# providers without issuing a duplicate YouTube search.
+HOME_PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
+    source for source in MUSIC_PLATFORM_SEARCHES if source not in VIDEO_PLATFORM_SEARCHES
+]
+
 _MUSIC_EXCLUDED_TERMS = (
     "podcast", "audiobook", "audio book", "interview", "spoken word",
     "lecture", "speech", "talk show", "commentary",
@@ -1715,7 +1721,9 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         search_sources = LIVE_PLATFORM_SEARCHES
     elif surface == "music":
         search_sources = MUSIC_PLATFORM_SEARCHES
-    elif surface in ("videos", "home"):
+    elif surface == "home":
+        search_sources = HOME_PLATFORM_SEARCHES
+    elif surface == "videos":
         search_sources = VIDEO_PLATFORM_SEARCHES
     else:
         search_sources = PLATFORM_SEARCHES
@@ -1769,11 +1777,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # yt-dlp's native search; other providers use domain-targeted public-index
     # searches. Unavailable providers are allowed to fail independently.
     if generic_home:
-        search_sources = VIDEO_PLATFORM_SEARCHES
+        search_sources = HOME_PLATFORM_SEARCHES
     elif generic_shorts:
-        # Home and Shorts share the exact same provider registry. Discovery is
-        # surface-specific only in ranking/query policy; provider coverage must
-        # never silently diverge between feed surfaces.
+        # Shorts use the video registry; Home additionally includes audio-first
+        # providers so music is not excluded from the mixed discovery feed.
         search_sources = VIDEO_PLATFORM_SEARCHES
     per_source = max(
         12 if surface == "music" else (3 if surface in ("home", "shorts") else 8),
@@ -1787,7 +1794,6 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # so one slow Google-indexed source held the entire Home feed hostage.
     pool = _DISCOVERY_POOL
     futures = {}
-    playlist_future = None
     playlists = []
     cooling_providers = []
     for source_index, (prefix, label, domain) in enumerate(search_sources):
@@ -1829,11 +1835,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                 "live streams", "live", offset, max(2, per_source // 2)
             )
             futures[live_future] = (live_label, live_domain, live_prefix, True)
-    if surface in ("search", "videos") and page == 0:
-        playlist_future = pool.submit(_fetch_youtube_playlists, query, min(8, limit), 0)
     pending = set(futures)
-    if playlist_future is not None:
-        pending.add(playlist_future)
     # Cold-start discovery is deliberately bounded; cached results render
     # immediately while this request replenishes the next batch.
     # Keep first paint inside a mobile-friendly budget. Slow providers are
@@ -1868,13 +1870,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             if not done:
                 continue
             for future in done:
-                if future is playlist_future:
-                    try:
-                        playlists.extend(future.result() or [])
-                    except Exception as exc:
-                        errors.append("YouTube playlists: %s" % str(exc)[:120])
-                    continue
-                label, domain, prefix, is_live_lane = futures[future]
+Remove playlist collection from video aggregation                label, domain, prefix, is_live_lane = futures[future]
                 try:
                     entries = future.result()
                     _record_provider_result(label, domain, True)
@@ -1942,10 +1938,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # Do not block this request while slow providers finish in the background.
         for future in pending:
             future.cancel()
-    if playlist_future is not None and playlist_future in pending:
-        # Playlist discovery is best-effort and must never hold up video results.
-        pending.discard(playlist_future)
-    if pending:
+Remove playlist pending cleanup    if pending:
         # A timed-out provider is not evidence that another page exists.
         # Keep the timeout visible, but only a full result page or a rotating
         # generic discovery lane should advertise more results.
@@ -2149,6 +2142,27 @@ def search_videos(query="", limit=24, page=0, profile_json='{}', surface='home')
         return payload
     finally:
         _DISCOVERY_ADMISSION.release()
+
+
+def search_playlists(query="", limit=8, page=0):
+    """Fetch playlist entities independently so slow parsing cannot be cancelled
+    by the much shorter video-search first-paint deadline."""
+    query = (query or "").strip()
+    limit = max(1, min(int(limit or 8), 16))
+    page = max(0, int(page or 0))
+    if not query:
+        return json.dumps({"ok": True, "query": "", "playlists": [], "has_more": False})
+    try:
+        rows = _fetch_youtube_playlists(query, limit, page * limit)
+        return json.dumps({
+            "ok": True, "query": query, "playlists": rows,
+            "has_more": len(rows) >= limit,
+        })
+    except Exception as exc:
+        return json.dumps({
+            "ok": False, "query": query, "playlists": [], "has_more": False,
+            "error": "Playlist discovery failed: %s" % str(exc)[:160],
+        })
 
 
 def _explicit_true(value):

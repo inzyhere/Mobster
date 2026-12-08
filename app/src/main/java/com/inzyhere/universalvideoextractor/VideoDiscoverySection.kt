@@ -146,6 +146,10 @@ private data class FeedVideo(
 
     /** Home uses a landscape frame for long-form videos; only explicit Shorts/Reels
      * routes retain a vertical frame. The dedicated Shorts surface is always vertical. */
+    val isMusic: Boolean
+        get() = platform.equals("SoundCloud", ignoreCase = true) ||
+            platform.equals("Bandcamp", ignoreCase = true)
+
     val aspectRatio: Float
         get() {
             val normalizedUrl = url.lowercase()
@@ -893,7 +897,7 @@ fun VideoDiscoverySection(
             value.startsWith("https://", true) || value.startsWith("http://", true) -> value
             value.contains(".") && !value.contains(" ") &&
                 android.util.Patterns.WEB_URL.matcher(value).matches() -> "https://$value"
-            else -> "https://www.google.com/search?q=" + Uri.encode(value)
+            else -> "https://html.duckduckgo.com/html/?q=" + Uri.encode(value)
         }
         context.startActivity(Intent(context, BrowserActivity::class.java).apply {
             putExtra(BrowserActivity.EXTRA_START_URL, target)
@@ -1166,7 +1170,7 @@ fun VideoDiscoverySection(
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, if (video.isMusic) "music" else "home")
                             putExtra(
                                 VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
                                 encodePlayerQueue(
@@ -1603,7 +1607,7 @@ private fun FeedVideoCard(
                             autoplayMuted = false,
                             uploader = video.uploader,
                             platform = video.platform,
-                            recommendationSurface = "home",
+                            recommendationSurface = if (video.isMusic) "music" else "home",
                             showPlayerMenu = false,
                             isFullscreen = isFullscreen,
                             onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
