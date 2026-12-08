@@ -905,14 +905,12 @@ async function persistCanonicalResults(db, items, clock = () => Date.now()) {
     const contentId = canonicalContentId(canonicalUrl);
     const contentRef = db.collection("globalDiscoveryContent").doc(contentId);
     const now = new Date(clock());
-    const content = {
-      canonicalUrl,
-      sourceProviders: [...new Set([
-        ...(Array.isArray(item.sourceProviders) ? item.sourceProviders : []),
-        ...(Array.isArray(item.sourceRecords) ? item.sourceRecords.map(source => source.providerId) : [])
-      ].filter(providerId => typeof providerId === "string" && /^[a-z0-9_]{2,32}$/.test(providerId)))],
-      updatedAt: now
-    };
+    const content = { canonicalUrl, updatedAt: now };
+    const sourceProviders = [...new Set([
+      ...(Array.isArray(item.sourceProviders) ? item.sourceProviders : []),
+      ...(Array.isArray(item.sourceRecords) ? item.sourceRecords.map(source => source.providerId) : [])
+    ].filter(providerId => typeof providerId === "string" && /^[a-z0-9_]{2,32}$/.test(providerId)))];
+    if (sourceProviders.length) content.sourceProviders = sourceProviders;
     const searchTokens = discoverySearchTokens(item);
     if (searchTokens.length) content.searchTokens = searchTokens;
     for (const [field, maxLength] of [
@@ -925,7 +923,7 @@ async function persistCanonicalResults(db, items, clock = () => Date.now()) {
     if (typeof item.publishedAt === "string" && item.publishedAt) {
       content.publishedAt = item.publishedAt.slice(0, 64);
     }
-    if (["video", "live", "short"].includes(item.contentType)) content.contentType = item.contentType;
+    if (["live", "short"].includes(item.contentType)) content.contentType = item.contentType;
     if (["none", "live", "upcoming"].includes(item.liveState)) content.liveState = item.liveState;
     if (["available", "unavailable"].includes(item.availabilityState)) {
       content.availabilityState = item.availabilityState;
