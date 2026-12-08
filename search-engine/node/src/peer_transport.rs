@@ -15,8 +15,6 @@ pub fn validate_peer_endpoint(base_url: &str) -> Result<Url> {
     Ok(parsed)
 }
 
-/// Resolve once, reject every non-public DNS answer, and pin the complete
-/// accepted address set into the client. Redirects and ambient proxies are off.
 /// Perform the signed identity challenge against the node's fixed API route.
 /// The expected key must come from the local trusted registry, never from the
 /// remote response itself.
@@ -59,6 +57,8 @@ fn unix_now() -> i64 {
         .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64
 }
 
+/// Resolve once, reject every non-public DNS answer, and pin the complete
+/// accepted address set into the client. Redirects and ambient proxies are off.
 pub async fn build_pinned_client(base_url: &str) -> Result<(Client, Url, Vec<SocketAddr>)> {
     let parsed = validate_peer_endpoint(base_url)?;
     let host = parsed.host_str().context("peer endpoint has no hostname")?.to_owned();
