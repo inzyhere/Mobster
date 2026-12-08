@@ -361,7 +361,7 @@ private fun MobsterBrowser(
                             val requestHost = requestUri?.host.orEmpty().lowercase().trimEnd('.')
                             if (request != null && !request.isForMainFrame &&
                                 (requestUri?.scheme == "https" || requestUri?.scheme == "http") &&
-                                isKnownAdServingHost(requestHost)
+                                (isKnownAdServingHost(requestHost) || isKnownTrackingHost(requestHost))
                             ) {
                                 // Block only known third-party ad delivery hosts. Keep this
                                 // deliberately narrow: no path keyword matching, no main-frame
@@ -546,22 +546,44 @@ private fun instagramWebFallback(intentUrl: String): String? {
  * Host suffix matching is boundary-safe (e.g. notevil-doubleclick.net is not
  * treated as doubleclick.net). This is not a complete ad blocker.
  */
-internal fun isKnownAdServingHost(host: String): Boolean {
-    if (host.isBlank()) return false
-    val blockedDomains = setOf(
-        "doubleclick.net",
-        "googlesyndication.com",
-        "googleadservices.com",
-        "adservice.google.com",
-        "amazon-adsystem.com",
-        "adnxs.com",
-        "adsrvr.org",
-        "criteo.com",
-        "taboola.com",
-        "outbrain.com",
-        "pubmatic.com",
-        "rubiconproject.com",
-        "openx.net"
-    )
-    return blockedDomains.any { domain -> host == domain || host.endsWith(".$domain") }
+private val knownAdServingDomains = setOf(
+    "doubleclick.net",
+    "googlesyndication.com",
+    "googleadservices.com",
+    "adservice.google.com",
+    "amazon-adsystem.com",
+    "adnxs.com",
+    "adsrvr.org",
+    "criteo.com",
+    "taboola.com",
+    "outbrain.com",
+    "pubmatic.com",
+    "rubiconproject.com",
+    "openx.net"
+)
+
+private val knownTrackingDomains = setOf(
+    "google-analytics.com",
+    "analytics.google.com",
+    "hotjar.com",
+    "segment.io",
+    "segment.com",
+    "fullstory.com",
+    "clarity.ms",
+    "bat.bing.com",
+    "scorecardresearch.com",
+    "quantserve.com",
+    "analytics.tiktok.com"
+)
+
+private fun matchesKnownDomain(host: String, domains: Set<String>): Boolean {
+    val normalized = host.trim().trimEnd('.').lowercase()
+    if (normalized.isBlank()) return false
+    return domains.any { domain -> normalized == domain || normalized.endsWith(".$domain") }
 }
+
+internal fun isKnownAdServingHost(host: String): Boolean =
+    matchesKnownDomain(host, knownAdServingDomains)
+
+internal fun isKnownTrackingHost(host: String): Boolean =
+    matchesKnownDomain(host, knownTrackingDomains)
