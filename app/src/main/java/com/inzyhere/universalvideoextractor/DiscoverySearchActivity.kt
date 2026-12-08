@@ -126,6 +126,45 @@ private data class DiscoverySearchResult(
 )
 
 
+
+private data class MobsterDirectoryResult(val title: String, val url: String, val domain: String, val snippet: String)
+private data class MobsterDirectoryPage(val results: List<MobsterDirectoryResult>, val hasMore: Boolean)
+
+private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDirectoryPage =
+    withContext(Dispatchers.IO) {
+        val baseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim().trimEnd('/')
+        require(baseUrl.startsWith("https://")) { "Mobster Search service is not configured with a secure HTTPS endpoint." }
+        val requestUrl = URL("$baseUrl/v1/search?q=${Uri.encode(query)}&page=$page&limit=10&kind=web")
+        val connection = (requestUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8_000
+            readTimeout = 12_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "Mobster-Android")
+        }
+        try {
+            val responseCode = connection.responseCode
+            val body = (if (responseCode in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (responseCode !in 200..299) throw IllegalStateException("Search service returned HTTP $responseCode")
+            val payload = JSONObject(body)
+            val array = payload.optJSONArray("results") ?: JSONArray()
+            val parsed = buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val rawUrl = item.optString("url").trim()
+                    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: continue
+                    if (!uri.scheme.equals("https", true) || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) continue
+                    val domain = item.optString("domain").ifBlank { uri.host.orEmpty().removePrefix("www.") }
+                    add(MobsterDirectoryResult(item.optString("title").ifBlank { domain }, rawUrl, domain, item.optString("snippet")))
+                }
+            }
+            MobsterDirectoryPage(parsed.distinctBy { it.url }, payload.optBoolean("has_more"))
+        } finally {
+            connection.disconnect()
+        }
+    }
+
 private fun isShortSearchResult(item: DiscoverySearchResult): Boolean {
     val url = item.url.lowercase()
     if (url.contains("/shorts/") || url.contains("/reel/")) return true
@@ -209,6 +248,10 @@ private fun DiscoverySearchScreen(
         )
     }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
+    var directoryResults by remember { mutableStateOf(emptyList<MobsterDirectoryResult>()) }
+    var directoryPage by remember { mutableStateOf(0) }
+    var directoryHasMore by remember { mutableStateOf(false) }
+    var directoryError by remember { mutableStateOf("") }
     var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
@@ -356,9 +399,42 @@ private fun DiscoverySearchScreen(
             selectedTab = "Web"
             hasSearched = true
             focusManager.clearFocus()
-            status = "Web results"
             activePreviewUrl = null
-            // The existing in-screen WebView renders the results below.
+            if (!append) {
+                searchGeneration += 1
+                directoryResults = emptyList()
+                directoryPage = 0
+                directoryHasMore = false
+                directoryError = ""
+            }
+            val requestId = searchGeneration
+            val requestedPage = if (append) directoryPage + 1 else 0
+            if (!BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim().startsWith("https://")) {
+                loading = false
+                status = "Mobster Search is not connected yet"
+                directoryError = "The Mobster Search node needs a secure, reachable API endpoint before web listings can load."
+                return
+            }
+            loading = true
+            status = if (append) "Loading more directory listings…" else "Searching Mobster Directory…"
+            scope.launch {
+                try {
+                    val response = searchMobsterDirectory(clean, requestedPage)
+                    if (requestId != searchGeneration || query.trim() != clean || selectedTab != "Web") return@launch
+                    directoryResults = (if (append) directoryResults + response.results else response.results).distinctBy { it.url }
+                    directoryPage = requestedPage
+                    directoryHasMore = response.hasMore
+                    status = if (directoryResults.isEmpty()) "No indexed pages found" else "${directoryResults.size} web listings"
+                    directoryError = ""
+                } catch (error: Exception) {
+                    if (requestId == searchGeneration && query.trim() == clean && selectedTab == "Web") {
+                        directoryError = error.message ?: "Search is temporarily unavailable."
+                        status = "Mobster Directory unavailable"
+                    }
+                } finally {
+                    if (requestId == searchGeneration) loading = false
+                }
+            }
             return
         }
         val candidateAddress = if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
@@ -643,13 +719,8 @@ private fun DiscoverySearchScreen(
     }
 
     LaunchedEffect(query) {
-        val term = query.trim()
-        if (term.length < 2 || hasSearched && term == initialQuery) {
-            suggestions = emptyList()
-        } else {
-            delay(240)
-            suggestions = withContext(Dispatchers.IO) { fetchDiscoverySuggestions(term) }
-        }
+        // Suggestions stay local until Mobster Directory exposes its own suggestion endpoint.
+        suggestions = emptyList()
     }
 
     LaunchedEffect(defaultQuery) {
@@ -834,24 +905,57 @@ private fun DiscoverySearchScreen(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (selectedTab == "Web") {
-                val webSearchUrl = "https://html.duckduckgo.com/html/?q=${Uri.encode(query)}"
-                key(webSearchUrl) {
-                    androidx.compose.ui.viewinterop.AndroidView(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        factory = { viewContext ->
-                            android.webkit.WebView(viewContext).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.loadsImagesAutomatically = true
-                                webViewClient = android.webkit.WebViewClient()
-                                webChromeClient = android.webkit.WebChromeClient()
-                                loadUrl(webSearchUrl)
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
+                ) {
+                    if (directoryResults.isEmpty() && loading) items(4) {
+                        Box(Modifier.fillMaxWidth().height(104.dp).background(
+                            MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
+                    }
+                    if (directoryError.isNotBlank()) item {
+                        Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.card),
+                            color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                                Text("Mobster Search unavailable", style = MaterialTheme.typography.titleSmall)
+                                Text(directoryError, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (BuildConfig.MOBSTER_SEARCH_API_BASE_URL.isNotBlank()) {
+                                    TextButton(onClick = { runSearch(query, "Web") }) { Text("Retry") }
+                                }
                             }
-                        },
-                        update = { webView ->
-                            if (webView.url != webSearchUrl) webView.loadUrl(webSearchUrl)
                         }
-                    )
+                    }
+                    items(directoryResults, key = { it.url }) { item ->
+                        Card(modifier = Modifier.fillMaxWidth().clickable {
+                            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                                putExtra(BrowserActivity.EXTRA_START_URL, item.url)
+                            })
+                        }, shape = RoundedCornerShape(MobsterCorners.card),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                            Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                                Text(item.domain, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                                Text(item.title, style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (item.snippet.isNotBlank()) Text(item.snippet, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                Text(item.url, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (directoryHasMore) item {
+                        TextButton(onClick = { runSearch(query, "Web", append = true) }, enabled = !loading) {
+                            Text(if (loading) "Loading…" else "Load more")
+                        }
+                    }
+                    if (directoryResults.isEmpty() && directoryError.isBlank() && !loading) item {
+                        Text("No indexed pages found for this search.", Modifier.padding(MobsterSpacing.md),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             } else if (selectedTab == "Shorts") {
                 val visibleShorts = results.filter {
@@ -1218,37 +1322,6 @@ private fun SearchInlinePreview(
         onDownload = onDownload,
         onUserInteraction = {}
     )
-}
-
-private fun fetchDiscoverySuggestions(query: String): List<String> {
-    // Opening a connection can itself throw (DNS, proxy, malformed URL, etc.).
-    // Keep that operation inside the guarded block so suggestion failures never
-    // crash the search screen.
-    var connection: HttpURLConnection? = null
-    return try {
-        val encodedQuery = Uri.encode(query.trim().take(160))
-        connection = URL(
-            "https://ac.duckduckgo.com/ac/?q=$encodedQuery"
-        ).openConnection() as? HttpURLConnection ?: return emptyList()
-        connection.connectTimeout = 2500
-        connection.readTimeout = 2500
-        connection.instanceFollowRedirects = true
-        connection.setRequestProperty("User-Agent", "Mobster/1.0")
-        if (connection.responseCode !in 200..299) return emptyList()
-
-        val root = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
-        buildList {
-            for (index in 0 until root.length()) {
-                val value = root.optJSONObject(index)?.optString("phrase").orEmpty().trim()
-                if (value.isNotBlank()) add(value)
-            }
-        }.distinct().take(7)
-    } catch (_: Exception) {
-        // Suggestions are optional; search itself must remain usable offline.
-        emptyList()
-    } finally {
-        connection?.disconnect()
-    }
 }
 
 private fun formatSearchDuration(seconds: Int): String {

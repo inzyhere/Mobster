@@ -953,15 +953,22 @@ fun VideoDiscoverySection(
 
     fun openWebSearch(term: String) {
         val value = term.trim()
-        val target = when {
-            value.startsWith("https://", true) || value.startsWith("http://", true) -> value
-            value.contains(".") && !value.contains(" ") &&
-                android.util.Patterns.WEB_URL.matcher(value).matches() -> "https://$value"
-            else -> "https://html.duckduckgo.com/html/?q=" + Uri.encode(value)
+        val candidate = if (value.startsWith("http://", true) || value.startsWith("https://", true)) value else "https://$value"
+        val parsed = runCatching { Uri.parse(candidate) }.getOrNull()
+        val host = parsed?.host.orEmpty()
+        val isDirectUrl = parsed != null &&
+            (parsed.scheme.equals("http", true) || parsed.scheme.equals("https", true)) &&
+            android.util.Patterns.WEB_URL.matcher(host).matches() && !value.any { it.isWhitespace() }
+        if (isDirectUrl) {
+            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                putExtra(BrowserActivity.EXTRA_START_URL, candidate)
+            })
+        } else {
+            context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
+                putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
+                putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Web")
+            })
         }
-        context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-            putExtra(BrowserActivity.EXTRA_START_URL, target)
-        })
     }
 
     fun submitFeedSearch(term: String) {

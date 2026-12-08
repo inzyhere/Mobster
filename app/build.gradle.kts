@@ -5,6 +5,8 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+
+val mobsterSearchApiBaseUrl = providers.gradleProperty("MOBSTER_SEARCH_API_BASE_URL").orElse("").get().replace("\"", "")
 android {
     namespace = "com.inzyhere.universalvideoextractor"
     compileSdk = 37
@@ -15,7 +17,7 @@ android {
         targetSdk = 36
         versionCode = 7
         versionName = "0.6.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n        buildConfigField("String", "MOBSTER_SEARCH_API_BASE_URL", "\\\"$mobsterSearchApiBaseUrl\\\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
