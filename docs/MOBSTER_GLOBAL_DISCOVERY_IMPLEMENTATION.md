@@ -2,17 +2,17 @@
 
 ## Delivered
 
-The authenticated `GET /v1/discover/videos` endpoint is a multi-provider search service, not yet the complete global web discovery engine. Its registered adapters currently include the official YouTube Data API, Internet Archive moving-image search, and federated PeerTube search through Sepia Search.
+The authenticated `GET /v1/discover/videos` endpoint is a multi-provider search service, not yet the complete global web discovery engine. Its registered adapters include the official YouTube Data API, Internet Archive moving-image search, federated PeerTube search through Sepia Search, and Wikimedia Commons video search.
 
 Query parameters:
 
 - `q` — required search text (2–200 characters)
 - `limit` — optional page size (1–20, default 20)
-- `cursor` — optional YouTube continuation token
+- `cursor` — opaque, query-bound multi-provider continuation cursor
 - `region` — optional ISO 3166-1 alpha-2 region code
 - `lang` — optional language code
 
-The adapter normalizes results into provider-neutral records containing a stable provider/content identity, canonical URL, title, bounded description, creator metadata, safe YouTube thumbnail URL, publication timestamp, live state and availability state. Provider items with malformed video IDs are dropped. Thumbnails are accepted only from HTTPS `i.ytimg.com` URLs.
+The adapters normalize results into provider-neutral records containing stable provider/content identities, canonical URLs, title, bounded description, creator metadata, publication timestamp, live state and availability state. YouTube thumbnails are accepted only from HTTPS `i.ytimg.com` URLs. The service merges providers in a round-robin order and deduplicates matching canonical URLs after removing fragments and common click-tracking parameters. It rejects invalid schemes, credentials, non-standard ports and private/local IP hosts. Duplicate results retain contributing provider IDs and source/licence attribution records. This is request-time deduplication, not a persisted global index.
 
 Live and upcoming broadcasts are identified from the official `snippet.liveBroadcastContent` field. Ordinary search results are labeled `video`, not `long_form`: YouTube search results do not provide enough metadata to reliably distinguish Shorts from long-form videos. A later metadata-enrichment step must make that classification before the mixed feed assigns workload-specific playback behavior.
 
