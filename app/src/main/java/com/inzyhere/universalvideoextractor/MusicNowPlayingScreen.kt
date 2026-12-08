@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -87,9 +89,10 @@ internal fun MusicNowPlayingScreen(
     Column(
         modifier = modifier.fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFF28252B), Color(0xFF111114), Color(0xFF080809))))
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 26.dp)
             .padding(top = 34.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.Top
     ) {
         Box(Modifier.fillMaxWidth()) {
             IconButton(
