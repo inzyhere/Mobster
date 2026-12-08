@@ -679,6 +679,8 @@ test("global discovery rejects invalid provider result URLs without dropping val
         providerId: "peertube",
         items: [
           { contentId: "unsafe", canonicalUrl: "http://127.0.0.1/private", title: "Unsafe" },
+          { contentId: "private-ipv4", canonicalUrl: "https://192.168.1.20/private", title: "Private IPv4" },
+          { contentId: "private-ipv6", canonicalUrl: "https://[::1]/private", title: "Private IPv6" },
           { contentId: "javascript", canonicalUrl: "javascript:alert(1)", title: "Invalid" },
           { contentId: "safe", canonicalUrl: "https://tube.example/videos/watch/123", title: "Safe" }
         ],
