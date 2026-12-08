@@ -1818,7 +1818,6 @@ private fun homeFeedCategories(): List<String> = listOf(
     "For You",
     "Trending",
     "Music",
-    "Live",
     "Movies & Series"
 )
 
