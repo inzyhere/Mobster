@@ -33,9 +33,10 @@ internal data class StremioAddonManifest(
     val supportsStream: Boolean get() = "stream" in resources
     val supportsMovie: Boolean get() = "movie" in types
     val supportsSeries: Boolean get() = "series" in types
+    val supportsAnime: Boolean get() = "anime" in types
 
     fun canBrowseCatalogue(): Boolean =
-        supportsCatalog && supportsMeta && (supportsMovie || supportsSeries)
+        supportsCatalog && supportsMeta && (supportsMovie || supportsSeries || supportsAnime)
 
     fun canResolveCatalogueContent(): Boolean =
         canBrowseCatalogue() && supportsStream
@@ -110,7 +111,7 @@ internal data class StremioAddonManifest(
                 val type = item.optString("type").trim().lowercase(Locale.ROOT)
                 val id = item.optString("id").trim()
                 val name = item.optString("name").trim()
-                if (type !in setOf("movie", "series") || !safeId.matches(id) ||
+                if (type !in setOf("movie", "series", "anime") || !safeId.matches(id) ||
                     name.isBlank() || name.length > 160
                 ) continue
                 val extra = item.optJSONArray("extra")

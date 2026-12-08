@@ -3,7 +3,7 @@ package com.inzyhere.universalvideoextractor
 /**
  * Mobster-owned source allowlist.
  *
- * Cinemeta is metadata/catalogue-only: it is never treated as a media host.
+ * Cinemeta and Anime Kitsu are metadata/catalogue-only. Neither is a media host.
  * Playback sources remain empty until a source passes Mobster's compatibility,
  * reliability and legal/security review. Users cannot add or edit entries.
  */
@@ -12,6 +12,12 @@ internal object StremioBuiltInSourceRegistry {
         StremioCatalogSource(
             sourceKey = "cinemeta",
             manifestUrl = "https://v3-cinemeta.strem.io/manifest.json"
+        ),
+        // Referenced by CSX/CineStream for Kitsu anime metadata.
+        // The live manifest declares catalog/meta/subtitles, but no stream resource.
+        StremioCatalogSource(
+            sourceKey = "kitsu-anime",
+            manifestUrl = "https://anime-kitsu.strem.fun/manifest.json"
         )
     )
 
@@ -24,24 +30,28 @@ internal object StremioBuiltInSourceRegistry {
         playbackSources.firstOrNull { it.manifestUrl == manifestUrl }
 }
 
-/** App-facing read-only access to Mobster's built-in movie and series catalogues. */
-internal class StremioCatalogueDiscovery(
-    private val source: StremioCatalogSource =
-        requireNotNull(StremioBuiltInSourceRegistry.catalogueSource("cinemeta"))
-) {
-    private val repository by lazy { StremioCatalogRepository(source) }
+/** App-facing read-only access to Mobster-managed movie, series and anime catalogues. */
+internal class StremioCatalogueDiscovery {
+    private fun sourceForType(type: String): StremioCatalogSource = when (type) {
+        "movie", "series" -> requireNotNull(StremioBuiltInSourceRegistry.catalogueSource("cinemeta"))
+        "anime" -> requireNotNull(StremioBuiltInSourceRegistry.catalogueSource("kitsu-anime"))
+        else -> throw IllegalArgumentException("Unsupported catalogue content type")
+    }
+
+    private fun repositoryForType(type: String) = StremioCatalogRepository(sourceForType(type))
 
     suspend fun availableCatalogues(): List<StremioAddonManifest.Catalog> =
-        repository.manifest().catalogs.filter { catalog ->
-            (catalog.type == "movie" || catalog.type == "series") &&
-                catalog.id.isNotBlank()
-        }
+        StremioBuiltInSourceRegistry.catalogueSources.flatMap { source ->
+            runCatching { StremioCatalogRepository(source).manifest().catalogs }
+                .getOrDefault(emptyList())
+        }.filter { it.type in setOf("movie", "series", "anime") && it.id.isNotBlank() }
 
     suspend fun browse(
         type: String,
         catalogId: String,
         extras: List<StremioCatalogApi.Extra> = emptyList()
     ): List<StremioCatalogApi.CatalogItem> {
+        val repository = repositoryForType(type)
         val manifest = repository.manifest()
         require(manifest.catalogs.any { it.type == type && it.id == catalogId }) {
             "Catalogue is not declared by the built-in source manifest"
@@ -53,7 +63,6 @@ internal class StremioCatalogueDiscovery(
         type: String,
         query: String
     ): List<StremioCatalogApi.CatalogItem> {
-        require(type == "movie" || type == "series") { "Unsupported catalogue content type" }
         val term = query.trim().take(160)
         require(term.isNotBlank()) { "Search query cannot be blank" }
         val searchableCatalog = availableCatalogues().firstOrNull {
@@ -69,5 +78,5 @@ internal class StremioCatalogueDiscovery(
     suspend fun metadata(
         type: String,
         metaId: String
-    ): StremioCatalogApi.Metadata? = repository.metadata(type, metaId)
+    ): StremioCatalogApi.Metadata? = repositoryForType(type).metadata(type, metaId)
 }

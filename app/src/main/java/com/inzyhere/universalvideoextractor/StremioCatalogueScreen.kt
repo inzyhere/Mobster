@@ -82,7 +82,7 @@ internal fun StremioCatalogueScreen(
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var contentType by remember {
-        mutableStateOf(initialType.takeIf { it == "movie" || it == "series" } ?: "movie")
+        mutableStateOf(initialType.takeIf { it in setOf("movie", "series", "anime") } ?: "movie")
     }
     var searchQuery by remember { mutableStateOf(initialQuery.trim().take(160)) }
     var catalogues by remember { mutableStateOf(emptyList<StremioAddonManifest.Catalog>()) }
@@ -128,8 +128,12 @@ internal fun StremioCatalogueScreen(
     }
 
     LaunchedEffect(contentType, catalogues) {
-        val next = catalogues.firstOrNull { it.type == contentType && "search" in it.extra }
-            ?: catalogues.firstOrNull { it.type == contentType }
+        val matching = catalogues.filter { it.type == contentType }
+        val next = if (contentType == "anime") {
+            matching.firstOrNull { "search" !in it.extra } ?: matching.firstOrNull()
+        } else {
+            matching.firstOrNull { "search" in it.extra } ?: matching.firstOrNull()
+        }
         if (selectedCatalog?.type != contentType ||
             selectedCatalog?.id != next?.id
         ) selectedCatalog = next
@@ -144,6 +148,12 @@ internal fun StremioCatalogueScreen(
     LaunchedEffect(selectedCatalog, searchQuery) {
         val catalog = selectedCatalog ?: return@LaunchedEffect
         val term = searchQuery.trim()
+        if (term.isBlank() && "search" in catalog.extra) {
+            catalogItems = emptyList()
+            error = null
+            loadingItems = false
+            return@LaunchedEffect
+        }
         if (term.isNotBlank() && "search" !in catalog.extra) {
             catalogItems = emptyList()
             error = "Search isn't supported by this catalogue."
@@ -212,7 +222,7 @@ internal fun StremioCatalogueScreen(
                 Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
             }
             Text(
-                selectedItem?.name ?: "Movies & Series",
+                selectedItem?.name ?: "Movies, Series & Anime",
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
@@ -233,6 +243,11 @@ internal fun StremioCatalogueScreen(
                     onClick = { contentType = "series" },
                     label = { Text("Series") }
                 )
+                FilterChip(
+                    selected = contentType == "anime",
+                    onClick = { contentType = "anime" },
+                    label = { Text("Anime") }
+                )
             }
 
             val searchAvailable = selectedCatalog?.extra?.contains("search") == true
@@ -242,7 +257,7 @@ internal fun StremioCatalogueScreen(
                     onValueChange = { searchQuery = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("Search movies and series") },
+                    placeholder = { Text("Search titles") },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotBlank()) {

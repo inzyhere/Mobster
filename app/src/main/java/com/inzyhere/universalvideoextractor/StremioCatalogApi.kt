@@ -197,7 +197,7 @@ internal object StremioCatalogApi {
         StremioAddonNetworkPolicy.isAllowedHttpsUrl(raw)
 
     private fun requireContentType(type: String) {
-        require(type == "movie" || type == "series") { "Unsupported catalogue content type" }
+        require(type == "movie" || type == "series" || type == "anime") { "Unsupported catalogue content type" }
     }
 
     private fun requireSafeId(value: String) {

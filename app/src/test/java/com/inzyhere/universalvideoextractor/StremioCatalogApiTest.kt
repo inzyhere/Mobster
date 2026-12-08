@@ -18,6 +18,17 @@ class StremioCatalogApiTest {
         )
     }
 
+    @Test fun buildsAnimeCatalogueAndMetadataPaths() {
+        assertEquals(
+            "https://catalog.example.org/catalog/anime/kitsu-anime-trending.json",
+            StremioCatalogApi.catalogUrl(manifestUrl, "anime", "kitsu-anime-trending")
+        )
+        assertEquals(
+            "https://catalog.example.org/meta/anime/kitsu%3A123.json",
+            StremioCatalogApi.metadataUrl(manifestUrl, "anime", "kitsu:123")
+        )
+    }
+
     @Test fun buildsStreamPathFromProtocolVideoId() {
         assertEquals(
             "https://catalog.example.org/stream/series/show%3A2%3A4.json",
