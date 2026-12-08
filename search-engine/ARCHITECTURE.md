@@ -163,3 +163,6 @@ Targets are gates to test, not claims that the current network meets them.
 - No automatic use of arbitrary public peers.
 - No promise of unlimited storage or Google-scale coverage without measured contributor capacity.
 - No changes to Mobster's existing video, download, authentication, or feed systems in this phase.
+
+
+HTML sitemap discovery: successful, crawlable HTML pages may declare up to 20 safe `<link rel="sitemap" href="…">` targets. These are queued through the same canonical URL validation, deduplication, per-host cap, robots policy and polite scheduling as other crawl targets. Global/nofollow directives suppress this discovery. No arbitrary guessed sitemap paths are probed.

@@ -300,8 +300,10 @@ fn enqueue_discovered_links(
     let Some(document) = crate::decode_response_text(&content_type, &response.body) else {
         return Ok(0);
     };
-    let links = if is_html {
-        crate::extract_html_links(&document, &response.final_url)
+    let mut links = if is_html {
+        let mut discovered = crate::extract_html_links(&document, &response.final_url);
+        discovered.extend(crate::extract_html_sitemap_links(&document, &response.final_url));
+        discovered
     } else {
         extract_xml_feed_urls(&document, &response.final_url)
     };

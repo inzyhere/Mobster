@@ -961,6 +961,47 @@ pub fn header_has_nofollow(headers: &[(String, String)]) -> bool {
             .any(|directive| directive.eq_ignore_ascii_case("nofollow") || directive.eq_ignore_ascii_case("none")))
 }
 
+/// Extract publisher-declared sitemap links from HTML <link rel="sitemap"> tags.
+/// This is intentionally separate from ordinary anchor discovery so a sitemap
+/// can be queued without treating arbitrary <link> relations as crawl targets.
+pub fn extract_html_sitemap_links(input: &str, base_url: &str) -> Vec<String> {
+    const MAX_SITEMAPS_PER_PAGE: usize = 20;
+    let Ok(base) = url_safety::validate_crawl_url(base_url) else { return Vec::new() };
+    if html_has_nofollow(input) { return Vec::new(); }
+
+    let lower = input.to_ascii_lowercase();
+    let mut links = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut search_from = 0usize;
+
+    while links.len() < MAX_SITEMAPS_PER_PAGE {
+        let Some(relative) = lower[search_from..].find("<link") else { break };
+        let start = search_from + relative;
+        let boundary = lower.as_bytes().get(start + 5).copied();
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+            search_from = start + 5;
+            continue;
+        }
+        let Some(end) = find_html_tag_end(&lower, start) else { break };
+        let tag = &input[start..=end];
+        search_from = end + 1;
+
+        let rel = html_attribute(tag, "rel").unwrap_or("");
+        if !rel.split_ascii_whitespace().any(|token| token.eq_ignore_ascii_case("sitemap")) {
+            continue;
+        }
+        let Some(href) = html_attribute(tag, "href") else { continue };
+        let href = html_escape::decode_html_entities(href).trim().to_owned();
+        if href.is_empty() || href.len() > MAX_URL_BYTES { continue; }
+        let Ok(joined) = base.join(&href) else { continue };
+        let Ok(normalized) = url_safety::canonicalize_discovery_url(joined.as_str()) else { continue };
+        if normalized.as_str().len() <= MAX_URL_BYTES && seen.insert(normalized.as_str().to_owned()) {
+            links.push(normalized.to_string());
+        }
+    }
+    links
+}
+
 pub fn extract_html_links(input: &str, base_url: &str) -> Vec<String> {
     const MAX_LINKS_PER_PAGE: usize = 1_000;
     let Ok(base) = url_safety::validate_crawl_url(base_url) else { return Vec::new() };
@@ -2320,6 +2361,30 @@ mod tests {
 
         let unrelated_json = r#"<script type="application/json">{"@type":"VideoObject","contentUrl":"https://cdn.example.org/video.mp4"}</script>"#;
         assert!(!html_has_video_metadata(unrelated_json));
+    }
+
+    #[test]
+    fn html_sitemap_links_extract_safe_publisher_declared_targets() {
+        let html = r#"<html><head>
+            <link rel="sitemap" type="application/xml" href="/sitemap.xml">
+            <link rel="alternate sitemap" href="https://cdn.example.org/site-index.xml">
+            <link rel="stylesheet" href="/styles.css">
+            <link rel="sitemap" href="file:///etc/passwd">
+            <link rel="sitemap" href="http://127.0.0.1/private">
+        </head></html>"#;
+        assert_eq!(
+            extract_html_sitemap_links(html, "https://example.org/"),
+            vec![
+                "https://example.org/sitemap.xml",
+                "https://cdn.example.org/site-index.xml"
+            ]
+        );
+    }
+
+    #[test]
+    fn html_nofollow_suppresses_sitemap_discovery() {
+        let html = r#"<meta name="robots" content="nofollow"><link rel="sitemap" href="/sitemap.xml">"#;
+        assert!(extract_html_sitemap_links(html, "https://example.org/").is_empty());
     }
 
     #[test]
