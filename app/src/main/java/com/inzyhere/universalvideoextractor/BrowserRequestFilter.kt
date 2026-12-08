@@ -56,6 +56,20 @@ internal object BrowserRequestFilter {
         return isKnownAdServingHost(host) || isKnownTrackingHost(host)
     }
 
+    /** Mirrors the browser's existing media-request recognition without changing its scope. */
+    fun isMediaCandidate(host: String, path: String, query: String): Boolean {
+        val normalizedHost = host.lowercase()
+        val normalizedPath = path.lowercase()
+        val normalizedQuery = query.lowercase()
+        val mediaExtension = Regex("""\.(?:m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg)(?:$|/)""")
+            .containsMatchIn(normalizedPath)
+        val mimeQuery = Regex("""(?:^|&)mime=(?:audio|video)(?:%2f|/)""")
+            .containsMatchIn(normalizedQuery)
+        val youtubeMedia = normalizedHost.endsWith(".googlevideo.com") &&
+            normalizedPath.startsWith("/videoplayback")
+        return mediaExtension || mimeQuery || youtubeMedia
+    }
+
     fun blockedResponse(): WebResourceResponse = WebResourceResponse(
         "text/plain",
         "UTF-8",
