@@ -374,13 +374,7 @@ private fun MobsterBrowser(
                             val host = mediaUri?.host.orEmpty().lowercase()
                             val path = mediaUri?.encodedPath.orEmpty().lowercase()
                             val query = mediaUri?.encodedQuery.orEmpty().lowercase()
-                            val mediaExtension = Regex("""\.(?:m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|aac|ogg)(?:$|/)""")
-                                .containsMatchIn(path)
-                            val mimeQuery = Regex("""(?:^|&)mime=(?:audio|video)(?:%2f|/)""")
-                                .containsMatchIn(query)
-                            // YouTube media URLs are commonly extensionless /videoplayback endpoints.
-                            val youtubeMedia = host.endsWith(".googlevideo.com") && path.startsWith("/videoplayback")
-                            val candidate = mediaExtension || mimeQuery || youtubeMedia
+                            val candidate = BrowserRequestFilter.isMediaCandidate(host, path, query)
                             if (candidate && (raw.startsWith("https://") || raw.startsWith("http://"))) {
                                 val requestHeaders = request?.requestHeaders.orEmpty()
                                 val webView = view ?: return null
