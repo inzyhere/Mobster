@@ -151,6 +151,7 @@ class VideoPlayerActivity : ComponentActivity() {
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
             ?.takeIf { it == "shorts" || it == "music" } ?: "home"
         val upNext = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_QUEUE_JSON).orEmpty())
+        val musicHistory = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_HISTORY_JSON).orEmpty())
         if (!isValidPlayerUrl(url)) {
             finish()
             return
@@ -181,6 +182,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     liveProvider = mobsterLiveProvider,
                     liveProviderStreamId = mobsterLiveProviderStreamId,
                     upNext = upNext,
+                    initialMusicHistory = musicHistory,
                     startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false) ||
                         recommendationSurface == "music",
                     onBack = { finish() },
@@ -209,6 +211,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
         const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
+        const val EXTRA_PLAYER_HISTORY_JSON = "com.inzyhere.mobster.PLAYER_HISTORY_JSON"
         const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
         const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
@@ -355,6 +358,7 @@ private fun PlayerScreen(
     liveProvider: String?,
     liveProviderStreamId: String?,
     upNext: List<PlayerQueueItem>,
+    initialMusicHistory: List<PlayerQueueItem>,
     startFullscreen: Boolean,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
@@ -379,7 +383,7 @@ private fun PlayerScreen(
         mutableStateOf(playerPreferences.getBoolean("autoplay_next", false))
     }
     var nextNavigationStarted by remember(url) { mutableStateOf(false) }
-    var musicHistory by remember(url) { mutableStateOf(emptyList<PlayerQueueItem>()) }
+    var musicHistory by remember(url) { mutableStateOf(initialMusicHistory) }
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
@@ -423,6 +427,9 @@ private fun PlayerScreen(
             }
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, recommendationSurface)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(remaining))
+            if (recommendationSurface == "music") {
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_HISTORY_JSON, encodePlayerQueue(musicHistory))
+            }
         }
         runCatching {
             context.startActivity(nextIntent)
