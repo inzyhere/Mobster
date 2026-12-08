@@ -1034,3 +1034,156 @@ test("canonical index upserts do not erase stronger metadata with empty provider
   assert.equal(stored.description, "Useful description");
   assert.equal(stored.creatorName, "Known creator");
 });
+
+
+test("canonical index tracks source observations without deleting sources not seen on a later search", async () => {
+  const db = createMemoryDiscoveryDb();
+  let providerId = "youtube";
+  const service = createGlobalDiscoveryService({
+    db,
+    clock: () => Date.parse("2026-12-08T03:00:00Z"),
+    adapters: [{
+      providerId: "youtube",
+      search: async () => ({
+        items: [{
+          contentId: providerId + ":same",
+          canonicalUrl: "https://archive.example/shared-film",
+          title: "Shared film",
+          sourceRecords: [{
+            providerId,
+            providerContentId: providerId + "-id",
+            sourceUrl: "https://archive.example/shared-film"
+          }]
+        }],
+        nextCursor: null
+      }
+    }]
+  });
+
+  await service.search({ query: "shared film", limit: 10 });
+  providerId = "youtube";
+  await service.search({ query: "shared film", limit: 10 });
+  const sourcePathsAfterFirst = db.writes
+    .filter(write => write.path.includes("/sources/"))
+    .map(write => write.path);
+  assert.equal(sourcePathsAfterFirst.length, 1);
+  const sourceRecord = db.documents.get(sourcePathsAfterFirst[0]);
+  assert.equal(sourceRecord.observationState, "observed");
+  assert.equal(sourceRecord.lastSeenAt.toISOString(), "2026-12-08T03:00:00.000Z");
+
+  // A later observation from another provider adds a separate source record;
+  // it must not delete or overwrite the first provider's identity.
+  const secondService = createGlobalDiscoveryService({
+    db,
+    clock: () => Date.parse("2026-12-08T03:05:00Z"),
+    adapters: [{
+      providerId: "peertube",
+      search: async () => ({
+        items: [{
+          contentId: "peertube:shared",
+          canonicalUrl: "https://archive.example/shared-film",
+          title: "Shared film",
+          sourceRecords: [{
+            providerId: "peertube",
+            providerContentId: "peertube-id",
+            sourceUrl: "https://tube.example/videos/watch/shared"
+          }]
+        }],
+        nextCursor: null
+      })
+    }]
+  });
+  await secondService.search({ query: "shared film", limit: 10 });
+  const sourceWrites = db.writes.filter(write => write.path.includes("/sources/"));
+  assert.equal(sourceWrites.length, 2);
+  assert.deepEqual(
+    sourceWrites.map(write => write.value.providerId).sort(),
+    ["peertube", "youtube"]
+  );
+  assert.equal(
+    db.documents.get(sourcePathsAfterFirst[0]).lastSeenAt.toISOString(),
+    "2026-12-08T03:00:00.000Z"
+  );
+});
+
+test("cached live entries expire quickly and old video availability becomes unknown", async () => {
+  const now = Date.parse("2026-12-08T04:00:00Z");
+  const observedRecently = new Date(now - 5 * 60 * 1000);
+  const observedLongAgo = new Date(now - 45 * 24 * 60 * 60 * 1000);
+  const indexedDocs = [
+    {
+      id: "stale-live",
+      data: () => ({
+        canonicalUrl: "https://video.example/live",
+        title: "Live event",
+        searchTokens: ["live", "event"],
+        contentType: "live",
+        liveState: "live",
+        lastObservedAt: observedLongAgo,
+        availabilityState: "available"
+      })
+    },
+    {
+      id: "stale-video",
+      data: () => ({
+        canonicalUrl: "https://video.example/old-film",
+        title: "Old film",
+        searchTokens: ["old", "film"],
+        contentType: "video",
+        liveState: "none",
+        lastObservedAt: observedLongAgo,
+        availabilityState: "available"
+      })
+    },
+    {
+      id: "fresh-live",
+      data: () => ({
+        canonicalUrl: "https://video.example/current-live",
+        title: "Current live event",
+        searchTokens: ["current", "live", "event"],
+        contentType: "live",
+        liveState: "live",
+        lastObservedAt: observedRecently,
+        availabilityState: "unknown"
+      })
+    }
+  ];
+  const db = {
+    collection(name) {
+      assert.equal(name, "globalDiscoveryContent");
+      return {
+        where() {
+          return { limit() { return { async get() { return { docs: indexedDocs }; } }; } };
+        },
+        doc(id) {
+          return {
+            collection(name) {
+              assert.equal(name, "sources");
+              return {
+                limit() {
+                  return { async get() {
+                    return { docs: [{
+                      data: () => ({
+                        providerId: "archive_test",
+                        sourceUrl: "https://source.example/item",
+                        lastSeenAt: observedRecently
+                      })
+                    }] };
+                  } };
+                }
+              };
+            }
+          };
+        }
+      };
+    }
+  };
+  const service = createGlobalDiscoveryService({ db, clock: () => now, adapters: [] });
+  const result = await service.search({ query: "live event", limit: 10 });
+  assert.deepEqual(result.items.map(item => item.contentId), ["index:fresh-live", "index:stale-video"]);
+  const staleVideo = result.items.find(item => item.contentId === "index:stale-video");
+  assert.equal(staleVideo.availabilityState, "unknown");
+  assert.equal(staleVideo.lastObservedAt, observedLongAgo.toISOString());
+  assert.equal(result.items.some(item => item.contentId === "index:stale-live"), false);
+  assert.equal(result.items[0].sourceRecords[0].lastSeenAt, observedRecently.toISOString());
+});
