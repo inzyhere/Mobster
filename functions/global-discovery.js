@@ -936,10 +936,6 @@ async function persistCanonicalResults(db, items, clock = () => Date.now()) {
     const contentRef = db.collection("globalDiscoveryContent").doc(contentId);
     const now = new Date(clock());
     const content = { canonicalUrl, updatedAt: now, lastObservedAt: now };
-    const sourceProviders = [...new Set([
-      ...(Array.isArray(item.sourceProviders) ? item.sourceProviders : []),
-      ...(Array.isArray(item.sourceRecords) ? item.sourceRecords.map(source => source.providerId) : [])
-    ].filter(providerId => typeof providerId === "string" && /^[a-z0-9_]{2,32}$/.test(providerId)))];
     // Provider membership is derived from source documents at read time. Do not
     // overwrite the full set when a later search observes only one provider.
     const searchTokens = discoverySearchTokens(item);
