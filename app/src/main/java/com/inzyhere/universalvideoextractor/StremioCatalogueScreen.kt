@@ -81,7 +81,10 @@ internal fun StremioCatalogueScreen(
         error = null
         runCatching { discovery.availableCatalogues() }
             .onSuccess { catalogues = it }
-            .onFailure { error = it.localizedMessage ?: "Could not load the catalogue." }
+            .onFailure {
+                android.util.Log.w("MobsterCatalogue", "Catalogue manifest request failed", it)
+                error = "Couldn't load Movies & Series. Check your connection and try again."
+            }
         loadingCatalogues = false
     }
 
@@ -106,7 +109,10 @@ internal fun StremioCatalogueScreen(
         metadata = null
         runCatching { discovery.browse(catalog.type, catalog.id) }
             .onSuccess { items = it }
-            .onFailure { error = it.localizedMessage ?: "Could not load titles." }
+            .onFailure {
+                android.util.Log.w("MobsterCatalogue", "Catalogue request failed", it)
+                error = "Couldn't load titles. Try again."
+            }
         loadingItems = false
     }
 
@@ -117,7 +123,10 @@ internal fun StremioCatalogueScreen(
         error = null
         runCatching { discovery.metadata(item.type, item.id) }
             .onSuccess { metadata = it }
-            .onFailure { error = it.localizedMessage ?: "Could not load title details." }
+            .onFailure {
+                android.util.Log.w("MobsterCatalogue", "Title metadata request failed", it)
+                error = "Couldn't load title details. Try again."
+            }
         loadingMetadata = false
     }
 
@@ -187,7 +196,10 @@ internal fun StremioCatalogueScreen(
                             loadingCatalogues = true
                             runCatching { discovery.availableCatalogues() }
                                 .onSuccess { catalogues = it }
-                                .onFailure { error = it.localizedMessage ?: "Could not load the catalogue." }
+                                .onFailure {
+                                    android.util.Log.w("MobsterCatalogue", "Catalogue retry failed", it)
+                                    error = "Couldn't load Movies & Series. Check your connection and try again."
+                                }
                             loadingCatalogues = false
                         } else {
                             val catalog = selectedCatalog
@@ -195,7 +207,10 @@ internal fun StremioCatalogueScreen(
                                 loadingItems = true
                                 runCatching { discovery.browse(catalog.type, catalog.id) }
                                     .onSuccess { items = it }
-                                    .onFailure { error = it.localizedMessage ?: "Could not load titles." }
+                                    .onFailure {
+                                        android.util.Log.w("MobsterCatalogue", "Catalogue retry failed", it)
+                                        error = "Couldn't load titles. Try again."
+                                    }
                                 loadingItems = false
                             }
                         }
@@ -321,7 +336,10 @@ internal fun StremioCatalogueScreen(
                         error = null
                         runCatching { discovery.metadata(item.type, item.id) }
                             .onSuccess { metadata = it }
-                            .onFailure { error = it.localizedMessage ?: "Could not load title details." }
+                            .onFailure {
+                                android.util.Log.w("MobsterCatalogue", "Title metadata retry failed", it)
+                                error = "Couldn't load title details. Try again."
+                            }
                         loadingMetadata = false
                     }
                 }
