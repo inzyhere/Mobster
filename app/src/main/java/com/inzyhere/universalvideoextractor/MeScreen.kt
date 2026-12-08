@@ -612,10 +612,6 @@ fun MeScreen(
                         MeQuickAction(Icons.Outlined.Settings, "Settings",
                             "Appearance, downloads and automatic detection", onOpenSettings)
                     } else {
-                        MeQuickAction(Icons.Outlined.Person, "Sign in or create account",
-                            "Access your saved videos and profile") {
-                            context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
-                        }
                         MeQuickAction(Icons.Outlined.Download, "Downloads",
                             "Offline videos and transfers", onOpenDownloads)
                         MeQuickAction(Icons.Outlined.Settings, "Settings",
