@@ -80,19 +80,22 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("History", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
             }
-            Box {
-                IconButton(onClick = { menu = true }, enabled = entries.isNotEmpty()) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = "History options")
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Clear all watch history") },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
-                        onClick = { confirmClear = true; menu = false })
+            if (entries.isNotEmpty()) {
+                Box {
+                    IconButton(onClick = { menu = true }) {
+                        Icon(Icons.Outlined.MoreVert, contentDescription = "History options")
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Clear all watch history") },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
+                            onClick = { confirmClear = true; menu = false })
+                    }
                 }
             }
         }
-        TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, shape = RoundedCornerShape(MobsterCorners.control),
+        if (signedIn && entries.isNotEmpty()) {
+            TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                singleLine = true, shape = RoundedCornerShape(MobsterCorners.control),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -100,13 +103,14 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent
                 ), placeholder = { Text("Search watch history") },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) })
+                leadingIcon = { Icon(Icons.Outlined.Search, null) })
+        }
         if (!signedIn) {
             Box(Modifier.fillMaxSize().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     Icon(Icons.Outlined.History, null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Sign in to sync your activity", style = MaterialTheme.typography.titleMedium)
-                    Text("Your watch history, likes and saved videos are private to your Mobster account and available across devices.",
+                    Text("Your watch history is private to your Mobster account and available across devices.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(onClick = {
                         context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
