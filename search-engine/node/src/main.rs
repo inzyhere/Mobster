@@ -82,6 +82,7 @@ struct AppState {
     peer_search_slots: Arc<Semaphore>,
     peer_registry: Arc<tokio::sync::Mutex<peer_registry::PeerRegistryStore>>,
     peer_search_nonces: Arc<tokio::sync::Mutex<std::collections::HashMap<String, i64>>>,
+    peer_request_rates: Arc<tokio::sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<i64>>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1322,6 +1323,31 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
     Ok(accepted)
 }
 
+fn allow_peer_rate(
+    rates: &mut std::collections::HashMap<String, std::collections::VecDeque<i64>>,
+    key: String,
+    now: i64,
+    max_requests: usize,
+) -> bool {
+    const WINDOW_SECS: i64 = 60;
+    const MAX_TRACKED_IDENTITIES: usize = 4_096;
+    rates.retain(|_, events| {
+        while events.front().is_some_and(|timestamp| now.saturating_sub(*timestamp) >= WINDOW_SECS) {
+            events.pop_front();
+        }
+        !events.is_empty()
+    });
+    if !rates.contains_key(&key) && rates.len() >= MAX_TRACKED_IDENTITIES {
+        return false;
+    }
+    let events = rates.entry(key).or_default();
+    if events.len() >= max_requests {
+        return false;
+    }
+    events.push_back(now);
+    true
+}
+
 async fn peer_challenge(
     State(state): State<Arc<AppState>>,
     Json(request): Json<peer_auth::ChallengeRequest>,
@@ -1332,6 +1358,12 @@ async fn peer_challenge(
         .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
     request.verify(now)
         .map_err(|error| (StatusCode::UNAUTHORIZED, error.to_string()))?;
+    {
+        let mut rates = state.peer_request_rates.lock().await;
+        if !allow_peer_rate(&mut rates, format!("challenge:{}", request.requester_node_id), now, 10) {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "peer challenge rate limit exceeded; retry after one minute".into()));
+        }
+    }
     let response = peer_auth::ChallengeResponse::create(&state.node_identity, &request, now)
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
     Ok(Json(response))
@@ -1362,6 +1394,12 @@ async fn peer_search_handler(
         .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
     request.verify(&state.node_identity.node_id(), now)
         .map_err(|error| (StatusCode::UNAUTHORIZED, error.to_string()))?;
+    {
+        let mut rates = state.peer_request_rates.lock().await;
+        if !allow_peer_rate(&mut rates, format!("search:{}", request.payload.requester_node_id), now, 20) {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "peer search rate limit exceeded; retry after one minute".into()));
+        }
+    }
     let nonce_key = format!("{}:{}", request.payload.requester_node_id, request.payload.nonce);
     {
         let mut seen = state.peer_search_nonces.lock().await;
@@ -1786,7 +1824,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  seed-file <file.txt> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  seed-file <file.txt> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -1830,6 +1868,47 @@ async fn main() -> Result<()> {
             } else {
                 info!(documents, "rebuilt index activated");
             }
+        }
+        "peer-import" => {
+            let input = args.get(1).ok_or_else(|| anyhow!("missing signed advertisement JSON path"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let metadata = fs::metadata(input).context("read advertisement file metadata")?;
+            if metadata.len() > 16 * 1024 {
+                return Err(anyhow!("advertisement file exceeds 16 KiB"));
+            }
+            let bytes = fs::read(input).context("read signed advertisement file")?;
+            let advertisement: advertisement::SignedAdvertisement =
+                serde_json::from_slice(&bytes).context("decode signed advertisement JSON")?;
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+            let mut registry = peer_registry::PeerRegistryStore::open(&data_dir.join("peers.sqlite"))?;
+            registry.register_candidate(&advertisement, now)?;
+            info!(node_id = %advertisement.payload.node_id, endpoint = %advertisement.payload.base_url,
+                "verified advertisement imported as candidate; it is not trusted yet");
+        }
+        "peer-list" => {
+            let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let registry = peer_registry::PeerRegistryStore::open(&data_dir.join("peers.sqlite"))?;
+            for peer in registry.list()? {
+                println!("{}\t{}\t{}\texpires={}\t{}", peer.state, peer.node_id, peer.base_url,
+                    peer.expires_at, peer.last_error.as_deref().unwrap_or(""));
+            }
+        }
+        "peer-approve" => {
+            let node_id = args.get(1).ok_or_else(|| anyhow!("missing peer node ID"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+            let mut registry = peer_registry::PeerRegistryStore::open(&data_dir.join("peers.sqlite"))?;
+            registry.approve(node_id, now)?;
+            info!(%node_id, "peer explicitly approved and eligible for federated queries");
+        }
+        "peer-revoke" => {
+            let node_id = args.get(1).ok_or_else(|| anyhow!("missing peer node ID"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let mut registry = peer_registry::PeerRegistryStore::open(&data_dir.join("peers.sqlite"))?;
+            registry.revoke(node_id)?;
+            info!(%node_id, "peer trust revoked locally");
         }
         "seed-file" => {
             let input = args.get(1).ok_or_else(|| anyhow!("missing seed file path"))?;
@@ -1948,6 +2027,7 @@ async fn main() -> Result<()> {
                 peer_search_slots: Arc::new(Semaphore::new(4)),
                 peer_registry: Arc::new(tokio::sync::Mutex::new(peer_registry::PeerRegistryStore::open(&data_dir.join("peers.sqlite"))?)),
                 peer_search_nonces: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+                peer_request_rates: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             });
             let app = Router::new()
                 .route("/healthz", get(health))
@@ -1971,6 +2051,16 @@ async fn main() -> Result<()> {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn peer_rate_limits_are_per_identity_bounded_and_windowed() {
+        let mut rates = std::collections::HashMap::new();
+        assert!(allow_peer_rate(&mut rates, "search:peer-a".into(), 1_000, 2));
+        assert!(allow_peer_rate(&mut rates, "search:peer-a".into(), 1_001, 2));
+        assert!(!allow_peer_rate(&mut rates, "search:peer-a".into(), 1_002, 2));
+        assert!(allow_peer_rate(&mut rates, "search:peer-b".into(), 1_002, 2));
+        assert!(allow_peer_rate(&mut rates, "search:peer-a".into(), 1_060, 2));
+    }
 
     #[test]
     fn peer_search_nonce_cache_rejects_replay_and_expires_old_entries() {
