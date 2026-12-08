@@ -21,10 +21,11 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.Shuffle
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -64,6 +65,10 @@ internal fun MusicNowPlayingScreen(
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    shuffleEnabled: Boolean,
+    repeatMode: Int,
+    onShuffleToggle: () -> Unit,
+    onRepeatCycle: () -> Unit,
     onSeek: (Long) -> Unit
 ) {
     val duration = durationMs.coerceAtLeast(0L)
@@ -181,7 +186,43 @@ internal fun MusicNowPlayingScreen(
                 Icon(Icons.Outlined.SkipNext, contentDescription = "Next track", tint = if (canGoNext) Color.White else Color.White.copy(alpha = .25f), modifier = Modifier.size(34.dp))
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onShuffleToggle) {
+                Icon(
+                    Icons.Outlined.Shuffle,
+                    contentDescription = if (shuffleEnabled) "Turn shuffle off" else "Turn shuffle on",
+                    tint = if (shuffleEnabled) Color.White else Color.White.copy(alpha = .48f)
+                )
+            }
+            IconButton(onClick = onRepeatCycle) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Outlined.Repeat,
+                        contentDescription = when (repeatMode) {
+                            1 -> "Repeat one"
+                            2 -> "Repeat all"
+                            else -> "Repeat off"
+                        },
+                        tint = if (repeatMode == 0) Color.White.copy(alpha = .48f) else Color.White
+                    )
+                    if (repeatMode == 1) {
+                        Text("1", color = Color.White, style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Text(
+                when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" },
+                color = Color.White.copy(alpha = .58f),
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+        Spacer(Modifier.height(12.dp))
         Text(
             "Playing through Mobster",
             color = Color.White.copy(alpha = .42f),
