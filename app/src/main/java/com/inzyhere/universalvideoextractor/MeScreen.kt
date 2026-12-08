@@ -26,6 +26,8 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import coil.compose.AsyncImage
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -491,7 +493,9 @@ fun MeScreen(
         }
         else -> {
             Column(
-                Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.md),
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
             ) {
                 if (signedInUid == null) {
@@ -567,22 +571,6 @@ fun MeScreen(
                     }
                 }
 
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
-                ) {
-                    FilterChip(
-                        selected = false,
-                        onClick = { showOwnProfile = true },
-                        label = { Text("Activity") }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = { libraryTab = "Watch later"; showLibrary = true },
-                        label = { Text("Library") }
-                    )
-                }
-
                 if (signedInUid != null) {
                     Row(
                         Modifier.fillMaxWidth(),
@@ -638,11 +626,6 @@ fun MeScreen(
                     MeQuickAction(Icons.Outlined.Info, "About Mobster",
                         "App information and project links", onOpenAbout)
                 }
-                Spacer(Modifier.weight(1f))
-                Text("Your Mobster space", Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
     }
