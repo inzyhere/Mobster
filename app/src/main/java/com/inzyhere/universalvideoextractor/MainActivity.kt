@@ -533,20 +533,33 @@ private fun ExtractorScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            if (activeTab !in setOf(2, 4, 8, 11)) {
-                MobsterBottomBar(
-                    selectedTab = when (activeTab) {
-                        1 -> historyReturnTab
-                        3 -> downloadsReturnTab
-                        7 -> notificationsReturnTab
-                        9 -> 5
-                        else -> activeTab
+            Column {
+                MobsterPlaybackMiniPlayer(
+                    onOpen = { mediaUrl, title, artwork, audioOnly ->
+                        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, if (audioOnly) "music" else "home")
+                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, audioOnly)
+                        })
                     }
-                ) { destination ->
-                    if (destination == 0 && activeTab == 0) homeReselectKey++
-                    else {
-                        if (destination == 3) downloadsReturnTab = activeTab
-                        activeTab = destination
+                )
+                if (activeTab !in setOf(2, 4, 8, 11)) {
+                    MobsterBottomBar(
+                        selectedTab = when (activeTab) {
+                            1 -> historyReturnTab
+                            3 -> downloadsReturnTab
+                            7 -> notificationsReturnTab
+                            9 -> 5
+                            else -> activeTab
+                        }
+                    ) { destination ->
+                        if (destination == 0 && activeTab == 0) homeReselectKey++
+                        else {
+                            if (destination == 3) downloadsReturnTab = activeTab
+                            activeTab = destination
+                        }
                     }
                 }
             }
